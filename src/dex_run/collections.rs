@@ -210,6 +210,7 @@ impl DexProgram {
         Ok(i32::from(contains_key))
     }
 
+    // cite: libcore HashMap.java#getNode, putVal
     fn java_hash_map_find_entry(
         &self,
         map: &DexValue,
@@ -225,6 +226,9 @@ impl DexProgram {
             };
             if let Some((stored_key, value)) = map_table.get(&direct_entry_key) {
                 return Ok(Some((direct_entry_key, stored_key.clone(), value.clone())));
+            }
+            if self.value_uses_direct_map_key_only(needle) {
+                return Ok(None);
             }
             map_table
                 .iter()
@@ -1812,8 +1816,19 @@ impl DexProgram {
             )));
         }
 
-        let set_key = map_identity_key(&invocation.arguments[0]);
         let value = invocation.arguments[1].clone();
+        if self.value_uses_direct_map_key_only(&value) {
+            let mut runtime = self.runtime.borrow_mut();
+            let values = runtime
+                .list_entries
+                .entry_or_default_value(&invocation.arguments[0]);
+            if values.iter().any(|existing| existing == &value) {
+                return Ok(0);
+            }
+            values.push(value);
+            return Ok(1);
+        }
+        let set_key = map_identity_key(&invocation.arguments[0]);
         let mut values = self
             .runtime
             .borrow()
@@ -5991,6 +6006,16 @@ pub(super) fn is_supported_set_class(class_descriptor: &str) -> bool {
             | "Ljava/util/TreeSet;"
             | "Ljava/util/concurrent/CopyOnWriteArraySet;"
             | "Ls/e;"
+    )
+}
+
+pub(super) fn is_managed_concrete_map_descriptor(class_descriptor: &str) -> bool {
+    matches!(
+        class_descriptor,
+        "Ljava/util/HashMap;"
+            | "Ljava/util/LinkedHashMap;"
+            | "Ljava/util/WeakHashMap;"
+            | "Ljava/util/concurrent/ConcurrentHashMap;"
     )
 }
 

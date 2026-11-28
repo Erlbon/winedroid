@@ -430,6 +430,8 @@ pub(super) struct DexRuntimeCaches {
     pub(super) layout_hash_code_methods: Vec<Option<Option<Rc<super::ResolvedMethod>>>>,
     pub(super) layout_class_refs: Vec<Option<Rc<str>>>,
     pub(super) layout_is_plain_managed_list: Vec<Option<bool>>,
+    pub(super) layout_is_plain_managed_map: Vec<Option<bool>>,
+    pub(super) layout_is_identity_map_key: Vec<Option<bool>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]

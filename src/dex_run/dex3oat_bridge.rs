@@ -46,83 +46,6 @@ fn reg_type_of_descriptor(type_descriptor: &str) -> RegType {
     }
 }
 
-// cite: art dex_instruction.cc#SizeInCodeUnits
-fn dex_instruction_code_units(instructions: &[u16], pc: usize) -> usize {
-    let Some(&word) = instructions.get(pc) else {
-        return 0;
-    };
-    match word {
-        0x0100 => {
-            let Some(&size) = instructions.get(pc + 1) else {
-                return 0;
-            };
-            4 + usize::from(size) * 2
-        }
-        0x0200 => {
-            let Some(&size) = instructions.get(pc + 1) else {
-                return 0;
-            };
-            2 + usize::from(size) * 4
-        }
-        0x0300 => {
-            let (Some(&elem_width), Some(&lo), Some(&hi)) = (
-                instructions.get(pc + 1),
-                instructions.get(pc + 2),
-                instructions.get(pc + 3),
-            ) else {
-                return 0;
-            };
-            let count = (u32::from(hi) << 16) | u32::from(lo);
-            let bytes = u64::from(elem_width).saturating_mul(u64::from(count));
-            4 + usize::try_from((bytes + 1) / 2).unwrap_or(0)
-        }
-        _ => match (word & 0xff) as u8 {
-            0x00
-            | 0x01
-            | 0x04
-            | 0x07
-            | 0x0a..=0x12
-            | 0x1d
-            | 0x1e
-            | 0x21
-            | 0x27
-            | 0x28
-            | 0x7b..=0x8f
-            | 0xb0..=0xcf => 1,
-            0x02
-            | 0x05
-            | 0x08
-            | 0x13
-            | 0x15
-            | 0x16
-            | 0x19
-            | 0x1a
-            | 0x1c
-            | 0x1f
-            | 0x20
-            | 0x22
-            | 0x23
-            | 0x29
-            | 0x2d..=0x3d
-            | 0x44..=0x6d
-            | 0x90..=0xaf
-            | 0xd0..=0xe2 => 2,
-            0x03
-            | 0x06
-            | 0x09
-            | 0x14
-            | 0x17
-            | 0x1b
-            | 0x24..=0x26
-            | 0x2a..=0x2c
-            | 0x6e..=0x72
-            | 0x74..=0x78 => 3,
-            0x18 => 5,
-            _ => 0,
-        },
-    }
-}
-
 pub(super) struct Dex3oatBridge<'a> {
     program: &'a DexProgram,
     dex_file_index: usize,
@@ -418,32 +341,7 @@ impl<'a> Dex3oatBridge<'a> {
                 let Ok(code) = self.program.code_item(&resolved) else {
                     return false;
                 };
-                if code.registers_size > crate::jit::DIRECT_CALL_MAX_REGS
-                    || !code.try_blocks.is_empty()
-                {
-                    return false;
-                }
-                let mut pc = 0usize;
-                let mut writes = 0u8;
-                while pc < code.instructions.len() {
-                    let word = code.instructions[pc];
-                    let op = (word & 0xff) as u8;
-                    if matches!(op, 0x1a | 0x1b | 0x1c | 0x22 | 0x23 | 0x61) {
-                        return false;
-                    }
-                    if matches!(op, 0x4b..=0x51 | 0x59..=0x5f) {
-                        writes += 1;
-                        if writes > 1 {
-                            return false;
-                        }
-                    }
-                    let width = dex_instruction_code_units(&code.instructions, pc);
-                    if width == 0 {
-                        return false;
-                    }
-                    pc += width;
-                }
-                true
+                code.registers_size <= crate::jit::DIRECT_CALL_MAX_REGS
             }
             crate::dex_interpreter::DexInvokeKind::Virtual
             | crate::dex_interpreter::DexInvokeKind::Interface => !matches!(

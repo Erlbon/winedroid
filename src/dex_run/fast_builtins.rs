@@ -71,6 +71,41 @@ fn raw_value(value: DexValue) -> Result<Option<DexInvocationResult>> {
 }
 
 #[inline]
+fn raw_object_id(id: u64) -> Result<Option<DexInvocationResult>> {
+    Ok(Some(DexInvocationResult::RawValue(
+        DexPendingResult::from_object_id(id),
+    )))
+}
+
+#[inline]
+fn raw_null() -> Result<Option<DexInvocationResult>> {
+    Ok(Some(DexInvocationResult::RawValue(
+        DexPendingResult::from_null(),
+    )))
+}
+
+#[inline]
+fn format_object_id_key(id: u64, buf: &mut [u8; 32]) -> &str {
+    buf[..7].copy_from_slice(b"object:");
+    let mut digits = [0u8; 20];
+    let mut n = id;
+    let mut pos = digits.len();
+    if n == 0 {
+        pos -= 1;
+        digits[pos] = b'0';
+    } else {
+        while n > 0 {
+            pos -= 1;
+            digits[pos] = b'0' + (n % 10) as u8;
+            n /= 10;
+        }
+    }
+    let dlen = digits.len() - pos;
+    buf[7..7 + dlen].copy_from_slice(&digits[pos..]);
+    std::str::from_utf8(&buf[..7 + dlen]).unwrap_or("object:0")
+}
+
+#[inline]
 fn fast_object_layout(program: &DexProgram, obj_id: u64) -> Option<u32> {
     #[cfg(all(feature = "jit", not(target_family = "wasm")))]
     {
@@ -305,6 +340,84 @@ impl DexProgram {
         is_plain
     }
 
+    pub(super) fn layout_is_plain_managed_map(&self, layout: u32, obj_id: u64) -> bool {
+        let idx = layout as usize;
+        if let Some(Some(cached)) = self
+            .caches
+            .borrow()
+            .layout_is_plain_managed_map
+            .get(idx)
+            .copied()
+        {
+            return cached;
+        }
+        let is_plain = self
+            .runtime
+            .borrow()
+            .instance_fields
+            .object_class_rc(obj_id)
+            .is_some_and(|desc| is_managed_concrete_map_descriptor(&desc));
+        let mut caches = self.caches.borrow_mut();
+        if caches.layout_is_plain_managed_map.len() <= idx {
+            caches.layout_is_plain_managed_map.resize(idx + 1, None);
+        }
+        caches.layout_is_plain_managed_map[idx] = Some(is_plain);
+        is_plain
+    }
+
+    // cite: libcore HashMap.java#getNode, putVal
+    pub(super) fn layout_is_identity_map_key(&self, layout: u32, obj_id: u64) -> bool {
+        let idx = layout as usize;
+        if let Some(Some(cached)) = self
+            .caches
+            .borrow()
+            .layout_is_identity_map_key
+            .get(idx)
+            .copied()
+        {
+            return cached;
+        }
+        let is_identity = matches!(
+            self.layout_equals_target(layout, obj_id),
+            Ok(LayoutEqualsTarget::Identity)
+        );
+        let mut caches = self.caches.borrow_mut();
+        if caches.layout_is_identity_map_key.len() <= idx {
+            caches.layout_is_identity_map_key.resize(idx + 1, None);
+        }
+        caches.layout_is_identity_map_key[idx] = Some(is_identity);
+        is_identity
+    }
+
+    // cite: libcore HashMap.java#getNode, putVal
+    pub(super) fn value_uses_direct_map_key_only(&self, value: &DexValue) -> bool {
+        match value {
+            DexValue::Null
+            | DexValue::Int(_)
+            | DexValue::Long(_)
+            | DexValue::Float(_)
+            | DexValue::String(_) => true,
+            DexValue::Reference(reference) => {
+                reference.starts_with("Ljava/lang/Integer;:")
+                    || reference.starts_with("Ljava/lang/Long;:")
+                    || reference.starts_with("Ljava/lang/Boolean;:")
+                    || reference.starts_with("Ljava/lang/Class;:")
+            }
+            DexValue::Object(obj) => {
+                let Some(layout) = fast_object_layout(self, obj.id) else {
+                    return false;
+                };
+                if !self.layout_is_identity_map_key(layout, obj.id) {
+                    return false;
+                }
+                let runtime = self.runtime.borrow();
+                !runtime.map_entries.contains_id(obj.id)
+                    && !runtime.list_entries.contains_id(obj.id)
+            }
+            DexValue::Uninitialized => false,
+        }
+    }
+
     fn parsed_atomic_field_updater(
         &self,
         reference: &str,
@@ -409,7 +522,15 @@ fn resolve_fast_frame_builtin(method: &DexMethodId) -> CachedFastBuiltin {
 
     match (class, name, proto) {
         // cite: libcore Object.java#<init>
+        // cite: libcore HashMap.java#<init>
+        // cite: frameworks-base Canvas.java#<init>
         ("Ljava/lang/Object;", "<init>", "()V")
+        | ("Ljava/util/HashMap;", "<init>", "()V")
+        | ("Ljava/util/AbstractMap;", "<init>", "()V")
+        | ("Ljava/util/AbstractCollection;", "<init>", "()V")
+        | ("Ljava/util/AbstractList;", "<init>", "()V")
+        | ("Ljava/util/AbstractSet;", "<init>", "()V")
+        | ("Landroid/graphics/Canvas;", "<init>", "()V")
         | ("Ljava/util/concurrent/locks/ReentrantLock;", "<init>", "()V" | "(Z)V")
         | (
             "Ljava/util/concurrent/locks/Lock;" | "Ljava/util/concurrent/locks/ReentrantLock;",
@@ -730,6 +851,171 @@ fn resolve_fast_frame_builtin(method: &DexMethodId) -> CachedFastBuiltin {
         ("Ljava/lang/Enum;", "ordinal", "()I") => CachedFastBuiltin::Func(fast_enum_ordinal),
         ("Ljava/lang/Enum;", "compareTo", "(Ljava/lang/Enum;)I" | "(Ljava/lang/Object;)I") => {
             CachedFastBuiltin::Func(fast_enum_compare_to)
+        }
+
+        // cite: libcore StringBuilder.java#<init>, append, length, toString
+        // cite: libcore AbstractStringBuilder.java#append, length
+        ("Ljava/lang/StringBuilder;", "<init>", "()V") => {
+            CachedFastBuiltin::Func(fast_string_builder_init_empty)
+        }
+        ("Ljava/lang/StringBuilder;", "<init>", "(I)V") => {
+            CachedFastBuiltin::Func(fast_string_builder_init_capacity)
+        }
+        ("Ljava/lang/StringBuilder;", "<init>", "(Ljava/lang/String;)V") => {
+            CachedFastBuiltin::Func(fast_string_builder_init_string)
+        }
+        (
+            "Ljava/lang/StringBuilder;",
+            "append",
+            "(Ljava/lang/String;)Ljava/lang/StringBuilder;",
+        ) => CachedFastBuiltin::Func(fast_string_builder_append_string),
+        (
+            "Ljava/lang/StringBuilder;",
+            "append",
+            "(Ljava/lang/CharSequence;)Ljava/lang/StringBuilder;"
+            | "(Ljava/lang/CharSequence;)Ljava/lang/Appendable;",
+        ) => CachedFastBuiltin::Func(fast_string_builder_append_char_sequence),
+        (
+            "Ljava/lang/StringBuilder;",
+            "append",
+            "(C)Ljava/lang/StringBuilder;" | "(C)Ljava/lang/Appendable;",
+        ) => CachedFastBuiltin::Func(fast_string_builder_append_char),
+        ("Ljava/lang/StringBuilder;", "append", "(I)Ljava/lang/StringBuilder;") => {
+            CachedFastBuiltin::Func(fast_string_builder_append_int)
+        }
+        ("Ljava/lang/StringBuilder;", "append", "(J)Ljava/lang/StringBuilder;") => {
+            CachedFastBuiltin::Func(fast_string_builder_append_long)
+        }
+        ("Ljava/lang/StringBuilder;", "append", "(Z)Ljava/lang/StringBuilder;") => {
+            CachedFastBuiltin::Func(fast_string_builder_append_boolean)
+        }
+        ("Ljava/lang/StringBuilder;", "append", "(F)Ljava/lang/StringBuilder;") => {
+            CachedFastBuiltin::Func(fast_string_builder_append_float)
+        }
+        (
+            "Ljava/lang/StringBuilder;",
+            "append",
+            "(Ljava/lang/Object;)Ljava/lang/StringBuilder;",
+        ) => CachedFastBuiltin::Func(fast_string_builder_append_object),
+        ("Ljava/lang/StringBuilder;", "length", "()I") => {
+            CachedFastBuiltin::Func(fast_string_builder_length)
+        }
+        ("Ljava/lang/StringBuilder;", "toString", "()Ljava/lang/String;") => {
+            CachedFastBuiltin::Func(fast_string_builder_to_string)
+        }
+
+        // cite: libcore HashMap.java#size, isEmpty, clear, get, containsKey, put, remove
+        (
+            "Ljava/util/Map;"
+            | "Ljava/util/AbstractMap;"
+            | "Ljava/util/HashMap;"
+            | "Ljava/util/LinkedHashMap;"
+            | "Ljava/util/WeakHashMap;"
+            | "Ljava/util/concurrent/ConcurrentHashMap;",
+            "size",
+            "()I",
+        ) => CachedFastBuiltin::Func(fast_map_size),
+        (
+            "Ljava/util/Map;"
+            | "Ljava/util/AbstractMap;"
+            | "Ljava/util/HashMap;"
+            | "Ljava/util/LinkedHashMap;"
+            | "Ljava/util/WeakHashMap;"
+            | "Ljava/util/concurrent/ConcurrentHashMap;",
+            "isEmpty",
+            "()Z",
+        ) => CachedFastBuiltin::Func(fast_map_is_empty),
+        (
+            "Ljava/util/Map;"
+            | "Ljava/util/AbstractMap;"
+            | "Ljava/util/HashMap;"
+            | "Ljava/util/LinkedHashMap;"
+            | "Ljava/util/WeakHashMap;"
+            | "Ljava/util/concurrent/ConcurrentHashMap;",
+            "clear",
+            "()V",
+        ) => CachedFastBuiltin::Func(fast_map_clear),
+        (
+            "Ljava/util/Map;"
+            | "Ljava/util/AbstractMap;"
+            | "Ljava/util/HashMap;"
+            | "Ljava/util/LinkedHashMap;"
+            | "Ljava/util/WeakHashMap;"
+            | "Ljava/util/concurrent/ConcurrentHashMap;",
+            "get",
+            "(Ljava/lang/Object;)Ljava/lang/Object;",
+        ) => CachedFastBuiltin::Func(fast_map_get),
+        (
+            "Ljava/util/Map;"
+            | "Ljava/util/AbstractMap;"
+            | "Ljava/util/HashMap;"
+            | "Ljava/util/LinkedHashMap;"
+            | "Ljava/util/WeakHashMap;"
+            | "Ljava/util/concurrent/ConcurrentHashMap;",
+            "containsKey",
+            "(Ljava/lang/Object;)Z",
+        ) => CachedFastBuiltin::Func(fast_map_contains_key),
+        (
+            "Ljava/util/Map;"
+            | "Ljava/util/AbstractMap;"
+            | "Ljava/util/HashMap;"
+            | "Ljava/util/LinkedHashMap;"
+            | "Ljava/util/WeakHashMap;"
+            | "Ljava/util/concurrent/ConcurrentHashMap;",
+            "put",
+            "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
+        ) => CachedFastBuiltin::Func(fast_map_put),
+        (
+            "Ljava/util/Map;"
+            | "Ljava/util/AbstractMap;"
+            | "Ljava/util/HashMap;"
+            | "Ljava/util/LinkedHashMap;"
+            | "Ljava/util/WeakHashMap;"
+            | "Ljava/util/concurrent/ConcurrentHashMap;",
+            "remove",
+            "(Ljava/lang/Object;)Ljava/lang/Object;",
+        ) => CachedFastBuiltin::Func(fast_map_remove),
+
+        // cite: frameworks-base Matrix.java#<init>, reset, setTranslate, preTranslate, postTranslate, setValues, getValues
+        ("Landroid/graphics/Matrix;", "<init>" | "reset", "()V") => {
+            CachedFastBuiltin::Func(fast_matrix_reset)
+        }
+        ("Landroid/graphics/Matrix;", "setTranslate", "(FF)V") => {
+            CachedFastBuiltin::Func(fast_matrix_set_translate)
+        }
+        ("Landroid/graphics/Matrix;", "preTranslate" | "postTranslate", "(FF)Z") => {
+            CachedFastBuiltin::Func(fast_matrix_translate)
+        }
+        ("Landroid/graphics/Matrix;", "setValues", "([F)V") => {
+            CachedFastBuiltin::Func(fast_matrix_set_values)
+        }
+        ("Landroid/graphics/Matrix;", "getValues", "([F)V") => {
+            CachedFastBuiltin::Func(fast_matrix_get_values)
+        }
+
+        // cite: frameworks-base Canvas.java#translate, rotate, concat, drawRenderNode
+        ("Landroid/graphics/Canvas;", "translate", "(FF)V") => {
+            CachedFastBuiltin::Func(fast_canvas_translate)
+        }
+        ("Landroid/graphics/Canvas;", "rotate", "(F)V") => {
+            CachedFastBuiltin::Func(fast_canvas_rotate)
+        }
+        ("Landroid/graphics/Canvas;", "concat", "(Landroid/graphics/Matrix;)V") => {
+            CachedFastBuiltin::Func(fast_canvas_concat)
+        }
+        ("Landroid/graphics/Canvas;", "drawRenderNode", "(Landroid/graphics/RenderNode;)V") => {
+            CachedFastBuiltin::Func(fast_canvas_draw_render_node)
+        }
+
+        // cite: frameworks-base RenderNode.java#hasDisplayList, discardDisplayList, getUniqueId
+        ("Landroid/graphics/RenderNode;", "hasDisplayList", "()Z") => {
+            CachedFastBuiltin::Func(fast_render_node_has_display_list)
+        }
+        ("Landroid/graphics/RenderNode;", "discardDisplayList", "()V") => {
+            CachedFastBuiltin::Func(fast_render_node_discard_display_list)
+        }
+        ("Landroid/graphics/RenderNode;", "getUniqueId", "()J") => {
+            CachedFastBuiltin::Func(fast_render_node_get_unique_id)
         }
 
         _ => CachedFastBuiltin::None,
@@ -3351,6 +3637,1010 @@ fn fast_enum_compare_to(
     raw_int(a - b)
 }
 
+#[inline]
+fn fast_string_builder_return(frame: &DexFrame, reg: u16) -> Result<Option<DexInvocationResult>> {
+    if let Some(id) = frame.read_registered_object_id(reg) {
+        return raw_object_id(id);
+    }
+    let Ok(val) = frame.read_value(reg) else {
+        return Ok(None);
+    };
+    raw_value(val)
+}
+
+// cite: libcore StringBuilder.java#<init>
+fn fast_string_builder_init_empty(
+    handler: &mut DexRunInvocationHandler<'_>,
+    frame: &DexFrame,
+    args: &[u16],
+    _kind: DexInvokeKind,
+) -> Result<Option<DexInvocationResult>> {
+    if args.len() != 1 {
+        return Ok(None);
+    }
+    let Some(id) = frame.read_object_id(args[0]) else {
+        return Ok(None);
+    };
+    handler
+        .program
+        .runtime
+        .borrow_mut()
+        .string_builder_values
+        .insert_id(id, String::new());
+    Ok(Some(DexInvocationResult::Void))
+}
+
+// cite: libcore StringBuilder.java#<init>
+fn fast_string_builder_init_capacity(
+    handler: &mut DexRunInvocationHandler<'_>,
+    frame: &DexFrame,
+    args: &[u16],
+    _kind: DexInvokeKind,
+) -> Result<Option<DexInvocationResult>> {
+    if args.len() != 2 {
+        return Ok(None);
+    }
+    let (Some(id), Some(cap)) = (
+        frame.read_object_id(args[0]),
+        frame.read_int_if_int(args[1]),
+    ) else {
+        return Ok(None);
+    };
+    if cap < 0 {
+        return Ok(None);
+    }
+    handler
+        .program
+        .runtime
+        .borrow_mut()
+        .string_builder_values
+        .insert_id(id, String::with_capacity((cap as usize).min(4096)));
+    Ok(Some(DexInvocationResult::Void))
+}
+
+// cite: libcore StringBuilder.java#<init>
+fn fast_string_builder_init_string(
+    handler: &mut DexRunInvocationHandler<'_>,
+    frame: &DexFrame,
+    args: &[u16],
+    _kind: DexInvokeKind,
+) -> Result<Option<DexInvocationResult>> {
+    if args.len() != 2 {
+        return Ok(None);
+    }
+    let Some(id) = frame.read_object_id(args[0]) else {
+        return Ok(None);
+    };
+    let Some((RegTag::String, _)) = frame.read_tag_word(args[1]) else {
+        return Ok(None);
+    };
+    let Some(text) = frame.read_boxed_str(args[1]) else {
+        return Ok(None);
+    };
+    handler
+        .program
+        .runtime
+        .borrow_mut()
+        .string_builder_values
+        .insert_id(id, text.to_owned());
+    Ok(Some(DexInvocationResult::Void))
+}
+
+// cite: libcore AbstractStringBuilder.java#append
+fn fast_string_builder_append_string(
+    handler: &mut DexRunInvocationHandler<'_>,
+    frame: &DexFrame,
+    args: &[u16],
+    _kind: DexInvokeKind,
+) -> Result<Option<DexInvocationResult>> {
+    if args.len() != 2 {
+        return Ok(None);
+    }
+    let Some(id) = frame.read_object_id(args[0]) else {
+        return Ok(None);
+    };
+    let Some((tag1, _)) = frame.read_tag_word(args[1]) else {
+        return Ok(None);
+    };
+    let text = match tag1 {
+        RegTag::Null => "null",
+        RegTag::String => {
+            let Some(s) = frame.read_boxed_str(args[1]) else {
+                return Ok(None);
+            };
+            s
+        }
+        _ => return Ok(None),
+    };
+    handler
+        .program
+        .runtime
+        .borrow_mut()
+        .string_builder_values
+        .entry_id_or_default(id)
+        .push_str(text);
+    fast_string_builder_return(frame, args[0])
+}
+
+// cite: libcore AbstractStringBuilder.java#append
+fn fast_string_builder_append_char_sequence(
+    handler: &mut DexRunInvocationHandler<'_>,
+    frame: &DexFrame,
+    args: &[u16],
+    _kind: DexInvokeKind,
+) -> Result<Option<DexInvocationResult>> {
+    if args.len() != 2 {
+        return Ok(None);
+    }
+    let Some(id) = frame.read_object_id(args[0]) else {
+        return Ok(None);
+    };
+    let Some((tag1, word1)) = frame.read_tag_word(args[1]) else {
+        return Ok(None);
+    };
+    match tag1 {
+        RegTag::Null => {
+            handler
+                .program
+                .runtime
+                .borrow_mut()
+                .string_builder_values
+                .entry_id_or_default(id)
+                .push_str("null");
+            fast_string_builder_return(frame, args[0])
+        }
+        RegTag::String => {
+            let Some(s) = frame.read_boxed_str(args[1]) else {
+                return Ok(None);
+            };
+            handler
+                .program
+                .runtime
+                .borrow_mut()
+                .string_builder_values
+                .entry_id_or_default(id)
+                .push_str(s);
+            fast_string_builder_return(frame, args[0])
+        }
+        RegTag::Object | RegTag::BoxedObject => {
+            let other = {
+                let runtime = handler.program.runtime.borrow();
+                runtime.string_builder_values.get_id(word1).cloned()
+            };
+            let Some(other) = other else {
+                return Ok(None);
+            };
+            handler
+                .program
+                .runtime
+                .borrow_mut()
+                .string_builder_values
+                .entry_id_or_default(id)
+                .push_str(&other);
+            fast_string_builder_return(frame, args[0])
+        }
+        _ => Ok(None),
+    }
+}
+
+// cite: libcore AbstractStringBuilder.java#append
+fn fast_string_builder_append_char(
+    handler: &mut DexRunInvocationHandler<'_>,
+    frame: &DexFrame,
+    args: &[u16],
+    _kind: DexInvokeKind,
+) -> Result<Option<DexInvocationResult>> {
+    if args.len() != 2 {
+        return Ok(None);
+    }
+    let (Some(id), Some(code)) = (
+        frame.read_object_id(args[0]),
+        frame.read_int_if_int(args[1]),
+    ) else {
+        return Ok(None);
+    };
+    let Some(ch) = char::from_u32(code as u32) else {
+        return Ok(None);
+    };
+    handler
+        .program
+        .runtime
+        .borrow_mut()
+        .string_builder_values
+        .entry_id_or_default(id)
+        .push(ch);
+    fast_string_builder_return(frame, args[0])
+}
+
+// cite: libcore AbstractStringBuilder.java#append
+fn fast_string_builder_append_int(
+    handler: &mut DexRunInvocationHandler<'_>,
+    frame: &DexFrame,
+    args: &[u16],
+    _kind: DexInvokeKind,
+) -> Result<Option<DexInvocationResult>> {
+    use std::fmt::Write;
+    if args.len() != 2 {
+        return Ok(None);
+    }
+    let (Some(id), Some(val)) = (
+        frame.read_object_id(args[0]),
+        frame.read_int_if_int(args[1]),
+    ) else {
+        return Ok(None);
+    };
+    let mut runtime = handler.program.runtime.borrow_mut();
+    let buf = runtime.string_builder_values.entry_id_or_default(id);
+    let _ = write!(buf, "{val}");
+    drop(runtime);
+    fast_string_builder_return(frame, args[0])
+}
+
+// cite: libcore AbstractStringBuilder.java#append
+fn fast_string_builder_append_long(
+    handler: &mut DexRunInvocationHandler<'_>,
+    frame: &DexFrame,
+    args: &[u16],
+    _kind: DexInvokeKind,
+) -> Result<Option<DexInvocationResult>> {
+    use std::fmt::Write;
+    if args.len() != 3 {
+        return Ok(None);
+    }
+    let (Some(id), Some(val)) = (
+        frame.read_object_id(args[0]),
+        read_wide_long(frame, args[1], args[2]),
+    ) else {
+        return Ok(None);
+    };
+    let mut runtime = handler.program.runtime.borrow_mut();
+    let buf = runtime.string_builder_values.entry_id_or_default(id);
+    let _ = write!(buf, "{val}");
+    drop(runtime);
+    fast_string_builder_return(frame, args[0])
+}
+
+// cite: libcore AbstractStringBuilder.java#append
+fn fast_string_builder_append_boolean(
+    handler: &mut DexRunInvocationHandler<'_>,
+    frame: &DexFrame,
+    args: &[u16],
+    _kind: DexInvokeKind,
+) -> Result<Option<DexInvocationResult>> {
+    if args.len() != 2 {
+        return Ok(None);
+    }
+    let (Some(id), Some(val)) = (
+        frame.read_object_id(args[0]),
+        frame.read_int_if_int(args[1]),
+    ) else {
+        return Ok(None);
+    };
+    handler
+        .program
+        .runtime
+        .borrow_mut()
+        .string_builder_values
+        .entry_id_or_default(id)
+        .push_str(if val == 0 { "false" } else { "true" });
+    fast_string_builder_return(frame, args[0])
+}
+
+// cite: libcore AbstractStringBuilder.java#append
+fn fast_string_builder_append_float(
+    handler: &mut DexRunInvocationHandler<'_>,
+    frame: &DexFrame,
+    args: &[u16],
+    _kind: DexInvokeKind,
+) -> Result<Option<DexInvocationResult>> {
+    if args.len() != 2 {
+        return Ok(None);
+    }
+    let (Some(id), Some(val)) = (
+        frame.read_object_id(args[0]),
+        read_float_arg(frame, args[1]),
+    ) else {
+        return Ok(None);
+    };
+    let Some(formatted) = java_float_to_string(val) else {
+        return Ok(None);
+    };
+    handler
+        .program
+        .runtime
+        .borrow_mut()
+        .string_builder_values
+        .entry_id_or_default(id)
+        .push_str(&formatted);
+    fast_string_builder_return(frame, args[0])
+}
+
+// cite: libcore AbstractStringBuilder.java#append
+fn fast_string_builder_append_object(
+    handler: &mut DexRunInvocationHandler<'_>,
+    frame: &DexFrame,
+    args: &[u16],
+    _kind: DexInvokeKind,
+) -> Result<Option<DexInvocationResult>> {
+    if args.len() != 2 {
+        return Ok(None);
+    }
+    let Some(id) = frame.read_object_id(args[0]) else {
+        return Ok(None);
+    };
+    let Some((tag1, _)) = frame.read_tag_word(args[1]) else {
+        return Ok(None);
+    };
+    let text = match tag1 {
+        RegTag::Null => "null",
+        RegTag::String => {
+            let Some(s) = frame.read_boxed_str(args[1]) else {
+                return Ok(None);
+            };
+            s
+        }
+        RegTag::Reference => {
+            let Some(r) = frame.read_boxed_str(args[1]) else {
+                return Ok(None);
+            };
+            if let Some(v) = r
+                .strip_prefix("Ljava/lang/Integer;:")
+                .or_else(|| r.strip_prefix("Ljava/lang/Long;:"))
+                .or_else(|| r.strip_prefix("Ljava/lang/Boolean;:"))
+            {
+                v
+            } else {
+                return Ok(None);
+            }
+        }
+        _ => return Ok(None),
+    };
+    handler
+        .program
+        .runtime
+        .borrow_mut()
+        .string_builder_values
+        .entry_id_or_default(id)
+        .push_str(text);
+    fast_string_builder_return(frame, args[0])
+}
+
+// cite: libcore AbstractStringBuilder.java#length
+fn fast_string_builder_length(
+    handler: &mut DexRunInvocationHandler<'_>,
+    frame: &DexFrame,
+    args: &[u16],
+    _kind: DexInvokeKind,
+) -> Result<Option<DexInvocationResult>> {
+    if args.len() != 1 {
+        return Ok(None);
+    }
+    let Some(id) = frame.read_object_id(args[0]) else {
+        return Ok(None);
+    };
+    let runtime = handler.program.runtime.borrow();
+    let Some(text) = runtime.string_builder_values.get_id(id) else {
+        return Ok(None);
+    };
+    let len = if text.is_ascii() {
+        text.len()
+    } else {
+        text.encode_utf16().count()
+    };
+    let Ok(len) = i32::try_from(len) else {
+        return Ok(None);
+    };
+    raw_int(len)
+}
+
+// cite: libcore StringBuilder.java#toString
+fn fast_string_builder_to_string(
+    handler: &mut DexRunInvocationHandler<'_>,
+    frame: &DexFrame,
+    args: &[u16],
+    _kind: DexInvokeKind,
+) -> Result<Option<DexInvocationResult>> {
+    if args.len() != 1 {
+        return Ok(None);
+    }
+    let Some(id) = frame.read_object_id(args[0]) else {
+        return Ok(None);
+    };
+    let value: Rc<str> = handler
+        .program
+        .runtime
+        .borrow()
+        .string_builder_values
+        .get_id(id)
+        .map_or_else(|| Rc::from(""), |s| Rc::from(s.as_str()));
+    raw_value(DexValue::String(value))
+}
+
+#[inline]
+fn plain_managed_map_id(program: &DexProgram, frame: &DexFrame, reg: u16) -> Option<u64> {
+    let id = frame.read_registered_object_id(reg)?;
+    let layout = fast_object_layout(program, id)?;
+    program
+        .layout_is_plain_managed_map(layout, id)
+        .then_some(id)
+}
+
+// cite: libcore HashMap.java#getNode, putVal
+fn fast_direct_map_key(program: &DexProgram, frame: &DexFrame, reg: u16) -> Option<String> {
+    let (tag, word) = frame.read_tag_word(reg)?;
+    match tag {
+        RegTag::Null => Some("null".to_owned()),
+        RegTag::String => {
+            let text = frame.read_boxed_str(reg)?;
+            let mut key = String::with_capacity(7 + text.len());
+            key.push_str("string:");
+            key.push_str(text);
+            Some(key)
+        }
+        RegTag::Reference => {
+            let reference = frame.read_boxed_str(reg)?;
+            if reference.starts_with("Ljava/lang/Integer;:")
+                || reference.starts_with("Ljava/lang/Long;:")
+                || reference.starts_with("Ljava/lang/Boolean;:")
+                || reference.starts_with("Ljava/lang/Class;:")
+            {
+                let mut key = String::with_capacity(10 + reference.len());
+                key.push_str("reference:");
+                key.push_str(reference);
+                Some(key)
+            } else {
+                None
+            }
+        }
+        RegTag::Object => {
+            let layout = fast_object_layout(program, word)?;
+            if !program.layout_is_identity_map_key(layout, word) {
+                return None;
+            }
+            let runtime = program.runtime.borrow();
+            if runtime.map_entries.contains_id(word) || runtime.list_entries.contains_id(word) {
+                return None;
+            }
+            if let Some(fields) = runtime.instance_fields.fields_of_object(word) {
+                for (field, _) in fields.iter() {
+                    if field.ends_with(".a:Ljava/lang/Class;") {
+                        return None;
+                    }
+                }
+            }
+            let mut buf = [0u8; 32];
+            Some(format_object_id_key(word, &mut buf).to_owned())
+        }
+        _ => None,
+    }
+}
+
+// cite: libcore HashMap.java#size
+fn fast_map_size(
+    handler: &mut DexRunInvocationHandler<'_>,
+    frame: &DexFrame,
+    args: &[u16],
+    _kind: DexInvokeKind,
+) -> Result<Option<DexInvocationResult>> {
+    if args.len() != 1 {
+        return Ok(None);
+    }
+    let Some(id) = plain_managed_map_id(handler.program, frame, args[0]) else {
+        return Ok(None);
+    };
+    let len = handler
+        .program
+        .runtime
+        .borrow()
+        .map_entries
+        .get_id(id)
+        .map_or(0, |entries| entries.len());
+    raw_int(len as i32)
+}
+
+// cite: libcore HashMap.java#isEmpty
+fn fast_map_is_empty(
+    handler: &mut DexRunInvocationHandler<'_>,
+    frame: &DexFrame,
+    args: &[u16],
+    _kind: DexInvokeKind,
+) -> Result<Option<DexInvocationResult>> {
+    if args.len() != 1 {
+        return Ok(None);
+    }
+    let Some(id) = plain_managed_map_id(handler.program, frame, args[0]) else {
+        return Ok(None);
+    };
+    let empty = handler
+        .program
+        .runtime
+        .borrow()
+        .map_entries
+        .get_id(id)
+        .map_or(true, |entries| entries.is_empty());
+    raw_int(i32::from(empty))
+}
+
+// cite: libcore HashMap.java#clear
+fn fast_map_clear(
+    handler: &mut DexRunInvocationHandler<'_>,
+    frame: &DexFrame,
+    args: &[u16],
+    _kind: DexInvokeKind,
+) -> Result<Option<DexInvocationResult>> {
+    if args.len() != 1 {
+        return Ok(None);
+    }
+    let Some(id) = plain_managed_map_id(handler.program, frame, args[0]) else {
+        return Ok(None);
+    };
+    if let Some(entries) = handler
+        .program
+        .runtime
+        .borrow_mut()
+        .map_entries
+        .get_id_mut(id)
+    {
+        entries.clear();
+    }
+    Ok(Some(DexInvocationResult::Void))
+}
+
+// cite: libcore HashMap.java#get, getNode
+fn fast_map_get(
+    handler: &mut DexRunInvocationHandler<'_>,
+    frame: &DexFrame,
+    args: &[u16],
+    _kind: DexInvokeKind,
+) -> Result<Option<DexInvocationResult>> {
+    if args.len() != 2 {
+        return Ok(None);
+    }
+    let Some(id) = plain_managed_map_id(handler.program, frame, args[0]) else {
+        return Ok(None);
+    };
+    let Some(entry_key) = fast_direct_map_key(handler.program, frame, args[1]) else {
+        return Ok(None);
+    };
+    let value = handler
+        .program
+        .runtime
+        .borrow()
+        .map_entries
+        .get_id(id)
+        .and_then(|entries| entries.get(&entry_key))
+        .map(|(_, value)| value.clone());
+    match value {
+        Some(value) => raw_value(value),
+        None => raw_null(),
+    }
+}
+
+// cite: libcore HashMap.java#containsKey, getNode
+fn fast_map_contains_key(
+    handler: &mut DexRunInvocationHandler<'_>,
+    frame: &DexFrame,
+    args: &[u16],
+    _kind: DexInvokeKind,
+) -> Result<Option<DexInvocationResult>> {
+    if args.len() != 2 {
+        return Ok(None);
+    }
+    let Some(id) = plain_managed_map_id(handler.program, frame, args[0]) else {
+        return Ok(None);
+    };
+    let Some(entry_key) = fast_direct_map_key(handler.program, frame, args[1]) else {
+        return Ok(None);
+    };
+    let contains = handler
+        .program
+        .runtime
+        .borrow()
+        .map_entries
+        .get_id(id)
+        .is_some_and(|entries| entries.contains_key(&entry_key));
+    raw_int(i32::from(contains))
+}
+
+// cite: libcore HashMap.java#put, putVal
+fn fast_map_put(
+    handler: &mut DexRunInvocationHandler<'_>,
+    frame: &DexFrame,
+    args: &[u16],
+    _kind: DexInvokeKind,
+) -> Result<Option<DexInvocationResult>> {
+    if args.len() != 3 {
+        return Ok(None);
+    }
+    let Some(id) = plain_managed_map_id(handler.program, frame, args[0]) else {
+        return Ok(None);
+    };
+    let Some(entry_key) = fast_direct_map_key(handler.program, frame, args[1]) else {
+        return Ok(None);
+    };
+    let (Ok(key), Ok(value)) = (frame.read_value(args[1]), frame.read_value(args[2])) else {
+        return Ok(None);
+    };
+    let previous = handler
+        .program
+        .runtime
+        .borrow_mut()
+        .map_entries
+        .entry_id_or_default(id)
+        .insert(entry_key, (key, value))
+        .map(|(_, prev)| prev);
+    match previous {
+        Some(prev) => raw_value(prev),
+        None => raw_null(),
+    }
+}
+
+// cite: libcore HashMap.java#remove, removeNode
+fn fast_map_remove(
+    handler: &mut DexRunInvocationHandler<'_>,
+    frame: &DexFrame,
+    args: &[u16],
+    _kind: DexInvokeKind,
+) -> Result<Option<DexInvocationResult>> {
+    if args.len() != 2 {
+        return Ok(None);
+    }
+    let Some(id) = plain_managed_map_id(handler.program, frame, args[0]) else {
+        return Ok(None);
+    };
+    let Some(entry_key) = fast_direct_map_key(handler.program, frame, args[1]) else {
+        return Ok(None);
+    };
+    let removed = handler
+        .program
+        .runtime
+        .borrow_mut()
+        .map_entries
+        .get_id_mut(id)
+        .and_then(|entries| entries.remove(&entry_key))
+        .map(|(_, value)| value);
+    match removed {
+        Some(value) => raw_value(value),
+        None => raw_null(),
+    }
+}
+
+// cite: frameworks-base Matrix.java#<init>, reset
+fn fast_matrix_reset(
+    handler: &mut DexRunInvocationHandler<'_>,
+    frame: &DexFrame,
+    args: &[u16],
+    _kind: DexInvokeKind,
+) -> Result<Option<DexInvocationResult>> {
+    if args.len() != 1 {
+        return Ok(None);
+    }
+    let Some(id) = frame.read_object_id(args[0]) else {
+        return Ok(None);
+    };
+    handler
+        .program
+        .runtime
+        .borrow_mut()
+        .matrix_values
+        .insert_id(id, AndroidMatrixState::identity());
+    Ok(Some(DexInvocationResult::Void))
+}
+
+// cite: frameworks-base Matrix.java#setTranslate
+fn fast_matrix_set_translate(
+    handler: &mut DexRunInvocationHandler<'_>,
+    frame: &DexFrame,
+    args: &[u16],
+    _kind: DexInvokeKind,
+) -> Result<Option<DexInvocationResult>> {
+    if args.len() != 3 {
+        return Ok(None);
+    }
+    let (Some(id), Some(dx), Some(dy)) = (
+        frame.read_object_id(args[0]),
+        read_float_arg(frame, args[1]),
+        read_float_arg(frame, args[2]),
+    ) else {
+        return Ok(None);
+    };
+    handler
+        .program
+        .runtime
+        .borrow_mut()
+        .matrix_values
+        .insert_id(
+            id,
+            AndroidMatrixState {
+                values: [1.0, 0.0, dx, 0.0, 1.0, dy, 0.0, 0.0, 1.0],
+            },
+        );
+    Ok(Some(DexInvocationResult::Void))
+}
+
+// cite: frameworks-base Matrix.java#preTranslate, postTranslate
+fn fast_matrix_translate(
+    handler: &mut DexRunInvocationHandler<'_>,
+    frame: &DexFrame,
+    args: &[u16],
+    _kind: DexInvokeKind,
+) -> Result<Option<DexInvocationResult>> {
+    if args.len() != 3 {
+        return Ok(None);
+    }
+    let (Some(id), Some(dx), Some(dy)) = (
+        frame.read_object_id(args[0]),
+        read_float_arg(frame, args[1]),
+        read_float_arg(frame, args[2]),
+    ) else {
+        return Ok(None);
+    };
+    let mut runtime = handler.program.runtime.borrow_mut();
+    let matrix = runtime
+        .matrix_values
+        .entry_id_or_insert(id, AndroidMatrixState::identity());
+    matrix.values[2] += dx;
+    matrix.values[5] += dy;
+    raw_int(1)
+}
+
+// cite: frameworks-base Matrix.java#setValues
+fn fast_matrix_set_values(
+    handler: &mut DexRunInvocationHandler<'_>,
+    frame: &DexFrame,
+    args: &[u16],
+    _kind: DexInvokeKind,
+) -> Result<Option<DexInvocationResult>> {
+    if args.len() != 2 {
+        return Ok(None);
+    }
+    let (Some(matrix_id), Some(arr_id)) =
+        (frame.read_object_id(args[0]), frame.read_object_id(args[1]))
+    else {
+        return Ok(None);
+    };
+    let mut values = [0.0f32; 9];
+    {
+        let runtime = handler.program.runtime.borrow();
+        let Some(arr) = runtime.array_entries.get_by_id(arr_id) else {
+            return Ok(None);
+        };
+        if arr.len() < 9 {
+            return Ok(None);
+        }
+        for (i, slot) in values.iter_mut().enumerate() {
+            match arr.get_value(i) {
+                Some(DexValue::Float(v)) => *slot = v,
+                Some(DexValue::Int(v)) => *slot = v as f32,
+                _ => return Ok(None),
+            }
+        }
+    }
+    handler
+        .program
+        .runtime
+        .borrow_mut()
+        .matrix_values
+        .insert_id(matrix_id, AndroidMatrixState { values });
+    Ok(Some(DexInvocationResult::Void))
+}
+
+// cite: frameworks-base Matrix.java#getValues
+fn fast_matrix_get_values(
+    handler: &mut DexRunInvocationHandler<'_>,
+    frame: &DexFrame,
+    args: &[u16],
+    _kind: DexInvokeKind,
+) -> Result<Option<DexInvocationResult>> {
+    if args.len() != 2 {
+        return Ok(None);
+    }
+    let (Some(matrix_id), Some(arr_id)) =
+        (frame.read_object_id(args[0]), frame.read_object_id(args[1]))
+    else {
+        return Ok(None);
+    };
+    let mut runtime = handler.program.runtime.borrow_mut();
+    let values = runtime
+        .matrix_values
+        .get_id(matrix_id)
+        .cloned()
+        .unwrap_or_else(AndroidMatrixState::identity)
+        .values;
+    if runtime
+        .array_entries
+        .len_by_id(arr_id)
+        .is_none_or(|len| len < 9)
+    {
+        return Ok(None);
+    }
+    for (i, v) in values.iter().copied().enumerate() {
+        if !runtime
+            .array_entries
+            .set_value_by_id(arr_id, i, DexValue::Float(v))
+        {
+            return Ok(None);
+        }
+    }
+    Ok(Some(DexInvocationResult::Void))
+}
+
+#[inline]
+fn fast_record_canvas_op_by_id(runtime: &mut DexRuntimeState, canvas_id: u64, op: CanvasDrawOp) {
+    let mut buf = [0u8; 32];
+    let key = format_object_id_key(canvas_id, &mut buf);
+    if runtime.active_canvas_key.as_deref() != Some(key) {
+        runtime.active_canvas_key = Some(key.to_owned());
+    }
+    runtime
+        .canvas_draw_ops
+        .entry_id_or_default(canvas_id)
+        .push(op);
+}
+
+// cite: frameworks-base Canvas.java#translate
+fn fast_canvas_translate(
+    handler: &mut DexRunInvocationHandler<'_>,
+    frame: &DexFrame,
+    args: &[u16],
+    _kind: DexInvokeKind,
+) -> Result<Option<DexInvocationResult>> {
+    if args.len() != 3 {
+        return Ok(None);
+    }
+    let (Some(id), Some(dx), Some(dy)) = (
+        frame.read_object_id(args[0]),
+        read_float_arg(frame, args[1]),
+        read_float_arg(frame, args[2]),
+    ) else {
+        return Ok(None);
+    };
+    let mut runtime = handler.program.runtime.borrow_mut();
+    fast_record_canvas_op_by_id(&mut runtime, id, CanvasDrawOp::Translate { dx, dy });
+    Ok(Some(DexInvocationResult::Void))
+}
+
+// cite: frameworks-base Canvas.java#rotate
+fn fast_canvas_rotate(
+    handler: &mut DexRunInvocationHandler<'_>,
+    frame: &DexFrame,
+    args: &[u16],
+    _kind: DexInvokeKind,
+) -> Result<Option<DexInvocationResult>> {
+    if args.len() != 2 {
+        return Ok(None);
+    }
+    let (Some(id), Some(degrees)) = (
+        frame.read_object_id(args[0]),
+        read_float_arg(frame, args[1]),
+    ) else {
+        return Ok(None);
+    };
+    let mut runtime = handler.program.runtime.borrow_mut();
+    fast_record_canvas_op_by_id(&mut runtime, id, CanvasDrawOp::Rotate { degrees });
+    Ok(Some(DexInvocationResult::Void))
+}
+
+// cite: frameworks-base Canvas.java#concat
+fn fast_canvas_concat(
+    handler: &mut DexRunInvocationHandler<'_>,
+    frame: &DexFrame,
+    args: &[u16],
+    _kind: DexInvokeKind,
+) -> Result<Option<DexInvocationResult>> {
+    if args.len() != 2 {
+        return Ok(None);
+    }
+    let Some(canvas_id) = frame.read_object_id(args[0]) else {
+        return Ok(None);
+    };
+    let Ok(matrix) = frame.read_value(args[1]) else {
+        return Ok(None);
+    };
+    if !dex_value_is_object_like(&matrix) {
+        return Ok(None);
+    }
+    let mut runtime = handler.program.runtime.borrow_mut();
+    fast_record_canvas_op_by_id(
+        &mut runtime,
+        canvas_id,
+        CanvasDrawOp::ConcatMatrix { matrix },
+    );
+    Ok(Some(DexInvocationResult::Void))
+}
+
+// cite: frameworks-base Canvas.java#drawRenderNode
+fn fast_canvas_draw_render_node(
+    handler: &mut DexRunInvocationHandler<'_>,
+    frame: &DexFrame,
+    args: &[u16],
+    _kind: DexInvokeKind,
+) -> Result<Option<DexInvocationResult>> {
+    if args.len() != 2 {
+        return Ok(None);
+    }
+    let Some(canvas_id) = frame.read_object_id(args[0]) else {
+        return Ok(None);
+    };
+    let Ok(render_node) = frame.read_value(args[1]) else {
+        return Ok(None);
+    };
+    if !dex_value_is_object_like(&render_node) {
+        return Ok(None);
+    }
+    let mut runtime = handler.program.runtime.borrow_mut();
+    fast_record_canvas_op_by_id(
+        &mut runtime,
+        canvas_id,
+        CanvasDrawOp::RenderNode { render_node },
+    );
+    Ok(Some(DexInvocationResult::Void))
+}
+
+// cite: frameworks-base RenderNode.java#hasDisplayList
+fn fast_render_node_has_display_list(
+    handler: &mut DexRunInvocationHandler<'_>,
+    frame: &DexFrame,
+    args: &[u16],
+    _kind: DexInvokeKind,
+) -> Result<Option<DexInvocationResult>> {
+    if args.len() != 1 {
+        return Ok(None);
+    }
+    let Some(id) = frame.read_object_id(args[0]) else {
+        return Ok(None);
+    };
+    let has = handler
+        .program
+        .runtime
+        .borrow()
+        .render_node_draw_ops
+        .contains_id(id);
+    raw_int(i32::from(has))
+}
+
+// cite: frameworks-base RenderNode.java#discardDisplayList
+fn fast_render_node_discard_display_list(
+    handler: &mut DexRunInvocationHandler<'_>,
+    frame: &DexFrame,
+    args: &[u16],
+    _kind: DexInvokeKind,
+) -> Result<Option<DexInvocationResult>> {
+    if args.len() != 1 {
+        return Ok(None);
+    }
+    let Some(id) = frame.read_object_id(args[0]) else {
+        return Ok(None);
+    };
+    let mut runtime = handler.program.runtime.borrow_mut();
+    runtime.render_node_draw_ops.remove_id(id);
+    runtime.render_node_generations.remove_id(id);
+    Ok(Some(DexInvocationResult::Void))
+}
+
+// cite: frameworks-base RenderNode.java#getUniqueId
+fn fast_render_node_get_unique_id(
+    _handler: &mut DexRunInvocationHandler<'_>,
+    frame: &DexFrame,
+    args: &[u16],
+    _kind: DexInvokeKind,
+) -> Result<Option<DexInvocationResult>> {
+    if args.len() != 1 {
+        return Ok(None);
+    }
+    let Some(id) = frame.read_object_id(args[0]) else {
+        return Ok(None);
+    };
+    let mut buf = [0u8; 32];
+    let key = format_object_id_key(id, &mut buf);
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for byte in key.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    raw_long((hash & 0x7fff_ffff_ffff_ffff) as i64)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3504,5 +4794,266 @@ mod tests {
                     .fold(0i32, |h, u| h.wrapping_mul(31).wrapping_add(i32::from(u)))
             ))
         );
+    }
+
+    #[test]
+    fn fast_builtin_string_builder_hash_map_and_graphics_match_spec() {
+        // cite: libcore StringBuilder.java#<init>, append, length, toString
+        // cite: libcore HashMap.java#get, put, containsKey, remove, size, isEmpty, clear
+        // cite: frameworks-base Matrix.java#setTranslate, preTranslate
+        // cite: frameworks-base RenderNode.java#hasDisplayList, getUniqueId
+        let program = DexProgram::new(Vec::new());
+        let _scope = program.enter_object_class_scope();
+        let sb = program.allocate_object("Ljava/lang/StringBuilder;".to_owned());
+        let map = program.allocate_object("Ljava/util/HashMap;".to_owned());
+        let matrix = program.allocate_object("Landroid/graphics/Matrix;".to_owned());
+        let rn = program.allocate_object("Landroid/graphics/RenderNode;".to_owned());
+        let mut frame = DexFrame::new_zeroed(10);
+        frame.set_register(0, sb.clone()).unwrap();
+        frame
+            .set_register(1, DexValue::String(Rc::from("hi-")))
+            .unwrap();
+        frame.set_int(2, 42).unwrap();
+        frame.set_int(3, i32::from(b'!')).unwrap();
+        frame.set_long_pair(4, 999).unwrap();
+
+        invoke_fast(
+            &program,
+            "Ljava/lang/StringBuilder;",
+            "<init>",
+            "V",
+            &[],
+            DexInvokeKind::Direct,
+            &frame,
+            &[0],
+        )
+        .unwrap();
+        invoke_fast(
+            &program,
+            "Ljava/lang/StringBuilder;",
+            "append",
+            "Ljava/lang/StringBuilder;",
+            &["Ljava/lang/String;"],
+            DexInvokeKind::Virtual,
+            &frame,
+            &[0, 1],
+        )
+        .unwrap();
+        invoke_fast(
+            &program,
+            "Ljava/lang/StringBuilder;",
+            "append",
+            "Ljava/lang/StringBuilder;",
+            &["I"],
+            DexInvokeKind::Virtual,
+            &frame,
+            &[0, 2],
+        )
+        .unwrap();
+        invoke_fast(
+            &program,
+            "Ljava/lang/StringBuilder;",
+            "append",
+            "Ljava/lang/StringBuilder;",
+            &["C"],
+            DexInvokeKind::Virtual,
+            &frame,
+            &[0, 3],
+        )
+        .unwrap();
+        invoke_fast(
+            &program,
+            "Ljava/lang/StringBuilder;",
+            "append",
+            "Ljava/lang/StringBuilder;",
+            &["J"],
+            DexInvokeKind::Virtual,
+            &frame,
+            &[0, 4, 5],
+        )
+        .unwrap();
+        assert_eq!(
+            invoke_fast(
+                &program,
+                "Ljava/lang/StringBuilder;",
+                "toString",
+                "Ljava/lang/String;",
+                &[],
+                DexInvokeKind::Virtual,
+                &frame,
+                &[0],
+            ),
+            Some(DexValue::String(Rc::from("hi-42!999")))
+        );
+        assert_eq!(
+            invoke_fast(
+                &program,
+                "Ljava/lang/StringBuilder;",
+                "length",
+                "I",
+                &[],
+                DexInvokeKind::Virtual,
+                &frame,
+                &[0],
+            ),
+            Some(DexValue::Int(9))
+        );
+
+        frame.set_register(6, map).unwrap();
+        frame
+            .set_register(7, DexValue::String(Rc::from("k")))
+            .unwrap();
+        frame
+            .set_register(8, DexValue::String(Rc::from("v")))
+            .unwrap();
+        assert_eq!(
+            invoke_fast(
+                &program,
+                "Ljava/util/HashMap;",
+                "isEmpty",
+                "Z",
+                &[],
+                DexInvokeKind::Virtual,
+                &frame,
+                &[6],
+            ),
+            Some(DexValue::Int(1))
+        );
+        assert_eq!(
+            invoke_fast(
+                &program,
+                "Ljava/util/HashMap;",
+                "put",
+                "Ljava/lang/Object;",
+                &["Ljava/lang/Object;", "Ljava/lang/Object;"],
+                DexInvokeKind::Virtual,
+                &frame,
+                &[6, 7, 8],
+            ),
+            Some(DexValue::Null)
+        );
+        assert_eq!(
+            invoke_fast(
+                &program,
+                "Ljava/util/HashMap;",
+                "containsKey",
+                "Z",
+                &["Ljava/lang/Object;"],
+                DexInvokeKind::Virtual,
+                &frame,
+                &[6, 7],
+            ),
+            Some(DexValue::Int(1))
+        );
+        assert_eq!(
+            invoke_fast(
+                &program,
+                "Ljava/util/HashMap;",
+                "get",
+                "Ljava/lang/Object;",
+                &["Ljava/lang/Object;"],
+                DexInvokeKind::Virtual,
+                &frame,
+                &[6, 7],
+            ),
+            Some(DexValue::String(Rc::from("v")))
+        );
+        assert_eq!(
+            invoke_fast(
+                &program,
+                "Ljava/util/HashMap;",
+                "remove",
+                "Ljava/lang/Object;",
+                &["Ljava/lang/Object;"],
+                DexInvokeKind::Virtual,
+                &frame,
+                &[6, 7],
+            ),
+            Some(DexValue::String(Rc::from("v")))
+        );
+        assert_eq!(
+            invoke_fast(
+                &program,
+                "Ljava/util/HashMap;",
+                "size",
+                "I",
+                &[],
+                DexInvokeKind::Virtual,
+                &frame,
+                &[6],
+            ),
+            Some(DexValue::Int(0))
+        );
+
+        frame.set_register(6, matrix).unwrap();
+        frame.set_float(7, 10.0).unwrap();
+        frame.set_float(8, 20.0).unwrap();
+        invoke_fast(
+            &program,
+            "Landroid/graphics/Matrix;",
+            "setTranslate",
+            "V",
+            &["F", "F"],
+            DexInvokeKind::Virtual,
+            &frame,
+            &[6, 7, 8],
+        )
+        .unwrap();
+        invoke_fast(
+            &program,
+            "Landroid/graphics/Matrix;",
+            "preTranslate",
+            "Z",
+            &["F", "F"],
+            DexInvokeKind::Virtual,
+            &frame,
+            &[6, 7, 8],
+        )
+        .unwrap();
+        let mat_id = frame.read_object_id(6).unwrap();
+        let mat = program
+            .runtime
+            .borrow()
+            .matrix_values
+            .get_id(mat_id)
+            .cloned()
+            .unwrap();
+        assert_eq!(mat.values[2], 20.0);
+        assert_eq!(mat.values[5], 40.0);
+
+        frame.set_register(9, rn.clone()).unwrap();
+        assert_eq!(
+            invoke_fast(
+                &program,
+                "Landroid/graphics/RenderNode;",
+                "hasDisplayList",
+                "Z",
+                &[],
+                DexInvokeKind::Virtual,
+                &frame,
+                &[9],
+            ),
+            Some(DexValue::Int(0))
+        );
+        let fast_uid = invoke_fast(
+            &program,
+            "Landroid/graphics/RenderNode;",
+            "getUniqueId",
+            "J",
+            &[],
+            DexInvokeKind::Virtual,
+            &frame,
+            &[9],
+        );
+        let slow_uid = program
+            .render_node_get_unique_id(&DexInvocation {
+                kind: DexInvokeKind::Virtual,
+                range: false,
+                method_index: 0,
+                argument_registers: smallvec::smallvec![9],
+                arguments: smallvec::smallvec![rn],
+            })
+            .map(DexValue::Long);
+        assert_eq!(fast_uid, slow_uid);
     }
 }

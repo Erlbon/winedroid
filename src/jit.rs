@@ -981,6 +981,14 @@ pub struct ObjectMethodAbi {
         site: u32,
     ) -> i32,
     pub bail: extern "C" fn(env: *mut std::ffi::c_void, pc: u32) -> i32,
+    pub direct_finish: extern "C" fn(env: *mut std::ffi::c_void, status: i32) -> i32,
+    pub take_direct_return: extern "C" fn(
+        env: *mut std::ffi::c_void,
+        callee_env: *mut std::ffi::c_void,
+        packed_result: u32,
+        pc: u32,
+        d_status: i32,
+    ) -> i32,
 }
 
 const ABI_SYM_GET_INT: u32 = 0;
@@ -1013,10 +1021,13 @@ const ABI_SYM_CONST_CLASS: u32 = 26;
 const ABI_SYM_INSTANCE_OF: u32 = 27;
 const ABI_SYM_BAIL: u32 = 28;
 const ABI_SYM_NEW_ARRAY: u32 = 29;
-const ABI_SYM_COUNT: usize = 30;
+const ABI_SYM_DIRECT_FINISH: u32 = 30;
+const ABI_SYM_TAKE_DIRECT_RETURN: u32 = 31;
+const ABI_SYM_DIRECT_INVOKE: u32 = 32;
+const ABI_SYM_COUNT: usize = 33;
 
 impl ObjectMethodAbi {
-    fn symbol_table(&self) -> [*const u8; ABI_SYM_COUNT] {
+    fn symbol_table(&self, direct_invoke: *const u8) -> [*const u8; ABI_SYM_COUNT] {
         [
             self.get_int as *const u8,
             self.set_int as *const u8,
@@ -1048,6 +1059,9 @@ impl ObjectMethodAbi {
             self.instance_of as *const u8,
             self.bail as *const u8,
             self.new_array as *const u8,
+            self.direct_finish as *const u8,
+            self.take_direct_return as *const u8,
+            direct_invoke,
         ]
     }
 }
@@ -1464,8 +1478,9 @@ const REG_TAG_OBJECT: i64 = 7;
 pub const JIT_STATUS_RETURN_VOID: i32 = 4;
 pub const JIT_STATUS_RETURN_PRIM_TAG: i32 = 5;
 pub const JIT_STATUS_RETURN_OBJ_TAG: i32 = 6;
-pub const JIT_STATUS_DIRECT_RETRY: i32 = 7;
-pub const DIRECT_CALL_MAX_REGS: u16 = 32;
+pub const JIT_STATUS_DIRECT_BOXED_RETURN: i32 = 8;
+pub const JIT_STATUS_DIRECT_ERROR: i32 = 9;
+pub const DIRECT_CALL_MAX_REGS: u16 = 48;
 const DIRECT_CALL_MAX_DEPTH: i64 = 32;
 
 #[derive(Clone, Copy)]
@@ -1507,59 +1522,8 @@ impl CompiledObjectFn {
     }
 }
 
-fn compute_direct_safe(ops: &[ObjectOp]) -> u8 {
-    let mut saw_write = false;
-    let mut has_invoke = false;
-    let mut has_bail = false;
-    for op in ops {
-        match op {
-            ObjectOp::NewInstance { .. }
-            | ObjectOp::NewArray { .. }
-            | ObjectOp::ConstString { .. }
-            | ObjectOp::ConstClass { .. }
-            | ObjectOp::SgetLong { .. } => return 0,
-            ObjectOp::Bail { .. } | ObjectOp::CheckNonNull { .. } => {
-                if saw_write {
-                    return 0;
-                }
-                has_bail = true;
-            }
-            ObjectOp::IputField { .. }
-            | ObjectOp::IputInt { .. }
-            | ObjectOp::ArraySet { .. }
-            | ObjectOp::ArraySetInt { .. }
-            | ObjectOp::ArraySetLong { .. }
-            | ObjectOp::ArraySetObject { .. } => {
-                if saw_write || has_invoke || has_bail {
-                    return 0;
-                }
-                saw_write = true;
-            }
-            ObjectOp::Invoke { .. }
-            | ObjectOp::MoveResult { .. }
-            | ObjectOp::MoveResultInt { .. } => {
-                if saw_write {
-                    return 0;
-                }
-                has_invoke = true;
-            }
-            ObjectOp::Const { .. }
-            | ObjectOp::LongConst { .. }
-            | ObjectOp::ReturnVoid
-            | ObjectOp::Return { .. }
-            | ObjectOp::ReturnObject { .. } => {}
-            _ => {
-                if saw_write {
-                    return 0;
-                }
-            }
-        }
-    }
-    if saw_write {
-        2
-    } else {
-        1
-    }
+fn compute_direct_safe(_ops: &[ObjectOp]) -> u8 {
+    1
 }
 
 #[cfg(test)]
@@ -2245,7 +2209,6 @@ fn object_long_stable_registers(
 #[derive(Debug, Clone)]
 struct SendInvoke {
     pc: u32,
-    kind: crate::dex_interpreter::DexInvokeKind,
     argument_registers: crate::dex_interpreter::DexInvocationRegisters,
     can_direct_call: bool,
 }
@@ -2254,7 +2217,6 @@ impl From<&CompiledInvoke> for SendInvoke {
     fn from(invoke: &CompiledInvoke) -> Self {
         Self {
             pc: invoke.pc,
-            kind: invoke.kind,
             argument_registers: invoke.argument_registers.clone(),
             can_direct_call: invoke.can_direct_call,
         }
@@ -2341,6 +2303,7 @@ impl Drop for CodeSlab {
 #[derive(Default)]
 struct CodeSlabAllocator {
     slabs: Vec<CodeSlab>,
+    direct_invoke_entry: Option<*const u8>,
 }
 
 impl CodeSlabAllocator {
@@ -2353,10 +2316,34 @@ impl CodeSlabAllocator {
         }
     }
 
+    fn ensure_direct_invoke_stub(&mut self, abi: ObjectMethodAbi) -> Option<*const u8> {
+        if let Some(entry) = self.direct_invoke_entry {
+            return Some(entry);
+        }
+        let mut compiler = BlobCompiler::new()?;
+        let blob = compiler.compile_direct_invoke_stub()?;
+        let entries = self.install_batch_with_syms(&[&blob], abi.symbol_table(std::ptr::null()))?;
+        let entry = entries.first()?.entry;
+        self.direct_invoke_entry = Some(entry);
+        Some(entry)
+    }
+
     fn install_batch(
         &mut self,
         blobs: &[&CompiledCodeBlob],
         abi: ObjectMethodAbi,
+    ) -> Option<Vec<CompiledObjectFn>> {
+        if blobs.is_empty() {
+            return Some(Vec::new());
+        }
+        let direct_invoke = self.ensure_direct_invoke_stub(abi)?;
+        self.install_batch_with_syms(blobs, abi.symbol_table(direct_invoke))
+    }
+
+    fn install_batch_with_syms(
+        &mut self,
+        blobs: &[&CompiledCodeBlob],
+        syms: [*const u8; ABI_SYM_COUNT],
     ) -> Option<Vec<CompiledObjectFn>> {
         if blobs.is_empty() {
             return Some(Vec::new());
@@ -2391,7 +2378,6 @@ impl CodeSlabAllocator {
             ptr: base,
             len: alloc_len,
         };
-        let syms = abi.symbol_table();
         let mut entries = Vec::with_capacity(blobs.len());
         for (blob, &off) in blobs.iter().zip(offsets.iter()) {
             let fn_ptr = unsafe { base.add(off) };
@@ -2552,6 +2538,8 @@ struct ObjectFuncRefs {
     const_class_ref: cranelift_codegen::ir::FuncRef,
     instance_of_ref: cranelift_codegen::ir::FuncRef,
     bail_ref: cranelift_codegen::ir::FuncRef,
+    direct_finish_ref: Option<cranelift_codegen::ir::FuncRef>,
+    direct_invoke_ref: Option<cranelift_codegen::ir::FuncRef>,
 }
 
 fn build_native_isa() -> Option<cranelift_codegen::isa::OwnedTargetIsa> {
@@ -2607,6 +2595,7 @@ fn declare_object_user_helpers(
     );
     let sig_get_long = make_sig(&[ptr, types::I32, types::I32, ptr], Some(types::I64));
     let sig_set_long = make_sig(&[ptr, types::I32, types::I64], None);
+    let sig_direct_invoke = make_sig(&[ptr, ptr, ptr, ptr, ptr, types::I64], Some(types::I32));
 
     let mut imp = |sym_id: u32, sig: &Signature| {
         let sig_ref = func.import_signature(sig.clone());
@@ -2649,6 +2638,8 @@ fn declare_object_user_helpers(
         const_class_ref: imp(ABI_SYM_CONST_CLASS, &sig_p3_r),
         instance_of_ref: imp(ABI_SYM_INSTANCE_OF, &sig_p5_r),
         bail_ref: imp(ABI_SYM_BAIL, &sig_p1_r),
+        direct_finish_ref: Some(imp(ABI_SYM_DIRECT_FINISH, &sig_p1_r)),
+        direct_invoke_ref: Some(imp(ABI_SYM_DIRECT_INVOKE, &sig_direct_invoke)),
     }
 }
 
@@ -2738,6 +2729,462 @@ impl BlobCompiler {
             min_regs,
             field_sites,
             direct_safe,
+        })
+    }
+
+    // cite: art quick_trampoline_entrypoints.cc#artQuickToInterpreterBridge
+    fn compile_direct_invoke_stub(&mut self) -> Option<CompiledCodeBlob> {
+        use crate::dex_run::{DIRECT_INVOKE_MAX_ARGS, INVOKE_CACHE_NOOP_VOID};
+        use cranelift_codegen::ir::condcodes::IntCC;
+        use cranelift_codegen::ir::{ExtFuncData, ExternalName, Signature, UserExternalName};
+        use cranelift_codegen::FinalizedRelocTarget;
+
+        self.ctx.clear();
+        let ptr = self.isa.frontend_config().pointer_type();
+        let call_conv = self.isa.default_call_conv();
+        self.ctx.func.signature = Signature::new(call_conv);
+        for _ in 0..5 {
+            self.ctx.func.signature.params.push(AbiParam::new(ptr));
+        }
+        self.ctx
+            .func
+            .signature
+            .params
+            .push(AbiParam::new(types::I64));
+        self.ctx
+            .func
+            .signature
+            .returns
+            .push(AbiParam::new(types::I32));
+
+        let mut sig_invoke = Signature::new(call_conv);
+        sig_invoke.params.push(AbiParam::new(ptr));
+        sig_invoke.params.push(AbiParam::new(types::I32));
+        sig_invoke.params.push(AbiParam::new(types::I32));
+        sig_invoke.returns.push(AbiParam::new(types::I32));
+        let invoke_sig_ref = self.ctx.func.import_signature(sig_invoke);
+        let invoke_name = self
+            .ctx
+            .func
+            .declare_imported_user_function(UserExternalName::new(0, ABI_SYM_INVOKE));
+        let invoke_ref = self.ctx.func.import_function(ExtFuncData {
+            name: ExternalName::user(invoke_name),
+            signature: invoke_sig_ref,
+            colocated: false,
+        });
+
+        let mut sig_take = Signature::new(call_conv);
+        sig_take.params.push(AbiParam::new(ptr));
+        sig_take.params.push(AbiParam::new(ptr));
+        sig_take.params.push(AbiParam::new(types::I32));
+        sig_take.params.push(AbiParam::new(types::I32));
+        sig_take.params.push(AbiParam::new(types::I32));
+        sig_take.returns.push(AbiParam::new(types::I32));
+        let take_sig_ref = self.ctx.func.import_signature(sig_take);
+        let take_name = self
+            .ctx
+            .func
+            .declare_imported_user_function(UserExternalName::new(0, ABI_SYM_TAKE_DIRECT_RETURN));
+        let take_ret_ref = self.ctx.func.import_function(ExtFuncData {
+            name: ExternalName::user(take_name),
+            signature: take_sig_ref,
+            colocated: false,
+        });
+
+        let mut callee_sig = Signature::new(call_conv);
+        for _ in 0..6 {
+            callee_sig.params.push(AbiParam::new(ptr));
+        }
+        callee_sig.returns.push(AbiParam::new(types::I32));
+
+        let mut fb = FunctionBuilder::new(&mut self.ctx.func, &mut self.builder_ctx);
+        let callee_sig_ref = fb.import_signature(callee_sig);
+        let c_env_slot =
+            fb.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 48, 3));
+        let c_tags_slot = fb.create_sized_stack_slot(StackSlotData::new(
+            StackSlotKind::ExplicitSlot,
+            u32::from(DIRECT_CALL_MAX_REGS),
+            3,
+        ));
+        let c_words_slot = fb.create_sized_stack_slot(StackSlotData::new(
+            StackSlotKind::ExplicitSlot,
+            u32::from(DIRECT_CALL_MAX_REGS) * 8,
+            3,
+        ));
+
+        let entry = fb.create_block();
+        fb.append_block_params_for_function_params(entry);
+        let env = fb.block_params(entry)[0];
+        let tags_ptr = fb.block_params(entry)[1];
+        let words_ptr = fb.block_params(entry)[2];
+        let heap_ptr = fb.block_params(entry)[3];
+        let slot_ptr = fb.block_params(entry)[4];
+        let site_and_packed = fb.block_params(entry)[5];
+
+        let b_ret_ok = fb.create_block();
+        let b_check_direct = fb.create_block();
+        let b_check_virt = fb.create_block();
+        let b_virt = fb.create_block();
+        let b_virt_layout = fb.create_block();
+        let b_setup = fb.create_block();
+        let b_arg_loop = fb.create_block();
+        let loop_idx = fb.append_block_param(b_arg_loop, ptr);
+        let b_arg_body = fb.create_block();
+        let b_arg_store = fb.create_block();
+        let b_call = fb.create_block();
+        let b_check_val = fb.create_block();
+        let b_copy_ret = fb.create_block();
+        let b_do_copy = fb.create_block();
+        let b_copy_wide = fb.create_block();
+        let b_direct_special = fb.create_block();
+        fb.set_cold_block(b_direct_special);
+        let slow_invoke = fb.create_block();
+        fb.set_cold_block(slow_invoke);
+
+        fb.switch_to_block(entry);
+        fb.seal_block(entry);
+        let exp_layout = fb.ins().load(
+            types::I32,
+            MemFlags::trusted(),
+            slot_ptr,
+            std::mem::offset_of!(JitInvokeCacheSlot, expected_layout) as i32,
+        );
+        let is_noop = fb.ins().icmp_imm(
+            IntCC::Equal,
+            exp_layout,
+            i64::from(INVOKE_CACHE_NOOP_VOID as i32),
+        );
+        fb.ins().brif(is_noop, b_ret_ok, &[], b_check_direct, &[]);
+
+        fb.switch_to_block(b_check_direct);
+        fb.seal_block(b_check_direct);
+        let ds = fb.ins().load(
+            types::I8,
+            MemFlags::trusted(),
+            slot_ptr,
+            std::mem::offset_of!(JitInvokeCacheSlot, direct_safe) as i32,
+        );
+        let cur_depth = fb.ins().load(types::I8, MemFlags::trusted(), env, 2);
+        let arg_count = fb.ins().load(
+            types::I8,
+            MemFlags::trusted(),
+            slot_ptr,
+            std::mem::offset_of!(JitInvokeCacheSlot, arg_count) as i32,
+        );
+        let ds_ok = fb.ins().icmp_imm(IntCC::NotEqual, ds, 0);
+        let depth_ok = fb
+            .ins()
+            .icmp_imm(IntCC::UnsignedLessThan, cur_depth, DIRECT_CALL_MAX_DEPTH);
+        let argc_ok = fb.ins().icmp_imm(
+            IntCC::UnsignedLessThanOrEqual,
+            arg_count,
+            DIRECT_INVOKE_MAX_ARGS as i64,
+        );
+        let c0 = fb.ins().band(ds_ok, depth_ok);
+        let can_direct = fb.ins().band(c0, argc_ok);
+        fb.ins()
+            .brif(can_direct, b_check_virt, &[], slow_invoke, &[]);
+
+        fb.switch_to_block(b_check_virt);
+        fb.seal_block(b_check_virt);
+        let is_virt = fb.ins().load(
+            types::I8,
+            MemFlags::trusted(),
+            slot_ptr,
+            std::mem::offset_of!(JitInvokeCacheSlot, is_virtual) as i32,
+        );
+        fb.ins().brif(is_virt, b_virt, &[], b_setup, &[]);
+
+        fb.switch_to_block(b_virt);
+        fb.seal_block(b_virt);
+        let arg0_u16 = fb.ins().load(
+            types::I16,
+            MemFlags::trusted(),
+            slot_ptr,
+            std::mem::offset_of!(JitInvokeCacheSlot, arg_regs) as i32,
+        );
+        let arg0 = fb.ins().uextend(ptr, arg0_u16);
+        let rtag_addr = fb.ins().iadd(tags_ptr, arg0);
+        let rtag = fb.ins().load(types::I8, MemFlags::trusted(), rtag_addr, 0);
+        let arg0_off = fb.ins().ishl_imm(arg0, 3);
+        let robj_addr = fb.ins().iadd(words_ptr, arg0_off);
+        let obj_id = fb.ins().load(ptr, MemFlags::trusted(), robj_addr, 0);
+        let objects_len = fb.ins().load(
+            ptr,
+            MemFlags::trusted(),
+            heap_ptr,
+            std::mem::offset_of!(JitHeapView, objects_len) as i32,
+        );
+        let is_obj = fb.ins().icmp_imm(IntCC::Equal, rtag, REG_TAG_OBJECT);
+        let in_objs = fb.ins().icmp(IntCC::UnsignedLessThan, obj_id, objects_len);
+        let pre_ok = fb.ins().band(is_obj, in_objs);
+        fb.ins().brif(pre_ok, b_virt_layout, &[], slow_invoke, &[]);
+
+        fb.switch_to_block(b_virt_layout);
+        fb.seal_block(b_virt_layout);
+        let objects_ptr = fb.ins().load(
+            ptr,
+            MemFlags::trusted(),
+            heap_ptr,
+            std::mem::offset_of!(JitHeapView, objects_ptr) as i32,
+        );
+        let hdr_off = fb
+            .ins()
+            .imul_imm(obj_id, std::mem::size_of::<JitObjectHeader>() as i64);
+        let hdr_ptr = fb.ins().iadd(objects_ptr, hdr_off);
+        let hdr_layout = fb.ins().load(
+            types::I32,
+            MemFlags::trusted(),
+            hdr_ptr,
+            std::mem::offset_of!(JitObjectHeader, layout) as i32,
+        );
+        let layout_ok = fb.ins().icmp(IntCC::Equal, hdr_layout, exp_layout);
+        fb.ins().brif(layout_ok, b_setup, &[], slow_invoke, &[]);
+
+        fb.switch_to_block(b_setup);
+        fb.seal_block(b_setup);
+        let c_tags = fb.ins().stack_addr(ptr, c_tags_slot, 0);
+        let c_words = fb.ins().stack_addr(ptr, c_words_slot, 0);
+        let int_tags_8 = fb.ins().iconst(types::I64, 0x0202_0202_0202_0202u64 as i64);
+        for chunk in 0..(i32::from(DIRECT_CALL_MAX_REGS) / 8) {
+            fb.ins()
+                .store(MemFlags::trusted(), int_tags_8, c_tags, chunk * 8);
+        }
+        let first_param_u16 = fb.ins().load(
+            types::I16,
+            MemFlags::trusted(),
+            slot_ptr,
+            std::mem::offset_of!(JitInvokeCacheSlot, first_param_reg) as i32,
+        );
+        let first_param = fb.ins().uextend(ptr, first_param_u16);
+        let c_arg_tags = fb.ins().iadd(c_tags, first_param);
+        let first_param_words = fb.ins().ishl_imm(first_param, 3);
+        let c_arg_words = fb.ins().iadd(c_words, first_param_words);
+        let arg_count_ptr = fb.ins().uextend(ptr, arg_count);
+        let arg_regs_base = fb.ins().iadd_imm(
+            slot_ptr,
+            std::mem::offset_of!(JitInvokeCacheSlot, arg_regs) as i64,
+        );
+        let zero_ptr = fb.ins().iconst(ptr, 0);
+        fb.ins().jump(b_arg_loop, &[zero_ptr.into()]);
+
+        fb.switch_to_block(b_arg_loop);
+        let more = fb
+            .ins()
+            .icmp(IntCC::UnsignedLessThan, loop_idx, arg_count_ptr);
+        fb.ins().brif(more, b_arg_body, &[], b_call, &[]);
+
+        fb.switch_to_block(b_arg_body);
+        fb.seal_block(b_arg_body);
+        let reg_off = fb.ins().ishl_imm(loop_idx, 1);
+        let reg_ptr = fb.ins().iadd(arg_regs_base, reg_off);
+        let arg_reg_u16 = fb.ins().load(types::I16, MemFlags::trusted(), reg_ptr, 0);
+        let arg_reg = fb.ins().uextend(ptr, arg_reg_u16);
+        let atag_addr = fb.ins().iadd(tags_ptr, arg_reg);
+        let atag = fb.ins().load(types::I8, MemFlags::trusted(), atag_addr, 0);
+        let shifted = fb.ins().iadd_imm(atag, -1);
+        let is_prim = fb
+            .ins()
+            .icmp_imm(IntCC::UnsignedLessThanOrEqual, shifted, 3);
+        let is_aobj = fb.ins().icmp_imm(IntCC::Equal, atag, REG_TAG_OBJECT);
+        let arg_ok = fb.ins().bor(is_prim, is_aobj);
+        fb.ins().brif(arg_ok, b_arg_store, &[], slow_invoke, &[]);
+
+        fb.switch_to_block(b_arg_store);
+        fb.seal_block(b_arg_store);
+        let aword_off = fb.ins().ishl_imm(arg_reg, 3);
+        let aword_addr = fb.ins().iadd(words_ptr, aword_off);
+        let aword = fb
+            .ins()
+            .load(types::I64, MemFlags::trusted(), aword_addr, 0);
+        let dst_tag_addr = fb.ins().iadd(c_arg_tags, loop_idx);
+        fb.ins().store(MemFlags::trusted(), atag, dst_tag_addr, 0);
+        let dst_word_off = fb.ins().ishl_imm(loop_idx, 3);
+        let dst_word_addr = fb.ins().iadd(c_arg_words, dst_word_off);
+        fb.ins().store(MemFlags::trusted(), aword, dst_word_addr, 0);
+        let next_idx = fb.ins().iadd_imm(loop_idx, 1);
+        fb.ins().jump(b_arg_loop, &[next_idx.into()]);
+        fb.seal_block(b_arg_loop);
+
+        fb.switch_to_block(b_call);
+        fb.seal_block(b_call);
+        let c_env = fb.ins().stack_addr(ptr, c_env_slot, 0);
+        let zero8 = fb.ins().iconst(types::I8, 0);
+        let one8 = fb.ins().iconst(types::I8, 1);
+        let zero32 = fb.ins().iconst(types::I32, 0);
+        let next_depth = fb.ins().iadd_imm(cur_depth, 1);
+        let callee_target = fb.ins().load(
+            ptr,
+            MemFlags::trusted(),
+            slot_ptr,
+            std::mem::offset_of!(JitInvokeCacheSlot, target) as i32,
+        );
+        fb.ins().store(MemFlags::trusted(), zero8, c_env, 0);
+        fb.ins().store(MemFlags::trusted(), one8, c_env, 1);
+        fb.ins().store(MemFlags::trusted(), next_depth, c_env, 2);
+        fb.ins().store(MemFlags::trusted(), zero8, c_env, 3);
+        fb.ins().store(MemFlags::trusted(), zero32, c_env, 4);
+        fb.ins().store(MemFlags::trusted(), env, c_env, 8);
+        fb.ins()
+            .store(MemFlags::trusted(), callee_target, c_env, 16);
+        fb.ins().store(MemFlags::trusted(), c_tags, c_env, 24);
+        fb.ins().store(MemFlags::trusted(), c_words, c_env, 32);
+        let null_boxed = fb.ins().iconst(ptr, 0);
+        fb.ins().store(MemFlags::trusted(), null_boxed, c_env, 40);
+
+        let callee_entry = fb.ins().load(
+            ptr,
+            MemFlags::trusted(),
+            slot_ptr,
+            std::mem::offset_of!(JitInvokeCacheSlot, entry) as i32,
+        );
+        let callee_fc = fb.ins().load(
+            ptr,
+            MemFlags::trusted(),
+            slot_ptr,
+            std::mem::offset_of!(JitInvokeCacheSlot, callee_field_caches) as i32,
+        );
+        let callee_ic = fb.ins().load(
+            ptr,
+            MemFlags::trusted(),
+            slot_ptr,
+            std::mem::offset_of!(JitInvokeCacheSlot, callee_invoke_caches) as i32,
+        );
+        let call = fb.ins().call_indirect(
+            callee_sig_ref,
+            callee_entry,
+            &[c_env, c_tags, c_words, heap_ptr, callee_fc, callee_ic],
+        );
+        let d_status = fb.inst_results(call)[0];
+        let c_inv = fb.ins().load(types::I8, MemFlags::trusted(), c_env, 0);
+        let old_inv = fb.ins().load(types::I8, MemFlags::trusted(), env, 0);
+        let merged_inv = fb.ins().bor(old_inv, c_inv);
+        fb.ins().store(MemFlags::trusted(), merged_inv, env, 0);
+        let c_boxed = fb.ins().load(ptr, MemFlags::trusted(), c_env, 40);
+        let has_boxed = fb.ins().icmp_imm(IntCC::NotEqual, c_boxed, 0);
+        let b_no_boxed = fb.create_block();
+        fb.ins()
+            .brif(has_boxed, b_direct_special, &[], b_no_boxed, &[]);
+
+        fb.switch_to_block(b_no_boxed);
+        fb.seal_block(b_no_boxed);
+        let is_void = fb
+            .ins()
+            .icmp_imm(IntCC::Equal, d_status, i64::from(JIT_STATUS_RETURN_VOID));
+        fb.ins().brif(is_void, b_ret_ok, &[], b_check_val, &[]);
+
+        fb.switch_to_block(b_check_val);
+        fb.seal_block(b_check_val);
+        let hi = fb.ins().ushr_imm(d_status, 16);
+        let is_prim = fb
+            .ins()
+            .icmp_imm(IntCC::Equal, hi, i64::from(JIT_STATUS_RETURN_PRIM_TAG));
+        let is_robj = fb
+            .ins()
+            .icmp_imm(IntCC::Equal, hi, i64::from(JIT_STATUS_RETURN_OBJ_TAG));
+        let is_val = fb.ins().bor(is_prim, is_robj);
+        fb.ins()
+            .brif(is_val, b_copy_ret, &[], b_direct_special, &[]);
+
+        fb.switch_to_block(b_copy_ret);
+        fb.seal_block(b_copy_ret);
+        let packed = fb.ins().ireduce(types::I32, site_and_packed);
+        let has_res = fb.ins().icmp_imm(IntCC::NotEqual, packed, 0);
+        fb.ins().brif(has_res, b_do_copy, &[], b_ret_ok, &[]);
+
+        fb.switch_to_block(b_do_copy);
+        fb.seal_block(b_do_copy);
+        let src_u32 = fb.ins().band_imm(d_status, 0xffff);
+        let src_ext = fb.ins().uextend(ptr, src_u32);
+        let rtag_addr = fb.ins().iadd(c_tags, src_ext);
+        let rtag = fb.ins().load(types::I8, MemFlags::trusted(), rtag_addr, 0);
+        let rword_off = fb.ins().ishl_imm(src_ext, 3);
+        let rword_addr = fb.ins().iadd(c_words, rword_off);
+        let rword = fb
+            .ins()
+            .load(types::I64, MemFlags::trusted(), rword_addr, 0);
+        let dst_u32 = fb.ins().band_imm(packed, 0xffff);
+        let dst_u32 = fb.ins().ushr_imm(dst_u32, 1);
+        let dst_ext = fb.ins().uextend(ptr, dst_u32);
+        let dtag_addr = fb.ins().iadd(tags_ptr, dst_ext);
+        fb.ins().store(MemFlags::trusted(), rtag, dtag_addr, 0);
+        let dword_off = fb.ins().ishl_imm(dst_ext, 3);
+        let dword_addr = fb.ins().iadd(words_ptr, dword_off);
+        fb.ins().store(MemFlags::trusted(), rword, dword_addr, 0);
+        let is_wide = fb.ins().band_imm(packed, 1);
+        fb.ins().brif(is_wide, b_copy_wide, &[], b_ret_ok, &[]);
+
+        fb.switch_to_block(b_copy_wide);
+        fb.seal_block(b_copy_wide);
+        fb.ins().store(MemFlags::trusted(), rtag, dtag_addr, 1);
+        fb.ins().store(MemFlags::trusted(), rword, dword_addr, 8);
+        fb.ins().jump(b_ret_ok, &[]);
+
+        fb.switch_to_block(b_direct_special);
+        fb.seal_block(b_direct_special);
+        let sp_packed = fb.ins().ireduce(types::I32, site_and_packed);
+        let sp_pc = fb.ins().load(
+            types::I32,
+            MemFlags::trusted(),
+            slot_ptr,
+            std::mem::offset_of!(JitInvokeCacheSlot, pc) as i32,
+        );
+        let sp_call = fb
+            .ins()
+            .call(take_ret_ref, &[env, c_env, sp_packed, sp_pc, d_status]);
+        let sp_status = fb.inst_results(sp_call)[0];
+        fb.ins().return_(&[sp_status]);
+
+        fb.switch_to_block(slow_invoke);
+        fb.seal_block(slow_invoke);
+        let site_hi = fb.ins().ushr_imm(site_and_packed, 32);
+        let site_i32 = fb.ins().ireduce(types::I32, site_hi);
+        let packed_i32 = fb.ins().ireduce(types::I32, site_and_packed);
+        let slow_call = fb.ins().call(invoke_ref, &[env, site_i32, packed_i32]);
+        let slow_status = fb.inst_results(slow_call)[0];
+        fb.ins().return_(&[slow_status]);
+
+        fb.switch_to_block(b_ret_ok);
+        fb.seal_block(b_ret_ok);
+        let ok_zero = fb.ins().iconst(types::I32, 0);
+        fb.ins().return_(&[ok_zero]);
+
+        fb.finalize();
+
+        let mut ctrl = cranelift_codegen::control::ControlPlane::default();
+        self.ctx.compile(&*self.isa, &mut ctrl).ok()?;
+        let compiled = self.ctx.compiled_code()?;
+        let code = compiled.code_buffer().to_vec();
+        let user_funcs = self.ctx.func.params.user_named_funcs();
+        let mut relocs = Vec::with_capacity(compiled.buffer.relocs().len());
+        for reloc in compiled.buffer.relocs() {
+            let kind = CodeRelocKind::from_cranelift(reloc.kind)?;
+            let target = match &reloc.target {
+                FinalizedRelocTarget::ExternalName(ExternalName::User(uref)) => {
+                    let sym_id = user_funcs[*uref].index;
+                    if (sym_id as usize) >= ABI_SYM_COUNT {
+                        return None;
+                    }
+                    RelocTargetKind::AbiSym(sym_id as u16)
+                }
+                FinalizedRelocTarget::Func(code_offset) => {
+                    RelocTargetKind::SelfOffset(*code_offset)
+                }
+                _ => return None,
+            };
+            relocs.push(CodeReloc {
+                offset: reloc.offset,
+                kind,
+                target,
+                addend: reloc.addend,
+            });
+        }
+        Some(CompiledCodeBlob {
+            code,
+            relocs,
+            min_regs: 0,
+            field_sites: 0,
+            direct_safe: 0,
         })
     }
 }
@@ -2835,7 +3282,7 @@ impl Drop for BackgroundObjectCompiler {
 }
 
 const AOT_CACHE_MAGIC: &[u8; 4] = b"WJTA";
-const AOT_CACHE_VERSION: u32 = 6;
+const AOT_CACHE_VERSION: u32 = 7;
 
 fn aot_arch_tag() -> u32 {
     if cfg!(target_arch = "x86_64") {
@@ -3443,6 +3890,8 @@ pub fn compile_object_method(
         const_class_ref: module.declare_func_in_func(helper_ids.const_class_id, &mut ctx.func),
         instance_of_ref: module.declare_func_in_func(helper_ids.instance_of_id, &mut ctx.func),
         bail_ref: module.declare_func_in_func(helper_ids.bail_id, &mut ctx.func),
+        direct_finish_ref: None,
+        direct_invoke_ref: None,
     };
     build_object_function_ir(
         ptr,
@@ -3554,16 +4003,7 @@ fn build_object_function_ir(
     };
 
     let mut fb = FunctionBuilder::new(func, builder_ctx);
-    let direct_call_sig = if direct_frame {
-        let mut sig = cranelift_codegen::ir::Signature::new(call_conv);
-        for _ in 0..6 {
-            sig.params.push(AbiParam::new(ptr));
-        }
-        sig.returns.push(AbiParam::new(types::I32));
-        Some(fb.import_signature(sig))
-    } else {
-        None
-    };
+    let _ = call_conv;
     let get_ref = helpers.get_ref;
     let set_ref = helpers.set_ref;
     let get_long_ref = helpers.get_long_ref;
@@ -3616,27 +4056,6 @@ fn build_object_function_ir(
     let shared_bail_block = fb.create_block();
     fb.set_cold_block(shared_bail_block);
     let shared_bail_pc = fb.append_block_param(shared_bail_block, types::I32);
-    let direct_retry_block = (direct_safe != 0).then(|| {
-        let block = fb.create_block();
-        fb.set_cold_block(block);
-        block
-    });
-    let has_direct_call_site = invokes.iter().any(|inv| inv.can_direct_call);
-    let direct_call_slots = (direct_frame && has_direct_call_site).then(|| {
-        (
-            fb.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 4, 2)),
-            fb.create_sized_stack_slot(StackSlotData::new(
-                StackSlotKind::ExplicitSlot,
-                u32::from(DIRECT_CALL_MAX_REGS),
-                3,
-            )),
-            fb.create_sized_stack_slot(StackSlotData::new(
-                StackSlotKind::ExplicitSlot,
-                u32::from(DIRECT_CALL_MAX_REGS) * 8,
-                3,
-            )),
-        )
-    });
 
     let mut op_block: HashMap<usize, Block> = HashMap::new();
     for (index, leader) in is_leader.iter().enumerate() {
@@ -3735,16 +4154,7 @@ fn build_object_function_ir(
     fb.ins().jump(op_block[&0], &[]);
 
     let reg = |fb: &mut FunctionBuilder, r: u16| fb.ins().iconst(types::I32, i64::from(r));
-    let guard_direct_slow = |fb: &mut FunctionBuilder| {
-        if let Some(retry_block) = direct_retry_block {
-            let is_direct = fb.ins().load(types::I8, MemFlags::trusted(), env, 1);
-            let rt_block = fb.create_block();
-            fb.set_cold_block(rt_block);
-            fb.ins().brif(is_direct, retry_block, &[], rt_block, &[]);
-            fb.switch_to_block(rt_block);
-            fb.seal_block(rt_block);
-        }
-    };
+    let guard_direct_slow = |_fb: &mut FunctionBuilder| {};
     let emit_bail_jump = |fb: &mut FunctionBuilder, pc: u32| {
         let pcv = fb.ins().iconst(types::I32, i64::from(pc));
         fb.ins().jump(shared_bail_block, &[pcv.into()]);
@@ -6810,7 +7220,7 @@ fn build_object_function_ir(
                         }
                         Some(ObjectOp::MoveResult { .. } | ObjectOp::MoveResultInt { .. }) => {
                             unfused_move_result = true;
-                            0
+                            2u32 << 16
                         }
                         _ => 0,
                     };
@@ -6855,403 +7265,38 @@ fn build_object_function_ir(
                     Some((tags_ptr, words_ptr)),
                     Some((heap_ptr, _)),
                     Some(ic_base),
-                    Some(sig_direct),
-                    Some((direct_env_slot, callee_tags_slot, callee_words_slot)),
+                    Some(direct_invoke_ref),
                     false,
                     true,
                 ) = (
                     frame_ptrs,
                     heap_ptrs,
                     invoke_caches_ptr,
-                    direct_call_sig,
-                    direct_call_slots,
+                    helpers.direct_invoke_ref,
                     unfused_move_result,
                     can_direct_call,
                 ) {
-                    let invoke = &invokes[site as usize];
-                    let is_virtual = matches!(
-                        invoke.kind,
-                        crate::dex_interpreter::DexInvokeKind::Virtual
-                            | crate::dex_interpreter::DexInvokeKind::Interface
-                    );
-                    let cached_recv_hdr = if is_virtual {
-                        let Some(&arg0) = invoke.argument_registers.first() else {
-                            return None;
-                        };
-                        bb_obj_hdr.get(&arg0).copied()
-                    } else {
-                        None
-                    };
-                    let slow_block = fb.create_block();
-                    fb.set_cold_block(slow_block);
-                    let done_block = fb.create_block();
-                    let cur_depth = fb.ins().load(types::I8, MemFlags::trusted(), env, 2);
-                    let depth_ok = fb.ins().icmp_imm(
-                        IntCC::UnsignedLessThan,
-                        cur_depth,
-                        DIRECT_CALL_MAX_DEPTH,
-                    );
-                    let b_slot = fb.create_block();
-                    fb.ins().brif(depth_ok, b_slot, &[], slow_block, &[]);
-
-                    fb.switch_to_block(b_slot);
-                    fb.seal_block(b_slot);
-                    let slot_off =
-                        (site as i32) * (std::mem::size_of::<JitInvokeCacheSlot>() as i32);
-                    let ds = fb.ins().load(
-                        types::I8,
-                        MemFlags::trusted(),
-                        ic_base,
-                        slot_off + (std::mem::offset_of!(JitInvokeCacheSlot, direct_safe) as i32),
-                    );
-                    let ds_nz = fb.ins().icmp_imm(IntCC::NotEqual, ds, 0);
-                    let cur_is_direct = fb.ins().load(types::I8, MemFlags::trusted(), env, 1);
-                    let ds_sum = fb.ins().iadd(ds, cur_is_direct);
-                    let ds_ok = fb.ins().icmp_imm(IntCC::UnsignedLessThanOrEqual, ds_sum, 2);
-                    let slot_ok = fb.ins().band(ds_nz, ds_ok);
-                    let b_recv = fb.create_block();
-                    fb.ins().brif(slot_ok, b_recv, &[], slow_block, &[]);
-
-                    fb.switch_to_block(b_recv);
-                    fb.seal_block(b_recv);
-                    if is_virtual {
-                        let (valid, hdr_ptr) = if let Some(pair) = cached_recv_hdr {
-                            pair
-                        } else {
-                            let arg0 = invoke.argument_registers[0];
-                            let mut local_objs = bb_objects_view;
-                            let mut local_hdrs = HashMap::new();
-                            load_obj_hdr(
-                                &mut fb,
-                                tags_ptr,
-                                words_ptr,
-                                heap_ptr,
-                                arg0,
-                                &mut local_objs,
-                                &mut local_hdrs,
-                            )
-                        };
-                        let b_obj_layout = fb.create_block();
-                        fb.ins().brif(valid, b_obj_layout, &[], slow_block, &[]);
-
-                        fb.switch_to_block(b_obj_layout);
-                        fb.seal_block(b_obj_layout);
-                        let hdr_layout = fb.ins().load(
-                            types::I32,
-                            MemFlags::trusted(),
-                            hdr_ptr,
-                            std::mem::offset_of!(JitObjectHeader, layout) as i32,
-                        );
-                        let exp_layout = fb.ins().load(
-                            types::I32,
-                            MemFlags::trusted(),
-                            ic_base,
-                            slot_off
-                                + (std::mem::offset_of!(JitInvokeCacheSlot, expected_layout)
-                                    as i32),
-                        );
-                        let layout_ok = fb.ins().icmp(IntCC::Equal, hdr_layout, exp_layout);
-                        let next = fb.create_block();
-                        fb.ins().brif(layout_ok, next, &[], slow_block, &[]);
-                        fb.switch_to_block(next);
-                        fb.seal_block(next);
-                    }
-
-                    let mut arg_tags = Vec::with_capacity(invoke.argument_registers.len());
-                    let mut all_unboxed: Option<cranelift_codegen::ir::Value> = None;
-                    let mut prev_wide_lo: Option<u16> = None;
-                    for (arg_i, &arg_reg) in invoke.argument_registers.iter().enumerate() {
-                        if prev_wide_lo.is_some_and(|lo| arg_reg == lo.saturating_add(1)) {
-                            arg_tags.push(fb.ins().iconst(types::I8, REG_TAG_LONG));
-                            prev_wide_lo = None;
-                            continue;
-                        }
-                        if long_shadow
-                            .get(arg_reg as usize)
-                            .copied()
-                            .flatten()
-                            .is_some()
-                        {
-                            arg_tags.push(fb.ins().iconst(types::I8, REG_TAG_LONG));
-                            prev_wide_lo = Some(arg_reg);
-                            continue;
-                        }
-                        prev_wide_lo = None;
-                        if shadow.get(arg_reg as usize).copied().flatten().is_some() {
-                            arg_tags.push(fb.ins().iconst(types::I8, REG_TAG_INT));
-                            continue;
-                        }
-                        if arg_i == 0 && is_virtual {
-                            arg_tags.push(fb.ins().iconst(types::I8, REG_TAG_OBJECT));
-                            continue;
-                        }
-                        let atag = fb.ins().load(
-                            types::I8,
-                            MemFlags::trusted(),
-                            tags_ptr,
-                            i32::from(arg_reg),
-                        );
-                        arg_tags.push(atag);
-                        let shifted = fb.ins().iadd_imm(atag, -1);
-                        let is_prim = fb
-                            .ins()
-                            .icmp_imm(IntCC::UnsignedLessThanOrEqual, shifted, 3);
-                        let is_obj = fb.ins().icmp_imm(IntCC::Equal, atag, REG_TAG_OBJECT);
-                        let ok = fb.ins().bor(is_prim, is_obj);
-                        all_unboxed = Some(match all_unboxed {
-                            Some(prev) => fb.ins().band(prev, ok),
-                            None => ok,
-                        });
-                    }
-                    if let Some(args_ok) = all_unboxed {
-                        let b_call = fb.create_block();
-                        fb.ins().brif(args_ok, b_call, &[], slow_block, &[]);
-                        fb.switch_to_block(b_call);
-                        fb.seal_block(b_call);
-                    }
-
-                    let c_env = fb.ins().stack_addr(ptr, direct_env_slot, 0);
-                    let c_tags = fb.ins().stack_addr(ptr, callee_tags_slot, 0);
-                    let c_words = fb.ins().stack_addr(ptr, callee_words_slot, 0);
-                    let zero8 = fb.ins().iconst(types::I8, 0);
-                    let one8 = fb.ins().iconst(types::I8, 1);
-                    let next_depth = fb.ins().iadd_imm(cur_depth, 1);
-                    fb.ins().store(MemFlags::trusted(), zero8, c_env, 0);
-                    fb.ins().store(MemFlags::trusted(), one8, c_env, 1);
-                    fb.ins().store(MemFlags::trusted(), next_depth, c_env, 2);
-                    fb.ins().store(MemFlags::trusted(), zero8, c_env, 3);
-
-                    let int_tags_8 = fb.ins().iconst(types::I64, 0x0202_0202_0202_0202u64 as i64);
-                    for chunk in 0..4 {
-                        fb.ins()
-                            .store(MemFlags::trusted(), int_tags_8, c_tags, chunk * 8);
-                    }
-                    let first_param_u16 = fb.ins().load(
-                        types::I16,
-                        MemFlags::trusted(),
-                        ic_base,
-                        slot_off
-                            + (std::mem::offset_of!(JitInvokeCacheSlot, first_param_reg) as i32),
-                    );
-                    let first_param = fb.ins().uextend(ptr, first_param_u16);
-                    let c_arg_tags = fb.ins().iadd(c_tags, first_param);
-                    let first_param_words = fb.ins().ishl_imm(first_param, 3);
-                    let c_arg_words = fb.ins().iadd(c_words, first_param_words);
-                    let mut prev_wide_val: Option<(u16, cranelift_codegen::ir::Value)> = None;
-                    for (arg_i, (&arg_reg, atag)) in
-                        invoke.argument_registers.iter().zip(arg_tags).enumerate()
-                    {
-                        let aword = if let Some((hi_reg, val)) = prev_wide_val {
-                            prev_wide_val = None;
-                            if arg_reg == hi_reg {
-                                val
-                            } else {
-                                fb.ins().load(
-                                    types::I64,
-                                    MemFlags::trusted(),
-                                    words_ptr,
-                                    i32::from(arg_reg) * 8,
-                                )
-                            }
-                        } else if let Some(var) =
-                            long_shadow.get(arg_reg as usize).copied().flatten()
-                        {
-                            let val = fb.use_var(var);
-                            prev_wide_val = Some((arg_reg.saturating_add(1), val));
-                            val
-                        } else if let Some(var) = shadow.get(arg_reg as usize).copied().flatten() {
-                            let val = fb.use_var(var);
-                            fb.ins().uextend(types::I64, val)
-                        } else {
-                            fb.ins().load(
-                                types::I64,
-                                MemFlags::trusted(),
-                                words_ptr,
-                                i32::from(arg_reg) * 8,
-                            )
-                        };
-                        fb.ins()
-                            .store(MemFlags::trusted(), atag, c_arg_tags, arg_i as i32);
-                        fb.ins()
-                            .store(MemFlags::trusted(), aword, c_arg_words, (arg_i as i32) * 8);
-                    }
-                    let callee_entry = fb.ins().load(
-                        ptr,
-                        MemFlags::trusted(),
-                        ic_base,
-                        slot_off + (std::mem::offset_of!(JitInvokeCacheSlot, entry) as i32),
-                    );
-                    let callee_fc = fb.ins().load(
-                        ptr,
-                        MemFlags::trusted(),
-                        ic_base,
-                        slot_off
-                            + (std::mem::offset_of!(JitInvokeCacheSlot, callee_field_caches)
-                                as i32),
-                    );
-                    let callee_ic = fb.ins().load(
-                        ptr,
-                        MemFlags::trusted(),
-                        ic_base,
-                        slot_off
-                            + (std::mem::offset_of!(JitInvokeCacheSlot, callee_invoke_caches)
-                                as i32),
-                    );
-                    let call = fb.ins().call_indirect(
-                        sig_direct,
-                        callee_entry,
-                        &[c_env, c_tags, c_words, heap_ptr, callee_fc, callee_ic],
-                    );
-                    let d_status = fb.inst_results(call)[0];
-                    let is_retry = fb.ins().icmp_imm(
-                        IntCC::Equal,
-                        d_status,
-                        i64::from(JIT_STATUS_DIRECT_RETRY),
-                    );
-                    let b_ret = fb.create_block();
-                    fb.ins().brif(is_retry, slow_block, &[], b_ret, &[]);
-
-                    fb.switch_to_block(b_ret);
-                    fb.seal_block(b_ret);
-                    let c_inv = fb.ins().load(types::I8, MemFlags::trusted(), c_env, 0);
-                    let old_inv = fb.ins().load(types::I8, MemFlags::trusted(), env, 0);
-                    let merged_inv = fb.ins().bor(old_inv, c_inv);
-                    fb.ins().store(MemFlags::trusted(), merged_inv, env, 0);
-                    match result_info {
-                        None => {
-                            let is_void = fb.ins().icmp_imm(
-                                IntCC::Equal,
-                                d_status,
-                                i64::from(JIT_STATUS_RETURN_VOID),
-                            );
-                            let hi = fb.ins().ushr_imm(d_status, 16);
-                            let is_prim = fb.ins().icmp_imm(
-                                IntCC::Equal,
-                                hi,
-                                i64::from(JIT_STATUS_RETURN_PRIM_TAG),
-                            );
-                            let is_obj = fb.ins().icmp_imm(
-                                IntCC::Equal,
-                                hi,
-                                i64::from(JIT_STATUS_RETURN_OBJ_TAG),
-                            );
-                            let ok0 = fb.ins().bor(is_void, is_prim);
-                            let ok = fb.ins().bor(ok0, is_obj);
-                            fb.ins().brif(ok, done_block, &[], slow_block, &[]);
-                        }
-                        Some((dst, false)) => {
-                            let hi = fb.ins().ushr_imm(d_status, 16);
-                            let is_prim = fb.ins().icmp_imm(
-                                IntCC::Equal,
-                                hi,
-                                i64::from(JIT_STATUS_RETURN_PRIM_TAG),
-                            );
-                            let is_obj = fb.ins().icmp_imm(
-                                IntCC::Equal,
-                                hi,
-                                i64::from(JIT_STATUS_RETURN_OBJ_TAG),
-                            );
-                            let hi_ok = fb.ins().bor(is_prim, is_obj);
-                            let b_rval = fb.create_block();
-                            fb.ins().brif(hi_ok, b_rval, &[], slow_block, &[]);
-
-                            fb.switch_to_block(b_rval);
-                            fb.seal_block(b_rval);
-                            let src_u32 = fb.ins().band_imm(d_status, 0xffff);
-                            let src_ext = fb.ins().uextend(ptr, src_u32);
-                            let rtag_addr = fb.ins().iadd(c_tags, src_ext);
-                            let rtag = fb.ins().load(types::I8, MemFlags::trusted(), rtag_addr, 0);
-                            let r_ok = if result_is_int && shadow[dst as usize].is_some() {
-                                fb.ins().icmp_imm(IntCC::Equal, rtag, REG_TAG_INT)
-                            } else {
-                                let rshifted = fb.ins().iadd_imm(rtag, -1);
-                                let rprim =
-                                    fb.ins()
-                                        .icmp_imm(IntCC::UnsignedLessThanOrEqual, rshifted, 3);
-                                let robj = fb.ins().icmp_imm(IntCC::Equal, rtag, REG_TAG_OBJECT);
-                                fb.ins().bor(rprim, robj)
-                            };
-                            let b_store = fb.create_block();
-                            fb.ins().brif(r_ok, b_store, &[], slow_block, &[]);
-
-                            fb.switch_to_block(b_store);
-                            fb.seal_block(b_store);
-                            let rword_off = fb.ins().ishl_imm(src_ext, 3);
-                            let rword_addr = fb.ins().iadd(c_words, rword_off);
-                            let rword =
-                                fb.ins()
-                                    .load(types::I64, MemFlags::trusted(), rword_addr, 0);
-                            fb.ins()
-                                .store(MemFlags::trusted(), rtag, tags_ptr, i32::from(dst));
-                            fb.ins().store(
-                                MemFlags::trusted(),
-                                rword,
-                                words_ptr,
-                                i32::from(dst) * 8,
-                            );
-                            fb.ins().jump(done_block, &[]);
-                        }
-                        Some((dst, true)) => {
-                            let hi = fb.ins().ushr_imm(d_status, 16);
-                            let is_prim = fb.ins().icmp_imm(
-                                IntCC::Equal,
-                                hi,
-                                i64::from(JIT_STATUS_RETURN_PRIM_TAG),
-                            );
-                            let b_rval = fb.create_block();
-                            fb.ins().brif(is_prim, b_rval, &[], slow_block, &[]);
-
-                            fb.switch_to_block(b_rval);
-                            fb.seal_block(b_rval);
-                            let src_u32 = fb.ins().band_imm(d_status, 0xffff);
-                            let src_ext = fb.ins().uextend(ptr, src_u32);
-                            let rtag_addr = fb.ins().iadd(c_tags, src_ext);
-                            let rtag = fb.ins().load(types::I8, MemFlags::trusted(), rtag_addr, 0);
-                            let is_long = fb.ins().icmp_imm(IntCC::Equal, rtag, REG_TAG_LONG);
-                            let b_store = fb.create_block();
-                            fb.ins().brif(is_long, b_store, &[], slow_block, &[]);
-
-                            fb.switch_to_block(b_store);
-                            fb.seal_block(b_store);
-                            let rword_off = fb.ins().ishl_imm(src_ext, 3);
-                            let rword_addr = fb.ins().iadd(c_words, rword_off);
-                            let rword =
-                                fb.ins()
-                                    .load(types::I64, MemFlags::trusted(), rword_addr, 0);
-                            let ltag = fb.ins().iconst(types::I8, REG_TAG_LONG);
-                            fb.ins()
-                                .store(MemFlags::trusted(), ltag, tags_ptr, i32::from(dst));
-                            fb.ins()
-                                .store(MemFlags::trusted(), ltag, tags_ptr, i32::from(dst) + 1);
-                            fb.ins().store(
-                                MemFlags::trusted(),
-                                rword,
-                                words_ptr,
-                                i32::from(dst) * 8,
-                            );
-                            fb.ins().store(
-                                MemFlags::trusted(),
-                                rword,
-                                words_ptr,
-                                (i32::from(dst) + 1) * 8,
-                            );
-                            fb.ins().jump(done_block, &[]);
-                        }
-                    }
-
-                    fb.switch_to_block(slow_block);
-                    fb.seal_block(slow_block);
-                    guard_direct_slow(&mut fb);
                     flush_invoke_args(&mut fb);
-                    let site_v = fb.ins().iconst(types::I32, i64::from(site));
-                    let res_v = fb.ins().iconst(types::I32, i64::from(packed_result));
-                    let call = fb.ins().call(invoke_ref, &[env, site_v, res_v]);
+                    let slot_off =
+                        (site as i64) * (std::mem::size_of::<JitInvokeCacheSlot>() as i64);
+                    let slot_ptr = fb.ins().iadd_imm(ic_base, slot_off);
+                    let site_and_packed = fb.ins().iconst(
+                        types::I64,
+                        (i64::from(site) << 32) | i64::from(packed_result),
+                    );
+                    let call = fb.ins().call(
+                        direct_invoke_ref,
+                        &[
+                            env,
+                            tags_ptr,
+                            words_ptr,
+                            heap_ptr,
+                            slot_ptr,
+                            site_and_packed,
+                        ],
+                    );
                     let status = fb.inst_results(call)[0];
                     check_status(&mut fb, status, exit_block);
-                    fb.ins().jump(done_block, &[]);
-
-                    fb.switch_to_block(done_block);
-                    fb.seal_block(done_block);
                 } else {
                     guard_direct_slow(&mut fb);
                     flush_invoke_args(&mut fb);
@@ -7633,31 +7678,49 @@ fn build_object_function_ir(
     }
 
     fb.switch_to_block(shared_bail_block);
-    guard_direct_slow(&mut fb);
     let call = fb.ins().call(bail_ref, &[env, shared_bail_pc]);
     let bail_status = fb.inst_results(call)[0];
     fb.ins().jump(exit_block, &[bail_status.into()]);
     fb.seal_block(shared_bail_block);
     fb.switch_to_block(exit_block);
     flush_all(&mut fb);
+    if let (true, Some(direct_finish_ref)) = (direct_frame, helpers.direct_finish_ref) {
+        let is_direct = fb.ins().load(types::I8, MemFlags::trusted(), env, 1);
+        let b_dir = fb.create_block();
+        let b_root = fb.create_block();
+        fb.set_cold_block(b_dir);
+        fb.ins().brif(is_direct, b_dir, &[], b_root, &[]);
+        fb.switch_to_block(b_dir);
+        fb.seal_block(b_dir);
+        let call = fb.ins().call(direct_finish_ref, &[env, exit_status]);
+        let dir_status = fb.inst_results(call)[0];
+        fb.ins().return_(&[dir_status]);
+        fb.switch_to_block(b_root);
+        fb.seal_block(b_root);
+    }
     fb.ins().return_(&[exit_status]);
     fb.seal_block(exit_block);
     if let Some(pbail) = prologue_bail_block {
         fb.switch_to_block(pbail);
-        guard_direct_slow(&mut fb);
         let zero_pc = fb.ins().iconst(types::I32, 0);
         let call = fb.ins().call(bail_ref, &[env, zero_pc]);
         let status = fb.inst_results(call)[0];
+        if let (true, Some(direct_finish_ref)) = (direct_frame, helpers.direct_finish_ref) {
+            let is_direct = fb.ins().load(types::I8, MemFlags::trusted(), env, 1);
+            let b_dir = fb.create_block();
+            let b_root = fb.create_block();
+            fb.set_cold_block(b_dir);
+            fb.ins().brif(is_direct, b_dir, &[], b_root, &[]);
+            fb.switch_to_block(b_dir);
+            fb.seal_block(b_dir);
+            let dcall = fb.ins().call(direct_finish_ref, &[env, status]);
+            let dstatus = fb.inst_results(dcall)[0];
+            fb.ins().return_(&[dstatus]);
+            fb.switch_to_block(b_root);
+            fb.seal_block(b_root);
+        }
         fb.ins().return_(&[status]);
         fb.seal_block(pbail);
-    }
-    if let Some(retry_block) = direct_retry_block {
-        fb.switch_to_block(retry_block);
-        let retry = fb
-            .ins()
-            .iconst(types::I32, i64::from(JIT_STATUS_DIRECT_RETRY));
-        fb.ins().return_(&[retry]);
-        fb.seal_block(retry_block);
     }
     for block in op_block.values() {
         fb.seal_block(*block);
@@ -7944,8 +8007,20 @@ impl CompiledMeta {
         invokes: Vec<CompiledInvoke>,
         register_count: u16,
     ) -> Self {
-        let invoke_caches = (0..invokes.len())
-            .map(|_| std::cell::UnsafeCell::new(JitInvokeCacheSlot::default()))
+        let invoke_caches = invokes
+            .iter()
+            .map(|inv| {
+                let is_virtual = matches!(
+                    inv.kind,
+                    crate::dex_interpreter::DexInvokeKind::Virtual
+                        | crate::dex_interpreter::DexInvokeKind::Interface
+                );
+                std::cell::UnsafeCell::new(JitInvokeCacheSlot::with_site(
+                    inv.pc,
+                    is_virtual,
+                    &inv.argument_registers,
+                ))
+            })
             .collect();
         let invoke_targets = (0..invokes.len())
             .map(|_| std::cell::UnsafeCell::new([None, None]))
@@ -8909,6 +8984,18 @@ mod tests {
         env.handoff = Some(pc);
         1
     }
+    extern "C" fn mock_direct_finish(_env: *mut std::ffi::c_void, exit_status: i32) -> i32 {
+        exit_status
+    }
+    extern "C" fn mock_take_direct_return(
+        _env: *mut std::ffi::c_void,
+        _callee_env: *mut std::ffi::c_void,
+        _packed_result: u32,
+        _pc: u32,
+        d_status: i32,
+    ) -> i32 {
+        d_status
+    }
 
     fn mock_abi() -> ObjectMethodAbi {
         ObjectMethodAbi {
@@ -8942,6 +9029,8 @@ mod tests {
             const_class: mock_new_like,
             instance_of: mock_instance_of,
             bail: mock_bail,
+            direct_finish: mock_direct_finish,
+            take_direct_return: mock_take_direct_return,
         }
     }
 
@@ -10003,7 +10092,7 @@ mod tests {
             .compile(&setter_ops, 0, &[])
             .expect("compile setter");
         assert_eq!(setter_fs, 1);
-        assert_eq!(setter_ds, 2);
+        assert_eq!(setter_ds, 1);
 
         let caller_invokes = vec![
             CompiledInvoke {
@@ -10068,6 +10157,7 @@ mod tests {
                 callee_field_caches: getter_fc.as_ptr(),
                 callee_invoke_caches: std::ptr::null(),
                 target: std::ptr::null(),
+                ..JitInvokeCacheSlot::with_site(0, true, &[2])
             },
             JitInvokeCacheSlot {
                 expected_layout: 4,
@@ -10078,6 +10168,7 @@ mod tests {
                 callee_field_caches: setter_fc.as_ptr(),
                 callee_invoke_caches: std::ptr::null(),
                 target: std::ptr::null(),
+                ..JitInvokeCacheSlot::with_site(2, true, &[2, 0])
             },
         ];
         #[repr(C)]
@@ -10469,5 +10560,147 @@ mod tests {
             assert_eq!(status, (JIT_STATUS_RETURN_PRIM_TAG << 16) | 0);
             assert_eq!(words[0], expected);
         }
+    }
+
+    // cite: art quick_trampoline_entrypoints.cc#artQuickToInterpreterBridge
+    #[test]
+    fn shared_compiler_direct_call_resumes_from_bail_pc_after_field_write() {
+        #[repr(C)]
+        struct DirectEnv {
+            invoked: u8,
+            is_direct: u8,
+            direct_depth: u8,
+            _pad: u8,
+            resume_pc: u32,
+            caller_env: *mut std::ffi::c_void,
+            callee_target: *const std::ffi::c_void,
+            callee_tags: *mut u8,
+            callee_words: *mut u64,
+        }
+        extern "C" fn panic_invoke(_env: *mut std::ffi::c_void, _site: u32, _res: u32) -> i32 {
+            panic!("direct call that bails after write must not retry via rt_invoke");
+        }
+        extern "C" fn record_bail(env: *mut std::ffi::c_void, pc: u32) -> i32 {
+            let direct = unsafe { &mut *(env as *mut DirectEnv) };
+            assert_eq!(direct.is_direct, 1);
+            direct.resume_pc = pc;
+            1
+        }
+        extern "C" fn finish_from_bail(env: *mut std::ffi::c_void, exit_status: i32) -> i32 {
+            let direct = unsafe { &mut *(env as *mut DirectEnv) };
+            assert_eq!(exit_status, 1);
+            assert_eq!(direct.invoked, 1);
+            assert_eq!(direct.resume_pc, 7);
+            unsafe {
+                let flushed = (*direct.callee_words.add(1)) as u32 as i32;
+                *direct.callee_tags = REG_TAG_INT as u8;
+                *direct.callee_words = u64::from((flushed + 100) as u32);
+            }
+            JIT_STATUS_RETURN_PRIM_TAG << 16
+        }
+        let mut abi = mock_abi();
+        abi.invoke = panic_invoke;
+        abi.bail = record_bail;
+        abi.direct_finish = finish_from_bail;
+        let mut compiler = SharedObjectCompiler::new(abi).expect("shared compiler");
+
+        let callee_ops = vec![
+            ObjectOp::Const {
+                dst: 1,
+                literal: 55,
+            },
+            ObjectOp::IputField {
+                val: 1,
+                obj: 0,
+                field_index: 10,
+                pc: 2,
+            },
+            ObjectOp::Bail { pc: 7 },
+        ];
+        let (callee_fn, _, _, callee_ds) = compiler
+            .compile(&callee_ops, 0, &[])
+            .expect("compile callee");
+        assert_eq!(callee_ds, 1);
+
+        let caller_invokes = vec![CompiledInvoke {
+            pc: 0,
+            kind: crate::dex_interpreter::DexInvokeKind::Virtual,
+            range: false,
+            method_index: 1,
+            argument_registers: smallvec::smallvec![1],
+            declaring_class_descriptor: None,
+            can_direct_call: true,
+        }];
+        let caller_ops = vec![
+            ObjectOp::Invoke { pc: 0 },
+            ObjectOp::MoveResult {
+                dst: 0,
+                wide: false,
+                pc: 3,
+            },
+            ObjectOp::Return { src: 0, pc: 4 },
+        ];
+        let (caller_fn, _, _, _) = compiler
+            .compile(&caller_ops, 1, &caller_invokes)
+            .expect("compile caller");
+
+        let mut obj_tags = [REG_TAG_INT as u8];
+        let mut obj_words = [0u64];
+        let objects = [
+            JitObjectHeader::default(),
+            JitObjectHeader {
+                tags: obj_tags.as_mut_ptr(),
+                words: obj_words.as_mut_ptr(),
+                layout: 4,
+                len: 1,
+            },
+        ];
+        let heap = JitHeapView {
+            objects_ptr: objects.as_ptr(),
+            objects_len: objects.len(),
+            arrays_ptr: std::ptr::null(),
+            arrays_len: 0,
+        };
+        let callee_fc = [JitFieldCacheSlot { layout: 4, slot: 0 }];
+        let caller_ic = [JitInvokeCacheSlot {
+            expected_layout: 4,
+            register_count: 2,
+            first_param_reg: 0,
+            direct_safe: callee_ds,
+            entry: callee_fn.entry_ptr(),
+            callee_field_caches: callee_fc.as_ptr(),
+            callee_invoke_caches: std::ptr::null(),
+            target: std::ptr::null(),
+            ..JitInvokeCacheSlot::with_site(0, true, &[1])
+        }];
+        #[repr(C)]
+        struct RootEnv {
+            invoked: u8,
+            is_direct: u8,
+            direct_depth: u8,
+            _pad: u8,
+        }
+        let mut root_env = RootEnv {
+            invoked: 0,
+            is_direct: 0,
+            direct_depth: 0,
+            _pad: 0,
+        };
+        let mut tags = [0u8, REG_TAG_OBJECT as u8];
+        let mut words = [0u64, 1];
+        let status = unsafe {
+            caller_fn.call_direct(
+                &mut root_env as *mut RootEnv as *mut std::ffi::c_void,
+                tags.as_mut_ptr(),
+                words.as_mut_ptr(),
+                &heap,
+                std::ptr::null(),
+                caller_ic.as_ptr(),
+            )
+        };
+        assert_eq!(status, (JIT_STATUS_RETURN_PRIM_TAG << 16) | 0);
+        assert_eq!(words[0] as u32 as i32, 155);
+        assert_eq!(obj_words[0] as u32 as i32, 55);
+        assert_eq!(root_env.invoked, 1);
     }
 }

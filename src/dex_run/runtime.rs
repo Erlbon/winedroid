@@ -1171,6 +1171,7 @@ pub(crate) const INVOKE_CACHE_DIRECT: u32 = u32::MAX;
 pub(crate) const INVOKE_CACHE_FAST_BUILTIN: u32 = u32::MAX - 2;
 pub(crate) const INVOKE_CACHE_NULL_ASSERT: u32 = u32::MAX - 3;
 pub(crate) const INVOKE_CACHE_NOOP_VOID: u32 = u32::MAX - 4;
+pub(crate) const DIRECT_INVOKE_MAX_ARGS: usize = 6;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
@@ -1179,10 +1180,38 @@ pub(crate) struct JitInvokeCacheSlot {
     pub(crate) register_count: u16,
     pub(crate) first_param_reg: u16,
     pub(crate) direct_safe: u8,
+    pub(crate) arg_count: u8,
+    pub(crate) is_virtual: u8,
+    pub(crate) _pad: u8,
+    pub(crate) pc: u32,
+    pub(crate) arg_regs: [u16; DIRECT_INVOKE_MAX_ARGS],
     pub(crate) entry: *const u8,
     pub(crate) callee_field_caches: *const JitFieldCacheSlot,
     pub(crate) callee_invoke_caches: *const JitInvokeCacheSlot,
     pub(crate) target: *const std::ffi::c_void,
+}
+
+impl JitInvokeCacheSlot {
+    pub(crate) fn with_site(pc: u32, is_virtual: bool, args: &[u16]) -> Self {
+        let mut arg_regs = [0u16; DIRECT_INVOKE_MAX_ARGS];
+        let count = args.len().min(DIRECT_INVOKE_MAX_ARGS);
+        arg_regs[..count].copy_from_slice(&args[..count]);
+        Self {
+            expected_layout: INVOKE_CACHE_EMPTY,
+            register_count: 0,
+            first_param_reg: 0,
+            direct_safe: 0,
+            arg_count: u8::try_from(args.len()).unwrap_or(u8::MAX),
+            is_virtual: u8::from(is_virtual),
+            _pad: 0,
+            pc,
+            arg_regs,
+            entry: std::ptr::null(),
+            callee_field_caches: std::ptr::null(),
+            callee_invoke_caches: std::ptr::null(),
+            target: std::ptr::null(),
+        }
+    }
 }
 
 impl Default for JitInvokeCacheSlot {
@@ -1192,6 +1221,11 @@ impl Default for JitInvokeCacheSlot {
             register_count: 0,
             first_param_reg: 0,
             direct_safe: 0,
+            arg_count: 0,
+            is_virtual: 0,
+            _pad: 0,
+            pc: 0,
+            arg_regs: [0; DIRECT_INVOKE_MAX_ARGS],
             entry: std::ptr::null(),
             callee_field_caches: std::ptr::null(),
             callee_invoke_caches: std::ptr::null(),
@@ -3838,6 +3872,11 @@ impl<V> ObjectMap<V> {
     #[inline]
     pub(super) fn insert_id(&mut self, id: u64, val: V) -> Option<V> {
         self.by_id.insert(id, val)
+    }
+
+    #[inline]
+    pub(super) fn remove_id(&mut self, id: u64) -> Option<V> {
+        self.by_id.remove(&id)
     }
 
     #[inline]

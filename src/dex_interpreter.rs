@@ -974,6 +974,17 @@ impl DexPendingResult {
     }
 
     #[inline]
+    pub(crate) fn from_object_id(id: u64) -> Self {
+        Self {
+            value: DexRawValue {
+                tag: RegTag::Object,
+                word: id,
+                boxed: None,
+            },
+        }
+    }
+
+    #[inline]
     pub(crate) fn from_reference(value: DexStr) -> Self {
         Self {
             value: DexRawValue {
@@ -1009,6 +1020,7 @@ pub(crate) struct DexFrame {
 
 const FRAME_STACK_SLOTS: usize = 8192;
 const HEAP_FRAME_BASE: u32 = u32::MAX;
+const DIRECT_STACK_FRAME_BASE: u32 = u32::MAX - 1;
 
 struct FrameStack {
     tags: *mut RegTag,
@@ -1083,8 +1095,25 @@ impl Drop for FrameStack {
     }
 }
 
+#[cfg(all(feature = "jit", not(target_family = "wasm")))]
+struct DirectBoxedPool(std::cell::RefCell<Vec<*mut Option<DexStr>>>);
+
+#[cfg(all(feature = "jit", not(target_family = "wasm")))]
+impl Drop for DirectBoxedPool {
+    fn drop(&mut self) {
+        let cap = usize::from(crate::jit::DIRECT_CALL_MAX_REGS);
+        for ptr in self.0.borrow_mut().drain(..) {
+            unsafe {
+                let _ = Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, cap));
+            }
+        }
+    }
+}
+
 thread_local! {
     static FRAME_STACK: FrameStack = FrameStack::new();
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    static DIRECT_BOXED_POOL: DirectBoxedPool = DirectBoxedPool(std::cell::RefCell::new(Vec::new()));
 }
 
 impl Default for DexFrame {
@@ -1194,7 +1223,7 @@ impl Clone for DexFrame {
 impl Drop for DexFrame {
     fn drop(&mut self) {
         let count = usize::from(self.len);
-        if count == 0 {
+        if count == 0 || self.stack_base == DIRECT_STACK_FRAME_BASE {
             return;
         }
         if self.stack_base == HEAP_FRAME_BASE {
@@ -1276,7 +1305,11 @@ impl DexFrame {
 
     #[inline]
     fn boxed_slice(&self) -> &[Option<DexStr>] {
-        unsafe { std::slice::from_raw_parts(self.boxed_ptr, usize::from(self.len)) }
+        if self.boxed_ptr.is_null() {
+            &[]
+        } else {
+            unsafe { std::slice::from_raw_parts(self.boxed_ptr, usize::from(self.len)) }
+        }
     }
 
     #[inline]
@@ -1290,6 +1323,127 @@ impl DexFrame {
 
     pub(crate) fn new_zeroed(register_count: u16) -> Self {
         Self::alloc_with_tag(register_count, RegTag::Int)
+    }
+
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    #[inline]
+    pub(crate) unsafe fn from_direct_stack(
+        tags_ptr: *mut u8,
+        words_ptr: *mut u64,
+        boxed_ptr: *mut std::ffi::c_void,
+        register_count: u16,
+    ) -> Self {
+        Self {
+            tags_ptr: tags_ptr as *mut RegTag,
+            words_ptr,
+            boxed_ptr: boxed_ptr as *mut Option<DexStr>,
+            len: register_count,
+            stack_base: DIRECT_STACK_FRAME_BASE,
+            has_boxed: !boxed_ptr.is_null(),
+        }
+    }
+
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    #[inline]
+    pub(crate) fn is_direct_stack(&self) -> bool {
+        self.stack_base == DIRECT_STACK_FRAME_BASE
+    }
+
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    #[inline]
+    pub(crate) fn boxed_ptr_raw(&self) -> *mut std::ffi::c_void {
+        self.boxed_ptr as *mut std::ffi::c_void
+    }
+
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    fn alloc_direct_boxed(len: usize) -> *mut Option<DexStr> {
+        let cap = len.max(usize::from(crate::jit::DIRECT_CALL_MAX_REGS));
+        if cap == usize::from(crate::jit::DIRECT_CALL_MAX_REGS) {
+            if let Ok(Some(ptr)) = DIRECT_BOXED_POOL.try_with(|pool| pool.0.borrow_mut().pop()) {
+                return ptr;
+            }
+        }
+        Box::into_raw(vec![None::<DexStr>; cap].into_boxed_slice()) as *mut Option<DexStr>
+    }
+
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    pub(crate) unsafe fn free_direct_boxed(boxed_ptr: *mut std::ffi::c_void, register_count: u16) {
+        if boxed_ptr.is_null() {
+            return;
+        }
+        let cap = usize::from(register_count).max(usize::from(crate::jit::DIRECT_CALL_MAX_REGS));
+        let ptr = boxed_ptr as *mut Option<DexStr>;
+        let slice = std::slice::from_raw_parts_mut(ptr, cap);
+        for slot in slice.iter_mut() {
+            if slot.is_some() {
+                *slot = None;
+            }
+        }
+        if cap == usize::from(crate::jit::DIRECT_CALL_MAX_REGS) {
+            let returned = DIRECT_BOXED_POOL
+                .try_with(|pool| {
+                    let mut guard = pool.0.borrow_mut();
+                    if guard.len() < 64 {
+                        guard.push(ptr);
+                        true
+                    } else {
+                        false
+                    }
+                })
+                .unwrap_or(false);
+            if returned {
+                return;
+            }
+        }
+        let _ = Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, cap));
+    }
+
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    pub(crate) fn try_set_unboxed_value(&mut self, register: u16, value: &DexValue) -> bool {
+        match value {
+            DexValue::Null => self.set_null(register).is_ok(),
+            DexValue::Int(v) => self.set_int(register, *v).is_ok(),
+            DexValue::Long(v) => self.set_long(register, *v).is_ok(),
+            DexValue::Float(v) => self.set_float(register, *v).is_ok(),
+            DexValue::Object(obj)
+                if is_registered_object_class_in_view(
+                    active_object_class_view(),
+                    obj.id,
+                    &obj.class_descriptor,
+                ) =>
+            {
+                self.set_object_id(register, obj.id).is_ok()
+            }
+            _ => false,
+        }
+    }
+
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    pub(crate) unsafe fn from_direct_copy(
+        tags_ptr: *const u8,
+        words_ptr: *const u64,
+        boxed_ptr: *const std::ffi::c_void,
+        register_count: u16,
+    ) -> Self {
+        let mut frame = Self::new_zeroed(register_count);
+        let count = usize::from(register_count);
+        if count > 0 {
+            std::ptr::copy_nonoverlapping(tags_ptr, frame.tags_ptr as *mut u8, count);
+            std::ptr::copy_nonoverlapping(words_ptr, frame.words_ptr, count);
+            if !boxed_ptr.is_null() {
+                let src = std::slice::from_raw_parts(boxed_ptr as *const Option<DexStr>, count);
+                let mut copied_boxed = false;
+                let dst = frame.boxed_slice_mut();
+                for (d, s) in dst.iter_mut().zip(src.iter()) {
+                    if s.is_some() {
+                        *d = s.clone();
+                        copied_boxed = true;
+                    }
+                }
+                frame.has_boxed = copied_boxed;
+            }
+        }
+        frame
     }
 
     pub(crate) fn new_zeroed_from_invocation(
@@ -1413,6 +1567,21 @@ impl DexFrame {
         self.set_raw(register, DexRawValue::from_value(value))
     }
 
+    fn ensure_direct_boxed(&mut self) -> Result<()> {
+        if !self.boxed_ptr.is_null() {
+            return Ok(());
+        }
+        #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+        if self.stack_base == DIRECT_STACK_FRAME_BASE && self.len > 0 {
+            self.boxed_ptr = Self::alloc_direct_boxed(usize::from(self.len));
+            self.has_boxed = true;
+            return Ok(());
+        }
+        Err(WinedroidError::new(
+            "direct stack frame cannot hold boxed slot",
+        ))
+    }
+
     fn set_raw(&mut self, register: u16, value: DexRawValue) -> Result<()> {
         let index = register as usize;
         if index >= usize::from(self.len) {
@@ -1420,15 +1589,20 @@ impl DexFrame {
                 "DEX register v{register} is outside the frame"
             )));
         }
-        self.tags_slice_mut()[index] = value.tag;
-        self.words_slice_mut()[index] = value.word;
         if let Some(boxed) = value.boxed {
+            self.ensure_direct_boxed()?;
+            self.tags_slice_mut()[index] = value.tag;
+            self.words_slice_mut()[index] = value.word;
             self.boxed_slice_mut()[index] = Some(boxed);
             self.has_boxed = true;
-        } else if self.has_boxed {
-            let slot = &mut self.boxed_slice_mut()[index];
-            if slot.is_some() {
-                *slot = None;
+        } else {
+            self.tags_slice_mut()[index] = value.tag;
+            self.words_slice_mut()[index] = value.word;
+            if self.has_boxed {
+                let slot = &mut self.boxed_slice_mut()[index];
+                if slot.is_some() {
+                    *slot = None;
+                }
             }
         }
         Ok(())
@@ -1651,7 +1825,7 @@ impl DexFrame {
     pub(crate) fn read_boxed_str(&self, register: u16) -> Option<&str> {
         let index = usize::from(register);
         let tag = *self.tags_slice().get(index)?;
-        if matches!(tag, RegTag::String | RegTag::Reference) {
+        if matches!(tag, RegTag::String | RegTag::Reference) && !self.boxed_ptr.is_null() {
             self.boxed_slice().get(index)?.as_deref()
         } else {
             None
@@ -1705,21 +1879,30 @@ impl DexFrame {
             )));
         }
         let word = self.words_slice()[source_index];
-        self.tags_slice_mut()[destination_index] = tag;
-        self.words_slice_mut()[destination_index] = word;
         if matches!(
             tag,
             RegTag::String | RegTag::Reference | RegTag::BoxedObject
         ) {
+            if self.boxed_ptr.is_null() {
+                return Err(WinedroidError::new(
+                    "direct stack frame cannot copy boxed slot",
+                ));
+            }
             let payload = self.boxed_slice()[source_index].clone();
             if payload.is_some() {
                 self.has_boxed = true;
             }
+            self.tags_slice_mut()[destination_index] = tag;
+            self.words_slice_mut()[destination_index] = word;
             self.boxed_slice_mut()[destination_index] = payload;
-        } else if self.has_boxed {
-            let slot = &mut self.boxed_slice_mut()[destination_index];
-            if slot.is_some() {
-                *slot = None;
+        } else {
+            self.tags_slice_mut()[destination_index] = tag;
+            self.words_slice_mut()[destination_index] = word;
+            if self.has_boxed {
+                let slot = &mut self.boxed_slice_mut()[destination_index];
+                if slot.is_some() {
+                    *slot = None;
+                }
             }
         }
         Ok(())
@@ -1748,21 +1931,31 @@ impl DexFrame {
                 "DEX register v{destination} is outside the frame"
             )));
         }
-        self.tags_slice_mut()[destination_index] = tag;
-        self.words_slice_mut()[destination_index] = source_frame.words_slice()[source_index];
         if matches!(
             tag,
             RegTag::String | RegTag::Reference | RegTag::BoxedObject
         ) {
+            if source_frame.boxed_ptr.is_null() {
+                return Err(WinedroidError::new(
+                    "direct stack frame cannot copy boxed slot",
+                ));
+            }
+            self.ensure_direct_boxed()?;
             let payload = source_frame.boxed_slice()[source_index].clone();
             if payload.is_some() {
                 self.has_boxed = true;
             }
+            self.tags_slice_mut()[destination_index] = tag;
+            self.words_slice_mut()[destination_index] = source_frame.words_slice()[source_index];
             self.boxed_slice_mut()[destination_index] = payload;
-        } else if self.has_boxed {
-            let slot = &mut self.boxed_slice_mut()[destination_index];
-            if slot.is_some() {
-                *slot = None;
+        } else {
+            self.tags_slice_mut()[destination_index] = tag;
+            self.words_slice_mut()[destination_index] = source_frame.words_slice()[source_index];
+            if self.has_boxed {
+                let slot = &mut self.boxed_slice_mut()[destination_index];
+                if slot.is_some() {
+                    *slot = None;
+                }
             }
         }
         Ok(())
@@ -1785,16 +1978,24 @@ impl DexFrame {
             RegTag::Long => Ok(DexValue::Long(word as i64)),
             RegTag::Float => Ok(DexValue::Float(f32::from_bits(word as u32))),
             RegTag::String => Ok(DexValue::String(
-                self.boxed_slice()[index].clone().ok_or_else(|| {
-                    WinedroidError::new(format!("DEX register v{register} lost its string payload"))
-                })?,
+                self.boxed_slice()
+                    .get(index)
+                    .and_then(|v| v.clone())
+                    .ok_or_else(|| {
+                        WinedroidError::new(format!(
+                            "DEX register v{register} lost its string payload"
+                        ))
+                    })?,
             )),
             RegTag::Reference => Ok(DexValue::Reference(
-                self.boxed_slice()[index].clone().ok_or_else(|| {
-                    WinedroidError::new(format!(
-                        "DEX register v{register} lost its reference payload"
-                    ))
-                })?,
+                self.boxed_slice()
+                    .get(index)
+                    .and_then(|v| v.clone())
+                    .ok_or_else(|| {
+                        WinedroidError::new(format!(
+                            "DEX register v{register} lost its reference payload"
+                        ))
+                    })?,
             )),
             RegTag::Object => Ok(DexValue::Object(DexObjectRef {
                 id: word,
@@ -1804,9 +2005,15 @@ impl DexFrame {
             })),
             RegTag::BoxedObject => Ok(DexValue::Object(DexObjectRef {
                 id: word,
-                class_descriptor: self.boxed_slice()[index].clone().ok_or_else(|| {
-                    WinedroidError::new(format!("DEX register v{register} lost its object class"))
-                })?,
+                class_descriptor: self
+                    .boxed_slice()
+                    .get(index)
+                    .and_then(|v| v.clone())
+                    .ok_or_else(|| {
+                        WinedroidError::new(format!(
+                            "DEX register v{register} lost its object class"
+                        ))
+                    })?,
             })),
         }
     }
@@ -1825,9 +2032,16 @@ impl DexFrame {
                     WinedroidError::new(format!("DEX register v{register} lost its object class"))
                 })?,
             )),
-            RegTag::BoxedObject => Ok(Some(self.boxed_slice()[index].as_deref().ok_or_else(
-                || WinedroidError::new(format!("DEX register v{register} lost its object class")),
-            )?)),
+            RegTag::BoxedObject => Ok(Some(
+                self.boxed_slice()
+                    .get(index)
+                    .and_then(|v| v.as_deref())
+                    .ok_or_else(|| {
+                        WinedroidError::new(format!(
+                            "DEX register v{register} lost its object class"
+                        ))
+                    })?,
+            )),
             RegTag::Uninitialized => Err(WinedroidError::new(format!(
                 "DEX register v{register} is uninitialized"
             ))),
@@ -1854,15 +2068,26 @@ impl DexFrame {
                     WinedroidError::new(format!("DEX register v{register} lost its object class"))
                 })?,
             )),
-            RegTag::BoxedObject => Ok(Some(self.boxed_slice()[index].as_deref().ok_or_else(
-                || WinedroidError::new(format!("DEX register v{register} lost its object class")),
-            )?)),
+            RegTag::BoxedObject => Ok(Some(
+                self.boxed_slice()
+                    .get(index)
+                    .and_then(|v| v.as_deref())
+                    .ok_or_else(|| {
+                        WinedroidError::new(format!(
+                            "DEX register v{register} lost its object class"
+                        ))
+                    })?,
+            )),
             RegTag::Reference => {
-                let reference = self.boxed_slice()[index].as_deref().ok_or_else(|| {
-                    WinedroidError::new(format!(
-                        "DEX register v{register} lost its reference payload"
-                    ))
-                })?;
+                let reference = self
+                    .boxed_slice()
+                    .get(index)
+                    .and_then(|v| v.as_deref())
+                    .ok_or_else(|| {
+                        WinedroidError::new(format!(
+                            "DEX register v{register} lost its reference payload"
+                        ))
+                    })?;
                 Ok(reference_descriptor(reference))
             }
             RegTag::String => Ok(Some("Ljava/lang/String;")),
