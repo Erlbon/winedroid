@@ -1397,6 +1397,46 @@ impl InstanceFieldStore {
         }
     }
 
+    #[inline]
+    pub(super) fn object_field_if_layout(
+        &self,
+        id: u64,
+        expected_layout: u32,
+        slot: u16,
+    ) -> Option<&DexValue> {
+        let data = self.object_data(id)?;
+        match &data.storage {
+            FieldStorage::Slots { layout, values } if *layout == expected_layout => {
+                values.get(slot as usize)?.as_ref()
+            }
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub(super) fn set_object_field_if_layout(
+        &mut self,
+        id: u64,
+        expected_layout: u32,
+        slot: u16,
+        value: DexValue,
+    ) -> bool {
+        let Some(Some(data)) = self.objects.get_mut(id as usize) else {
+            return false;
+        };
+        match &mut data.storage {
+            FieldStorage::Slots { layout, values } if *layout == expected_layout => {
+                let slot = slot as usize;
+                if values.len() <= slot {
+                    values.resize_with(slot + 1, || None);
+                }
+                values[slot] = Some(value);
+                true
+            }
+            _ => false,
+        }
+    }
+
     pub(super) fn object_field_slot(&self, id: u64, slot: u16) -> Option<&DexValue> {
         let data = self.object_data(id)?;
         match &data.storage {

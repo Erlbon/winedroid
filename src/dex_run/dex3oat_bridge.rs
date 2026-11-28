@@ -171,13 +171,75 @@ impl<'a> Dex3oatBridge<'a> {
         (to_bits, from_bits)
     }
 
+    // cite: art dex_instruction_list.h#INVOKE_VIRTUAL, INVOKE_SUPER, INVOKE_DIRECT, INVOKE_STATIC, INVOKE_INTERFACE
+    fn compiled_invokes(
+        wir: &[(usize, WirOp)],
+        deopt: &std::collections::HashMap<u32, Vec<crate::dex3oat::deopt::ResumePoint>>,
+        float_to_bits: &std::collections::HashSet<u32>,
+        bits_to_float: &std::collections::HashSet<u32>,
+    ) -> Vec<crate::jit::CompiledInvoke> {
+        let mut invokes = Vec::new();
+        for (index, (pc_usize, op)) in wir.iter().enumerate() {
+            let WirOp::Invoke {
+                dex_kind,
+                method_index,
+                args,
+                ..
+            } = op
+            else {
+                continue;
+            };
+            let bitcast = (float_to_bits.contains(method_index)
+                || bits_to_float.contains(method_index))
+                && args.len() == 1
+                && matches!(wir.get(index + 1), Some((_, WirOp::MoveResult { .. })));
+            if bitcast {
+                continue;
+            }
+            let Ok(pc) = u32::try_from(*pc_usize) else {
+                continue;
+            };
+            let kind = match dex_kind {
+                crate::dex3oat::wir::InvokeKind::Virtual => {
+                    crate::dex_interpreter::DexInvokeKind::Virtual
+                }
+                crate::dex3oat::wir::InvokeKind::Super => {
+                    crate::dex_interpreter::DexInvokeKind::Super
+                }
+                crate::dex3oat::wir::InvokeKind::Direct => {
+                    crate::dex_interpreter::DexInvokeKind::Direct
+                }
+                crate::dex3oat::wir::InvokeKind::Static => {
+                    crate::dex_interpreter::DexInvokeKind::Static
+                }
+                crate::dex3oat::wir::InvokeKind::Interface => {
+                    crate::dex_interpreter::DexInvokeKind::Interface
+                }
+            };
+            let declaring_class_descriptor = deopt
+                .get(&pc)
+                .filter(|stack| stack.len() > 1)
+                .and_then(|stack| stack.last())
+                .and_then(|frame| frame.declaring_class_descriptor.clone());
+            invokes.push(crate::jit::CompiledInvoke {
+                pc,
+                kind,
+                range: false,
+                method_index: *method_index,
+                argument_registers: args.iter().copied().collect(),
+                declaring_class_descriptor,
+            });
+        }
+        invokes
+    }
+
     // cite: art optimizing_compiler.cc#TryCompile
     // cite: art inliner.cc#TryInline
     pub(super) fn object_ops(
         &self,
         resolved: &ResolvedMethod,
         code: &DexCodeItem,
-    ) -> Option<Vec<crate::jit::ObjectOp>> {
+    ) -> Option<(Vec<crate::jit::ObjectOp>, crate::jit::CompiledMeta)> {
         let parameter_types = self.entry_parameter_types(resolved, code)?;
         let verified = verify_method(
             &code.instructions,
@@ -225,7 +287,13 @@ impl<'a> Dex3oatBridge<'a> {
         }
 
         let (to_bits, from_bits) = self.float_intrinsic_method_sets(&fused);
-        crate::dex3oat::codegen::wir_to_object_ops(&fused, &to_bits, &from_bits)
+        let ops = crate::dex3oat::codegen::wir_to_object_ops(&fused, &to_bits, &from_bits)?;
+        let deopt = std::collections::HashMap::new();
+        let invokes = Self::compiled_invokes(&fused, &deopt, &to_bits, &from_bits);
+        Some((
+            ops,
+            crate::jit::CompiledMeta::new(deopt, invokes, next_base),
+        ))
     }
 
     // cite: art inliner.cc#TryBuildAndInline
@@ -441,12 +509,13 @@ impl<'a> Dex3oatBridge<'a> {
         let flat = crate::dex3oat::graph::flatten(&graph);
         let (to_bits, from_bits) = self.float_intrinsic_method_sets(&flat);
         let ops = crate::dex3oat::codegen::wir_to_object_ops(&flat, &to_bits, &from_bits)?;
-        let meta = crate::jit::CompiledMeta {
-            deopt: crate::dex3oat::graph::deopt_stacks(&graph)
+        let deopt: std::collections::HashMap<u32, Vec<crate::dex3oat::deopt::ResumePoint>> =
+            crate::dex3oat::graph::deopt_stacks(&graph)
                 .into_iter()
                 .map(|(codegen, stack)| (codegen as u32, stack))
-                .collect(),
-        };
+                .collect();
+        let invokes = Self::compiled_invokes(&flat, &deopt, &to_bits, &from_bits);
+        let meta = crate::jit::CompiledMeta::new(deopt, invokes, graph.register_count);
         Some((ops, meta))
     }
 
@@ -496,12 +565,13 @@ impl<'a> Dex3oatBridge<'a> {
                 .unwrap_or_else(|| "unknown".to_string());
                 format!("codegen-bail {reason}")
             })?;
-        let meta = crate::jit::CompiledMeta {
-            deopt: crate::dex3oat::graph::deopt_stacks(&graph)
+        let deopt: std::collections::HashMap<u32, Vec<crate::dex3oat::deopt::ResumePoint>> =
+            crate::dex3oat::graph::deopt_stacks(&graph)
                 .into_iter()
                 .map(|(codegen, stack)| (codegen as u32, stack))
-                .collect(),
-        };
+                .collect();
+        let invokes = Self::compiled_invokes(&flat, &deopt, &to_bits, &from_bits);
+        let meta = crate::jit::CompiledMeta::new(deopt, invokes, graph.register_count);
         Ok((ops, meta))
     }
 

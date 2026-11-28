@@ -741,7 +741,7 @@ impl DexProgram {
         class_def
     }
 
-    fn code_item(&self, resolved: &ResolvedMethod) -> Result<Rc<DexCodeItem>> {
+    fn code_item(&self, resolved: &ResolvedMethod) -> Result<Rc<CachedCodeItem>> {
         let key = CodeItemKey {
             dex_file_index: resolved.dex_file_index,
             code_offset: resolved.encoded_method.code_offset,
@@ -753,11 +753,11 @@ impl DexProgram {
 
         let code = {
             let _span = trace::stat_span("perf", "dex parse code item");
-            Rc::new(
+            Rc::new(CachedCodeItem::new(
                 self.dex_files[resolved.dex_file_index]
                     .parse_code_item(resolved.encoded_method.code_offset)
                     .map_err(|error| method_execution_error(resolved, error))?,
-            )
+            ))
         };
 
         self.caches
@@ -1594,20 +1594,35 @@ impl DexProgram {
 
     // cite: art interpreter.cc#Execute
     #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    #[inline]
     fn try_jit_execute(
         &self,
         resolved: &ResolvedMethod,
-        code: &DexCodeItem,
+        code: &CachedCodeItem,
         initial_arguments: Option<&[DexValue]>,
         depth: usize,
     ) -> Option<Result<DexExecutionResult>> {
         if !jit_dispatch_enabled() {
             return None;
         }
-        if let Some(result) = self.try_jit_execute_integer(resolved, code, initial_arguments) {
-            return Some(Ok(result));
+        match code.jit_state.get() {
+            JIT_STATE_UNSUPPORTED => None,
+            JIT_STATE_WARMING => {
+                let count = code.jit_count.get() + 1;
+                code.jit_count.set(count);
+                if count < crate::jit::hot_method_threshold() {
+                    return None;
+                }
+                self.compile_and_execute_values(resolved, code, initial_arguments, depth)
+            }
+            JIT_STATE_COMPILED_OBJ => {
+                self.execute_compiled_object_values(resolved, code, initial_arguments, depth)
+            }
+            JIT_STATE_COMPILED_INT => self
+                .execute_compiled_integer_values(code, initial_arguments)
+                .map(Ok),
+            _ => None,
         }
-        self.try_jit_execute_object(resolved, code, initial_arguments, depth)
     }
 
     // cite: art quick_exception_handler.cc#DeoptimizeStackVisitor
@@ -1617,7 +1632,7 @@ impl DexProgram {
         dex_file_index: usize,
         method_index: u32,
         declaring_class_descriptor: &str,
-    ) -> Result<Rc<DexCodeItem>> {
+    ) -> Result<Rc<CachedCodeItem>> {
         let mut id = self
             .method_id(dex_file_index, method_index)?
             .as_ref()
@@ -1671,7 +1686,7 @@ impl DexProgram {
                 .len()
                 .checked_sub(1)
                 .ok_or_else(|| WinedroidError::new("empty deopt stack"))?;
-            let mut codes: Vec<Option<Rc<DexCodeItem>>> = Vec::with_capacity(stack.len());
+            let mut codes: Vec<Option<Rc<CachedCodeItem>>> = Vec::with_capacity(stack.len());
             let mut class_descriptors = Vec::with_capacity(stack.len());
             for (idx, frame) in stack.iter().enumerate() {
                 let class_descriptor = match frame.declaring_class_descriptor.as_deref() {
@@ -1696,8 +1711,11 @@ impl DexProgram {
                 });
                 class_descriptors.push(class_descriptor);
             }
-            let code_at =
-                |idx: usize| -> &DexCodeItem { codes[idx].as_deref().unwrap_or(top_code) };
+            let code_at = |idx: usize| -> &DexCodeItem {
+                codes[idx]
+                    .as_deref()
+                    .map_or(top_code, |cached| &cached.code)
+            };
 
             let inner = &stack[inner_idx];
             handler.current_class_descriptor = Some(class_descriptors[inner_idx].clone());
@@ -1735,11 +1753,262 @@ impl DexProgram {
         result
     }
 
+    // cite: art interpreter.cc#Execute
     #[cfg(all(feature = "jit", not(target_family = "wasm")))]
-    fn try_jit_execute_object(
+    #[inline(always)]
+    fn try_jit_execute_from_frame(
+        &self,
+        resolved: &ResolvedMethod,
+        code: &CachedCodeItem,
+        invocation: &DexInvocationFrame<'_>,
+        depth: usize,
+    ) -> Option<Result<DexExecutionResult>> {
+        match code.jit_state.get() {
+            JIT_STATE_UNSUPPORTED => None,
+            JIT_STATE_WARMING => {
+                let count = code.jit_count.get() + 1;
+                code.jit_count.set(count);
+                if count < crate::jit::hot_method_threshold() {
+                    return None;
+                }
+                self.compile_and_execute_from_frame(resolved, code, invocation, depth)
+            }
+            JIT_STATE_COMPILED_OBJ => {
+                self.execute_compiled_object_from_frame(resolved, code, invocation, depth)
+            }
+            JIT_STATE_COMPILED_INT => self
+                .execute_compiled_integer_from_frame(code, invocation)
+                .map(Ok),
+            _ => None,
+        }
+    }
+
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    #[cold]
+    #[inline(never)]
+    fn compile_and_execute_from_frame(
+        &self,
+        resolved: &ResolvedMethod,
+        code: &CachedCodeItem,
+        invocation: &DexInvocationFrame<'_>,
+        depth: usize,
+    ) -> Option<Result<DexExecutionResult>> {
+        let all_int_args = invocation.argument_count() == code.ins_size as usize
+            && (0..usize::from(code.ins_size))
+                .all(|index| invocation.read_int_argument(index).is_some());
+        if all_int_args {
+            if let Some(compiled) = self.jit_cache.borrow_mut().compile_integer_now(
+                resolved.dex_file_index,
+                resolved.encoded_method.code_offset,
+                &code.instructions,
+                code.registers_size,
+            ) {
+                code.jit_int.set(Some(compiled));
+                code.jit_state.set(JIT_STATE_COMPILED_INT);
+                return self
+                    .execute_compiled_integer_from_frame(code, invocation)
+                    .map(Ok);
+            }
+        }
+        if let Some((compiled, meta)) = self.compile_object_for_code(resolved, code) {
+            *code.jit_obj.borrow_mut() = Some((compiled, meta));
+            code.jit_state.set(JIT_STATE_COMPILED_OBJ);
+            return self.execute_compiled_object_from_frame(resolved, code, invocation, depth);
+        }
+        code.jit_state.set(JIT_STATE_UNSUPPORTED);
+        None
+    }
+
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    #[cold]
+    #[inline(never)]
+    fn compile_and_execute_values(
+        &self,
+        resolved: &ResolvedMethod,
+        code: &CachedCodeItem,
+        initial_arguments: Option<&[DexValue]>,
+        depth: usize,
+    ) -> Option<Result<DexExecutionResult>> {
+        let all_int_args = match initial_arguments {
+            Some(arguments) => {
+                arguments.len() == code.ins_size as usize
+                    && arguments
+                        .iter()
+                        .all(|value| matches!(value, DexValue::Int(_)))
+            }
+            None => code.ins_size == 0,
+        };
+        if all_int_args {
+            if let Some(compiled) = self.jit_cache.borrow_mut().compile_integer_now(
+                resolved.dex_file_index,
+                resolved.encoded_method.code_offset,
+                &code.instructions,
+                code.registers_size,
+            ) {
+                code.jit_int.set(Some(compiled));
+                code.jit_state.set(JIT_STATE_COMPILED_INT);
+                return self
+                    .execute_compiled_integer_values(code, initial_arguments)
+                    .map(Ok);
+            }
+        }
+        if crate::trace::enabled("dex3oat") {
+            dex3oat_bridge::probe_coverage(self, resolved, code, initial_arguments);
+        }
+        if let Some((compiled, meta)) = self.compile_object_for_code(resolved, code) {
+            *code.jit_obj.borrow_mut() = Some((compiled, meta));
+            code.jit_state.set(JIT_STATE_COMPILED_OBJ);
+            return self.execute_compiled_object_values(resolved, code, initial_arguments, depth);
+        }
+        code.jit_state.set(JIT_STATE_UNSUPPORTED);
+        None
+    }
+
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    fn execute_compiled_integer_from_frame(
+        &self,
+        code: &CachedCodeItem,
+        invocation: &DexInvocationFrame<'_>,
+    ) -> Option<DexExecutionResult> {
+        let compiled = code.jit_int.get()?;
+        if invocation.argument_count() != code.ins_size as usize {
+            return None;
+        }
+        let register_count = code.registers_size;
+        let first_parameter = register_count.checked_sub(code.ins_size)?;
+        let mut stack_regs = [0i32; 32];
+        let mut heap_regs = Vec::new();
+        let registers: &mut [i32] = if usize::from(register_count) <= stack_regs.len() {
+            &mut stack_regs[..usize::from(register_count)]
+        } else {
+            heap_regs.resize(usize::from(register_count), 0);
+            &mut heap_regs
+        };
+        for index in 0..usize::from(code.ins_size) {
+            registers[usize::from(first_parameter) + index] =
+                invocation.read_int_argument(index)?;
+        }
+        Some(DexExecutionResult::Int(compiled.call(registers)))
+    }
+
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    fn execute_compiled_integer_values(
+        &self,
+        code: &CachedCodeItem,
+        initial_arguments: Option<&[DexValue]>,
+    ) -> Option<DexExecutionResult> {
+        let compiled = code.jit_int.get()?;
+        let register_count = code.registers_size;
+        let mut registers = vec![0i32; register_count as usize];
+        if let Some(arguments) = initial_arguments {
+            if arguments.len() != code.ins_size as usize {
+                return None;
+            }
+            let first_parameter = register_count.checked_sub(code.ins_size)?;
+            for (index, value) in arguments.iter().enumerate() {
+                let DexValue::Int(int_value) = value else {
+                    return None;
+                };
+                registers[first_parameter as usize + index] = *int_value;
+            }
+        } else if code.ins_size != 0 {
+            return None;
+        }
+        Some(DexExecutionResult::Int(compiled.call(&registers)))
+    }
+
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    fn object_method_abi() -> crate::jit::ObjectMethodAbi {
+        crate::jit::ObjectMethodAbi {
+            get_int: jit_rt_get_int,
+            set_int: jit_rt_set_int,
+            get_long: jit_rt_get_long,
+            set_long: jit_rt_set_long,
+            get_float_bits: jit_rt_get_float_bits,
+            set_float_bits: jit_rt_set_float_bits,
+            iget_int: jit_rt_iget_int,
+            aget: jit_rt_aget,
+            aget_wide: jit_rt_aget_wide,
+            move_reg: jit_rt_move,
+            iget_object: jit_rt_iget_object,
+            iget_long: jit_rt_iget_long,
+            array_length: jit_rt_array_length,
+            aput: jit_rt_aput,
+            check_cast: jit_rt_check_cast,
+            iput_field: jit_rt_iput_field,
+            sget_int: jit_rt_sget_int,
+            sget_object: jit_rt_sget_object,
+            sget_long: jit_rt_sget_long,
+            invoke: jit_rt_invoke,
+            move_result: jit_rt_move_result,
+            return_int: jit_rt_return_int,
+            return_void: jit_rt_return_void,
+            return_object: jit_rt_return_object,
+            new_instance: jit_rt_new_instance,
+            const_string: jit_rt_const_string,
+            const_class: jit_rt_const_class,
+            instance_of: jit_rt_instance_of,
+            bail: jit_rt_bail,
+        }
+    }
+
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    fn compile_object_for_code(
         &self,
         resolved: &ResolvedMethod,
         code: &DexCodeItem,
+    ) -> Option<(crate::jit::CompiledObjectFn, Rc<crate::jit::CompiledMeta>)> {
+        let abi = Self::object_method_abi();
+        let first_param_reg = code.registers_size.saturating_sub(code.ins_size);
+        self.jit_cache.borrow_mut().compile_object_now(
+            resolved.dex_file_index,
+            resolved.encoded_method.code_offset,
+            &code.instructions,
+            first_param_reg,
+            abi,
+            || {
+                if jit_dex3oat_graph_enabled() {
+                    dex3oat_bridge::Dex3oatBridge::new(self, resolved.dex_file_index)
+                        .object_ops_graph(resolved, code)
+                } else if jit_dex3oat_jit_enabled() {
+                    dex3oat_bridge::Dex3oatBridge::new(self, resolved.dex_file_index)
+                        .object_ops(resolved, code)
+                } else {
+                    None
+                }
+            },
+        )
+    }
+
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    fn execute_compiled_object_from_frame(
+        &self,
+        resolved: &ResolvedMethod,
+        code: &CachedCodeItem,
+        invocation: &DexInvocationFrame<'_>,
+        depth: usize,
+    ) -> Option<Result<DexExecutionResult>> {
+        if invocation.argument_count() != code.ins_size as usize {
+            return None;
+        }
+        let (compiled, meta) = code
+            .jit_obj
+            .borrow()
+            .as_ref()
+            .map(|(c, m)| (*c, Rc::clone(m)))?;
+        let register_count = meta.register_count.max(code.registers_size);
+        let frame = match DexFrame::new_zeroed_from_invocation(code, invocation, register_count) {
+            Ok(frame) => frame,
+            Err(error) => return Some(Err(error)),
+        };
+        self.run_compiled_object_frame(resolved, code, frame, compiled, meta, depth, None)
+    }
+
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    fn execute_compiled_object_values(
+        &self,
+        resolved: &ResolvedMethod,
+        code: &CachedCodeItem,
         initial_arguments: Option<&[DexValue]>,
         depth: usize,
     ) -> Option<Result<DexExecutionResult>> {
@@ -1756,63 +2025,16 @@ impl DexProgram {
             }
         }
 
-        if crate::trace::enabled("dex3oat") {
-            dex3oat_bridge::probe_coverage(self, resolved, code, initial_arguments);
-        }
+        let (compiled, meta) = code
+            .jit_obj
+            .borrow()
+            .as_ref()
+            .map(|(c, m)| (*c, Rc::clone(m)))?;
 
-        let abi = crate::jit::ObjectMethodAbi {
-            get_int: jit_rt_get_int,
-            set_int: jit_rt_set_int,
-            get_long: jit_rt_get_long,
-            set_long: jit_rt_set_long,
-            get_float_bits: jit_rt_get_float_bits,
-            set_float_bits: jit_rt_set_float_bits,
-            iget_int: jit_rt_iget_int,
-            aget: jit_rt_aget,
-            move_reg: jit_rt_move,
-            iget_object: jit_rt_iget_object,
-            iput_field: jit_rt_iput_field,
-            sget_int: jit_rt_sget_int,
-            sget_object: jit_rt_sget_object,
-            invoke: jit_rt_invoke,
-            move_result: jit_rt_move_result,
-            return_int: jit_rt_return_int,
-            return_void: jit_rt_return_void,
-            return_object: jit_rt_return_object,
-            new_instance: jit_rt_new_instance,
-            const_string: jit_rt_const_string,
-            const_class: jit_rt_const_class,
-            instance_of: jit_rt_instance_of,
-            bail: jit_rt_bail,
-        };
-        let first_param_reg = code.registers_size.saturating_sub(code.ins_size);
-        let ready = self.jit_cache.borrow_mut().advance_object(
-            resolved.dex_file_index,
-            resolved.encoded_method.code_offset,
-            &code.instructions,
-            first_param_reg,
-            abi,
-            || {
-                if std::env::var_os("WINEDROID_DEX3OAT_GRAPH").is_some() {
-                    dex3oat_bridge::Dex3oatBridge::new(self, resolved.dex_file_index)
-                        .object_ops_graph(resolved, code)
-                } else if std::env::var_os("WINEDROID_DEX3OAT_JIT").is_some() {
-                    dex3oat_bridge::Dex3oatBridge::new(self, resolved.dex_file_index)
-                        .object_ops(resolved, code)
-                        .map(|ops| (ops, crate::jit::CompiledMeta::default()))
-                } else {
-                    None
-                }
-            },
-        );
-        if !ready {
-            return None;
-        }
-
-        let cgdiff_expected = if std::env::var_os("WD_CGDIFF").is_some() {
+        let cgdiff_expected = if jit_cgdiff_enabled() {
             let bridge = dex3oat_bridge::Dex3oatBridge::new(self, resolved.dex_file_index);
             match bridge.object_ops(resolved, code) {
-                Some(ops)
+                Some((ops, _))
                     if ops.iter().all(|op| {
                         !matches!(
                             op,
@@ -1841,14 +2063,7 @@ impl DexProgram {
             None
         };
 
-        let inline_headroom = if std::env::var_os("WINEDROID_DEX3OAT_JIT").is_some()
-            || std::env::var_os("WINEDROID_DEX3OAT_GRAPH").is_some()
-        {
-            dex3oat_bridge::INLINE_REGISTER_BUDGET
-        } else {
-            0
-        };
-        let register_count = code.registers_size.saturating_add(inline_headroom);
+        let register_count = meta.register_count.max(code.registers_size);
         let mut frame = DexFrame::new_zeroed(register_count);
         if let Some(arguments) = initial_arguments {
             let Some(first_parameter) = code.registers_size.checked_sub(code.ins_size) else {
@@ -1865,20 +2080,41 @@ impl DexProgram {
             }
         }
 
+        self.run_compiled_object_frame(
+            resolved,
+            code,
+            frame,
+            compiled,
+            meta,
+            depth,
+            cgdiff_expected,
+        )
+    }
+
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    #[allow(clippy::too_many_arguments)]
+    fn run_compiled_object_frame(
+        &self,
+        resolved: &ResolvedMethod,
+        code: &DexCodeItem,
+        mut frame: DexFrame,
+        compiled: crate::jit::CompiledObjectFn,
+        meta: Rc<crate::jit::CompiledMeta>,
+        depth: usize,
+        cgdiff_expected: Option<DexExecutionResult>,
+    ) -> Option<Result<DexExecutionResult>> {
         let mut handler = DexRunInvocationHandler {
             program: self,
             current_dex_file_index: resolved.dex_file_index,
             current_class_descriptor: Some(resolved.class_descriptor.clone()),
             depth,
         };
-        let (compiled, meta) = self
-            .jit_cache
-            .borrow()
-            .peek_object(resolved.dex_file_index, resolved.encoded_method.code_offset)?;
+        let (tags_ptr, words_ptr) = frame.raw_parts_mut();
         let mut env = JitObjectEnv {
             frame: &mut frame,
             handler: &mut handler,
-            pending_writes: Vec::new(),
+            invokes: &meta.invokes,
+            invoke_caches: &meta.invoke_caches,
             outcome: None,
             last_result: None,
             resume_pc: None,
@@ -1887,10 +2123,14 @@ impl DexProgram {
             hard_error: None,
             invoked: false,
         };
-        let status =
-            unsafe { compiled.call(&mut env as *mut JitObjectEnv as *mut std::ffi::c_void) };
+        let status = unsafe {
+            compiled.call_direct(
+                &mut env as *mut JitObjectEnv as *mut std::ffi::c_void,
+                tags_ptr,
+                words_ptr,
+            )
+        };
         let JitObjectEnv {
-            pending_writes,
             outcome,
             resume_pc,
             stop_result,
@@ -1899,16 +2139,72 @@ impl DexProgram {
             invoked,
             ..
         } = env;
+        self.finish_compiled_object_frame(
+            resolved,
+            code,
+            &frame,
+            &meta,
+            &mut handler,
+            status,
+            outcome,
+            resume_pc,
+            stop_result,
+            stop_pc,
+            hard_error,
+            invoked,
+            cgdiff_expected,
+        )
+    }
+
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    #[allow(clippy::too_many_arguments)]
+    fn finish_compiled_object_frame(
+        &self,
+        resolved: &ResolvedMethod,
+        code: &DexCodeItem,
+        frame: &DexFrame,
+        meta: &crate::jit::CompiledMeta,
+        handler: &mut DexRunInvocationHandler<'_>,
+        status: i32,
+        outcome: Option<DexExecutionResult>,
+        resume_pc: Option<u32>,
+        stop_result: Option<DexInvocationResult>,
+        stop_pc: u32,
+        hard_error: Option<WinedroidError>,
+        invoked: bool,
+        cgdiff_expected: Option<DexExecutionResult>,
+    ) -> Option<Result<DexExecutionResult>> {
         if let Some(error) = hard_error {
             return Some(Err(error));
         }
+        let fast_outcome = if status == crate::jit::JIT_STATUS_RETURN_VOID {
+            Some(DexExecutionResult::Void)
+        } else if (status >> 16) == crate::jit::JIT_STATUS_RETURN_PRIM_TAG {
+            frame.read_return_primitive((status & 0xffff) as u16)
+        } else if (status >> 16) == crate::jit::JIT_STATUS_RETURN_OBJ_TAG {
+            let value = frame
+                .read_value((status & 0xffff) as u16)
+                .unwrap_or(DexValue::Null);
+            Some(DexExecutionResult::Value(value))
+        } else {
+            None
+        };
+        if let Some(actual) = fast_outcome {
+            if let Some(expected) = &cgdiff_expected {
+                if expected != &actual {
+                    trace::event(
+                        "cgdiff",
+                        format!(
+                            "MISMATCH {} expected={expected:?} got={actual:?}",
+                            resolved.method.display_signature()
+                        ),
+                    );
+                }
+            }
+            return Some(Ok(actual));
+        }
         match status {
             0 => {
-                for write in pending_writes {
-                    if let Err(error) = handler.write_instance_field(write) {
-                        return Some(Err(error));
-                    }
-                }
                 if let (Some(expected), Some(actual)) = (&cgdiff_expected, &outcome) {
                     if expected != actual {
                         trace::event(
@@ -1923,24 +2219,19 @@ impl DexProgram {
                 outcome.map(Ok)
             }
             1 => {
-                if !invoked {
+                let resume_pc = resume_pc?;
+                if resume_pc == 0 && !invoked {
                     return None;
                 }
-                for write in pending_writes {
-                    if let Err(error) = handler.write_instance_field(write) {
-                        return Some(Err(error));
-                    }
-                }
-                let resume_pc = resume_pc?;
                 trace::count("jit", "object method interpreter resumes", 1);
                 match meta.deopt.get(&resume_pc).filter(|s| s.len() > 1) {
                     Some(stack) => Some(self.resume_deopt_stack(
                         stack,
                         resolved.dex_file_index,
                         code,
-                        &frame,
+                        frame,
                         None,
-                        &mut handler,
+                        handler,
                     )),
                     None => {
                         let pc = meta
@@ -1949,16 +2240,17 @@ impl DexProgram {
                             .and_then(|s| s.first())
                             .map(|r| r.dex_pc)
                             .unwrap_or(resume_pc as usize);
-                        let registers = match frame.read_all_values() {
-                            Ok(registers) => registers,
-                            Err(error) => return Some(Err(error)),
-                        };
+                        let registers =
+                            match frame.read_values_window(0, code.registers_size as usize) {
+                                Ok(registers) => registers,
+                                Err(error) => return Some(Err(error)),
+                            };
                         Some(dex_interpreter::interpret_code_from_pc(
                             code,
                             resolved.dex_file_index,
                             registers,
                             pc,
-                            &mut handler,
+                            handler,
                         ))
                     }
                 }
@@ -1989,13 +2281,13 @@ impl DexProgram {
                                     }
                                 };
                                 let frame_code: &DexCodeItem =
-                                    resolved_code.as_deref().unwrap_or(code);
+                                    resolved_code.as_deref().map_or(code, |cached| &cached.code);
                                 dex_interpreter::park_caller_from_registers(
                                     &mut execution,
                                     resolved.dex_file_index,
                                     Some(&frame_class_descriptor),
                                     frame_code,
-                                    match Self::frame_window(&frame, &stack[idx]) {
+                                    match Self::frame_window(frame, &stack[idx]) {
                                         Ok(registers) => registers,
                                         Err(error) => return Some(Err(error)),
                                     },
@@ -2010,10 +2302,11 @@ impl DexProgram {
                                 .and_then(|s| s.first())
                                 .map(|r| r.dex_pc)
                                 .unwrap_or(stop_pc as usize);
-                            let registers = match frame.read_all_values() {
-                                Ok(registers) => registers,
-                                Err(error) => return Some(Err(error)),
-                            };
+                            let registers =
+                                match frame.read_values_window(0, code.registers_size as usize) {
+                                    Ok(registers) => registers,
+                                    Err(error) => return Some(Err(error)),
+                                };
                             dex_interpreter::park_caller_from_registers(
                                 &mut execution,
                                 resolved.dex_file_index,
@@ -2033,9 +2326,9 @@ impl DexProgram {
                             stack,
                             resolved.dex_file_index,
                             code,
-                            &frame,
+                            frame,
                             Some(other),
-                            &mut handler,
+                            handler,
                         )),
                         None => {
                             let pc = meta
@@ -2044,17 +2337,18 @@ impl DexProgram {
                                 .and_then(|s| s.first())
                                 .map(|r| r.dex_pc)
                                 .unwrap_or(stop_pc as usize);
-                            let registers = match frame.read_all_values() {
-                                Ok(registers) => registers,
-                                Err(error) => return Some(Err(error)),
-                            };
+                            let registers =
+                                match frame.read_values_window(0, code.registers_size as usize) {
+                                    Ok(registers) => registers,
+                                    Err(error) => return Some(Err(error)),
+                                };
                             Some(dex_interpreter::complete_invocation_from_pc(
                                 code,
                                 resolved.dex_file_index,
                                 registers,
                                 pc,
                                 other,
-                                &mut handler,
+                                handler,
                             ))
                         }
                     }
@@ -2072,58 +2366,6 @@ impl DexProgram {
                 None
             }
         }
-    }
-
-    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
-    fn try_jit_execute_integer(
-        &self,
-        resolved: &ResolvedMethod,
-        code: &DexCodeItem,
-        initial_arguments: Option<&[DexValue]>,
-    ) -> Option<DexExecutionResult> {
-        match initial_arguments {
-            Some(arguments) => {
-                if arguments.len() != code.ins_size as usize
-                    || !arguments
-                        .iter()
-                        .all(|value| matches!(value, DexValue::Int(_)))
-                {
-                    return None;
-                }
-            }
-            None => {
-                if code.ins_size != 0 {
-                    return None;
-                }
-            }
-        }
-
-        let register_count = code.registers_size;
-        let ready = self.jit_cache.borrow_mut().advance_integer(
-            resolved.dex_file_index,
-            resolved.encoded_method.code_offset,
-            &code.instructions,
-            register_count,
-        );
-        if !ready {
-            return None;
-        }
-
-        let mut registers = vec![0i32; register_count as usize];
-        if let Some(arguments) = initial_arguments {
-            let first_parameter = register_count.checked_sub(code.ins_size)?;
-            for (index, value) in arguments.iter().enumerate() {
-                let DexValue::Int(int_value) = value else {
-                    return None;
-                };
-                registers[first_parameter as usize + index] = *int_value;
-            }
-        }
-
-        let cache = self.jit_cache.borrow();
-        let compiled =
-            cache.peek_integer(resolved.dex_file_index, resolved.encoded_method.code_offset)?;
-        Some(DexExecutionResult::Int(compiled.call(&registers)))
     }
 
     fn execute_method(
@@ -2274,6 +2516,14 @@ impl DexProgram {
         }
 
         let code = self.code_item(resolved)?;
+        #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+        if jit_dispatch_enabled() {
+            if let Some(result) =
+                self.try_jit_execute_from_frame(resolved, &code, invocation, depth)
+            {
+                return result.map_err(|error| method_execution_error(resolved, error));
+            }
+        }
         let frame = dex_interpreter::frame_from_invocation_arguments(&code, invocation)?;
         let mut invocation_handler = DexRunInvocationHandler {
             program: self,
@@ -4276,35 +4526,48 @@ struct DexRunInvocationHandler<'a> {
 }
 
 #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+fn jit_dex3oat_graph_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var_os("WINEDROID_DEX3OAT_GRAPH").is_some())
+}
+
+#[cfg(all(feature = "jit", not(target_family = "wasm")))]
+fn jit_dex3oat_jit_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var_os("WINEDROID_DEX3OAT_JIT").is_some())
+}
+
+#[cfg(all(feature = "jit", not(target_family = "wasm")))]
+fn jit_cgdiff_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var_os("WD_CGDIFF").is_some())
+}
+
+#[cfg(all(feature = "jit", not(target_family = "wasm")))]
+#[derive(Clone)]
+struct JitInvokeCache {
+    receiver_descriptor: Option<Rc<str>>,
+    resolved: Rc<ResolvedMethod>,
+    code: Rc<CachedCodeItem>,
+    compiled: crate::jit::CompiledObjectFn,
+    meta: Rc<crate::jit::CompiledMeta>,
+    register_count: u16,
+    first_param_reg: u16,
+}
+
+#[cfg(all(feature = "jit", not(target_family = "wasm")))]
 struct JitObjectEnv<'a, 'b> {
     frame: &'a mut DexFrame,
     handler: &'a mut DexRunInvocationHandler<'b>,
-    pending_writes: Vec<DexFieldWrite>,
+    invokes: &'a [crate::jit::CompiledInvoke],
+    invoke_caches: &'a [std::cell::RefCell<Option<Box<dyn std::any::Any>>>],
     outcome: Option<DexExecutionResult>,
-    last_result: Option<DexValue>,
+    last_result: Option<DexPendingResult>,
     resume_pc: Option<u32>,
     stop_result: Option<DexInvocationResult>,
     stop_pc: u32,
     hard_error: Option<WinedroidError>,
     invoked: bool,
-}
-
-#[cfg(all(feature = "jit", not(target_family = "wasm")))]
-fn jit_pending_field_value(
-    env: &JitObjectEnv,
-    object: &DexValue,
-    field_index: u32,
-) -> Option<DexValue> {
-    let object_key = instance_field_owner_key(object)?;
-    env.pending_writes.iter().rev().find_map(|write| {
-        if write.field_index == field_index
-            && instance_field_owner_key(&write.object).as_deref() == Some(object_key.as_str())
-        {
-            Some(write.value.clone())
-        } else {
-            None
-        }
-    })
 }
 
 #[cfg(all(feature = "jit", not(target_family = "wasm")))]
@@ -4374,6 +4637,34 @@ extern "C" fn jit_rt_set_int(env: *mut std::ffi::c_void, reg: u32, val: i32) {
 }
 
 #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+fn jit_seed_field_inline_cache(
+    program: &DexProgram,
+    dex_file_index: usize,
+    field_index: u32,
+    object_id: u64,
+) {
+    let Ok(resolved) = program.resolved_instance_field(dex_file_index, field_index) else {
+        return;
+    };
+    let signature = match &resolved {
+        Some(resolved) => Rc::clone(&resolved.signature),
+        None => match program.field_signature_by_index(dex_file_index, field_index) {
+            Ok(sig) => sig,
+            Err(_) => return,
+        },
+    };
+    let mut cache = None;
+    let _ = program
+        .runtime
+        .borrow()
+        .instance_fields
+        .object_field_cached(object_id, &signature, &mut cache);
+    if cache.is_some() {
+        program.store_field_inline_cache(dex_file_index, field_index, cache);
+    }
+}
+
+#[cfg(all(feature = "jit", not(target_family = "wasm")))]
 extern "C" fn jit_rt_iget_int(
     env: *mut std::ffi::c_void,
     dst: u32,
@@ -4382,18 +4673,64 @@ extern "C" fn jit_rt_iget_int(
     pc: u32,
 ) -> i32 {
     let env = unsafe { &mut *(env as *mut JitObjectEnv) };
+    let dex = env.handler.current_dex_file_index;
+    let program = env.handler.program;
+    if let (Ok(dst_reg), Ok(obj_reg)) = (u16::try_from(dst), u16::try_from(obj)) {
+        if let Some(object_id) = env.frame.read_object_id(obj_reg) {
+            if let Some((ic_layout, ic_slot)) = program.field_inline_cache(dex, field_index) {
+                let hit = {
+                    let runtime = program.runtime.borrow();
+                    match runtime
+                        .instance_fields
+                        .object_field_if_layout(object_id, ic_layout, ic_slot)
+                    {
+                        Some(DexValue::Int(value)) => Some(Ok(*value)),
+                        Some(DexValue::Float(value)) => Some(Err(*value)),
+                        _ => None,
+                    }
+                };
+                match hit {
+                    Some(Ok(value)) => {
+                        let _ = env.frame.set_int(dst_reg, value);
+                        return 0;
+                    }
+                    Some(Err(value)) => {
+                        let _ = env.frame.set_float(dst_reg, value);
+                        return 0;
+                    }
+                    None => {}
+                }
+            }
+            let Some(object) = jit_frame_value(env, obj, pc) else {
+                return 1;
+            };
+            let access = DexFieldAccess {
+                field_index,
+                destination_register: dst_reg,
+                object_register: obj_reg,
+                object,
+            };
+            let status = match env.handler.read_instance_field(access) {
+                Ok(DexValue::Int(value)) => {
+                    let _ = env.frame.set_int(dst_reg, value);
+                    0
+                }
+                Ok(DexValue::Float(value)) => {
+                    let _ = env.frame.set_float(dst_reg, value);
+                    0
+                }
+                _ => {
+                    env.resume_pc = Some(pc);
+                    return 1;
+                }
+            };
+            jit_seed_field_inline_cache(program, dex, field_index, object_id);
+            return status;
+        }
+    }
     let Some(object) = jit_frame_value(env, obj, pc) else {
         return 1;
     };
-    if let Some(value) = jit_pending_field_value(env, &object, field_index) {
-        return match value {
-            DexValue::Int(value) => jit_store_value(env, dst, DexValue::Int(value), pc),
-            _ => {
-                env.resume_pc = Some(pc);
-                1
-            }
-        };
-    }
     let access = DexFieldAccess {
         field_index,
         destination_register: dst as u16,
@@ -4402,6 +4739,7 @@ extern "C" fn jit_rt_iget_int(
     };
     match env.handler.read_instance_field(access) {
         Ok(DexValue::Int(value)) => jit_store_value(env, dst, DexValue::Int(value), pc),
+        Ok(DexValue::Float(value)) => jit_store_value(env, dst, DexValue::Float(value), pc),
         _ => {
             env.resume_pc = Some(pc);
             1
@@ -4440,13 +4778,49 @@ extern "C" fn jit_rt_aget(
     }
 }
 
+// cite: art interpreter_switch_impl-inl.h#AGET_WIDE
+#[cfg(all(feature = "jit", not(target_family = "wasm")))]
+extern "C" fn jit_rt_aget_wide(
+    env: *mut std::ffi::c_void,
+    dst: u32,
+    array: u32,
+    index: u32,
+    pc: u32,
+) -> i32 {
+    let env = unsafe { &mut *(env as *mut JitObjectEnv) };
+    let Some(array_val) = jit_frame_value(env, array, pc) else {
+        return 1;
+    };
+    let Some(index_i32) = jit_frame_int(env, index, pc) else {
+        return 1;
+    };
+    let read = DexArrayRead {
+        destination_register: dst as u16,
+        array_register: array as u16,
+        index_register: index as u16,
+        array: array_val,
+        index: index_i32,
+    };
+    match env.handler.read_array(read) {
+        Ok(DexValue::Long(value)) => match env.frame.set_long_pair(dst as u16, value) {
+            Ok(()) => 0,
+            Err(_) => {
+                env.resume_pc = Some(pc);
+                1
+            }
+        },
+        _ => {
+            env.resume_pc = Some(pc);
+            1
+        }
+    }
+}
+
 #[cfg(all(feature = "jit", not(target_family = "wasm")))]
 extern "C" fn jit_rt_move(env: *mut std::ffi::c_void, dst: u32, src: u32) {
     let env = unsafe { &mut *(env as *mut JitObjectEnv) };
     if let (Ok(dst), Ok(src)) = (u16::try_from(dst), u16::try_from(src)) {
-        if let Ok(value) = env.frame.read_value(src) {
-            let _ = env.frame.set_register(dst, value);
-        }
+        let _ = env.frame.copy_register(dst, src);
     }
 }
 
@@ -4459,12 +4833,43 @@ extern "C" fn jit_rt_iget_object(
     pc: u32,
 ) -> i32 {
     let env = unsafe { &mut *(env as *mut JitObjectEnv) };
+    let dex = env.handler.current_dex_file_index;
+    let program = env.handler.program;
+    if let (Ok(dst_reg), Ok(obj_reg)) = (u16::try_from(dst), u16::try_from(obj)) {
+        if let Some(object_id) = env.frame.read_object_id(obj_reg) {
+            if let Some((ic_layout, ic_slot)) = program.field_inline_cache(dex, field_index) {
+                let runtime = program.runtime.borrow();
+                if let Some(value) = runtime
+                    .instance_fields
+                    .object_field_if_layout(object_id, ic_layout, ic_slot)
+                {
+                    let _ = env.frame.set_register_from_value(dst_reg, value);
+                    return 0;
+                }
+            }
+            let Some(object) = jit_frame_value(env, obj, pc) else {
+                return 1;
+            };
+            let access = DexFieldAccess {
+                field_index,
+                destination_register: dst_reg,
+                object_register: obj_reg,
+                object,
+            };
+            let status = match env.handler.read_instance_field(access) {
+                Ok(value) => jit_store_value(env, dst, value, pc),
+                Err(_) => {
+                    env.resume_pc = Some(pc);
+                    return 1;
+                }
+            };
+            jit_seed_field_inline_cache(program, dex, field_index, object_id);
+            return status;
+        }
+    }
     let Some(object) = jit_frame_value(env, obj, pc) else {
         return 1;
     };
-    if let Some(value) = jit_pending_field_value(env, &object, field_index) {
-        return jit_store_value(env, dst, value, pc);
-    }
     let access = DexFieldAccess {
         field_index,
         destination_register: dst as u16,
@@ -4489,6 +4894,51 @@ extern "C" fn jit_rt_iput_field(
     pc: u32,
 ) -> i32 {
     let env = unsafe { &mut *(env as *mut JitObjectEnv) };
+    let dex = env.handler.current_dex_file_index;
+    let program = env.handler.program;
+    if let (Ok(val_reg), Ok(obj_reg)) = (u16::try_from(val), u16::try_from(obj)) {
+        if let Some(object_id) = env.frame.read_object_id(obj_reg) {
+            if let Some((ic_layout, ic_slot)) = program.field_inline_cache(dex, field_index) {
+                let Ok(value) = env.frame.read_value(val_reg) else {
+                    env.resume_pc = Some(pc);
+                    return 1;
+                };
+                if program
+                    .runtime
+                    .borrow_mut()
+                    .instance_fields
+                    .set_object_field_if_layout(object_id, ic_layout, ic_slot, value)
+                {
+                    env.invoked = true;
+                    return 0;
+                }
+            }
+            let Some(value) = jit_frame_value(env, val, pc) else {
+                return 1;
+            };
+            let Some(object) = jit_frame_value(env, obj, pc) else {
+                return 1;
+            };
+            let write = DexFieldWrite {
+                field_index,
+                value_register: val_reg,
+                object_register: obj_reg,
+                value,
+                object,
+            };
+            match env.handler.write_instance_field(write) {
+                Ok(()) => {
+                    env.invoked = true;
+                    jit_seed_field_inline_cache(program, dex, field_index, object_id);
+                    return 0;
+                }
+                Err(_) => {
+                    env.resume_pc = Some(pc);
+                    return 1;
+                }
+            }
+        }
+    }
     let Some(value) = jit_frame_value(env, val, pc) else {
         return 1;
     };
@@ -4499,14 +4949,40 @@ extern "C" fn jit_rt_iput_field(
         env.resume_pc = Some(pc);
         return 1;
     }
-    env.pending_writes.push(DexFieldWrite {
+    let write = DexFieldWrite {
         field_index,
         value_register: val as u16,
         object_register: obj as u16,
         value,
         object,
-    });
-    0
+    };
+    match env.handler.write_instance_field(write) {
+        Ok(()) => {
+            env.invoked = true;
+            0
+        }
+        Err(_) => {
+            env.resume_pc = Some(pc);
+            1
+        }
+    }
+}
+
+// cite: art nterp.cc#NterpGetStaticField
+#[cfg(all(feature = "jit", not(target_family = "wasm")))]
+fn jit_static_field_class_initialized(
+    program: &DexProgram,
+    dex_file_index: usize,
+    field_index: u32,
+) -> bool {
+    let Ok(field) = program.field_id(dex_file_index, field_index) else {
+        return false;
+    };
+    program
+        .runtime
+        .borrow()
+        .initialized_classes
+        .contains(&field.class_descriptor)
 }
 
 #[cfg(all(feature = "jit", not(target_family = "wasm")))]
@@ -4517,6 +4993,14 @@ extern "C" fn jit_rt_sget_int(
     pc: u32,
 ) -> i32 {
     let env = unsafe { &mut *(env as *mut JitObjectEnv) };
+    if !jit_static_field_class_initialized(
+        env.handler.program,
+        env.handler.current_dex_file_index,
+        field_index,
+    ) {
+        env.resume_pc = Some(pc);
+        return 1;
+    }
     let access = DexStaticFieldAccess {
         field_index,
         destination_register: dst as u16,
@@ -4524,6 +5008,9 @@ extern "C" fn jit_rt_sget_int(
     match env.handler.read_static_field(access) {
         Ok(DexStaticFieldReadResult::Value(DexValue::Int(value))) => {
             jit_store_value(env, dst, DexValue::Int(value), pc)
+        }
+        Ok(DexStaticFieldReadResult::Value(DexValue::Float(value))) => {
+            jit_store_value(env, dst, DexValue::Float(value), pc)
         }
         _ => {
             env.resume_pc = Some(pc);
@@ -4540,6 +5027,14 @@ extern "C" fn jit_rt_sget_object(
     pc: u32,
 ) -> i32 {
     let env = unsafe { &mut *(env as *mut JitObjectEnv) };
+    if !jit_static_field_class_initialized(
+        env.handler.program,
+        env.handler.current_dex_file_index,
+        field_index,
+    ) {
+        env.resume_pc = Some(pc);
+        return 1;
+    }
     let access = DexStaticFieldAccess {
         field_index,
         destination_register: dst as u16,
@@ -4549,6 +5044,44 @@ extern "C" fn jit_rt_sget_object(
         Ok(DexStaticFieldReadResult::Throw(_))
         | Ok(DexStaticFieldReadResult::Parked(_))
         | Err(_) => {
+            env.resume_pc = Some(pc);
+            1
+        }
+    }
+}
+
+// cite: art nterp.cc#NterpGetStaticField
+#[cfg(all(feature = "jit", not(target_family = "wasm")))]
+extern "C" fn jit_rt_sget_long(
+    env: *mut std::ffi::c_void,
+    dst: u32,
+    field_index: u32,
+    pc: u32,
+) -> i32 {
+    let env = unsafe { &mut *(env as *mut JitObjectEnv) };
+    if !jit_static_field_class_initialized(
+        env.handler.program,
+        env.handler.current_dex_file_index,
+        field_index,
+    ) {
+        env.resume_pc = Some(pc);
+        return 1;
+    }
+    let access = DexStaticFieldAccess {
+        field_index,
+        destination_register: dst as u16,
+    };
+    match env.handler.read_static_field(access) {
+        Ok(DexStaticFieldReadResult::Value(DexValue::Long(value))) => {
+            match env.frame.set_long_pair(dst as u16, value) {
+                Ok(()) => 0,
+                Err(_) => {
+                    env.resume_pc = Some(pc);
+                    1
+                }
+            }
+        }
+        _ => {
             env.resume_pc = Some(pc);
             1
         }
@@ -4590,44 +5123,558 @@ extern "C" fn jit_rt_bail(env: *mut std::ffi::c_void, pc: u32) -> i32 {
     1
 }
 
-// cite: art quick_exception_handler.cc#DeoptimizeStackVisitor
+// cite: art nterp.cc#NterpGetInstanceField
 #[cfg(all(feature = "jit", not(target_family = "wasm")))]
-extern "C" fn jit_rt_invoke(env: *mut std::ffi::c_void, pc: u32) -> i32 {
+extern "C" fn jit_rt_iget_long(
+    env: *mut std::ffi::c_void,
+    dst: u32,
+    obj: u32,
+    field_index: u32,
+    pc: u32,
+) -> i32 {
     let env = unsafe { &mut *(env as *mut JitObjectEnv) };
-    for write in env.pending_writes.drain(..) {
-        if let Err(error) = env.handler.write_instance_field(write) {
-            env.hard_error = Some(error);
-            return 3;
+    let dex = env.handler.current_dex_file_index;
+    let program = env.handler.program;
+    if let (Ok(dst_reg), Ok(obj_reg)) = (u16::try_from(dst), u16::try_from(obj)) {
+        if let Some(object_id) = env.frame.read_object_id(obj_reg) {
+            if let Some((ic_layout, ic_slot)) = program.field_inline_cache(dex, field_index) {
+                let hit = {
+                    let runtime = program.runtime.borrow();
+                    match runtime
+                        .instance_fields
+                        .object_field_if_layout(object_id, ic_layout, ic_slot)
+                    {
+                        Some(DexValue::Long(value)) => Some(*value),
+                        _ => None,
+                    }
+                };
+                if let Some(value) = hit {
+                    let _ = env.frame.set_long_pair(dst_reg, value);
+                    return 0;
+                }
+            }
+            let Some(object) = jit_frame_value(env, obj, pc) else {
+                return 1;
+            };
+            let access = DexFieldAccess {
+                field_index,
+                destination_register: dst_reg,
+                object_register: obj_reg,
+                object,
+            };
+            let status = match env.handler.read_instance_field(access) {
+                Ok(DexValue::Long(value)) => {
+                    let _ = env.frame.set_long_pair(dst_reg, value);
+                    0
+                }
+                _ => {
+                    env.resume_pc = Some(pc);
+                    return 1;
+                }
+            };
+            jit_seed_field_inline_cache(program, dex, field_index, object_id);
+            return status;
         }
     }
+    let Some(object) = jit_frame_value(env, obj, pc) else {
+        return 1;
+    };
+    let access = DexFieldAccess {
+        field_index,
+        destination_register: dst as u16,
+        object_register: obj as u16,
+        object,
+    };
+    match env.handler.read_instance_field(access) {
+        Ok(DexValue::Long(value)) => match env.frame.set_long_pair(dst as u16, value) {
+            Ok(()) => 0,
+            Err(_) => {
+                env.resume_pc = Some(pc);
+                1
+            }
+        },
+        _ => {
+            env.resume_pc = Some(pc);
+            1
+        }
+    }
+}
+
+// cite: art interpreter_switch_impl-inl.h#ARRAY_LENGTH
+#[cfg(all(feature = "jit", not(target_family = "wasm")))]
+extern "C" fn jit_rt_array_length(
+    env: *mut std::ffi::c_void,
+    dst: u32,
+    array: u32,
+    pc: u32,
+) -> i32 {
+    let env = unsafe { &mut *(env as *mut JitObjectEnv) };
+    let Some(array_val) = jit_frame_value(env, array, pc) else {
+        return 1;
+    };
+    let access = DexArrayLength {
+        destination_register: dst as u16,
+        array_register: array as u16,
+        array: array_val,
+    };
+    match env.handler.array_length(access) {
+        Ok(len) => match env.frame.set_int(dst as u16, len) {
+            Ok(()) => 0,
+            Err(_) => {
+                env.resume_pc = Some(pc);
+                1
+            }
+        },
+        Err(_) => {
+            env.resume_pc = Some(pc);
+            1
+        }
+    }
+}
+
+// cite: art interpreter_switch_impl-inl.h#APUT
+#[cfg(all(feature = "jit", not(target_family = "wasm")))]
+extern "C" fn jit_rt_aput(
+    env: *mut std::ffi::c_void,
+    array: u32,
+    index: u32,
+    src: u32,
+    pc: u32,
+) -> i32 {
+    let env = unsafe { &mut *(env as *mut JitObjectEnv) };
+    let Some(array_val) = jit_frame_value(env, array, pc) else {
+        return 1;
+    };
+    let Some(index_i32) = jit_frame_int(env, index, pc) else {
+        return 1;
+    };
+    let Some(value) = jit_frame_value(env, src, pc) else {
+        return 1;
+    };
+    let write = DexArrayWrite {
+        value_register: src as u16,
+        array_register: array as u16,
+        index_register: index as u16,
+        value,
+        array: array_val,
+        index: index_i32,
+    };
+    match env.handler.write_array(write) {
+        Ok(()) => {
+            env.invoked = true;
+            0
+        }
+        Err(_) => {
+            env.resume_pc = Some(pc);
+            1
+        }
+    }
+}
+
+// cite: art interpreter_switch_impl-inl.h#CHECK_CAST
+#[cfg(all(feature = "jit", not(target_family = "wasm")))]
+extern "C" fn jit_rt_check_cast(
+    env: *mut std::ffi::c_void,
+    reg: u32,
+    type_index: u32,
+    pc: u32,
+) -> i32 {
+    let env = unsafe { &mut *(env as *mut JitObjectEnv) };
+    if let Ok(register) = u16::try_from(reg) {
+        if let Ok(Some(src_desc)) = env.frame.value_class_descriptor(register) {
+            let dex = env.handler.current_dex_file_index;
+            let program = env.handler.program;
+            if let Ok(target_desc) = program.type_descriptor_value(dex, type_index) {
+                if reference_descriptor(&target_desc) == Some(target_desc.as_str())
+                    && program.descriptor_matches_type(src_desc, &target_desc)
+                {
+                    return 0;
+                }
+            }
+        }
+    }
+    let Some(value) = jit_frame_value(env, reg, pc) else {
+        return 1;
+    };
+    let check = DexTypeCheck {
+        type_index,
+        register: reg as u16,
+        value,
+    };
+    match env.handler.check_cast(check) {
+        Ok(DexCheckCastResult::Success) => 0,
+        Ok(DexCheckCastResult::Throw(_)) | Err(_) => {
+            env.resume_pc = Some(pc);
+            1
+        }
+    }
+}
+
+// cite: art quick_trampoline_entrypoints.cc#artQuickResolutionTrampoline
+// cite: art inline_cache.h#InlineCache
+#[cfg(all(feature = "jit", not(target_family = "wasm")))]
+fn jit_apply_invoke_result(
+    env: &mut JitObjectEnv,
+    packed_result: u32,
+    pc: u32,
+    outcome: Result<DexInvocationResult>,
+) -> i32 {
+    match outcome {
+        Ok(DexInvocationResult::Void) => {
+            env.last_result = None;
+            0
+        }
+        Ok(DexInvocationResult::Value(value)) => {
+            if packed_result != 0 {
+                let dst = ((packed_result & 0xffff) >> 1) as u16;
+                let wide = (packed_result & 1) != 0;
+                let status = if wide {
+                    DexPendingResult::from_value(value).write_wide_to_frame(env.frame, dst)
+                } else {
+                    env.frame.set_register(dst, value)
+                };
+                match status {
+                    Ok(()) => 0,
+                    Err(_) => {
+                        env.resume_pc = Some(pc);
+                        1
+                    }
+                }
+            } else {
+                env.last_result = Some(DexPendingResult::from_value(value));
+                0
+            }
+        }
+        Ok(DexInvocationResult::RawValue(raw)) => {
+            if packed_result != 0 {
+                let dst = ((packed_result & 0xffff) >> 1) as u16;
+                let wide = (packed_result & 1) != 0;
+                let status = if wide {
+                    raw.write_wide_to_frame(env.frame, dst)
+                } else {
+                    raw.write_to_frame(env.frame, dst)
+                };
+                match status {
+                    Ok(()) => 0,
+                    Err(_) => {
+                        env.resume_pc = Some(pc);
+                        1
+                    }
+                }
+            } else {
+                env.last_result = Some(raw);
+                0
+            }
+        }
+        Ok(stop @ (DexInvocationResult::Throw(_) | DexInvocationResult::Parked(_))) => {
+            env.stop_result = Some(stop);
+            env.stop_pc = pc;
+            3
+        }
+        Err(error) => {
+            env.hard_error = Some(error);
+            3
+        }
+    }
+}
+
+#[cfg(all(feature = "jit", not(target_family = "wasm")))]
+fn jit_seed_invoke_cache(
+    env: &JitObjectEnv,
+    site_idx: usize,
+    invoke: &crate::jit::CompiledInvoke,
+    receiver_descriptor: Option<&str>,
+) {
+    if invoke.declaring_class_descriptor.is_some() {
+        return;
+    }
+    let Some(slot) = env.invoke_caches.get(site_idx) else {
+        return;
+    };
+    let Ok(mut guard) = slot.try_borrow_mut() else {
+        return;
+    };
+    if guard.is_some() {
+        return;
+    }
+    let program = env.handler.program;
+    let dex = env.handler.current_dex_file_index;
+    let method_key = method_cache_key(dex, invoke.method_index);
+    let resolved = match invoke.kind {
+        DexInvokeKind::Static | DexInvokeKind::Direct => {
+            let caches = program.caches.borrow();
+            if matches!(caches.null_assert_args.get(&method_key), Some(Some(_))) {
+                return;
+            }
+            caches.direct_resolved_methods.get(&method_key).cloned()
+        }
+        DexInvokeKind::Virtual | DexInvokeKind::Interface => {
+            let Some(receiver) = receiver_descriptor else {
+                return;
+            };
+            program
+                .caches
+                .borrow()
+                .virtual_resolved_methods
+                .get(&method_key)
+                .and_then(|by_receiver| by_receiver.get(receiver))
+                .cloned()
+        }
+        DexInvokeKind::Super => None,
+    };
+    let Some(resolved) = resolved else {
+        return;
+    };
+    if resolved.encoded_method.code_offset == 0
+        || is_menu_inflater_inflate_method(&resolved.method)
+        || records_content_view_method(&resolved.method)
+    {
+        return;
+    }
+    if !matches!(program.method_intrinsic(&resolved), Ok(None)) {
+        return;
+    }
+    let Ok(code) = program.code_item(&resolved) else {
+        return;
+    };
+    if code.jit_state.get() != JIT_STATE_COMPILED_OBJ {
+        return;
+    }
+    let Some((compiled, meta)) = code
+        .jit_obj
+        .borrow()
+        .as_ref()
+        .map(|(compiled, meta)| (*compiled, Rc::clone(meta)))
+    else {
+        return;
+    };
+    if code.ins_size as usize != invoke.argument_registers.len() {
+        return;
+    }
+    let Some(first_param_reg) = code.registers_size.checked_sub(code.ins_size) else {
+        return;
+    };
+    let register_count = meta.register_count.max(code.registers_size);
+    *guard = Some(Box::new(JitInvokeCache {
+        receiver_descriptor: receiver_descriptor.map(Rc::from),
+        resolved,
+        code,
+        compiled,
+        meta,
+        register_count,
+        first_param_reg,
+    }));
+}
+
+// cite: art quick_trampoline_entrypoints.cc#artQuickResolutionTrampoline
+// cite: art inline_cache.h#InlineCache
+#[cfg(all(feature = "jit", not(target_family = "wasm")))]
+extern "C" fn jit_rt_invoke(env: *mut std::ffi::c_void, site: u32, packed_result: u32) -> i32 {
+    let env = unsafe { &mut *(env as *mut JitObjectEnv) };
+    let site_idx = site as usize;
+    let Some(invoke) = env.invokes.get(site_idx) else {
+        env.invoked = true;
+        env.resume_pc = Some(site);
+        return 1;
+    };
+    let pc = invoke.pc;
     env.invoked = true;
-    env.resume_pc = Some(pc);
-    1
+
+    let diagnostic_tracing = method_wall_histogram_enabled()
+        || method_count_histogram_enabled()
+        || cached_env_flag(&DEX_TRACE, "WINEDROID_DEX_TRACE")
+        || method_trace_prefixes().is_some()
+        || jit_cgdiff_enabled();
+
+    if !diagnostic_tracing && env.handler.depth + 1 <= MAX_INVOCATION_DEPTH {
+        let cached = env.invoke_caches.get(site_idx).and_then(|slot| {
+            let guard = slot.try_borrow().ok()?;
+            let entry = guard.as_ref()?.downcast_ref::<JitInvokeCache>()?;
+            match &entry.receiver_descriptor {
+                Some(expected) => {
+                    let arg0 = *invoke.argument_registers.first()?;
+                    let actual = env.frame.object_class_descriptor(arg0).ok()??;
+                    (actual == expected.as_ref()).then(|| entry.clone())
+                }
+                None => Some(entry.clone()),
+            }
+        });
+        if let Some(cached) = cached {
+            if let Ok(mut callee_frame) = DexFrame::new_zeroed_from_registers(
+                cached.first_param_reg,
+                cached.register_count,
+                env.frame,
+                &invoke.argument_registers,
+            ) {
+                let program = env.handler.program;
+                let mut callee_handler = DexRunInvocationHandler {
+                    program,
+                    current_dex_file_index: cached.resolved.dex_file_index,
+                    current_class_descriptor: Some(cached.resolved.class_descriptor.clone()),
+                    depth: env.handler.depth + 1,
+                };
+                let (tags_ptr, words_ptr) = callee_frame.raw_parts_mut();
+                let mut callee_env = JitObjectEnv {
+                    frame: &mut callee_frame,
+                    handler: &mut callee_handler,
+                    invokes: &cached.meta.invokes,
+                    invoke_caches: &cached.meta.invoke_caches,
+                    outcome: None,
+                    last_result: None,
+                    resume_pc: None,
+                    stop_result: None,
+                    stop_pc: 0,
+                    hard_error: None,
+                    invoked: false,
+                };
+                let status = unsafe {
+                    cached.compiled.call_direct(
+                        &mut callee_env as *mut JitObjectEnv as *mut std::ffi::c_void,
+                        tags_ptr,
+                        words_ptr,
+                    )
+                };
+                let JitObjectEnv {
+                    outcome,
+                    resume_pc,
+                    stop_result,
+                    stop_pc,
+                    hard_error,
+                    invoked: callee_invoked,
+                    ..
+                } = callee_env;
+                if hard_error.is_none() {
+                    if status == crate::jit::JIT_STATUS_RETURN_VOID {
+                        env.last_result = None;
+                        return 0;
+                    }
+                    if (status >> 16) == crate::jit::JIT_STATUS_RETURN_PRIM_TAG {
+                        let src_reg = (status & 0xffff) as u16;
+                        if packed_result != 0 {
+                            let dst = ((packed_result & 0xffff) >> 1) as u16;
+                            let wide = (packed_result & 1) != 0;
+                            if callee_frame.copy_return_primitive_to(src_reg, env.frame, dst, wide)
+                            {
+                                return 0;
+                            }
+                        } else if let Some(exec_res) = callee_frame.read_return_primitive(src_reg) {
+                            return jit_apply_invoke_result(
+                                env,
+                                0,
+                                pc,
+                                Ok(invocation_result_from_execution(exec_res)),
+                            );
+                        }
+                    } else if (status >> 16) == crate::jit::JIT_STATUS_RETURN_OBJ_TAG {
+                        let src_reg = (status & 0xffff) as u16;
+                        if packed_result != 0 && (packed_result & 1) == 0 {
+                            let dst = ((packed_result & 0xffff) >> 1) as u16;
+                            if env
+                                .frame
+                                .copy_register_from_frame(dst, &callee_frame, src_reg)
+                                .is_ok()
+                            {
+                                return 0;
+                            }
+                        } else {
+                            let value = callee_frame.read_value(src_reg).unwrap_or(DexValue::Null);
+                            return jit_apply_invoke_result(
+                                env,
+                                packed_result,
+                                pc,
+                                Ok(DexInvocationResult::Value(value)),
+                            );
+                        }
+                    }
+                }
+                let finished = program.finish_compiled_object_frame(
+                    &cached.resolved,
+                    &cached.code,
+                    &callee_frame,
+                    &cached.meta,
+                    &mut callee_handler,
+                    status,
+                    outcome,
+                    resume_pc,
+                    stop_result,
+                    stop_pc,
+                    hard_error,
+                    callee_invoked,
+                    None,
+                );
+                if let Some(exec_result) = finished {
+                    let inv_result = exec_result
+                        .map(invocation_result_from_execution)
+                        .map_err(|error| method_execution_error(&cached.resolved, error));
+                    return jit_apply_invoke_result(env, packed_result, pc, inv_result);
+                }
+            }
+        }
+    }
+
+    let receiver_descriptor = matches!(
+        invoke.kind,
+        DexInvokeKind::Virtual | DexInvokeKind::Interface
+    )
+    .then(|| {
+        let arg0 = *invoke.argument_registers.first()?;
+        env.frame
+            .object_class_descriptor(arg0)
+            .ok()
+            .flatten()
+            .map(str::to_owned)
+    })
+    .flatten();
+
+    let saved_class = invoke
+        .declaring_class_descriptor
+        .as_ref()
+        .map(|descriptor| {
+            std::mem::replace(
+                &mut env.handler.current_class_descriptor,
+                Some(descriptor.as_ref().to_owned()),
+            )
+        });
+    let frame_invocation = DexInvocationFrame::new(
+        invoke.kind,
+        invoke.range,
+        invoke.method_index,
+        invoke.argument_registers.clone(),
+        env.frame,
+    );
+    let outcome = env.handler.invoke_from_frame(frame_invocation);
+    if let Some(previous) = saved_class {
+        env.handler.current_class_descriptor = previous;
+    }
+    let status = jit_apply_invoke_result(env, packed_result, pc, outcome);
+    if status == 0 && !diagnostic_tracing {
+        jit_seed_invoke_cache(env, site_idx, invoke, receiver_descriptor.as_deref());
+    }
+    status
 }
 
 #[cfg(all(feature = "jit", not(target_family = "wasm")))]
 extern "C" fn jit_rt_move_result(env: *mut std::ffi::c_void, dst: u32, wide: u32, pc: u32) -> i32 {
     let env = unsafe { &mut *(env as *mut JitObjectEnv) };
-    let Some(value) = env.last_result.take() else {
+    let Some(result) = env.last_result.take() else {
         env.resume_pc = Some(pc);
         return 1;
     };
-    if wide != 0 {
-        let Some(register) = jit_register(dst, env, pc) else {
-            return 1;
-        };
-        if env.frame.set_register(register, value.clone()).is_err() {
-            env.resume_pc = Some(pc);
-            return 1;
-        }
-        if env.frame.set_register(register + 1, value).is_err() {
-            env.resume_pc = Some(pc);
-            return 1;
-        }
-    } else if jit_store_value(env, dst, value, pc) != 0 {
+    let Some(register) = jit_register(dst, env, pc) else {
         return 1;
+    };
+    let status = if wide != 0 {
+        result.write_wide_to_frame(env.frame, register)
+    } else {
+        result.write_to_frame(env.frame, register)
+    };
+    match status {
+        Ok(()) => 0,
+        Err(_) => {
+            env.resume_pc = Some(pc);
+            1
+        }
     }
-    0
 }
 
 #[cfg(all(feature = "jit", not(target_family = "wasm")))]
@@ -4682,7 +5729,7 @@ extern "C" fn jit_rt_get_long(
 extern "C" fn jit_rt_set_long(env: *mut std::ffi::c_void, reg: u32, val: i64) {
     let env = unsafe { &mut *(env as *mut JitObjectEnv) };
     if let Ok(register) = u16::try_from(reg) {
-        let _ = env.frame.set_long(register, val);
+        let _ = env.frame.set_long_pair(register, val);
     }
 }
 
@@ -4726,12 +5773,6 @@ extern "C" fn jit_rt_new_instance(
     pc: u32,
 ) -> i32 {
     let env = unsafe { &mut *(env as *mut JitObjectEnv) };
-    for write in env.pending_writes.drain(..) {
-        if let Err(error) = env.handler.write_instance_field(write) {
-            env.hard_error = Some(error);
-            return 3;
-        }
-    }
     env.invoked = true;
     match env
         .handler
@@ -4775,12 +5816,6 @@ extern "C" fn jit_rt_const_class(
     pc: u32,
 ) -> i32 {
     let env = unsafe { &mut *(env as *mut JitObjectEnv) };
-    for write in env.pending_writes.drain(..) {
-        if let Err(error) = env.handler.write_instance_field(write) {
-            env.hard_error = Some(error);
-            return 3;
-        }
-    }
     env.invoked = true;
     match env.handler.load_class(dex_interpreter::DexClassAccess {
         type_index,

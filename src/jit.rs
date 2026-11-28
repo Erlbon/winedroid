@@ -98,12 +98,12 @@ pub enum JitBinOp {
     Ushr,
 }
 
-pub struct CompiledMethod {
-    _module: JITModule,
+#[derive(Clone, Copy)]
+pub struct CompiledIntegerFn {
     entry: *const u8,
 }
 
-impl CompiledMethod {
+impl CompiledIntegerFn {
     pub fn call(&self, registers: &[i32]) -> i32 {
         let func: extern "C" fn(*const i32, usize) -> i32 =
             unsafe { std::mem::transmute(self.entry) };
@@ -111,19 +111,91 @@ impl CompiledMethod {
     }
 }
 
-// cite: art jit-inl.h#Jit::AddSamples
-const HOT_METHOD_THRESHOLD: u32 = 8;
+#[cfg_attr(not(test), allow(dead_code))]
+pub struct CompiledMethod {
+    _module: JITModule,
+    entry: *const u8,
+}
 
+#[cfg_attr(not(test), allow(dead_code))]
+impl CompiledMethod {
+    pub fn call(&self, registers: &[i32]) -> i32 {
+        CompiledIntegerFn { entry: self.entry }.call(registers)
+    }
+}
+
+// cite: art jit_code_cache.cc#AddMethod
+struct SharedIntCompiler {
+    module: JITModule,
+    ctx: cranelift_codegen::Context,
+    builder_ctx: FunctionBuilderContext,
+    next_id: u64,
+}
+
+impl SharedIntCompiler {
+    fn new() -> Option<Self> {
+        let mut flag_builder = settings::builder();
+        flag_builder.set("opt_level", "speed").ok()?;
+        let isa = cranelift_native::builder()
+            .ok()?
+            .finish(settings::Flags::new(flag_builder))
+            .ok()?;
+        let builder = JITBuilder::with_isa(isa, cranelift_module::default_libcall_names());
+        let module = JITModule::new(builder);
+        let ctx = module.make_context();
+        Some(Self {
+            module,
+            ctx,
+            builder_ctx: FunctionBuilderContext::new(),
+            next_id: 0,
+        })
+    }
+
+    fn compile(&mut self, ops: &[JitOp], register_count: u16) -> Option<CompiledIntegerFn> {
+        let id = self.next_id;
+        self.next_id += 1;
+        let name = format!("jit_int_{id}");
+        let entry = define_integer_method(
+            &mut self.module,
+            &mut self.ctx,
+            &mut self.builder_ctx,
+            &name,
+            ops,
+            register_count,
+        )?;
+        Some(CompiledIntegerFn { entry })
+    }
+}
+
+// cite: art jit-inl.h#Jit::AddSamples
+const HOT_METHOD_THRESHOLD: u32 = 512;
+
+pub fn hot_method_threshold() -> u32 {
+    static THRESHOLD: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *THRESHOLD.get_or_init(|| {
+        std::env::var("WD_JIT_THRESHOLD")
+            .ok()
+            .and_then(|value| value.parse::<u32>().ok())
+            .filter(|&value| value > 0)
+            .unwrap_or(HOT_METHOD_THRESHOLD)
+    })
+}
+
+#[cfg(test)]
 enum JitEntry {
     Counting(u32),
-    Compiled(CompiledMethod),
+    Compiled(CompiledIntegerFn),
     Unsupported,
 }
 
 #[derive(Default)]
 pub struct JitCache {
-    entries: std::collections::HashMap<(usize, u32), JitEntry>,
-    object_entries: std::collections::HashMap<(usize, u32), ObjectJitEntry>,
+    shared_int: Option<SharedIntCompiler>,
+    shared_object: Option<SharedObjectCompiler>,
+    #[cfg(test)]
+    entries: crate::fxhash::FxHashMap<(usize, u32), JitEntry>,
+    #[cfg(test)]
+    object_entries: crate::fxhash::FxHashMap<(usize, u32), ObjectJitEntry>,
 }
 
 impl JitCache {
@@ -131,27 +203,50 @@ impl JitCache {
         Self::default()
     }
 
-    pub fn advance_integer(
+    pub fn compile_integer_now(
         &mut self,
         dex_file_index: usize,
         code_offset: u32,
         instructions: &[u16],
         register_count: u16,
-    ) -> bool {
-        let key = (dex_file_index, code_offset);
-        let entry = self.entries.entry(key).or_insert(JitEntry::Counting(0));
+    ) -> Option<CompiledIntegerFn> {
+        if self.shared_int.is_none() {
+            self.shared_int = SharedIntCompiler::new();
+        }
+        let compiled = decode_integer_subset(instructions)
+            .and_then(|ops| self.shared_int.as_mut()?.compile(&ops, register_count))?;
+        trace::event(
+            "jit",
+            format!(
+                "compiled method dex={dex_file_index} offset={code_offset} registers={register_count}"
+            ),
+        );
+        Some(compiled)
+    }
 
-        match entry {
-            JitEntry::Unsupported => false,
-            JitEntry::Compiled(_) => true,
-            JitEntry::Counting(count) => {
+    #[cfg(test)]
+    pub fn resolve_or_compile_integer(
+        &mut self,
+        dex_file_index: usize,
+        code_offset: u32,
+        instructions: &[u16],
+        register_count: u16,
+    ) -> Option<CompiledIntegerFn> {
+        let key = (dex_file_index, code_offset);
+        match self.entries.get_mut(&key) {
+            Some(JitEntry::Compiled(compiled)) => Some(*compiled),
+            Some(JitEntry::Unsupported) => None,
+            Some(JitEntry::Counting(count)) => {
                 *count += 1;
-                if *count < HOT_METHOD_THRESHOLD {
-                    return false;
+                if *count < hot_method_threshold() {
+                    return None;
                 }
-                match decode_integer_subset(instructions)
-                    .and_then(|ops| compile(&ops, register_count))
-                {
+                if self.shared_int.is_none() {
+                    self.shared_int = SharedIntCompiler::new();
+                }
+                let compiled = decode_integer_subset(instructions)
+                    .and_then(|ops| self.shared_int.as_mut()?.compile(&ops, register_count));
+                match compiled {
                     Some(compiled) => {
                         trace::event(
                             "jit",
@@ -159,22 +254,19 @@ impl JitCache {
                                 "compiled method dex={dex_file_index} offset={code_offset} registers={register_count}"
                             ),
                         );
-                        *entry = JitEntry::Compiled(compiled);
-                        true
+                        self.entries.insert(key, JitEntry::Compiled(compiled));
+                        Some(compiled)
                     }
                     None => {
-                        *entry = JitEntry::Unsupported;
-                        false
+                        self.entries.insert(key, JitEntry::Unsupported);
+                        None
                     }
                 }
             }
-        }
-    }
-
-    pub fn peek_integer(&self, dex_file_index: usize, code_offset: u32) -> Option<&CompiledMethod> {
-        match self.entries.get(&(dex_file_index, code_offset)) {
-            Some(JitEntry::Compiled(compiled)) => Some(compiled),
-            _ => None,
+            None => {
+                self.entries.insert(key, JitEntry::Counting(1));
+                None
+            }
         }
     }
 
@@ -187,10 +279,7 @@ impl JitCache {
         register_count: u16,
         registers: &[i32],
     ) -> Option<i32> {
-        if !self.advance_integer(dex_file_index, code_offset, instructions, register_count) {
-            return None;
-        }
-        self.peek_integer(dex_file_index, code_offset)
+        self.resolve_or_compile_integer(dex_file_index, code_offset, instructions, register_count)
             .map(|compiled| compiled.call(registers))
     }
 }
@@ -428,6 +517,39 @@ fn sign_extend_4(value: u8) -> i32 {
 }
 
 pub fn compile(ops: &[JitOp], register_count: u16) -> Option<CompiledMethod> {
+    let mut flag_builder = settings::builder();
+    flag_builder.set("opt_level", "speed").ok()?;
+    let isa_builder = cranelift_native::builder().ok()?;
+    let isa = isa_builder
+        .finish(settings::Flags::new(flag_builder))
+        .ok()?;
+
+    let builder = JITBuilder::with_isa(isa, cranelift_module::default_libcall_names());
+    let mut module = JITModule::new(builder);
+    let mut ctx = module.make_context();
+    let mut builder_ctx = FunctionBuilderContext::new();
+    let entry = define_integer_method(
+        &mut module,
+        &mut ctx,
+        &mut builder_ctx,
+        "jit_method",
+        ops,
+        register_count,
+    )?;
+    Some(CompiledMethod {
+        _module: module,
+        entry,
+    })
+}
+
+fn define_integer_method(
+    module: &mut JITModule,
+    ctx: &mut cranelift_codegen::Context,
+    builder_ctx: &mut FunctionBuilderContext,
+    name: &str,
+    ops: &[JitOp],
+    register_count: u16,
+) -> Option<*const u8> {
     if ops.is_empty() || register_count == 0 {
         return None;
     }
@@ -472,24 +594,13 @@ pub fn compile(ops: &[JitOp], register_count: u16) -> Option<CompiledMethod> {
         }
     }
 
-    let mut flag_builder = settings::builder();
-    flag_builder.set("opt_level", "speed").ok()?;
-    let isa_builder = cranelift_native::builder().ok()?;
-    let isa = isa_builder
-        .finish(settings::Flags::new(flag_builder))
-        .ok()?;
-
-    let builder = JITBuilder::with_isa(isa, cranelift_module::default_libcall_names());
-    let mut module = JITModule::new(builder);
-
-    let mut ctx = module.make_context();
+    module.clear_context(ctx);
     let ptr = module.target_config().pointer_type();
     ctx.func.signature.params.push(AbiParam::new(ptr));
     ctx.func.signature.params.push(AbiParam::new(ptr));
     ctx.func.signature.returns.push(AbiParam::new(types::I32));
 
-    let mut builder_ctx = FunctionBuilderContext::new();
-    let mut fb = FunctionBuilder::new(&mut ctx.func, &mut builder_ctx);
+    let mut fb = FunctionBuilder::new(&mut ctx.func, builder_ctx);
 
     let vars: Vec<Variable> = (0..register_count)
         .map(|_| fb.declare_var(types::I32))
@@ -640,17 +751,13 @@ pub fn compile(ops: &[JitOp], register_count: u16) -> Option<CompiledMethod> {
     fb.finalize();
 
     let func_id = module
-        .declare_function("jit_method", Linkage::Export, &ctx.func.signature)
+        .declare_function(name, Linkage::Export, &ctx.func.signature)
         .ok()?;
-    module.define_function(func_id, &mut ctx).ok()?;
-    module.clear_context(&mut ctx);
+    module.define_function(func_id, ctx).ok()?;
+    module.clear_context(ctx);
     module.finalize_definitions().ok()?;
 
-    let entry = module.get_finalized_function(func_id);
-    Some(CompiledMethod {
-        _module: module,
-        entry,
-    })
+    Some(module.get_finalized_function(func_id))
 }
 
 fn int_cc(cmp: JitCmp) -> cranelift_codegen::ir::condcodes::IntCC {
@@ -771,11 +878,28 @@ pub struct ObjectMethodAbi {
         field_index: u32,
         pc: u32,
     ) -> i32,
+    pub iget_long: extern "C" fn(
+        env: *mut std::ffi::c_void,
+        dst: u32,
+        obj: u32,
+        field_index: u32,
+        pc: u32,
+    ) -> i32,
+    pub array_length:
+        extern "C" fn(env: *mut std::ffi::c_void, dst: u32, array: u32, pc: u32) -> i32,
+    pub aput:
+        extern "C" fn(env: *mut std::ffi::c_void, array: u32, index: u32, src: u32, pc: u32) -> i32,
+    pub check_cast:
+        extern "C" fn(env: *mut std::ffi::c_void, reg: u32, type_index: u32, pc: u32) -> i32,
+    pub aget_wide:
+        extern "C" fn(env: *mut std::ffi::c_void, dst: u32, array: u32, index: u32, pc: u32) -> i32,
     pub sget_int:
         extern "C" fn(env: *mut std::ffi::c_void, dst: u32, field_index: u32, pc: u32) -> i32,
     pub sget_object:
         extern "C" fn(env: *mut std::ffi::c_void, dst: u32, field_index: u32, pc: u32) -> i32,
-    pub invoke: extern "C" fn(env: *mut std::ffi::c_void, pc: u32) -> i32,
+    pub sget_long:
+        extern "C" fn(env: *mut std::ffi::c_void, dst: u32, field_index: u32, pc: u32) -> i32,
+    pub invoke: extern "C" fn(env: *mut std::ffi::c_void, site: u32, packed_result: u32) -> i32,
     pub move_result: extern "C" fn(env: *mut std::ffi::c_void, dst: u32, wide: u32, pc: u32) -> i32,
     pub return_int: extern "C" fn(env: *mut std::ffi::c_void, src: u32, pc: u32) -> i32,
     pub return_void: extern "C" fn(env: *mut std::ffi::c_void),
@@ -825,6 +949,30 @@ pub enum ObjectOp {
         dst: u16,
         src: u16,
     },
+    MoveWide {
+        dst: u16,
+        src: u16,
+        pc: u32,
+    },
+    IntDivRem {
+        dst: u16,
+        a: u16,
+        b: u16,
+        is_rem: bool,
+        pc: u32,
+    },
+    IntDivRemLit {
+        dst: u16,
+        src: u16,
+        literal: i32,
+        is_rem: bool,
+        pc: u32,
+    },
+    FloatNeg {
+        dst: u16,
+        src: u16,
+        pc: u32,
+    },
     IgetInt {
         dst: u16,
         obj: u16,
@@ -837,10 +985,44 @@ pub enum ObjectOp {
         index: u16,
         pc: u32,
     },
+    ArrayGetWide {
+        dst: u16,
+        array: u16,
+        index: u16,
+        pc: u32,
+    },
     IgetObject {
         dst: u16,
         obj: u16,
         field_index: u32,
+        pc: u32,
+    },
+    IgetLong {
+        dst: u16,
+        obj: u16,
+        field_index: u32,
+        pc: u32,
+    },
+    ArrayLength {
+        dst: u16,
+        array: u16,
+        pc: u32,
+    },
+    ArraySet {
+        array: u16,
+        index: u16,
+        src: u16,
+        pc: u32,
+    },
+    CheckCast {
+        reg: u16,
+        type_index: u32,
+        pc: u32,
+    },
+    CmpLong {
+        dst: u16,
+        a: u16,
+        b: u16,
         pc: u32,
     },
     IputField {
@@ -855,6 +1037,11 @@ pub enum ObjectOp {
         pc: u32,
     },
     SgetObject {
+        dst: u16,
+        field_index: u32,
+        pc: u32,
+    },
+    SgetLong {
         dst: u16,
         field_index: u32,
         pc: u32,
@@ -1015,11 +1202,42 @@ pub enum JitShiftOp {
     Ushr,
 }
 
+const REG_TAG_NULL: i64 = 1;
+const REG_TAG_INT: i64 = 2;
+const REG_TAG_LONG: i64 = 3;
+const REG_TAG_FLOAT: i64 = 4;
+const REG_TAG_STRING: i64 = 5;
+const REG_TAG_OBJECT: i64 = 7;
+
+pub const JIT_STATUS_RETURN_VOID: i32 = 4;
+pub const JIT_STATUS_RETURN_PRIM_TAG: i32 = 5;
+pub const JIT_STATUS_RETURN_OBJ_TAG: i32 = 6;
+
+#[derive(Clone, Copy)]
+pub struct CompiledObjectFn {
+    entry: *const u8,
+}
+
+impl CompiledObjectFn {
+    pub unsafe fn call_direct(
+        &self,
+        env: *mut std::ffi::c_void,
+        tags_ptr: *mut u8,
+        words_ptr: *mut u64,
+    ) -> i32 {
+        let func: extern "C" fn(*mut std::ffi::c_void, *mut u8, *mut u64) -> i32 =
+            std::mem::transmute(self.entry);
+        func(env, tags_ptr, words_ptr)
+    }
+}
+
+#[cfg(test)]
 pub struct CompiledObjectMethod {
     _module: JITModule,
     entry: *const u8,
 }
 
+#[cfg(test)]
 impl CompiledObjectMethod {
     pub unsafe fn call(&self, env: *mut std::ffi::c_void) -> i32 {
         let func: extern "C" fn(*mut std::ffi::c_void) -> i32 = std::mem::transmute(self.entry);
@@ -1057,9 +1275,33 @@ fn object_int_stable_registers(ops: &[ObjectOp], first_param_reg: u16) -> Vec<bo
                     note(*dst);
                     note(*src);
                 }
+                ObjectOp::MoveWide { dst, src, .. } => {
+                    note(*dst);
+                    note(dst.saturating_add(1));
+                    note(*src);
+                    note(src.saturating_add(1));
+                }
+                ObjectOp::IntDivRem { dst, a, b, .. } => {
+                    note(*dst);
+                    note(*a);
+                    note(*b);
+                }
+                ObjectOp::IntDivRemLit { dst, src, .. } | ObjectOp::FloatNeg { dst, src, .. } => {
+                    note(*dst);
+                    note(*src);
+                }
                 ObjectOp::IgetInt { dst, obj, .. } | ObjectOp::IgetObject { dst, obj, .. } => {
                     note(*dst);
                     note(*obj);
+                }
+                ObjectOp::IgetLong { dst, obj, .. } => {
+                    note(*dst);
+                    note(dst.saturating_add(1));
+                    note(*obj);
+                }
+                ObjectOp::ArrayLength { dst, array, .. } => {
+                    note(*dst);
+                    note(*array);
                 }
                 ObjectOp::ArrayGet {
                     dst, array, index, ..
@@ -1068,11 +1310,38 @@ fn object_int_stable_registers(ops: &[ObjectOp], first_param_reg: u16) -> Vec<bo
                     note(*array);
                     note(*index);
                 }
+                ObjectOp::ArrayGetWide {
+                    dst, array, index, ..
+                } => {
+                    note(*dst);
+                    note(dst.saturating_add(1));
+                    note(*array);
+                    note(*index);
+                }
+                ObjectOp::ArraySet {
+                    array, index, src, ..
+                } => {
+                    note(*array);
+                    note(*index);
+                    note(*src);
+                }
+                ObjectOp::CheckCast { reg, .. } => note(*reg),
+                ObjectOp::CmpLong { dst, a, b, .. } => {
+                    note(*dst);
+                    note(*a);
+                    note(a.saturating_add(1));
+                    note(*b);
+                    note(b.saturating_add(1));
+                }
                 ObjectOp::IputField { val, obj, .. } => {
                     note(*val);
                     note(*obj);
                 }
                 ObjectOp::SgetInt { dst, .. } | ObjectOp::SgetObject { dst, .. } => note(*dst),
+                ObjectOp::SgetLong { dst, .. } => {
+                    note(*dst);
+                    note(dst.saturating_add(1));
+                }
                 ObjectOp::IfCmp { a, b, .. } => {
                     note(*a);
                     note(*b);
@@ -1085,11 +1354,17 @@ fn object_int_stable_registers(ops: &[ObjectOp], first_param_reg: u16) -> Vec<bo
                     }
                 }
                 ObjectOp::Return { src, .. } | ObjectOp::ReturnObject { src } => note(*src),
-                ObjectOp::LongConst { dst, .. } => note(*dst),
+                ObjectOp::LongConst { dst, .. } => {
+                    note(*dst);
+                    note(dst.saturating_add(1));
+                }
                 ObjectOp::LongBinOp { dst, a, b, .. } => {
                     note(*dst);
+                    note(dst.saturating_add(1));
                     note(*a);
+                    note(a.saturating_add(1));
                     note(*b);
+                    note(b.saturating_add(1));
                 }
                 ObjectOp::FloatBinOp { dst, a, b, .. } => {
                     note(*dst);
@@ -1109,12 +1384,20 @@ fn object_int_stable_registers(ops: &[ObjectOp], first_param_reg: u16) -> Vec<bo
                     dst, src, amount, ..
                 } => {
                     note(*dst);
+                    note(dst.saturating_add(1));
                     note(*src);
+                    note(src.saturating_add(1));
                     note(*amount);
                 }
-                ObjectOp::IntToLong { dst, src, .. } | ObjectOp::LongToInt { dst, src, .. } => {
+                ObjectOp::IntToLong { dst, src, .. } => {
+                    note(*dst);
+                    note(dst.saturating_add(1));
+                    note(*src);
+                }
+                ObjectOp::LongToInt { dst, src, .. } => {
                     note(*dst);
                     note(*src);
+                    note(src.saturating_add(1));
                 }
                 ObjectOp::FloatBits { dst, src, .. } | ObjectOp::BitsToFloat { dst, src, .. } => {
                     note(*dst);
@@ -1132,12 +1415,13 @@ fn object_int_stable_registers(ops: &[ObjectOp], first_param_reg: u16) -> Vec<bo
     for op in ops {
         match op {
             ObjectOp::Const { dst, .. } => int_use[*dst as usize] = true,
-            ObjectOp::BinOp { dst, a, b, .. } => {
+            ObjectOp::BinOp { dst, a, b, .. } | ObjectOp::IntDivRem { dst, a, b, .. } => {
                 int_use[*dst as usize] = true;
                 int_use[*a as usize] = true;
                 int_use[*b as usize] = true;
             }
             ObjectOp::IgetInt { dst, .. } => int_use[*dst as usize] = true,
+            ObjectOp::ArrayLength { dst, .. } => int_use[*dst as usize] = true,
             ObjectOp::InstanceOf { dst, .. } => int_use[*dst as usize] = true,
             ObjectOp::SgetInt { dst, .. } => int_use[*dst as usize] = true,
             ObjectOp::IfCmp { a, b, .. } => {
@@ -1146,11 +1430,15 @@ fn object_int_stable_registers(ops: &[ObjectOp], first_param_reg: u16) -> Vec<bo
             }
             ObjectOp::IfZero { a, .. } => int_use[*a as usize] = true,
             ObjectOp::Return { src, .. } => int_use[*src as usize] = true,
-            ObjectOp::BinOpLit { dst, src, .. } | ObjectOp::UnOp { dst, src, .. } => {
+            ObjectOp::BinOpLit { dst, src, .. }
+            | ObjectOp::IntDivRemLit { dst, src, .. }
+            | ObjectOp::UnOp { dst, src, .. } => {
                 int_use[*dst as usize] = true;
                 int_use[*src as usize] = true;
             }
-            ObjectOp::CmpFloat { dst, .. } => int_use[*dst as usize] = true,
+            ObjectOp::CmpFloat { dst, .. } | ObjectOp::CmpLong { dst, .. } => {
+                int_use[*dst as usize] = true;
+            }
             _ => {}
         }
     }
@@ -1160,6 +1448,8 @@ fn object_int_stable_registers(ops: &[ObjectOp], first_param_reg: u16) -> Vec<bo
         match op {
             ObjectOp::Const { .. }
             | ObjectOp::BinOp { .. }
+            | ObjectOp::IntDivRem { .. }
+            | ObjectOp::IntDivRemLit { .. }
             | ObjectOp::SgetInt { .. }
             | ObjectOp::IfCmp { .. }
             | ObjectOp::IfZero { .. }
@@ -1170,17 +1460,59 @@ fn object_int_stable_registers(ops: &[ObjectOp], first_param_reg: u16) -> Vec<bo
             | ObjectOp::BinOpLit { .. }
             | ObjectOp::UnOp { .. }
             | ObjectOp::ReturnVoid => {}
+            ObjectOp::FloatNeg { dst, src, .. } => {
+                disqualified[*dst as usize] = true;
+                disqualified[*src as usize] = true;
+            }
+            ObjectOp::MoveWide { dst, src, .. } => {
+                disqualified[*dst as usize] = true;
+                disqualified[dst.saturating_add(1) as usize] = true;
+                disqualified[*src as usize] = true;
+                disqualified[src.saturating_add(1) as usize] = true;
+            }
+            ObjectOp::ArrayGetWide {
+                dst, array, index, ..
+            } => {
+                disqualified[*dst as usize] = true;
+                disqualified[dst.saturating_add(1) as usize] = true;
+                disqualified[*array as usize] = true;
+                disqualified[*index as usize] = true;
+            }
+            ObjectOp::SgetLong { dst, .. } => {
+                disqualified[*dst as usize] = true;
+                disqualified[dst.saturating_add(1) as usize] = true;
+            }
             ObjectOp::IgetInt { obj, .. } => disqualified[*obj as usize] = true,
             ObjectOp::IgetObject { dst, obj, .. } => {
                 disqualified[*dst as usize] = true;
                 disqualified[*obj as usize] = true;
             }
+            ObjectOp::IgetLong { dst, obj, .. } => {
+                disqualified[*dst as usize] = true;
+                disqualified[dst.saturating_add(1) as usize] = true;
+                disqualified[*obj as usize] = true;
+            }
+            ObjectOp::ArrayLength { array, .. } => disqualified[*array as usize] = true,
             ObjectOp::ArrayGet {
                 dst, array, index, ..
             } => {
                 disqualified[*dst as usize] = true;
                 disqualified[*array as usize] = true;
                 disqualified[*index as usize] = true;
+            }
+            ObjectOp::ArraySet {
+                array, index, src, ..
+            } => {
+                disqualified[*array as usize] = true;
+                disqualified[*index as usize] = true;
+                disqualified[*src as usize] = true;
+            }
+            ObjectOp::CheckCast { reg, .. } => disqualified[*reg as usize] = true,
+            ObjectOp::CmpLong { a, b, .. } => {
+                disqualified[*a as usize] = true;
+                disqualified[a.saturating_add(1) as usize] = true;
+                disqualified[*b as usize] = true;
+                disqualified[b.saturating_add(1) as usize] = true;
             }
             ObjectOp::IputField { val, obj, .. } => {
                 disqualified[*val as usize] = true;
@@ -1202,18 +1534,32 @@ fn object_int_stable_registers(ops: &[ObjectOp], first_param_reg: u16) -> Vec<bo
                 }
             }
             ObjectOp::ReturnObject { src } => disqualified[*src as usize] = true,
-            ObjectOp::LongConst { dst, .. } => disqualified[*dst as usize] = true,
+            ObjectOp::LongConst { dst, .. } => {
+                disqualified[*dst as usize] = true;
+                disqualified[dst.saturating_add(1) as usize] = true;
+            }
             ObjectOp::LongBinOp { dst, a, b, .. } => {
                 disqualified[*dst as usize] = true;
+                disqualified[dst.saturating_add(1) as usize] = true;
                 disqualified[*a as usize] = true;
+                disqualified[a.saturating_add(1) as usize] = true;
                 disqualified[*b as usize] = true;
+                disqualified[b.saturating_add(1) as usize] = true;
             }
             ObjectOp::LongShift { dst, src, .. } => {
                 disqualified[*dst as usize] = true;
+                disqualified[dst.saturating_add(1) as usize] = true;
                 disqualified[*src as usize] = true;
+                disqualified[src.saturating_add(1) as usize] = true;
             }
-            ObjectOp::IntToLong { dst, .. } => disqualified[*dst as usize] = true,
-            ObjectOp::LongToInt { src, .. } => disqualified[*src as usize] = true,
+            ObjectOp::IntToLong { dst, .. } => {
+                disqualified[*dst as usize] = true;
+                disqualified[dst.saturating_add(1) as usize] = true;
+            }
+            ObjectOp::LongToInt { src, .. } => {
+                disqualified[*src as usize] = true;
+                disqualified[src.saturating_add(1) as usize] = true;
+            }
             ObjectOp::FloatBits { src, .. } => disqualified[*src as usize] = true,
             ObjectOp::BitsToFloat { dst, .. } => disqualified[*dst as usize] = true,
             ObjectOp::FloatBinOp { dst, a, b, .. } => {
@@ -1258,12 +1604,15 @@ fn object_long_stable_registers(
     for op in ops {
         match op {
             ObjectOp::Const { dst, .. } => note_non_long(&mut has_non_long_touch, *dst),
-            ObjectOp::BinOp { dst, a, b, .. } => {
+            ObjectOp::BinOp { dst, a, b, .. } | ObjectOp::IntDivRem { dst, a, b, .. } => {
                 note_non_long(&mut has_non_long_touch, *dst);
                 note_non_long(&mut has_non_long_touch, *a);
                 note_non_long(&mut has_non_long_touch, *b);
             }
-            ObjectOp::BinOpLit { dst, src, .. } | ObjectOp::UnOp { dst, src, .. } => {
+            ObjectOp::BinOpLit { dst, src, .. }
+            | ObjectOp::IntDivRemLit { dst, src, .. }
+            | ObjectOp::UnOp { dst, src, .. }
+            | ObjectOp::FloatNeg { dst, src, .. } => {
                 note_non_long(&mut has_non_long_touch, *dst);
                 note_non_long(&mut has_non_long_touch, *src);
             }
@@ -1272,6 +1621,24 @@ fn object_long_stable_registers(
             | ObjectOp::ConstClass { dst, .. }
             | ObjectOp::SgetInt { dst, .. }
             | ObjectOp::SgetObject { dst, .. } => note_non_long(&mut has_non_long_touch, *dst),
+            ObjectOp::SgetLong { dst, .. } => {
+                note_non_long(&mut has_non_long_touch, *dst);
+                note_non_long(&mut has_non_long_touch, dst.saturating_add(1));
+            }
+            ObjectOp::MoveWide { dst, src, .. } => {
+                note_non_long(&mut has_non_long_touch, *dst);
+                note_non_long(&mut has_non_long_touch, dst.saturating_add(1));
+                note_non_long(&mut has_non_long_touch, *src);
+                note_non_long(&mut has_non_long_touch, src.saturating_add(1));
+            }
+            ObjectOp::ArrayGetWide {
+                dst, array, index, ..
+            } => {
+                note_non_long(&mut has_non_long_touch, *dst);
+                note_non_long(&mut has_non_long_touch, dst.saturating_add(1));
+                note_non_long(&mut has_non_long_touch, *array);
+                note_non_long(&mut has_non_long_touch, *index);
+            }
             ObjectOp::InstanceOf { dst, reg, .. } => {
                 note_non_long(&mut has_non_long_touch, *dst);
                 note_non_long(&mut has_non_long_touch, *reg);
@@ -1284,12 +1651,34 @@ fn object_long_stable_registers(
                 note_non_long(&mut has_non_long_touch, *dst);
                 note_non_long(&mut has_non_long_touch, *obj);
             }
+            ObjectOp::IgetLong { dst, obj, .. } => {
+                note_non_long(&mut has_non_long_touch, *dst);
+                note_non_long(&mut has_non_long_touch, dst.saturating_add(1));
+                note_non_long(&mut has_non_long_touch, *obj);
+            }
+            ObjectOp::ArrayLength { dst, array, .. } => {
+                note_non_long(&mut has_non_long_touch, *dst);
+                note_non_long(&mut has_non_long_touch, *array);
+            }
             ObjectOp::ArrayGet {
                 dst, array, index, ..
             } => {
                 note_non_long(&mut has_non_long_touch, *dst);
                 note_non_long(&mut has_non_long_touch, *array);
                 note_non_long(&mut has_non_long_touch, *index);
+            }
+            ObjectOp::ArraySet {
+                array, index, src, ..
+            } => {
+                note_non_long(&mut has_non_long_touch, *array);
+                note_non_long(&mut has_non_long_touch, *index);
+                note_non_long(&mut has_non_long_touch, *src);
+            }
+            ObjectOp::CheckCast { reg, .. } => note_non_long(&mut has_non_long_touch, *reg),
+            ObjectOp::CmpLong { dst, a, b, .. } => {
+                note_non_long(&mut has_non_long_touch, *dst);
+                note_long(&mut is_long, *a);
+                note_long(&mut is_long, *b);
             }
             ObjectOp::IputField { val, obj, .. } => {
                 note_non_long(&mut has_non_long_touch, *val);
@@ -1301,10 +1690,9 @@ fn object_long_stable_registers(
             }
             ObjectOp::IfZero { a, .. } => note_non_long(&mut has_non_long_touch, *a),
             ObjectOp::MoveResult { dst, wide, .. } => {
+                note_non_long(&mut has_non_long_touch, *dst);
                 if *wide {
-                    note_long(&mut is_long, *dst);
-                } else {
-                    note_non_long(&mut has_non_long_touch, *dst);
+                    note_non_long(&mut has_non_long_touch, dst.saturating_add(1));
                 }
             }
             ObjectOp::ReturnObject { src } => note_non_long(&mut has_non_long_touch, *src),
@@ -1362,58 +1750,53 @@ fn object_long_stable_registers(
     }
     (0..int_stable.len())
         .map(|reg| {
-            is_long[reg]
+            let hi = reg + 1;
+            hi < int_stable.len()
+                && is_long[reg]
                 && !has_non_long_touch[reg]
                 && !int_stable[reg]
-                && (reg as u16) < first_param_reg
+                && !is_long[hi]
+                && !has_non_long_touch[hi]
+                && !int_stable[hi]
+                && (hi as u16) < first_param_reg
         })
         .collect()
 }
 
-pub fn compile_object_method(
-    ops: &[ObjectOp],
-    first_param_reg: u16,
-    abi: ObjectMethodAbi,
-) -> Option<CompiledObjectMethod> {
-    if ops.is_empty() {
-        return None;
-    }
-    for op in ops {
-        let target = match op {
-            ObjectOp::Goto { target }
-            | ObjectOp::IfCmp { target, .. }
-            | ObjectOp::IfZero { target, .. } => Some(*target),
-            _ => None,
-        };
-        if let Some(target) = target {
-            if target >= ops.len() {
-                return None;
-            }
-        }
-    }
+// cite: art jit_code_cache.cc#AddMethod
+struct ObjectHelperIds {
+    get_id: cranelift_module::FuncId,
+    set_id: cranelift_module::FuncId,
+    get_long_id: cranelift_module::FuncId,
+    set_long_id: cranelift_module::FuncId,
+    get_float_bits_id: cranelift_module::FuncId,
+    set_float_bits_id: cranelift_module::FuncId,
+    iget_id: cranelift_module::FuncId,
+    aget_id: cranelift_module::FuncId,
+    aget_wide_id: cranelift_module::FuncId,
+    move_id: cranelift_module::FuncId,
+    iget_obj_id: cranelift_module::FuncId,
+    iget_long_id: cranelift_module::FuncId,
+    array_length_id: cranelift_module::FuncId,
+    aput_id: cranelift_module::FuncId,
+    check_cast_id: cranelift_module::FuncId,
+    iput_id: cranelift_module::FuncId,
+    sget_int_id: cranelift_module::FuncId,
+    sget_obj_id: cranelift_module::FuncId,
+    sget_long_id: cranelift_module::FuncId,
+    invoke_id: cranelift_module::FuncId,
+    move_result_id: cranelift_module::FuncId,
+    return_int_id: cranelift_module::FuncId,
+    return_void_id: cranelift_module::FuncId,
+    return_object_id: cranelift_module::FuncId,
+    new_instance_id: cranelift_module::FuncId,
+    const_string_id: cranelift_module::FuncId,
+    const_class_id: cranelift_module::FuncId,
+    instance_of_id: cranelift_module::FuncId,
+    bail_id: cranelift_module::FuncId,
+}
 
-    let mut is_leader = vec![false; ops.len()];
-    is_leader[0] = true;
-    for (index, op) in ops.iter().enumerate() {
-        let (branch_target, terminates) = match op {
-            ObjectOp::Goto { target } => (Some(*target), true),
-            ObjectOp::IfCmp { target, .. } | ObjectOp::IfZero { target, .. } => {
-                (Some(*target), true)
-            }
-            ObjectOp::Return { .. } | ObjectOp::ReturnVoid | ObjectOp::ReturnObject { .. } => {
-                (None, true)
-            }
-            ObjectOp::Bail { .. } => (None, true),
-            _ => (None, false),
-        };
-        if let Some(target) = branch_target {
-            is_leader[target] = true;
-        }
-        if terminates && index + 1 < ops.len() {
-            is_leader[index + 1] = true;
-        }
-    }
-
+fn init_object_module(abi: ObjectMethodAbi) -> Option<(JITModule, ObjectHelperIds)> {
     let mut flag_builder = settings::builder();
     flag_builder.set("opt_level", "speed").ok()?;
     let isa = cranelift_native::builder()
@@ -1430,11 +1813,17 @@ pub fn compile_object_method(
     builder.symbol("rt_set_float_bits", abi.set_float_bits as *const u8);
     builder.symbol("rt_iget_int", abi.iget_int as *const u8);
     builder.symbol("rt_aget", abi.aget as *const u8);
+    builder.symbol("rt_aget_wide", abi.aget_wide as *const u8);
     builder.symbol("rt_move", abi.move_reg as *const u8);
     builder.symbol("rt_iget_object", abi.iget_object as *const u8);
+    builder.symbol("rt_iget_long", abi.iget_long as *const u8);
+    builder.symbol("rt_array_length", abi.array_length as *const u8);
+    builder.symbol("rt_aput", abi.aput as *const u8);
+    builder.symbol("rt_check_cast", abi.check_cast as *const u8);
     builder.symbol("rt_iput_field", abi.iput_field as *const u8);
     builder.symbol("rt_sget_int", abi.sget_int as *const u8);
     builder.symbol("rt_sget_object", abi.sget_object as *const u8);
+    builder.symbol("rt_sget_long", abi.sget_long as *const u8);
     builder.symbol("rt_invoke", abi.invoke as *const u8);
     builder.symbol("rt_move_result", abi.move_result as *const u8);
     builder.symbol("rt_return_int", abi.return_int as *const u8);
@@ -1495,109 +1884,271 @@ pub fn compile_object_method(
     sig_set_long.params.push(AbiParam::new(types::I32));
     sig_set_long.params.push(AbiParam::new(types::I64));
 
-    let get_id = module
-        .declare_function("rt_get_int", Linkage::Import, &sig_p2_rl)
-        .ok()?;
-    let set_id = module
-        .declare_function("rt_set_int", Linkage::Import, &sig_p2)
-        .ok()?;
-    let get_long_id = module
-        .declare_function("rt_get_long", Linkage::Import, &sig_get_long)
-        .ok()?;
-    let set_long_id = module
-        .declare_function("rt_set_long", Linkage::Import, &sig_set_long)
-        .ok()?;
-    let get_float_bits_id = module
-        .declare_function("rt_get_float_bits", Linkage::Import, &sig_p2_rl)
-        .ok()?;
-    let set_float_bits_id = module
-        .declare_function("rt_set_float_bits", Linkage::Import, &sig_p2)
-        .ok()?;
-    let iget_id = module
-        .declare_function("rt_iget_int", Linkage::Import, &sig_p4_r)
-        .ok()?;
-    let aget_id = module
-        .declare_function("rt_aget", Linkage::Import, &sig_p4_r)
-        .ok()?;
-    let move_id = module
-        .declare_function("rt_move", Linkage::Import, &sig_p2)
-        .ok()?;
-    let iget_obj_id = module
-        .declare_function("rt_iget_object", Linkage::Import, &sig_p4_r)
-        .ok()?;
-    let iput_id = module
-        .declare_function("rt_iput_field", Linkage::Import, &sig_p4_r)
-        .ok()?;
-    let sget_int_id = module
-        .declare_function("rt_sget_int", Linkage::Import, &sig_p3_r)
-        .ok()?;
-    let sget_obj_id = module
-        .declare_function("rt_sget_object", Linkage::Import, &sig_p3_r)
-        .ok()?;
-    let invoke_id = module
-        .declare_function("rt_invoke", Linkage::Import, &sig_p1_r)
-        .ok()?;
-    let move_result_id = module
-        .declare_function("rt_move_result", Linkage::Import, &sig_p3_r)
-        .ok()?;
-    let return_int_id = module
-        .declare_function("rt_return_int", Linkage::Import, &sig_p2_r)
-        .ok()?;
-    let return_void_id = module
-        .declare_function("rt_return_void", Linkage::Import, &sig_p0)
-        .ok()?;
-    let return_object_id = module
-        .declare_function("rt_return_object", Linkage::Import, &sig_p1)
-        .ok()?;
-    let new_instance_id = module
-        .declare_function("rt_new_instance", Linkage::Import, &sig_p3_r)
-        .ok()?;
-    let const_string_id = module
-        .declare_function("rt_const_string", Linkage::Import, &sig_p3_r)
-        .ok()?;
-    let const_class_id = module
-        .declare_function("rt_const_class", Linkage::Import, &sig_p3_r)
-        .ok()?;
-    let instance_of_id = module
-        .declare_function("rt_instance_of", Linkage::Import, &sig_p4_r)
-        .ok()?;
-    let bail_id = module
-        .declare_function("rt_bail", Linkage::Import, &sig_p1_r)
-        .ok()?;
+    let helpers = ObjectHelperIds {
+        get_id: module
+            .declare_function("rt_get_int", Linkage::Import, &sig_p2_rl)
+            .ok()?,
+        set_id: module
+            .declare_function("rt_set_int", Linkage::Import, &sig_p2)
+            .ok()?,
+        get_long_id: module
+            .declare_function("rt_get_long", Linkage::Import, &sig_get_long)
+            .ok()?,
+        set_long_id: module
+            .declare_function("rt_set_long", Linkage::Import, &sig_set_long)
+            .ok()?,
+        get_float_bits_id: module
+            .declare_function("rt_get_float_bits", Linkage::Import, &sig_p2_rl)
+            .ok()?,
+        set_float_bits_id: module
+            .declare_function("rt_set_float_bits", Linkage::Import, &sig_p2)
+            .ok()?,
+        iget_id: module
+            .declare_function("rt_iget_int", Linkage::Import, &sig_p4_r)
+            .ok()?,
+        aget_id: module
+            .declare_function("rt_aget", Linkage::Import, &sig_p4_r)
+            .ok()?,
+        aget_wide_id: module
+            .declare_function("rt_aget_wide", Linkage::Import, &sig_p4_r)
+            .ok()?,
+        move_id: module
+            .declare_function("rt_move", Linkage::Import, &sig_p2)
+            .ok()?,
+        iget_obj_id: module
+            .declare_function("rt_iget_object", Linkage::Import, &sig_p4_r)
+            .ok()?,
+        iget_long_id: module
+            .declare_function("rt_iget_long", Linkage::Import, &sig_p4_r)
+            .ok()?,
+        array_length_id: module
+            .declare_function("rt_array_length", Linkage::Import, &sig_p3_r)
+            .ok()?,
+        aput_id: module
+            .declare_function("rt_aput", Linkage::Import, &sig_p4_r)
+            .ok()?,
+        check_cast_id: module
+            .declare_function("rt_check_cast", Linkage::Import, &sig_p3_r)
+            .ok()?,
+        iput_id: module
+            .declare_function("rt_iput_field", Linkage::Import, &sig_p4_r)
+            .ok()?,
+        sget_int_id: module
+            .declare_function("rt_sget_int", Linkage::Import, &sig_p3_r)
+            .ok()?,
+        sget_obj_id: module
+            .declare_function("rt_sget_object", Linkage::Import, &sig_p3_r)
+            .ok()?,
+        sget_long_id: module
+            .declare_function("rt_sget_long", Linkage::Import, &sig_p3_r)
+            .ok()?,
+        invoke_id: module
+            .declare_function("rt_invoke", Linkage::Import, &sig_p2_r)
+            .ok()?,
+        move_result_id: module
+            .declare_function("rt_move_result", Linkage::Import, &sig_p3_r)
+            .ok()?,
+        return_int_id: module
+            .declare_function("rt_return_int", Linkage::Import, &sig_p2_r)
+            .ok()?,
+        return_void_id: module
+            .declare_function("rt_return_void", Linkage::Import, &sig_p0)
+            .ok()?,
+        return_object_id: module
+            .declare_function("rt_return_object", Linkage::Import, &sig_p1)
+            .ok()?,
+        new_instance_id: module
+            .declare_function("rt_new_instance", Linkage::Import, &sig_p3_r)
+            .ok()?,
+        const_string_id: module
+            .declare_function("rt_const_string", Linkage::Import, &sig_p3_r)
+            .ok()?,
+        const_class_id: module
+            .declare_function("rt_const_class", Linkage::Import, &sig_p3_r)
+            .ok()?,
+        instance_of_id: module
+            .declare_function("rt_instance_of", Linkage::Import, &sig_p4_r)
+            .ok()?,
+        bail_id: module
+            .declare_function("rt_bail", Linkage::Import, &sig_p1_r)
+            .ok()?,
+    };
+    Some((module, helpers))
+}
 
+// cite: art jit_code_cache.cc#AddMethod
+struct SharedObjectCompiler {
+    module: JITModule,
+    helpers: ObjectHelperIds,
+    ctx: cranelift_codegen::Context,
+    builder_ctx: FunctionBuilderContext,
+    next_id: u64,
+}
+
+impl SharedObjectCompiler {
+    fn new(abi: ObjectMethodAbi) -> Option<Self> {
+        let (module, helpers) = init_object_module(abi)?;
+        let ctx = module.make_context();
+        Some(Self {
+            module,
+            helpers,
+            ctx,
+            builder_ctx: FunctionBuilderContext::new(),
+            next_id: 0,
+        })
+    }
+
+    fn compile(
+        &mut self,
+        ops: &[ObjectOp],
+        first_param_reg: u16,
+        invokes: &[CompiledInvoke],
+    ) -> Option<(CompiledObjectFn, u16)> {
+        let id = self.next_id;
+        self.next_id += 1;
+        let name = format!("jit_obj_{id}");
+        let (entry, min_regs) = define_object_method(
+            &mut self.module,
+            &self.helpers,
+            &mut self.ctx,
+            &mut self.builder_ctx,
+            &name,
+            ops,
+            first_param_reg,
+            invokes,
+            true,
+        )?;
+        Some((CompiledObjectFn { entry }, min_regs))
+    }
+}
+
+#[cfg(test)]
+pub fn compile_object_method(
+    ops: &[ObjectOp],
+    first_param_reg: u16,
+    abi: ObjectMethodAbi,
+) -> Option<CompiledObjectMethod> {
+    let (mut module, helpers) = init_object_module(abi)?;
     let mut ctx = module.make_context();
+    let mut builder_ctx = FunctionBuilderContext::new();
+    let (entry, _) = define_object_method(
+        &mut module,
+        &helpers,
+        &mut ctx,
+        &mut builder_ctx,
+        "object_method",
+        ops,
+        first_param_reg,
+        &[],
+        false,
+    )?;
+    Some(CompiledObjectMethod {
+        _module: module,
+        entry,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn define_object_method(
+    module: &mut JITModule,
+    helpers: &ObjectHelperIds,
+    ctx: &mut cranelift_codegen::Context,
+    builder_ctx: &mut FunctionBuilderContext,
+    name: &str,
+    ops: &[ObjectOp],
+    first_param_reg: u16,
+    invokes: &[CompiledInvoke],
+    direct_frame: bool,
+) -> Option<(*const u8, u16)> {
+    use cranelift_codegen::ir::condcodes::IntCC;
+
+    if ops.is_empty() {
+        return None;
+    }
+    for op in ops {
+        let target = match op {
+            ObjectOp::Goto { target }
+            | ObjectOp::IfCmp { target, .. }
+            | ObjectOp::IfZero { target, .. } => Some(*target),
+            _ => None,
+        };
+        if let Some(target) = target {
+            if target >= ops.len() {
+                return None;
+            }
+        }
+    }
+
+    let mut is_leader = vec![false; ops.len()];
+    is_leader[0] = true;
+    for (index, op) in ops.iter().enumerate() {
+        let (branch_target, terminates) = match op {
+            ObjectOp::Goto { target } => (Some(*target), true),
+            ObjectOp::IfCmp { target, .. } | ObjectOp::IfZero { target, .. } => {
+                (Some(*target), true)
+            }
+            ObjectOp::Return { .. } | ObjectOp::ReturnVoid | ObjectOp::ReturnObject { .. } => {
+                (None, true)
+            }
+            ObjectOp::Bail { .. } | ObjectOp::IntDivRemLit { literal: 0, .. } => (None, true),
+            _ => (None, false),
+        };
+        if let Some(target) = branch_target {
+            is_leader[target] = true;
+        }
+        if terminates && index + 1 < ops.len() {
+            is_leader[index + 1] = true;
+        }
+    }
+
+    module.clear_context(ctx);
+    let ptr = module.target_config().pointer_type();
     ctx.func.signature.params.push(AbiParam::new(ptr));
+    if direct_frame {
+        ctx.func.signature.params.push(AbiParam::new(ptr));
+        ctx.func.signature.params.push(AbiParam::new(ptr));
+    }
     ctx.func.signature.returns.push(AbiParam::new(types::I32));
 
-    let mut builder_ctx = FunctionBuilderContext::new();
-    let mut fb = FunctionBuilder::new(&mut ctx.func, &mut builder_ctx);
-    let get_ref = module.declare_func_in_func(get_id, fb.func);
-    let set_ref = module.declare_func_in_func(set_id, fb.func);
-    let get_long_ref = module.declare_func_in_func(get_long_id, fb.func);
-    let set_long_ref = module.declare_func_in_func(set_long_id, fb.func);
-    let get_float_bits_ref = module.declare_func_in_func(get_float_bits_id, fb.func);
-    let set_float_bits_ref = module.declare_func_in_func(set_float_bits_id, fb.func);
-    let iget_ref = module.declare_func_in_func(iget_id, fb.func);
-    let aget_ref = module.declare_func_in_func(aget_id, fb.func);
-    let move_ref = module.declare_func_in_func(move_id, fb.func);
-    let iget_obj_ref = module.declare_func_in_func(iget_obj_id, fb.func);
-    let iput_ref = module.declare_func_in_func(iput_id, fb.func);
-    let sget_int_ref = module.declare_func_in_func(sget_int_id, fb.func);
-    let sget_obj_ref = module.declare_func_in_func(sget_obj_id, fb.func);
-    let invoke_ref = module.declare_func_in_func(invoke_id, fb.func);
-    let move_result_ref = module.declare_func_in_func(move_result_id, fb.func);
-    let return_int_ref = module.declare_func_in_func(return_int_id, fb.func);
-    let return_void_ref = module.declare_func_in_func(return_void_id, fb.func);
-    let return_object_ref = module.declare_func_in_func(return_object_id, fb.func);
-    let new_instance_ref = module.declare_func_in_func(new_instance_id, fb.func);
-    let const_string_ref = module.declare_func_in_func(const_string_id, fb.func);
-    let const_class_ref = module.declare_func_in_func(const_class_id, fb.func);
-    let instance_of_ref = module.declare_func_in_func(instance_of_id, fb.func);
-    let bail_ref = module.declare_func_in_func(bail_id, fb.func);
+    let mut fb = FunctionBuilder::new(&mut ctx.func, builder_ctx);
+    let get_ref = module.declare_func_in_func(helpers.get_id, fb.func);
+    let set_ref = module.declare_func_in_func(helpers.set_id, fb.func);
+    let get_long_ref = module.declare_func_in_func(helpers.get_long_id, fb.func);
+    let set_long_ref = module.declare_func_in_func(helpers.set_long_id, fb.func);
+    let get_float_bits_ref = module.declare_func_in_func(helpers.get_float_bits_id, fb.func);
+    let set_float_bits_ref = module.declare_func_in_func(helpers.set_float_bits_id, fb.func);
+    let iget_ref = module.declare_func_in_func(helpers.iget_id, fb.func);
+    let aget_ref = module.declare_func_in_func(helpers.aget_id, fb.func);
+    let aget_wide_ref = module.declare_func_in_func(helpers.aget_wide_id, fb.func);
+    let move_ref = module.declare_func_in_func(helpers.move_id, fb.func);
+    let iget_obj_ref = module.declare_func_in_func(helpers.iget_obj_id, fb.func);
+    let iget_long_ref = module.declare_func_in_func(helpers.iget_long_id, fb.func);
+    let array_length_ref = module.declare_func_in_func(helpers.array_length_id, fb.func);
+    let aput_ref = module.declare_func_in_func(helpers.aput_id, fb.func);
+    let check_cast_ref = module.declare_func_in_func(helpers.check_cast_id, fb.func);
+    let iput_ref = module.declare_func_in_func(helpers.iput_id, fb.func);
+    let sget_int_ref = module.declare_func_in_func(helpers.sget_int_id, fb.func);
+    let sget_obj_ref = module.declare_func_in_func(helpers.sget_obj_id, fb.func);
+    let sget_long_ref = module.declare_func_in_func(helpers.sget_long_id, fb.func);
+    let invoke_ref = module.declare_func_in_func(helpers.invoke_id, fb.func);
+    let move_result_ref = module.declare_func_in_func(helpers.move_result_id, fb.func);
+    let return_int_ref = module.declare_func_in_func(helpers.return_int_id, fb.func);
+    let return_void_ref = module.declare_func_in_func(helpers.return_void_id, fb.func);
+    let return_object_ref = module.declare_func_in_func(helpers.return_object_id, fb.func);
+    let new_instance_ref = module.declare_func_in_func(helpers.new_instance_id, fb.func);
+    let const_string_ref = module.declare_func_in_func(helpers.const_string_id, fb.func);
+    let const_class_ref = module.declare_func_in_func(helpers.const_class_id, fb.func);
+    let instance_of_ref = module.declare_func_in_func(helpers.instance_of_id, fb.func);
+    let bail_ref = module.declare_func_in_func(helpers.bail_id, fb.func);
 
     let entry = fb.create_block();
     fb.append_block_params_for_function_params(entry);
     let env = fb.block_params(entry)[0];
+    let frame_ptrs = if direct_frame {
+        Some((fb.block_params(entry)[1], fb.block_params(entry)[2]))
+    } else {
+        None
+    };
 
     let exit_block = fb.create_block();
     let exit_status = fb.append_block_param(exit_block, types::I32);
@@ -1613,6 +2164,7 @@ pub fn compile_object_method(
     fb.seal_block(entry);
 
     let stable = object_int_stable_registers(ops, first_param_reg);
+    let min_register_count = u16::try_from(stable.len()).ok()?;
     let mut shadow: Vec<Option<Variable>> = vec![None; stable.len()];
     for (register, is_stable) in stable.iter().enumerate() {
         if *is_stable {
@@ -1635,6 +2187,12 @@ pub fn compile_object_method(
     fb.ins().jump(op_block[&0], &[]);
 
     let reg = |fb: &mut FunctionBuilder, r: u16| fb.ins().iconst(types::I32, i64::from(r));
+    let emit_bail_jump = |fb: &mut FunctionBuilder, pc: u32| {
+        let pcv = fb.ins().iconst(types::I32, i64::from(pc));
+        let call = fb.ins().call(bail_ref, &[env, pcv]);
+        let status = fb.inst_results(call)[0];
+        fb.ins().jump(exit_block, &[status.into()]);
+    };
     let check_status =
         |fb: &mut FunctionBuilder, status: cranelift_codegen::ir::Value, exit: Block| {
             let cont = fb.create_block();
@@ -1645,6 +2203,23 @@ pub fn compile_object_method(
     let read_reg = |fb: &mut FunctionBuilder, r: u16, pc: u32| -> cranelift_codegen::ir::Value {
         if let Some(var) = shadow[r as usize] {
             return fb.use_var(var);
+        }
+        if let Some((tags_ptr, words_ptr)) = frame_ptrs {
+            let tag = fb
+                .ins()
+                .load(types::I8, MemFlags::trusted(), tags_ptr, i32::from(r));
+            let is_int = fb.ins().icmp_imm(IntCC::Equal, tag, REG_TAG_INT);
+            let ok_block = fb.create_block();
+            let bail_block = fb.create_block();
+            fb.ins().brif(is_int, ok_block, &[], bail_block, &[]);
+            fb.switch_to_block(bail_block);
+            fb.seal_block(bail_block);
+            emit_bail_jump(fb, pc);
+            fb.switch_to_block(ok_block);
+            fb.seal_block(ok_block);
+            return fb
+                .ins()
+                .load(types::I32, MemFlags::trusted(), words_ptr, i32::from(r) * 8);
         }
         let rr = fb.ins().iconst(types::I32, i64::from(r));
         let pcv = fb.ins().iconst(types::I32, i64::from(pc));
@@ -1662,6 +2237,13 @@ pub fn compile_object_method(
     let write_reg = |fb: &mut FunctionBuilder, r: u16, value: cranelift_codegen::ir::Value| {
         if let Some(var) = shadow[r as usize] {
             fb.def_var(var, value);
+        } else if let Some((tags_ptr, words_ptr)) = frame_ptrs {
+            let tag = fb.ins().iconst(types::I8, REG_TAG_INT);
+            fb.ins()
+                .store(MemFlags::trusted(), tag, tags_ptr, i32::from(r));
+            let wide = fb.ins().uextend(types::I64, value);
+            fb.ins()
+                .store(MemFlags::trusted(), wide, words_ptr, i32::from(r) * 8);
         } else {
             let rr = fb.ins().iconst(types::I32, i64::from(r));
             fb.ins().call(set_ref, &[env, rr, value]);
@@ -1672,6 +2254,23 @@ pub fn compile_object_method(
     let read_wide = |fb: &mut FunctionBuilder, r: u16, pc: u32| -> cranelift_codegen::ir::Value {
         if let Some(var) = long_shadow[r as usize] {
             return fb.use_var(var);
+        }
+        if let Some((tags_ptr, words_ptr)) = frame_ptrs {
+            let tag = fb
+                .ins()
+                .load(types::I8, MemFlags::trusted(), tags_ptr, i32::from(r));
+            let is_long = fb.ins().icmp_imm(IntCC::Equal, tag, REG_TAG_LONG);
+            let ok_block = fb.create_block();
+            let bail_block = fb.create_block();
+            fb.ins().brif(is_long, ok_block, &[], bail_block, &[]);
+            fb.switch_to_block(bail_block);
+            fb.seal_block(bail_block);
+            emit_bail_jump(fb, pc);
+            fb.switch_to_block(ok_block);
+            fb.seal_block(ok_block);
+            return fb
+                .ins()
+                .load(types::I64, MemFlags::trusted(), words_ptr, i32::from(r) * 8);
         }
         let rr = fb.ins().iconst(types::I32, i64::from(r));
         let pcv = fb.ins().iconst(types::I32, i64::from(pc));
@@ -1689,57 +2288,172 @@ pub fn compile_object_method(
     let write_wide = |fb: &mut FunctionBuilder, r: u16, value: cranelift_codegen::ir::Value| {
         if let Some(var) = long_shadow[r as usize] {
             fb.def_var(var, value);
+        } else if let Some((tags_ptr, words_ptr)) = frame_ptrs {
+            let tag = fb.ins().iconst(types::I8, REG_TAG_LONG);
+            let ri = i32::from(r);
+            fb.ins().store(MemFlags::trusted(), tag, tags_ptr, ri);
+            fb.ins().store(MemFlags::trusted(), tag, tags_ptr, ri + 1);
+            fb.ins()
+                .store(MemFlags::trusted(), value, words_ptr, ri * 8);
+            fb.ins()
+                .store(MemFlags::trusted(), value, words_ptr, (ri + 1) * 8);
         } else {
             let rr = fb.ins().iconst(types::I32, i64::from(r));
             fb.ins().call(set_long_ref, &[env, rr, value]);
         }
     };
+    let read_float_bits =
+        |fb: &mut FunctionBuilder, r: u16, pc: u32| -> cranelift_codegen::ir::Value {
+            if let Some((tags_ptr, words_ptr)) = frame_ptrs {
+                let tag = fb
+                    .ins()
+                    .load(types::I8, MemFlags::trusted(), tags_ptr, i32::from(r));
+                let is_float = fb.ins().icmp_imm(IntCC::Equal, tag, REG_TAG_FLOAT);
+                let is_int = fb.ins().icmp_imm(IntCC::Equal, tag, REG_TAG_INT);
+                let ok = fb.ins().bor(is_float, is_int);
+                let ok_block = fb.create_block();
+                let bail_block = fb.create_block();
+                fb.ins().brif(ok, ok_block, &[], bail_block, &[]);
+                fb.switch_to_block(bail_block);
+                fb.seal_block(bail_block);
+                emit_bail_jump(fb, pc);
+                fb.switch_to_block(ok_block);
+                fb.seal_block(ok_block);
+                return fb
+                    .ins()
+                    .load(types::I32, MemFlags::trusted(), words_ptr, i32::from(r) * 8);
+            }
+            let rr = fb.ins().iconst(types::I32, i64::from(r));
+            let pcv = fb.ins().iconst(types::I32, i64::from(pc));
+            let call = fb.ins().call(get_float_bits_ref, &[env, rr, pcv]);
+            let packed = fb.inst_results(call)[0];
+            let status_wide = fb.ins().ushr_imm(packed, 32);
+            let status = fb.ins().ireduce(types::I32, status_wide);
+            let cont = fb.create_block();
+            fb.ins()
+                .brif(status, exit_block, &[status.into()], cont, &[]);
+            fb.switch_to_block(cont);
+            fb.seal_block(cont);
+            fb.ins().ireduce(types::I32, packed)
+        };
+    let write_float_bits =
+        |fb: &mut FunctionBuilder, r: u16, bits: cranelift_codegen::ir::Value| {
+            if let Some((tags_ptr, words_ptr)) = frame_ptrs {
+                let tag = fb.ins().iconst(types::I8, REG_TAG_FLOAT);
+                fb.ins()
+                    .store(MemFlags::trusted(), tag, tags_ptr, i32::from(r));
+                let wide = fb.ins().uextend(types::I64, bits);
+                fb.ins()
+                    .store(MemFlags::trusted(), wide, words_ptr, i32::from(r) * 8);
+            } else {
+                let rr = fb.ins().iconst(types::I32, i64::from(r));
+                fb.ins().call(set_float_bits_ref, &[env, rr, bits]);
+            }
+        };
     let flush_one = |fb: &mut FunctionBuilder, r: u16| {
         if let Some(var) = shadow[r as usize] {
             let value = fb.use_var(var);
-            let rr = fb.ins().iconst(types::I32, i64::from(r));
-            fb.ins().call(set_ref, &[env, rr, value]);
+            if let Some((tags_ptr, words_ptr)) = frame_ptrs {
+                let tag = fb.ins().iconst(types::I8, REG_TAG_INT);
+                fb.ins()
+                    .store(MemFlags::trusted(), tag, tags_ptr, i32::from(r));
+                let wide = fb.ins().uextend(types::I64, value);
+                fb.ins()
+                    .store(MemFlags::trusted(), wide, words_ptr, i32::from(r) * 8);
+            } else {
+                let rr = fb.ins().iconst(types::I32, i64::from(r));
+                fb.ins().call(set_ref, &[env, rr, value]);
+            }
         }
         if let Some(var) = long_shadow[r as usize] {
             let value = fb.use_var(var);
-            let rr = fb.ins().iconst(types::I32, i64::from(r));
-            fb.ins().call(set_long_ref, &[env, rr, value]);
+            if let Some((tags_ptr, words_ptr)) = frame_ptrs {
+                let tag = fb.ins().iconst(types::I8, REG_TAG_LONG);
+                let ri = i32::from(r);
+                fb.ins().store(MemFlags::trusted(), tag, tags_ptr, ri);
+                fb.ins().store(MemFlags::trusted(), tag, tags_ptr, ri + 1);
+                fb.ins()
+                    .store(MemFlags::trusted(), value, words_ptr, ri * 8);
+                fb.ins()
+                    .store(MemFlags::trusted(), value, words_ptr, (ri + 1) * 8);
+            } else {
+                let rr = fb.ins().iconst(types::I32, i64::from(r));
+                fb.ins().call(set_long_ref, &[env, rr, value]);
+            }
         }
     };
     let flush_all = |fb: &mut FunctionBuilder| {
         for (r, var) in shadow.iter().enumerate() {
             if let Some(var) = var {
                 let value = fb.use_var(*var);
-                let rr = fb.ins().iconst(types::I32, r as i64);
-                fb.ins().call(set_ref, &[env, rr, value]);
+                if let Some((tags_ptr, words_ptr)) = frame_ptrs {
+                    let tag = fb.ins().iconst(types::I8, REG_TAG_INT);
+                    fb.ins().store(MemFlags::trusted(), tag, tags_ptr, r as i32);
+                    let wide = fb.ins().uextend(types::I64, value);
+                    fb.ins()
+                        .store(MemFlags::trusted(), wide, words_ptr, (r as i32) * 8);
+                } else {
+                    let rr = fb.ins().iconst(types::I32, r as i64);
+                    fb.ins().call(set_ref, &[env, rr, value]);
+                }
             }
         }
         for (r, var) in long_shadow.iter().enumerate() {
             if let Some(var) = var {
                 let value = fb.use_var(*var);
-                let rr = fb.ins().iconst(types::I32, r as i64);
-                fb.ins().call(set_long_ref, &[env, rr, value]);
+                if let Some((tags_ptr, words_ptr)) = frame_ptrs {
+                    let tag = fb.ins().iconst(types::I8, REG_TAG_LONG);
+                    let ri = r as i32;
+                    fb.ins().store(MemFlags::trusted(), tag, tags_ptr, ri);
+                    fb.ins().store(MemFlags::trusted(), tag, tags_ptr, ri + 1);
+                    fb.ins()
+                        .store(MemFlags::trusted(), value, words_ptr, ri * 8);
+                    fb.ins()
+                        .store(MemFlags::trusted(), value, words_ptr, (ri + 1) * 8);
+                } else {
+                    let rr = fb.ins().iconst(types::I32, r as i64);
+                    fb.ins().call(set_long_ref, &[env, rr, value]);
+                }
             }
         }
     };
     let reload = |fb: &mut FunctionBuilder, r: u16| {
         if let Some(var) = shadow[r as usize] {
-            let rr = fb.ins().iconst(types::I32, i64::from(r));
-            let pcv = fb.ins().iconst(types::I32, 0);
-            let call = fb.ins().call(get_ref, &[env, rr, pcv]);
-            let packed = fb.inst_results(call)[0];
-            let value = fb.ins().ireduce(types::I32, packed);
-            fb.def_var(var, value);
+            if let Some((_, words_ptr)) = frame_ptrs {
+                let value =
+                    fb.ins()
+                        .load(types::I32, MemFlags::trusted(), words_ptr, i32::from(r) * 8);
+                fb.def_var(var, value);
+            } else {
+                let rr = fb.ins().iconst(types::I32, i64::from(r));
+                let pcv = fb.ins().iconst(types::I32, 0);
+                let call = fb.ins().call(get_ref, &[env, rr, pcv]);
+                let packed = fb.inst_results(call)[0];
+                let value = fb.ins().ireduce(types::I32, packed);
+                fb.def_var(var, value);
+            }
         }
     };
 
     let op_pc = |op: &ObjectOp| -> u32 {
         match op {
             ObjectOp::IgetInt { pc, .. }
+            | ObjectOp::ArrayGet { pc, .. }
+            | ObjectOp::ArrayGetWide { pc, .. }
+            | ObjectOp::ArrayLength { pc, .. }
+            | ObjectOp::ArraySet { pc, .. }
             | ObjectOp::IgetObject { pc, .. }
+            | ObjectOp::IgetLong { pc, .. }
+            | ObjectOp::CheckCast { pc, .. }
+            | ObjectOp::CmpLong { pc, .. }
             | ObjectOp::IputField { pc, .. }
             | ObjectOp::SgetInt { pc, .. }
             | ObjectOp::SgetObject { pc, .. }
+            | ObjectOp::SgetLong { pc, .. }
+            | ObjectOp::MoveWide { pc, .. }
+            | ObjectOp::IntDivRem { pc, .. }
+            | ObjectOp::IntDivRemLit { pc, .. }
+            | ObjectOp::FloatNeg { pc, .. }
             | ObjectOp::Invoke { pc }
             | ObjectOp::MoveResult { pc, .. }
             | ObjectOp::Return { pc, .. }
@@ -1751,14 +2465,31 @@ pub fn compile_object_method(
             | ObjectOp::NewInstance { pc, .. }
             | ObjectOp::ConstString { pc, .. }
             | ObjectOp::ConstClass { pc, .. }
-            | ObjectOp::InstanceOf { pc, .. } => *pc,
-            ObjectOp::CmpFloat { pc, .. } => *pc,
+            | ObjectOp::InstanceOf { pc, .. }
+            | ObjectOp::LongShift { pc, .. }
+            | ObjectOp::IntToLong { pc, .. }
+            | ObjectOp::LongToInt { pc, .. }
+            | ObjectOp::FloatBits { pc, .. }
+            | ObjectOp::BitsToFloat { pc, .. }
+            | ObjectOp::FloatBinOp { pc, .. }
+            | ObjectOp::CmpFloat { pc, .. }
+            | ObjectOp::Convert { pc, .. } => *pc,
             _ => 0,
         }
     };
 
+    let invoke_index_by_pc: crate::fxhash::FxHashMap<u32, u32> = invokes
+        .iter()
+        .enumerate()
+        .map(|(idx, invoke)| (invoke.pc, idx as u32))
+        .collect();
+    let mut skip_next = false;
     let mut current_terminated = true;
     for (index, op) in ops.iter().enumerate() {
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
         if let Some(block) = op_block.get(&index) {
             if !current_terminated {
                 fb.ins().jump(*block, &[]);
@@ -1841,45 +2572,18 @@ pub fn compile_object_method(
                 write_reg(&mut fb, *dst, v_i32);
             }
             ObjectOp::FloatBits { dst, src, .. } => {
-                let rr = fb.ins().iconst(types::I32, i64::from(*src));
-                let pcv = fb.ins().iconst(types::I32, i64::from(pc));
-                let call = fb.ins().call(get_float_bits_ref, &[env, rr, pcv]);
-                let packed = fb.inst_results(call)[0];
-                let status_wide = fb.ins().ushr_imm(packed, 32);
-                let status = fb.ins().ireduce(types::I32, status_wide);
-                let cont = fb.create_block();
-                fb.ins()
-                    .brif(status, exit_block, &[status.into()], cont, &[]);
-                fb.switch_to_block(cont);
-                fb.seal_block(cont);
-                let bits = fb.ins().ireduce(types::I32, packed);
+                let bits = read_float_bits(&mut fb, *src, pc);
                 write_reg(&mut fb, *dst, bits);
             }
             ObjectOp::BitsToFloat { dst, src, .. } => {
                 let bits = read_reg(&mut fb, *src, pc);
-                let rr = fb.ins().iconst(types::I32, i64::from(*dst));
-                fb.ins().call(set_float_bits_ref, &[env, rr, bits]);
+                write_float_bits(&mut fb, *dst, bits);
             }
             ObjectOp::FloatBinOp {
                 dst, a, b, kind, ..
             } => {
-                let read_f32_bits =
-                    |fb: &mut FunctionBuilder, reg: u16| -> cranelift_codegen::ir::Value {
-                        let rr = fb.ins().iconst(types::I32, i64::from(reg));
-                        let pcv = fb.ins().iconst(types::I32, i64::from(pc));
-                        let call = fb.ins().call(get_float_bits_ref, &[env, rr, pcv]);
-                        let packed = fb.inst_results(call)[0];
-                        let status_wide = fb.ins().ushr_imm(packed, 32);
-                        let status = fb.ins().ireduce(types::I32, status_wide);
-                        let cont = fb.create_block();
-                        fb.ins()
-                            .brif(status, exit_block, &[status.into()], cont, &[]);
-                        fb.switch_to_block(cont);
-                        fb.seal_block(cont);
-                        fb.ins().ireduce(types::I32, packed)
-                    };
-                let a_bits = read_f32_bits(&mut fb, *a);
-                let b_bits = read_f32_bits(&mut fb, *b);
+                let a_bits = read_float_bits(&mut fb, *a, pc);
+                let b_bits = read_float_bits(&mut fb, *b, pc);
                 let af = fb.ins().bitcast(types::F32, MemFlags::new(), a_bits);
                 let bf = fb.ins().bitcast(types::F32, MemFlags::new(), b_bits);
                 let rf = match kind {
@@ -1889,29 +2593,13 @@ pub fn compile_object_method(
                     JitFloatOp::Div => fb.ins().fdiv(af, bf),
                 };
                 let r_bits = fb.ins().bitcast(types::I32, MemFlags::new(), rf);
-                let rr = fb.ins().iconst(types::I32, i64::from(*dst));
-                fb.ins().call(set_float_bits_ref, &[env, rr, r_bits]);
+                write_float_bits(&mut fb, *dst, r_bits);
             }
             ObjectOp::CmpFloat {
                 dst, a, b, bias, ..
             } => {
-                let read_f32_bits =
-                    |fb: &mut FunctionBuilder, reg: u16| -> cranelift_codegen::ir::Value {
-                        let rr = fb.ins().iconst(types::I32, i64::from(reg));
-                        let pcv = fb.ins().iconst(types::I32, i64::from(pc));
-                        let call = fb.ins().call(get_float_bits_ref, &[env, rr, pcv]);
-                        let packed = fb.inst_results(call)[0];
-                        let status_wide = fb.ins().ushr_imm(packed, 32);
-                        let status = fb.ins().ireduce(types::I32, status_wide);
-                        let cont = fb.create_block();
-                        fb.ins()
-                            .brif(status, exit_block, &[status.into()], cont, &[]);
-                        fb.switch_to_block(cont);
-                        fb.seal_block(cont);
-                        fb.ins().ireduce(types::I32, packed)
-                    };
-                let a_bits = read_f32_bits(&mut fb, *a);
-                let b_bits = read_f32_bits(&mut fb, *b);
+                let a_bits = read_float_bits(&mut fb, *a, pc);
+                let b_bits = read_float_bits(&mut fb, *b, pc);
                 let af = fb.ins().bitcast(types::F32, MemFlags::new(), a_bits);
                 let bf = fb.ins().bitcast(types::F32, MemFlags::new(), b_bits);
                 let unordered = fb.ins().fcmp(FloatCC::Unordered, af, bf);
@@ -1934,22 +2622,10 @@ pub fn compile_object_method(
                     let v = read_reg(&mut fb, *src, pc);
                     let f = fb.ins().fcvt_from_sint(types::F32, v);
                     let bits = fb.ins().bitcast(types::I32, MemFlags::new(), f);
-                    let rr = fb.ins().iconst(types::I32, i64::from(*dst));
-                    fb.ins().call(set_float_bits_ref, &[env, rr, bits]);
+                    write_float_bits(&mut fb, *dst, bits);
                 }
                 JitConvKind::FloatToInt => {
-                    let rr = fb.ins().iconst(types::I32, i64::from(*src));
-                    let pcv = fb.ins().iconst(types::I32, i64::from(pc));
-                    let call = fb.ins().call(get_float_bits_ref, &[env, rr, pcv]);
-                    let packed = fb.inst_results(call)[0];
-                    let status_wide = fb.ins().ushr_imm(packed, 32);
-                    let status = fb.ins().ireduce(types::I32, status_wide);
-                    let cont = fb.create_block();
-                    fb.ins()
-                        .brif(status, exit_block, &[status.into()], cont, &[]);
-                    fb.switch_to_block(cont);
-                    fb.seal_block(cont);
-                    let bits = fb.ins().ireduce(types::I32, packed);
+                    let bits = read_float_bits(&mut fb, *src, pc);
                     let f = fb.ins().bitcast(types::F32, MemFlags::new(), bits);
                     let i = fb.ins().fcvt_to_sint_sat(types::I32, f);
                     write_reg(&mut fb, *dst, i);
@@ -2037,6 +2713,106 @@ pub fn compile_object_method(
                 let status = fb.inst_results(call)[0];
                 check_status(&mut fb, status, exit_block);
             }
+            ObjectOp::ArrayGetWide {
+                dst, array, index, ..
+            } => {
+                let d = reg(&mut fb, *dst);
+                let a = reg(&mut fb, *array);
+                let i = reg(&mut fb, *index);
+                let pcv = fb.ins().iconst(types::I32, i64::from(pc));
+                let call = fb.ins().call(aget_wide_ref, &[env, d, a, i, pcv]);
+                let status = fb.inst_results(call)[0];
+                check_status(&mut fb, status, exit_block);
+            }
+            ObjectOp::MoveWide { dst, src, .. } => {
+                let val = read_wide(&mut fb, *src, pc);
+                write_wide(&mut fb, *dst, val);
+            }
+            // cite: art interpreter_switch_impl-inl.h#DIV_INT, REM_INT
+            ObjectOp::IntDivRem {
+                dst, a, b, is_rem, ..
+            } => {
+                let lhs = read_reg(&mut fb, *a, pc);
+                let rhs = read_reg(&mut fb, *b, pc);
+                let is_zero = fb.ins().icmp_imm(IntCC::Equal, rhs, 0);
+                let bail_block = fb.create_block();
+                let nz_block = fb.create_block();
+                let overflow_block = fb.create_block();
+                let normal_block = fb.create_block();
+                let join_block = fb.create_block();
+                let result_val = fb.append_block_param(join_block, types::I32);
+
+                fb.ins().brif(is_zero, bail_block, &[], nz_block, &[]);
+
+                fb.switch_to_block(bail_block);
+                fb.seal_block(bail_block);
+                emit_bail_jump(&mut fb, pc);
+
+                fb.switch_to_block(nz_block);
+                fb.seal_block(nz_block);
+                let is_min = fb.ins().icmp_imm(IntCC::Equal, lhs, i64::from(i32::MIN));
+                let is_neg1 = fb.ins().icmp_imm(IntCC::Equal, rhs, -1);
+                let is_overflow = fb.ins().band(is_min, is_neg1);
+                fb.ins()
+                    .brif(is_overflow, overflow_block, &[], normal_block, &[]);
+
+                fb.switch_to_block(overflow_block);
+                fb.seal_block(overflow_block);
+                let ov_val = fb
+                    .ins()
+                    .iconst(types::I32, if *is_rem { 0 } else { i64::from(i32::MIN) });
+                fb.ins().jump(join_block, &[ov_val.into()]);
+
+                fb.switch_to_block(normal_block);
+                fb.seal_block(normal_block);
+                let q = if *is_rem {
+                    fb.ins().srem(lhs, rhs)
+                } else {
+                    fb.ins().sdiv(lhs, rhs)
+                };
+                fb.ins().jump(join_block, &[q.into()]);
+
+                fb.switch_to_block(join_block);
+                fb.seal_block(join_block);
+                write_reg(&mut fb, *dst, result_val);
+            }
+            // cite: art interpreter_switch_impl-inl.h#DIV_INT_LIT16, REM_INT_LIT16
+            ObjectOp::IntDivRemLit {
+                dst,
+                src,
+                literal,
+                is_rem,
+                ..
+            } => {
+                if *literal == 0 {
+                    emit_bail_jump(&mut fb, pc);
+                    current_terminated = true;
+                } else if *literal == -1 {
+                    let lhs = read_reg(&mut fb, *src, pc);
+                    let value = if *is_rem {
+                        fb.ins().iconst(types::I32, 0)
+                    } else {
+                        fb.ins().ineg(lhs)
+                    };
+                    write_reg(&mut fb, *dst, value);
+                } else {
+                    let lhs = read_reg(&mut fb, *src, pc);
+                    let rhs = fb.ins().iconst(types::I32, i64::from(*literal));
+                    let value = if *is_rem {
+                        fb.ins().srem(lhs, rhs)
+                    } else {
+                        fb.ins().sdiv(lhs, rhs)
+                    };
+                    write_reg(&mut fb, *dst, value);
+                }
+            }
+            ObjectOp::FloatNeg { dst, src, .. } => {
+                let bits = read_float_bits(&mut fb, *src, pc);
+                let f = fb.ins().bitcast(types::F32, MemFlags::new(), bits);
+                let neg = fb.ins().fneg(f);
+                let neg_bits = fb.ins().bitcast(types::I32, MemFlags::new(), neg);
+                write_float_bits(&mut fb, *dst, neg_bits);
+            }
             ObjectOp::IgetObject {
                 dst,
                 obj,
@@ -2050,6 +2826,90 @@ pub fn compile_object_method(
                 let call = fb.ins().call(iget_obj_ref, &[env, d, o, f, pcv]);
                 let status = fb.inst_results(call)[0];
                 check_status(&mut fb, status, exit_block);
+            }
+            ObjectOp::IgetLong {
+                dst,
+                obj,
+                field_index,
+                ..
+            } => {
+                let d = reg(&mut fb, *dst);
+                let o = reg(&mut fb, *obj);
+                let f = fb.ins().iconst(types::I32, i64::from(*field_index));
+                let pcv = fb.ins().iconst(types::I32, i64::from(pc));
+                let call = fb.ins().call(iget_long_ref, &[env, d, o, f, pcv]);
+                let status = fb.inst_results(call)[0];
+                check_status(&mut fb, status, exit_block);
+            }
+            ObjectOp::ArrayLength { dst, array, .. } => {
+                let d = reg(&mut fb, *dst);
+                let a = reg(&mut fb, *array);
+                let pcv = fb.ins().iconst(types::I32, i64::from(pc));
+                let call = fb.ins().call(array_length_ref, &[env, d, a, pcv]);
+                let status = fb.inst_results(call)[0];
+                check_status(&mut fb, status, exit_block);
+                reload(&mut fb, *dst);
+            }
+            ObjectOp::ArraySet {
+                array, index, src, ..
+            } => {
+                let a = reg(&mut fb, *array);
+                let i = reg(&mut fb, *index);
+                let s = reg(&mut fb, *src);
+                let pcv = fb.ins().iconst(types::I32, i64::from(pc));
+                let call = fb.ins().call(aput_ref, &[env, a, i, s, pcv]);
+                let status = fb.inst_results(call)[0];
+                check_status(&mut fb, status, exit_block);
+            }
+            ObjectOp::CheckCast {
+                reg: value_reg,
+                type_index,
+                ..
+            } => {
+                if let Some((tags_ptr, _)) = frame_ptrs {
+                    let tag = fb.ins().load(
+                        types::I8,
+                        MemFlags::trusted(),
+                        tags_ptr,
+                        i32::from(*value_reg),
+                    );
+                    let is_null = fb.ins().icmp_imm(IntCC::Equal, tag, REG_TAG_NULL);
+                    let check_block = fb.create_block();
+                    let cont = fb.create_block();
+                    fb.ins().brif(is_null, cont, &[], check_block, &[]);
+
+                    fb.switch_to_block(check_block);
+                    fb.seal_block(check_block);
+                    let r = reg(&mut fb, *value_reg);
+                    let t = fb.ins().iconst(types::I32, i64::from(*type_index));
+                    let pcv = fb.ins().iconst(types::I32, i64::from(pc));
+                    let call = fb.ins().call(check_cast_ref, &[env, r, t, pcv]);
+                    let status = fb.inst_results(call)[0];
+                    fb.ins()
+                        .brif(status, exit_block, &[status.into()], cont, &[]);
+
+                    fb.switch_to_block(cont);
+                    fb.seal_block(cont);
+                } else {
+                    let r = reg(&mut fb, *value_reg);
+                    let t = fb.ins().iconst(types::I32, i64::from(*type_index));
+                    let pcv = fb.ins().iconst(types::I32, i64::from(pc));
+                    let call = fb.ins().call(check_cast_ref, &[env, r, t, pcv]);
+                    let status = fb.inst_results(call)[0];
+                    check_status(&mut fb, status, exit_block);
+                }
+            }
+            ObjectOp::CmpLong { dst, a, b, .. } => {
+                let lhs = read_wide(&mut fb, *a, pc);
+                let rhs = read_wide(&mut fb, *b, pc);
+                let gt = fb.ins().icmp(IntCC::SignedGreaterThan, lhs, rhs);
+                let lt = fb.ins().icmp(IntCC::SignedLessThan, lhs, rhs);
+                let one = fb.ins().iconst(types::I32, 1);
+                let zero = fb.ins().iconst(types::I32, 0);
+                let minus_one = fb.ins().iconst(types::I32, -1);
+                let le = fb.ins().select(lt, minus_one, zero);
+                let value = fb.ins().select(gt, one, le);
+                write_reg(&mut fb, *dst, value);
             }
             ObjectOp::IputField {
                 val,
@@ -2083,6 +2943,16 @@ pub fn compile_object_method(
                 let f = fb.ins().iconst(types::I32, i64::from(*field_index));
                 let pcv = fb.ins().iconst(types::I32, i64::from(pc));
                 let call = fb.ins().call(sget_obj_ref, &[env, d, f, pcv]);
+                let status = fb.inst_results(call)[0];
+                check_status(&mut fb, status, exit_block);
+            }
+            ObjectOp::SgetLong {
+                dst, field_index, ..
+            } => {
+                let d = reg(&mut fb, *dst);
+                let f = fb.ins().iconst(types::I32, i64::from(*field_index));
+                let pcv = fb.ins().iconst(types::I32, i64::from(pc));
+                let call = fb.ins().call(sget_long_ref, &[env, d, f, pcv]);
                 let status = fb.inst_results(call)[0];
                 check_status(&mut fb, status, exit_block);
             }
@@ -2132,14 +3002,66 @@ pub fn compile_object_method(
                 reload(&mut fb, *dst);
             }
             ObjectOp::Move { dst, src } => {
-                let d = reg(&mut fb, *dst);
-                let s_ = reg(&mut fb, *src);
-                fb.ins().call(move_ref, &[env, d, s_]);
+                if let Some((tags_ptr, words_ptr)) = frame_ptrs {
+                    let tag =
+                        fb.ins()
+                            .load(types::I8, MemFlags::trusted(), tags_ptr, i32::from(*src));
+                    let shifted = fb.ins().iadd_imm(tag, -1);
+                    let is_prim = fb
+                        .ins()
+                        .icmp_imm(IntCC::UnsignedLessThanOrEqual, shifted, 3);
+                    let fast_block = fb.create_block();
+                    let slow_block = fb.create_block();
+                    let cont = fb.create_block();
+                    fb.ins().brif(is_prim, fast_block, &[], slow_block, &[]);
+
+                    fb.switch_to_block(fast_block);
+                    fb.seal_block(fast_block);
+                    fb.ins()
+                        .store(MemFlags::trusted(), tag, tags_ptr, i32::from(*dst));
+                    let word = fb.ins().load(
+                        types::I64,
+                        MemFlags::trusted(),
+                        words_ptr,
+                        i32::from(*src) * 8,
+                    );
+                    fb.ins()
+                        .store(MemFlags::trusted(), word, words_ptr, i32::from(*dst) * 8);
+                    fb.ins().jump(cont, &[]);
+
+                    fb.switch_to_block(slow_block);
+                    fb.seal_block(slow_block);
+                    let d = reg(&mut fb, *dst);
+                    let s_ = reg(&mut fb, *src);
+                    fb.ins().call(move_ref, &[env, d, s_]);
+                    fb.ins().jump(cont, &[]);
+
+                    fb.switch_to_block(cont);
+                    fb.seal_block(cont);
+                } else {
+                    let d = reg(&mut fb, *dst);
+                    let s_ = reg(&mut fb, *src);
+                    fb.ins().call(move_ref, &[env, d, s_]);
+                }
             }
             ObjectOp::Invoke { .. } => {
                 flush_all(&mut fb);
-                let pcv = fb.ins().iconst(types::I32, i64::from(pc));
-                let call = fb.ins().call(invoke_ref, &[env, pcv]);
+                let (site, packed_result) = if direct_frame {
+                    let idx = *invoke_index_by_pc.get(&pc)?;
+                    let packed = match ops.get(index + 1) {
+                        Some(ObjectOp::MoveResult { dst, wide, .. }) if !is_leader[index + 1] => {
+                            skip_next = true;
+                            (1u32 << 16) | (u32::from(*dst) << 1) | u32::from(*wide)
+                        }
+                        _ => 0,
+                    };
+                    (idx, packed)
+                } else {
+                    (pc, 0)
+                };
+                let site_v = fb.ins().iconst(types::I32, i64::from(site));
+                let res_v = fb.ins().iconst(types::I32, i64::from(packed_result));
+                let call = fb.ins().call(invoke_ref, &[env, site_v, res_v]);
                 let status = fb.inst_results(call)[0];
                 check_status(&mut fb, status, exit_block);
             }
@@ -2158,52 +3080,211 @@ pub fn compile_object_method(
             ObjectOp::IfCmp {
                 a, b, cmp, target, ..
             } => {
-                let lhs = read_reg(&mut fb, *a, pc);
-                let rhs = read_reg(&mut fb, *b, pc);
-                let cond = fb.ins().icmp(int_cc(*cmp), lhs, rhs);
-                let fallthrough = op_block.get(&(index + 1))?;
-                fb.ins()
-                    .brif(cond, op_block[target], &[], *fallthrough, &[]);
+                let fallthrough = *op_block.get(&(index + 1))?;
+                let target_block = op_block[target];
+                if let (Some((tags_ptr, words_ptr)), true) = (
+                    frame_ptrs,
+                    shadow[*a as usize].is_none()
+                        && shadow[*b as usize].is_none()
+                        && matches!(cmp, JitCmp::Eq | JitCmp::Ne),
+                ) {
+                    let (eq_block, ne_block) = match cmp {
+                        JitCmp::Eq => (target_block, fallthrough),
+                        _ => (fallthrough, target_block),
+                    };
+                    let tag_a =
+                        fb.ins()
+                            .load(types::I8, MemFlags::trusted(), tags_ptr, i32::from(*a));
+                    let tag_b =
+                        fb.ins()
+                            .load(types::I8, MemFlags::trusted(), tags_ptr, i32::from(*b));
+                    let a_int = fb.ins().icmp_imm(IntCC::Equal, tag_a, REG_TAG_INT);
+                    let b_int = fb.ins().icmp_imm(IntCC::Equal, tag_b, REG_TAG_INT);
+                    let both_int = fb.ins().band(a_int, b_int);
+                    let int_block = fb.create_block();
+                    let ref_check = fb.create_block();
+                    fb.ins().brif(both_int, int_block, &[], ref_check, &[]);
+
+                    fb.switch_to_block(int_block);
+                    fb.seal_block(int_block);
+                    let lhs = fb.ins().load(
+                        types::I32,
+                        MemFlags::trusted(),
+                        words_ptr,
+                        i32::from(*a) * 8,
+                    );
+                    let rhs = fb.ins().load(
+                        types::I32,
+                        MemFlags::trusted(),
+                        words_ptr,
+                        i32::from(*b) * 8,
+                    );
+                    let cond = fb.ins().icmp(IntCC::Equal, lhs, rhs);
+                    fb.ins().brif(cond, eq_block, &[], ne_block, &[]);
+
+                    fb.switch_to_block(ref_check);
+                    fb.seal_block(ref_check);
+                    let a_obj = fb.ins().icmp_imm(IntCC::Equal, tag_a, REG_TAG_OBJECT);
+                    let b_obj = fb.ins().icmp_imm(IntCC::Equal, tag_b, REG_TAG_OBJECT);
+                    let both_obj = fb.ins().band(a_obj, b_obj);
+                    let obj_block = fb.create_block();
+                    let null_check = fb.create_block();
+                    fb.ins().brif(both_obj, obj_block, &[], null_check, &[]);
+
+                    fb.switch_to_block(obj_block);
+                    fb.seal_block(obj_block);
+                    let lhs_id = fb.ins().load(
+                        types::I64,
+                        MemFlags::trusted(),
+                        words_ptr,
+                        i32::from(*a) * 8,
+                    );
+                    let rhs_id = fb.ins().load(
+                        types::I64,
+                        MemFlags::trusted(),
+                        words_ptr,
+                        i32::from(*b) * 8,
+                    );
+                    let same_obj = fb.ins().icmp(IntCC::Equal, lhs_id, rhs_id);
+                    fb.ins().brif(same_obj, eq_block, &[], ne_block, &[]);
+
+                    fb.switch_to_block(null_check);
+                    fb.seal_block(null_check);
+                    let a_null = fb.ins().icmp_imm(IntCC::Equal, tag_a, REG_TAG_NULL);
+                    let b_null = fb.ins().icmp_imm(IntCC::Equal, tag_b, REG_TAG_NULL);
+                    let both_null = fb.ins().band(a_null, b_null);
+                    let one_null_check = fb.create_block();
+                    fb.ins().brif(both_null, eq_block, &[], one_null_check, &[]);
+
+                    fb.switch_to_block(one_null_check);
+                    fb.seal_block(one_null_check);
+                    let a_ref =
+                        fb.ins()
+                            .icmp_imm(IntCC::UnsignedGreaterThanOrEqual, tag_a, REG_TAG_STRING);
+                    let b_ref =
+                        fb.ins()
+                            .icmp_imm(IntCC::UnsignedGreaterThanOrEqual, tag_b, REG_TAG_STRING);
+                    let a_null_b_ref = fb.ins().band(a_null, b_ref);
+                    let b_null_a_ref = fb.ins().band(b_null, a_ref);
+                    let null_vs_ref = fb.ins().bor(a_null_b_ref, b_null_a_ref);
+                    let bail_block = fb.create_block();
+                    fb.ins().brif(null_vs_ref, ne_block, &[], bail_block, &[]);
+
+                    fb.switch_to_block(bail_block);
+                    fb.seal_block(bail_block);
+                    emit_bail_jump(&mut fb, pc);
+                } else {
+                    let lhs = read_reg(&mut fb, *a, pc);
+                    let rhs = read_reg(&mut fb, *b, pc);
+                    let cond = fb.ins().icmp(int_cc(*cmp), lhs, rhs);
+                    fb.ins().brif(cond, target_block, &[], fallthrough, &[]);
+                }
                 current_terminated = true;
             }
             ObjectOp::IfZero { a, cmp, target, .. } => {
-                let lhs = read_reg(&mut fb, *a, pc);
-                let zero = fb.ins().iconst(types::I32, 0);
-                let cond = fb.ins().icmp(int_cc(*cmp), lhs, zero);
-                let fallthrough = op_block.get(&(index + 1))?;
-                fb.ins()
-                    .brif(cond, op_block[target], &[], *fallthrough, &[]);
+                let fallthrough = *op_block.get(&(index + 1))?;
+                let target_block = op_block[target];
+                if let (Some((tags_ptr, words_ptr)), true) = (
+                    frame_ptrs,
+                    shadow[*a as usize].is_none() && matches!(cmp, JitCmp::Eq | JitCmp::Ne),
+                ) {
+                    let (zero_block, nonzero_block) = match cmp {
+                        JitCmp::Eq => (target_block, fallthrough),
+                        _ => (fallthrough, target_block),
+                    };
+                    let tag =
+                        fb.ins()
+                            .load(types::I8, MemFlags::trusted(), tags_ptr, i32::from(*a));
+                    let is_int = fb.ins().icmp_imm(IntCC::Equal, tag, REG_TAG_INT);
+                    let int_block = fb.create_block();
+                    let non_int = fb.create_block();
+                    fb.ins().brif(is_int, int_block, &[], non_int, &[]);
+
+                    fb.switch_to_block(int_block);
+                    fb.seal_block(int_block);
+                    let lhs = fb.ins().load(
+                        types::I32,
+                        MemFlags::trusted(),
+                        words_ptr,
+                        i32::from(*a) * 8,
+                    );
+                    let is_zero = fb.ins().icmp_imm(IntCC::Equal, lhs, 0);
+                    fb.ins().brif(is_zero, zero_block, &[], nonzero_block, &[]);
+
+                    fb.switch_to_block(non_int);
+                    fb.seal_block(non_int);
+                    let is_null = fb.ins().icmp_imm(IntCC::Equal, tag, REG_TAG_NULL);
+                    let ref_check = fb.create_block();
+                    fb.ins().brif(is_null, zero_block, &[], ref_check, &[]);
+
+                    fb.switch_to_block(ref_check);
+                    fb.seal_block(ref_check);
+                    let is_ref =
+                        fb.ins()
+                            .icmp_imm(IntCC::UnsignedGreaterThanOrEqual, tag, REG_TAG_STRING);
+                    let bail_block = fb.create_block();
+                    fb.ins().brif(is_ref, nonzero_block, &[], bail_block, &[]);
+
+                    fb.switch_to_block(bail_block);
+                    fb.seal_block(bail_block);
+                    emit_bail_jump(&mut fb, pc);
+                } else {
+                    let lhs = read_reg(&mut fb, *a, pc);
+                    let zero = fb.ins().iconst(types::I32, 0);
+                    let cond = fb.ins().icmp(int_cc(*cmp), lhs, zero);
+                    fb.ins().brif(cond, target_block, &[], fallthrough, &[]);
+                }
                 current_terminated = true;
             }
             ObjectOp::Bail { .. } => {
-                let pcv = fb.ins().iconst(types::I32, i64::from(pc));
-                let call = fb.ins().call(bail_ref, &[env, pcv]);
-                let status = fb.inst_results(call)[0];
-                fb.ins().jump(exit_block, &[status.into()]);
+                emit_bail_jump(&mut fb, pc);
                 current_terminated = true;
             }
             ObjectOp::Return { src, .. } => {
                 flush_one(&mut fb, *src);
-                let s = reg(&mut fb, *src);
-                let pcv = fb.ins().iconst(types::I32, i64::from(pc));
-                let call = fb.ins().call(return_int_ref, &[env, s, pcv]);
-                let status = fb.inst_results(call)[0];
-                check_status(&mut fb, status, exit_block);
-                let zero = fb.ins().iconst(types::I32, 0);
-                fb.ins().return_(&[zero]);
+                if direct_frame {
+                    let code = fb.ins().iconst(
+                        types::I32,
+                        (i64::from(JIT_STATUS_RETURN_PRIM_TAG) << 16) | i64::from(*src),
+                    );
+                    fb.ins().return_(&[code]);
+                } else {
+                    let s = reg(&mut fb, *src);
+                    let pcv = fb.ins().iconst(types::I32, i64::from(pc));
+                    let call = fb.ins().call(return_int_ref, &[env, s, pcv]);
+                    let status = fb.inst_results(call)[0];
+                    check_status(&mut fb, status, exit_block);
+                    let zero = fb.ins().iconst(types::I32, 0);
+                    fb.ins().return_(&[zero]);
+                }
                 current_terminated = true;
             }
             ObjectOp::ReturnVoid => {
-                fb.ins().call(return_void_ref, &[env]);
-                let zero = fb.ins().iconst(types::I32, 0);
-                fb.ins().return_(&[zero]);
+                if direct_frame {
+                    let code = fb
+                        .ins()
+                        .iconst(types::I32, i64::from(JIT_STATUS_RETURN_VOID));
+                    fb.ins().return_(&[code]);
+                } else {
+                    fb.ins().call(return_void_ref, &[env]);
+                    let zero = fb.ins().iconst(types::I32, 0);
+                    fb.ins().return_(&[zero]);
+                }
                 current_terminated = true;
             }
             ObjectOp::ReturnObject { src } => {
-                let s = reg(&mut fb, *src);
-                fb.ins().call(return_object_ref, &[env, s]);
-                let zero = fb.ins().iconst(types::I32, 0);
-                fb.ins().return_(&[zero]);
+                if direct_frame {
+                    let code = fb.ins().iconst(
+                        types::I32,
+                        (i64::from(JIT_STATUS_RETURN_OBJ_TAG) << 16) | i64::from(*src),
+                    );
+                    fb.ins().return_(&[code]);
+                } else {
+                    let s = reg(&mut fb, *src);
+                    fb.ins().call(return_object_ref, &[env, s]);
+                    let zero = fb.ins().iconst(types::I32, 0);
+                    fb.ins().return_(&[zero]);
+                }
                 current_terminated = true;
             }
         }
@@ -2223,21 +3304,88 @@ pub fn compile_object_method(
     fb.finalize();
 
     let func_id = module
-        .declare_function("object_method", Linkage::Export, &ctx.func.signature)
+        .declare_function(name, Linkage::Export, &ctx.func.signature)
         .ok()?;
-    module.define_function(func_id, &mut ctx).ok()?;
-    module.clear_context(&mut ctx);
+    module.define_function(func_id, ctx).ok()?;
+    module.clear_context(ctx);
     module.finalize_definitions().ok()?;
 
-    let entry = module.get_finalized_function(func_id);
-    Some(CompiledObjectMethod {
-        _module: module,
-        entry,
+    Some((module.get_finalized_function(func_id), min_register_count))
+}
+
+// cite: art dex_instruction_list.h#INVOKE_VIRTUAL, INVOKE_SUPER, INVOKE_DIRECT, INVOKE_STATIC, INVOKE_INTERFACE
+#[derive(Debug, Clone)]
+pub struct CompiledInvoke {
+    pub pc: u32,
+    pub kind: crate::dex_interpreter::DexInvokeKind,
+    pub range: bool,
+    pub method_index: u32,
+    pub argument_registers: crate::dex_interpreter::DexInvocationRegisters,
+    pub declaring_class_descriptor: Option<std::rc::Rc<str>>,
+}
+
+// cite: art dex_instruction_list.h#INVOKE_VIRTUAL, INVOKE_VIRTUAL_RANGE
+fn decode_invoke_metadata(instructions: &[u16], pc: usize) -> Option<CompiledInvoke> {
+    let insn = *instructions.get(pc)?;
+    let opcode = (insn & 0x00ff) as u8;
+    let method_index = u32::from(*instructions.get(pc + 1)?);
+    let arg_word = *instructions.get(pc + 2)?;
+    let (kind, range) = match opcode {
+        0x6e => (crate::dex_interpreter::DexInvokeKind::Virtual, false),
+        0x6f => (crate::dex_interpreter::DexInvokeKind::Super, false),
+        0x70 => (crate::dex_interpreter::DexInvokeKind::Direct, false),
+        0x71 => (crate::dex_interpreter::DexInvokeKind::Static, false),
+        0x72 => (crate::dex_interpreter::DexInvokeKind::Interface, false),
+        0x74 => (crate::dex_interpreter::DexInvokeKind::Virtual, true),
+        0x75 => (crate::dex_interpreter::DexInvokeKind::Super, true),
+        0x76 => (crate::dex_interpreter::DexInvokeKind::Direct, true),
+        0x77 => (crate::dex_interpreter::DexInvokeKind::Static, true),
+        0x78 => (crate::dex_interpreter::DexInvokeKind::Interface, true),
+        _ => return None,
+    };
+    let mut argument_registers = crate::dex_interpreter::DexInvocationRegisters::new();
+    if range {
+        let count = (insn >> 8) & 0x00ff;
+        let first = arg_word;
+        for offset in 0..count {
+            argument_registers.push(first.checked_add(offset)?);
+        }
+    } else {
+        let count = usize::from((insn >> 12) & 0x0f);
+        if count > 5 {
+            return None;
+        }
+        let encoded = [
+            arg_word & 0x000f,
+            (arg_word >> 4) & 0x000f,
+            (arg_word >> 8) & 0x000f,
+            (arg_word >> 12) & 0x000f,
+            (insn >> 8) & 0x000f,
+        ];
+        for reg in encoded.into_iter().take(count) {
+            argument_registers.push(reg);
+        }
+    }
+    Some(CompiledInvoke {
+        pc: u32::try_from(pc).ok()?,
+        kind,
+        range,
+        method_index,
+        argument_registers,
+        declaring_class_descriptor: None,
     })
 }
 
+#[cfg(test)]
 pub fn decode_object_subset(instructions: &[u16]) -> Option<Vec<ObjectOp>> {
+    decode_object_subset_with_meta(instructions).map(|(ops, _)| ops)
+}
+
+pub fn decode_object_subset_with_meta(
+    instructions: &[u16],
+) -> Option<(Vec<ObjectOp>, CompiledMeta)> {
     let mut ops = Vec::new();
+    let mut invokes = Vec::new();
     let mut op_start_unit = Vec::new();
     let mut pending_targets: Vec<(usize, usize)> = Vec::new();
     let mut pc = 0usize;
@@ -2394,9 +3542,8 @@ pub fn decode_object_subset(instructions: &[u16]) -> Option<Vec<ObjectOp>> {
             }
             0x6e..=0x72 | 0x74..=0x78 => {
                 let invoke_pc = u32::try_from(pc).ok()?;
-                if pc + 2 >= instructions.len() {
-                    return None;
-                }
+                let invoke = decode_invoke_metadata(instructions, pc)?;
+                invokes.push(invoke);
                 ops.push(ObjectOp::Invoke { pc: invoke_pc });
                 pc += 3;
             }
@@ -2418,24 +3565,7 @@ pub fn decode_object_subset(instructions: &[u16]) -> Option<Vec<ObjectOp>> {
             _ => return None,
         }
     }
-    Some(ops)
-}
-
-// cite: art jit.cc#CompileMethod
-thread_local! {
-    static LAST_COMPILE: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
-}
-
-// cite: art jit.cc#CompileMethod
-fn compile_throttled() -> bool {
-    const MIN_INTERVAL_MS: u128 = 12;
-    LAST_COMPILE.with(|last| match last.get() {
-        Some(when) if when.elapsed().as_millis() < MIN_INTERVAL_MS => true,
-        _ => {
-            last.set(Some(std::time::Instant::now()));
-            false
-        }
-    })
+    Some((ops, CompiledMeta::new(HashMap::new(), invokes, 0)))
 }
 
 // cite: art stack_map.h#StackMap
@@ -2443,16 +3573,38 @@ fn compile_throttled() -> bool {
 #[derive(Default)]
 pub struct CompiledMeta {
     pub deopt: HashMap<u32, Vec<crate::dex3oat::deopt::ResumePoint>>,
+    pub invokes: Vec<CompiledInvoke>,
+    pub invoke_caches: Vec<std::cell::RefCell<Option<Box<dyn std::any::Any>>>>,
+    pub register_count: u16,
 }
 
+impl CompiledMeta {
+    pub fn new(
+        deopt: HashMap<u32, Vec<crate::dex3oat::deopt::ResumePoint>>,
+        invokes: Vec<CompiledInvoke>,
+        register_count: u16,
+    ) -> Self {
+        let invoke_caches = (0..invokes.len())
+            .map(|_| std::cell::RefCell::new(None))
+            .collect();
+        Self {
+            deopt,
+            invokes,
+            invoke_caches,
+            register_count,
+        }
+    }
+}
+
+#[cfg(test)]
 enum ObjectJitEntry {
     Counting(u32),
-    Compiled(std::rc::Rc<CompiledObjectMethod>, std::rc::Rc<CompiledMeta>),
+    Compiled(CompiledObjectFn, std::rc::Rc<CompiledMeta>),
     Unsupported,
 }
 
 impl JitCache {
-    pub fn advance_object(
+    pub fn compile_object_now(
         &mut self,
         dex_file_index: usize,
         code_offset: u32,
@@ -2460,27 +3612,64 @@ impl JitCache {
         first_param_reg: u16,
         abi: ObjectMethodAbi,
         dex3oat_ops: impl FnOnce() -> Option<(Vec<ObjectOp>, CompiledMeta)>,
-    ) -> bool {
+    ) -> Option<(CompiledObjectFn, std::rc::Rc<CompiledMeta>)> {
+        if self.shared_object.is_none() {
+            self.shared_object = SharedObjectCompiler::new(abi);
+        }
+        let (compiled, meta) = dex3oat_ops()
+            .or_else(|| decode_object_subset_with_meta(instructions))
+            .and_then(|(ops, mut deopt_map)| {
+                self.shared_object
+                    .as_mut()?
+                    .compile(&ops, first_param_reg, &deopt_map.invokes)
+                    .map(|(c, min_regs)| {
+                        deopt_map.register_count = deopt_map.register_count.max(min_regs);
+                        (c, deopt_map)
+                    })
+            })?;
+        trace::event(
+            "jit",
+            format!("compiled object method dex={dex_file_index} offset={code_offset}"),
+        );
+        Some((compiled, std::rc::Rc::new(meta)))
+    }
+
+    #[cfg(test)]
+    pub fn resolve_or_compile_object(
+        &mut self,
+        dex_file_index: usize,
+        code_offset: u32,
+        instructions: &[u16],
+        first_param_reg: u16,
+        abi: ObjectMethodAbi,
+        dex3oat_ops: impl FnOnce() -> Option<(Vec<ObjectOp>, CompiledMeta)>,
+    ) -> Option<(CompiledObjectFn, std::rc::Rc<CompiledMeta>)> {
         let key = (dex_file_index, code_offset);
         match self.object_entries.get_mut(&key) {
-            Some(ObjectJitEntry::Unsupported) => false,
-            Some(ObjectJitEntry::Compiled(..)) => true,
+            Some(ObjectJitEntry::Compiled(compiled, meta)) => {
+                Some((*compiled, std::rc::Rc::clone(meta)))
+            }
+            Some(ObjectJitEntry::Unsupported) => None,
             Some(ObjectJitEntry::Counting(count)) => {
                 *count += 1;
-                if *count < HOT_METHOD_THRESHOLD {
-                    return false;
+                if *count < hot_method_threshold() {
+                    return None;
                 }
-                // cite: art jit.cc#CompileMethod
-                if std::env::var_os("WINEDROID_DEX3OAT_GRAPH").is_some() && compile_throttled() {
-                    return false;
+                if self.shared_object.is_none() {
+                    self.shared_object = SharedObjectCompiler::new(abi);
                 }
-                match dex3oat_ops()
-                    .or_else(|| {
-                        decode_object_subset(instructions).map(|ops| (ops, CompiledMeta::default()))
-                    })
-                    .and_then(|(ops, deopt_map)| {
-                        compile_object_method(&ops, first_param_reg, abi).map(|c| (c, deopt_map))
-                    }) {
+                let compiled = dex3oat_ops()
+                    .or_else(|| decode_object_subset_with_meta(instructions))
+                    .and_then(|(ops, mut deopt_map)| {
+                        self.shared_object
+                            .as_mut()?
+                            .compile(&ops, first_param_reg, &deopt_map.invokes)
+                            .map(|(c, min_regs)| {
+                                deopt_map.register_count = deopt_map.register_count.max(min_regs);
+                                (c, deopt_map)
+                            })
+                    });
+                match compiled {
                     Some((compiled, meta)) => {
                         trace::event(
                             "jit",
@@ -2488,24 +3677,22 @@ impl JitCache {
                                 "compiled object method dex={dex_file_index} offset={code_offset}"
                             ),
                         );
+                        let meta = std::rc::Rc::new(meta);
                         self.object_entries.insert(
                             key,
-                            ObjectJitEntry::Compiled(
-                                std::rc::Rc::new(compiled),
-                                std::rc::Rc::new(meta),
-                            ),
+                            ObjectJitEntry::Compiled(compiled, std::rc::Rc::clone(&meta)),
                         );
-                        true
+                        Some((compiled, meta))
                     }
                     None => {
                         self.object_entries.insert(key, ObjectJitEntry::Unsupported);
-                        false
+                        None
                     }
                 }
             }
             None => {
                 self.object_entries.insert(key, ObjectJitEntry::Counting(1));
-                false
+                None
             }
         }
     }
@@ -2518,32 +3705,16 @@ impl JitCache {
         instructions: &[u16],
         first_param_reg: u16,
         abi: ObjectMethodAbi,
-    ) -> Option<std::rc::Rc<CompiledObjectMethod>> {
-        if !self.advance_object(
+    ) -> Option<CompiledObjectFn> {
+        self.resolve_or_compile_object(
             dex_file_index,
             code_offset,
             instructions,
             first_param_reg,
             abi,
             || None,
-        ) {
-            return None;
-        }
-        self.peek_object(dex_file_index, code_offset)
-            .map(|(compiled, _)| compiled)
-    }
-
-    pub fn peek_object(
-        &self,
-        dex_file_index: usize,
-        code_offset: u32,
-    ) -> Option<(std::rc::Rc<CompiledObjectMethod>, std::rc::Rc<CompiledMeta>)> {
-        match self.object_entries.get(&(dex_file_index, code_offset)) {
-            Some(ObjectJitEntry::Compiled(compiled, meta)) => {
-                Some((compiled.clone(), meta.clone()))
-            }
-            _ => None,
-        }
+        )
+        .map(|(compiled, _)| compiled)
     }
 }
 
@@ -2991,12 +4162,55 @@ mod tests {
             None => 1,
         }
     }
-    extern "C" fn mock_invoke(env: *mut std::ffi::c_void, pc: u32) -> i32 {
+    extern "C" fn mock_invoke(env: *mut std::ffi::c_void, pc: u32, _packed_result: u32) -> i32 {
         let env = unsafe { &mut *(env as *mut MockEnv) };
         env.invoked_at.push(pc);
         env.regs_at_invoke = Some(env.regs);
         env.handoff = Some(pc);
         1
+    }
+    extern "C" fn mock_iget_long(
+        env: *mut std::ffi::c_void,
+        dst: u32,
+        _obj: u32,
+        field_index: u32,
+        _pc: u32,
+    ) -> i32 {
+        let env = unsafe { &mut *(env as *mut MockEnv) };
+        match env.fields.get(&field_index) {
+            Some(v) => {
+                env.regs[dst as usize] = *v;
+                0
+            }
+            None => 1,
+        }
+    }
+    extern "C" fn mock_array_length(
+        env: *mut std::ffi::c_void,
+        dst: u32,
+        array: u32,
+        _pc: u32,
+    ) -> i32 {
+        let env = unsafe { &mut *(env as *mut MockEnv) };
+        env.regs[dst as usize] = env.regs[array as usize];
+        0
+    }
+    extern "C" fn mock_aput(
+        _env: *mut std::ffi::c_void,
+        _array: u32,
+        _index: u32,
+        _src: u32,
+        _pc: u32,
+    ) -> i32 {
+        0
+    }
+    extern "C" fn mock_check_cast(
+        _env: *mut std::ffi::c_void,
+        _reg: u32,
+        _type_index: u32,
+        _pc: u32,
+    ) -> i32 {
+        0
     }
     extern "C" fn mock_move_result(
         env: *mut std::ffi::c_void,
@@ -3058,11 +4272,17 @@ mod tests {
             set_float_bits: mock_set_float_bits,
             iget_int: mock_iget_int,
             aget: mock_aget,
+            aget_wide: mock_aget,
             move_reg: mock_move,
             iget_object: mock_iget_object,
+            iget_long: mock_iget_long,
+            array_length: mock_array_length,
+            aput: mock_aput,
+            check_cast: mock_check_cast,
             iput_field: mock_iput_field,
             sget_int: mock_sget,
             sget_object: mock_sget,
+            sget_long: mock_sget,
             invoke: mock_invoke,
             move_result: mock_move_result,
             return_int: mock_return_int,
@@ -3531,6 +4751,56 @@ mod tests {
         assert_eq!(env.regs[0], 142);
     }
 
+    // cite: art jit_code_cache.cc#AddMethod
+    // cite: art interpreter_switch_impl-inl.h#IF_EQZ, IF_EQ
+    #[test]
+    fn shared_compiler_direct_frame_handles_null_object_branches_and_fast_returns() {
+        let mut compiler = SharedObjectCompiler::new(mock_abi()).expect("shared compiler");
+        let ops = vec![
+            ObjectOp::IfZero {
+                a: 1,
+                cmp: JitCmp::Eq,
+                target: 3,
+                pc: 0,
+            },
+            ObjectOp::Const { dst: 0, literal: 7 },
+            ObjectOp::Return { src: 0, pc: 4 },
+            ObjectOp::Const {
+                dst: 0,
+                literal: 42,
+            },
+            ObjectOp::Return { src: 0, pc: 8 },
+        ];
+        let (compiled, min_regs) = compiler.compile(&ops, 1, &[]).expect("compile");
+        assert!(min_regs >= 2);
+
+        let mut env = mock_env([0; 8], &[]);
+        let mut tags = [REG_TAG_INT as u8, REG_TAG_NULL as u8];
+        let mut words = [0u64, 0u64];
+        let status = unsafe {
+            compiled.call_direct(
+                &mut env as *mut MockEnv as *mut std::ffi::c_void,
+                tags.as_mut_ptr(),
+                words.as_mut_ptr(),
+            )
+        };
+        assert_eq!(status, (JIT_STATUS_RETURN_PRIM_TAG << 16) | 0);
+        assert_eq!(tags[0], REG_TAG_INT as u8);
+        assert_eq!(words[0] as u32 as i32, 42);
+
+        tags[1] = REG_TAG_OBJECT as u8;
+        words[1] = 99;
+        let status = unsafe {
+            compiled.call_direct(
+                &mut env as *mut MockEnv as *mut std::ffi::c_void,
+                tags.as_mut_ptr(),
+                words.as_mut_ptr(),
+            )
+        };
+        assert_eq!(status, (JIT_STATUS_RETURN_PRIM_TAG << 16) | 0);
+        assert_eq!(words[0] as u32 as i32, 7);
+    }
+
     #[test]
     fn compiled_code_calls_a_runtime_trampoline() {
         let compiled = compile_trampoline_call(add_ctx_counter).expect("should compile");
@@ -3576,5 +4846,87 @@ mod tests {
         );
         let compiled = compile(&ops, 2).expect("should compile");
         assert_eq!(compiled.call(&[3, 4]), -14);
+    }
+
+    // cite: art interpreter_switch_impl-inl.h#CMP_LONG, DIV_INT, REM_INT
+    #[test]
+    fn shared_compiler_handles_cmp_long_move_wide_and_checked_div_rem() {
+        let mut compiler = SharedObjectCompiler::new(mock_abi()).expect("shared compiler");
+
+        let cmp_ops = vec![
+            ObjectOp::MoveWide {
+                dst: 0,
+                src: 2,
+                pc: 0,
+            },
+            ObjectOp::CmpLong {
+                dst: 6,
+                a: 0,
+                b: 4,
+                pc: 1,
+            },
+            ObjectOp::Return { src: 6, pc: 2 },
+        ];
+        let (cmp_fn, _) = compiler.compile(&cmp_ops, 2, &[]).expect("compile cmp");
+        let mut env = mock_env([0; 8], &[]);
+        for (lhs, rhs, expected) in [(10i64, 20i64, -1i32), (20, 20, 0), (30, 20, 1)] {
+            let mut tags = [
+                REG_TAG_INT as u8,
+                REG_TAG_INT as u8,
+                REG_TAG_LONG as u8,
+                REG_TAG_LONG as u8,
+                REG_TAG_LONG as u8,
+                REG_TAG_LONG as u8,
+                REG_TAG_INT as u8,
+            ];
+            let mut words = [0, 0, lhs as u64, lhs as u64, rhs as u64, rhs as u64, 0];
+            let status = unsafe {
+                cmp_fn.call_direct(
+                    &mut env as *mut MockEnv as *mut std::ffi::c_void,
+                    tags.as_mut_ptr(),
+                    words.as_mut_ptr(),
+                )
+            };
+            assert_eq!(status, (JIT_STATUS_RETURN_PRIM_TAG << 16) | 6);
+            assert_eq!(tags[0], REG_TAG_LONG as u8);
+            assert_eq!(tags[1], REG_TAG_LONG as u8);
+            assert_eq!(words[0] as i64, lhs);
+            assert_eq!(words[1] as i64, lhs);
+            assert_eq!(words[6] as u32 as i32, expected);
+        }
+
+        let div_ops = vec![
+            ObjectOp::IntDivRem {
+                dst: 0,
+                a: 1,
+                b: 2,
+                is_rem: false,
+                pc: 7,
+            },
+            ObjectOp::Return { src: 0, pc: 8 },
+        ];
+        let (div_fn, _) = compiler.compile(&div_ops, 1, &[]).expect("compile div");
+        let mut tags = [REG_TAG_INT as u8; 3];
+        let mut words = [0u64, i32::MIN as u32 as u64, (-1i32) as u32 as u64];
+        let status = unsafe {
+            div_fn.call_direct(
+                &mut env as *mut MockEnv as *mut std::ffi::c_void,
+                tags.as_mut_ptr(),
+                words.as_mut_ptr(),
+            )
+        };
+        assert_eq!(status, (JIT_STATUS_RETURN_PRIM_TAG << 16) | 0);
+        assert_eq!(words[0] as u32 as i32, i32::MIN);
+
+        words = [0u64, 10, 0];
+        let status = unsafe {
+            div_fn.call_direct(
+                &mut env as *mut MockEnv as *mut std::ffi::c_void,
+                tags.as_mut_ptr(),
+                words.as_mut_ptr(),
+            )
+        };
+        assert_eq!(status, 1);
+        assert_eq!(env.handoff, Some(7));
     }
 }

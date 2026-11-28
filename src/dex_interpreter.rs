@@ -103,7 +103,23 @@ pub struct DexInvocationFrame<'a> {
     frame: &'a DexFrame,
 }
 
-impl DexInvocationFrame<'_> {
+impl<'a> DexInvocationFrame<'a> {
+    pub(crate) fn new(
+        kind: DexInvokeKind,
+        range: bool,
+        method_index: u32,
+        argument_registers: DexInvocationRegisters,
+        frame: &'a DexFrame,
+    ) -> Self {
+        Self {
+            kind,
+            range,
+            method_index,
+            argument_registers,
+            frame,
+        }
+    }
+
     pub fn kind(&self) -> DexInvokeKind {
         self.kind
     }
@@ -114,6 +130,11 @@ impl DexInvocationFrame<'_> {
 
     pub fn argument_count(&self) -> usize {
         self.argument_registers.len()
+    }
+
+    pub(crate) fn read_int_argument(&self, argument_index: usize) -> Option<i32> {
+        let register = self.argument_registers.get(argument_index).copied()?;
+        self.frame.read_int(register).ok()
     }
 
     pub fn object_argument_class_descriptor(&self, argument_index: usize) -> Result<Option<&str>> {
@@ -620,17 +641,18 @@ pub trait DexInvocationHandler {
     }
 }
 
+#[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-enum RegTag {
+pub(crate) enum RegTag {
     #[default]
-    Uninitialized,
-    Null,
-    Int,
-    Long,
-    Float,
-    String,
-    Reference,
-    Object,
+    Uninitialized = 0,
+    Null = 1,
+    Int = 2,
+    Long = 3,
+    Float = 4,
+    String = 5,
+    Reference = 6,
+    Object = 7,
 }
 
 // cite: art shadow_frame.h#GetVReg, SetVReg, GetVRegReference, SetVRegReference, vregs_
@@ -712,11 +734,11 @@ impl DexPendingResult {
         self.value.into_value()
     }
 
-    fn write_to_frame(self, frame: &mut DexFrame, register: u16) -> Result<()> {
+    pub(crate) fn write_to_frame(self, frame: &mut DexFrame, register: u16) -> Result<()> {
         self.value.write_to_frame(frame, register)
     }
 
-    fn write_wide_to_frame(self, frame: &mut DexFrame, register: u16) -> Result<()> {
+    pub(crate) fn write_wide_to_frame(self, frame: &mut DexFrame, register: u16) -> Result<()> {
         self.value.write_wide_to_frame(frame, register)
     }
 }
@@ -770,11 +792,85 @@ impl DexFrame {
     }
 
     pub(crate) fn new_zeroed(register_count: u16) -> Self {
-        let mut frame = Self::new(register_count);
-        for register in 0..register_count {
-            let _ = frame.set_int(register, 0);
+        let count = register_count as usize;
+        let (mut tags, mut words, mut boxed) = FRAME_POOL
+            .with(|pool| pool.borrow_mut().pop())
+            .unwrap_or_default();
+        tags.clear();
+        words.clear();
+        boxed.clear();
+        tags.resize(count, RegTag::Int);
+        words.resize(count, 0);
+        boxed.resize(count, None);
+        DexFrame { tags, words, boxed }
+    }
+
+    pub(crate) fn new_zeroed_from_invocation(
+        code: &DexCodeItem,
+        invocation: &DexInvocationFrame<'_>,
+        total_register_count: u16,
+    ) -> Result<Self> {
+        if invocation.argument_count() != code.ins_size as usize {
+            return Err(WinedroidError::new(format!(
+                "DEX method expects {} input register(s), got {} argument value(s)",
+                code.ins_size,
+                invocation.argument_count()
+            )));
         }
-        frame
+        let Some(first_parameter) = code.registers_size.checked_sub(code.ins_size) else {
+            return Err(WinedroidError::new(format!(
+                "DEX code item has {} input register(s) but only {} total register(s)",
+                code.ins_size, code.registers_size
+            )));
+        };
+        let mut frame = Self::new_zeroed(total_register_count.max(code.registers_size));
+        for argument_index in 0..code.ins_size as usize {
+            invocation.copy_argument_to_frame(
+                argument_index,
+                &mut frame,
+                first_parameter + argument_index as u16,
+            )?;
+        }
+        Ok(frame)
+    }
+
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    pub(crate) fn new_zeroed_from_registers(
+        first_parameter: u16,
+        total_register_count: u16,
+        caller: &DexFrame,
+        argument_registers: &[u16],
+    ) -> Result<Self> {
+        let mut frame = Self::new_zeroed(total_register_count);
+        for (index, &source) in argument_registers.iter().enumerate() {
+            frame.copy_register_from_frame(first_parameter + index as u16, caller, source)?;
+        }
+        Ok(frame)
+    }
+
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    #[inline]
+    pub(crate) fn copy_return_primitive_to(
+        &self,
+        src: u16,
+        dst_frame: &mut DexFrame,
+        dst: u16,
+        wide: bool,
+    ) -> bool {
+        let index = usize::from(src);
+        let Some(&tag) = self.tags.get(index) else {
+            return false;
+        };
+        let word = self.words[index];
+        match tag {
+            RegTag::Int if !wide => dst_frame.set_int(dst, word as u32 as i32).is_ok(),
+            RegTag::Float if !wide => dst_frame
+                .set_float(dst, f32::from_bits(word as u32))
+                .is_ok(),
+            RegTag::Long if wide => dst_frame.set_long_pair(dst, word as i64).is_ok(),
+            RegTag::Long => dst_frame.set_long(dst, word as i64).is_ok(),
+            _ => false,
+        }
     }
 
     pub(crate) fn from_values(values: Vec<DexValue>) -> Self {
@@ -823,10 +919,6 @@ impl DexFrame {
             values.push(self.read_value(index as u16)?);
         }
         Ok(values)
-    }
-
-    pub(crate) fn read_all_values(&self) -> Result<Vec<DexValue>> {
-        self.read_values_window(0, self.tags.len())
     }
 
     pub(crate) fn set_register(&mut self, register: u16, value: DexValue) -> Result<()> {
@@ -919,6 +1011,35 @@ impl DexFrame {
         self.set_long(register + 1, value)
     }
 
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    #[inline]
+    pub(crate) fn raw_parts_mut(&mut self) -> (*mut u8, *mut u64) {
+        (self.tags.as_mut_ptr() as *mut u8, self.words.as_mut_ptr())
+    }
+
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    #[inline]
+    pub(crate) fn read_object_id(&self, register: u16) -> Option<u64> {
+        let index = usize::from(register);
+        (*self.tags.get(index)? == RegTag::Object).then(|| self.words[index])
+    }
+
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    #[inline]
+    pub(crate) fn read_return_primitive(&self, register: u16) -> Option<DexExecutionResult> {
+        let index = usize::from(register);
+        let tag = *self.tags.get(index)?;
+        let word = self.words[index];
+        match tag {
+            RegTag::Int => Some(DexExecutionResult::Int(word as u32 as i32)),
+            RegTag::Float => Some(DexExecutionResult::Value(DexValue::Float(f32::from_bits(
+                word as u32,
+            )))),
+            RegTag::Long => Some(DexExecutionResult::Value(DexValue::Long(word as i64))),
+            _ => None,
+        }
+    }
+
     #[inline]
     pub(crate) fn copy_register(&mut self, destination: u16, source: u16) -> Result<()> {
         let source_index = source as usize;
@@ -940,7 +1061,12 @@ impl DexFrame {
         }
         self.tags[destination_index] = tag;
         self.words[destination_index] = self.words[source_index];
-        self.boxed[destination_index] = self.boxed[source_index].clone();
+        self.boxed[destination_index] =
+            if matches!(tag, RegTag::String | RegTag::Reference | RegTag::Object) {
+                self.boxed[source_index].clone()
+            } else {
+                None
+            };
         Ok(())
     }
 
@@ -969,7 +1095,12 @@ impl DexFrame {
         }
         self.tags[destination_index] = tag;
         self.words[destination_index] = source_frame.words[source_index];
-        self.boxed[destination_index] = source_frame.boxed[source_index].clone();
+        self.boxed[destination_index] =
+            if matches!(tag, RegTag::String | RegTag::Reference | RegTag::Object) {
+                source_frame.boxed[source_index].clone()
+            } else {
+                None
+            };
         Ok(())
     }
 

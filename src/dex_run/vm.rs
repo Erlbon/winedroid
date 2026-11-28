@@ -336,10 +336,60 @@ pub(super) struct ResolvedStaticField {
     pub(super) default_value: Option<DexValue>,
 }
 
+pub(super) const JIT_STATE_WARMING: u8 = 0;
+pub(super) const JIT_STATE_UNSUPPORTED: u8 = 1;
+pub(super) const JIT_STATE_COMPILED_INT: u8 = 2;
+pub(super) const JIT_STATE_COMPILED_OBJ: u8 = 3;
+
+// cite: art art_method.h#ArtMethod
+pub(super) struct CachedCodeItem {
+    pub(super) code: DexCodeItem,
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    pub(super) jit_state: std::cell::Cell<u8>,
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    pub(super) jit_count: std::cell::Cell<u32>,
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    pub(super) jit_int: std::cell::Cell<Option<crate::jit::CompiledIntegerFn>>,
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    pub(super) jit_obj:
+        std::cell::RefCell<Option<(crate::jit::CompiledObjectFn, Rc<crate::jit::CompiledMeta>)>>,
+}
+
+impl CachedCodeItem {
+    pub(super) fn new(code: DexCodeItem) -> Self {
+        Self {
+            code,
+            #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+            jit_state: std::cell::Cell::new(JIT_STATE_WARMING),
+            #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+            jit_count: std::cell::Cell::new(0),
+            #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+            jit_int: std::cell::Cell::new(None),
+            #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+            jit_obj: std::cell::RefCell::new(None),
+        }
+    }
+}
+
+impl std::ops::Deref for CachedCodeItem {
+    type Target = DexCodeItem;
+
+    #[inline(always)]
+    fn deref(&self) -> &Self::Target {
+        &self.code
+    }
+}
+
+impl std::fmt::Debug for CachedCodeItem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.code.fmt(f)
+    }
+}
+
 #[derive(Debug, Default)]
 pub(super) struct DexRuntimeCaches {
     pub(super) class_defs: crate::fxhash::FxHashMap<String, Option<Rc<LoadedClass>>>,
-    pub(super) code_items: crate::fxhash::FxHashMap<CodeItemKey, Rc<DexCodeItem>>,
+    pub(super) code_items: crate::fxhash::FxHashMap<CodeItemKey, Rc<CachedCodeItem>>,
     pub(super) field_ids: Vec<Vec<Option<Rc<DexFieldId>>>>,
     pub(super) method_ids: Vec<Vec<Option<Rc<DexMethodId>>>>,
     pub(super) field_signatures: HashMap<DexFieldId, Rc<str>>,

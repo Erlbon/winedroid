@@ -150,24 +150,14 @@ pub fn wir_to_object_ops(
     float_to_bits: &std::collections::HashSet<u32>,
     bits_to_float: &std::collections::HashSet<u32>,
 ) -> Option<Vec<ObjectOp>> {
-    if wir
-        .iter()
-        .any(|(_, op)| matches!(op, WirOp::StaticGet { .. }))
-    {
-        return None;
-    }
-    let index_of_pc: HashMap<usize, usize> = wir
-        .iter()
-        .enumerate()
-        .map(|(index, (pc, _))| (*pc, index))
-        .collect();
-    let target = |pc: usize| index_of_pc.get(&pc).copied();
-
+    let mut op_index_of_pc: HashMap<usize, usize> = HashMap::with_capacity(wir.len());
+    let mut pending_targets: Vec<(usize, usize)> = Vec::new();
     let mut ops = Vec::with_capacity(wir.len());
     let mut i = 0;
     while i < wir.len() {
         let (pc_usize, op) = &wir[i];
         let pc = u32::try_from(*pc_usize).ok()?;
+        op_index_of_pc.insert(*pc_usize, ops.len());
         if let WirOp::Invoke {
             method_index, args, ..
         } = op
@@ -199,16 +189,41 @@ pub fn wir_to_object_ops(
                 dst: *dst,
                 literal: *value,
             },
-            WirOp::IntBinOp { dst, a, b, kind } => ObjectOp::BinOp {
-                dst: *dst,
-                a: *a,
-                b: *b,
-                kind: bin_kind(*kind)?,
+            WirOp::IntBinOp { dst, a, b, kind } => match kind {
+                IntBinKind::Div => ObjectOp::IntDivRem {
+                    dst: *dst,
+                    a: *a,
+                    b: *b,
+                    is_rem: false,
+                    pc,
+                },
+                IntBinKind::Rem => ObjectOp::IntDivRem {
+                    dst: *dst,
+                    a: *a,
+                    b: *b,
+                    is_rem: true,
+                    pc,
+                },
+                _ => ObjectOp::BinOp {
+                    dst: *dst,
+                    a: *a,
+                    b: *b,
+                    kind: bin_kind(*kind)?,
+                },
             },
             WirOp::Move { dst, src, ty } if is_int_field(*ty) || ty.is_reference() => {
                 ObjectOp::Move {
                     dst: *dst,
                     src: *src,
+                }
+            }
+            WirOp::Move { dst, src, ty }
+                if matches!(ty, RegType::LongLo | RegType::DoubleLo | RegType::Const64Lo) =>
+            {
+                ObjectOp::MoveWide {
+                    dst: *dst,
+                    src: *src,
+                    pc,
                 }
             }
             WirOp::FieldGet {
@@ -232,6 +247,13 @@ pub fn wir_to_object_ops(
                         field_index: *field_index,
                         pc,
                     }
+                } else if matches!(ty, RegType::LongLo | RegType::DoubleLo) {
+                    ObjectOp::IgetLong {
+                        dst: *dst,
+                        obj: *obj,
+                        field_index: *field_index,
+                        pc,
+                    }
                 } else {
                     return None;
                 }
@@ -243,7 +265,10 @@ pub fn wir_to_object_ops(
                 field_index,
                 ..
             } => {
-                if is_int_field(*ty) || ty.is_reference() {
+                if is_int_field(*ty)
+                    || ty.is_reference()
+                    || matches!(ty, RegType::LongLo | RegType::DoubleLo)
+                {
                     ObjectOp::IputField {
                         val: *src,
                         obj: *obj,
@@ -259,12 +284,28 @@ pub fn wir_to_object_ops(
                 src,
                 literal,
                 kind,
-            } => ObjectOp::BinOpLit {
-                dst: *dst,
-                src: *src,
-                literal: *literal,
-                kind: lit_kind(*kind)?,
-                pc,
+            } => match kind {
+                IntBinKind::Div => ObjectOp::IntDivRemLit {
+                    dst: *dst,
+                    src: *src,
+                    literal: *literal,
+                    is_rem: false,
+                    pc,
+                },
+                IntBinKind::Rem => ObjectOp::IntDivRemLit {
+                    dst: *dst,
+                    src: *src,
+                    literal: *literal,
+                    is_rem: true,
+                    pc,
+                },
+                _ => ObjectOp::BinOpLit {
+                    dst: *dst,
+                    src: *src,
+                    literal: *literal,
+                    kind: lit_kind(*kind)?,
+                    pc,
+                },
             },
             WirOp::IntNeg { dst, src } => ObjectOp::UnOp {
                 dst: *dst,
@@ -298,6 +339,13 @@ pub fn wir_to_object_ops(
                         field_index: *field_index,
                         pc,
                     }
+                } else if matches!(ty, RegType::LongLo | RegType::DoubleLo) {
+                    ObjectOp::IgetLong {
+                        dst: *dst,
+                        obj: *obj,
+                        field_index: *field_index,
+                        pc,
+                    }
                 } else {
                     return None;
                 }
@@ -308,7 +356,10 @@ pub fn wir_to_object_ops(
                 field_index,
                 ty,
             } => {
-                if is_int_field(*ty) || ty.is_reference() {
+                if is_int_field(*ty)
+                    || ty.is_reference()
+                    || matches!(ty, RegType::LongLo | RegType::DoubleLo)
+                {
                     ObjectOp::IputField {
                         val: *src,
                         obj: *obj,
@@ -332,6 +383,12 @@ pub fn wir_to_object_ops(
                     }
                 } else if ty.is_reference() {
                     ObjectOp::SgetObject {
+                        dst: *dst,
+                        field_index: *field_index,
+                        pc,
+                    }
+                } else if matches!(ty, RegType::LongLo | RegType::DoubleLo) {
+                    ObjectOp::SgetLong {
                         dst: *dst,
                         field_index: *field_index,
                         pc,
@@ -371,32 +428,48 @@ pub fn wir_to_object_ops(
                 wide: matches!(ty, RegType::LongLo | RegType::DoubleLo),
                 pc,
             },
-            WirOp::Goto { target: t } => ObjectOp::Goto {
-                target: target(*t)?,
-            },
+            WirOp::Goto { target: t } => {
+                pending_targets.push((ops.len(), *t));
+                ObjectOp::Goto { target: 0 }
+            }
             WirOp::IfCmp {
                 a,
                 b,
                 cmp,
                 target: t,
-            } => ObjectOp::IfCmp {
-                a: *a,
-                b: *b,
-                cmp: cmp_kind(*cmp),
-                target: target(*t)?,
+            } => {
+                pending_targets.push((ops.len(), *t));
+                ObjectOp::IfCmp {
+                    a: *a,
+                    b: *b,
+                    cmp: cmp_kind(*cmp),
+                    target: 0,
+                    pc,
+                }
+            }
+            WirOp::IfZero { a, cmp, target: t } => {
+                pending_targets.push((ops.len(), *t));
+                ObjectOp::IfZero {
+                    a: *a,
+                    cmp: cmp_kind(*cmp),
+                    target: 0,
+                    pc,
+                }
+            }
+            WirOp::CheckCast { reg, type_index } => ObjectOp::CheckCast {
+                reg: *reg,
+                type_index: *type_index,
                 pc,
             },
-            WirOp::IfZero { a, cmp, target: t } => ObjectOp::IfZero {
-                a: *a,
-                cmp: cmp_kind(*cmp),
-                target: target(*t)?,
-                pc,
-            },
-            WirOp::CheckCast { .. } => ObjectOp::Bail { pc },
             WirOp::Return { src, ty } => {
                 if ty.is_reference() {
                     ObjectOp::ReturnObject { src: *src }
-                } else if is_int_field(*ty) || matches!(ty, RegType::Float | RegType::LongLo) {
+                } else if is_int_field(*ty)
+                    || matches!(
+                        ty,
+                        RegType::Float | RegType::LongLo | RegType::DoubleLo | RegType::Const64Lo
+                    )
+                {
                     ObjectOp::Return { src: *src, pc }
                 } else {
                     return None;
@@ -496,13 +569,34 @@ pub fn wir_to_object_ops(
                     pc,
                 }
             }
+            WirOp::CmpLong { dst, a, b } => ObjectOp::CmpLong {
+                dst: *dst,
+                a: *a,
+                b: *b,
+                pc,
+            },
+            WirOp::ArrayLength { dst, array } => ObjectOp::ArrayLength {
+                dst: *dst,
+                array: *array,
+                pc,
+            },
+            WirOp::FloatNeg { dst, src } => ObjectOp::FloatNeg {
+                dst: *dst,
+                src: *src,
+                pc,
+            },
             WirOp::ArrayGet {
                 dst,
                 array,
                 index,
                 elem,
             } => match elem {
-                ArrayElem::Wide => return None,
+                ArrayElem::Wide => ObjectOp::ArrayGetWide {
+                    dst: *dst,
+                    array: *array,
+                    index: *index,
+                    pc,
+                },
                 _ => ObjectOp::ArrayGet {
                     dst: *dst,
                     array: *array,
@@ -510,9 +604,26 @@ pub fn wir_to_object_ops(
                     pc,
                 },
             },
+            WirOp::ArraySet {
+                array, index, src, ..
+            } => ObjectOp::ArraySet {
+                array: *array,
+                index: *index,
+                src: *src,
+                pc,
+            },
             _ => return None,
         });
         i += 1;
+    }
+    for (op_index, target_pc) in pending_targets {
+        let resolved = *op_index_of_pc.get(&target_pc)?;
+        match &mut ops[op_index] {
+            ObjectOp::Goto { target }
+            | ObjectOp::IfCmp { target, .. }
+            | ObjectOp::IfZero { target, .. } => *target = resolved,
+            _ => return None,
+        }
     }
     Some(ops)
 }
@@ -550,8 +661,14 @@ pub fn object_codegen_reject_reason(
             }
         }
         let reason = match op {
-            WirOp::ConstInt { .. } | WirOp::IntNeg { .. } | WirOp::IntNot { .. } => None,
-            WirOp::StaticGet { .. } => Some("static-get-requires-interpreter-clinit".to_owned()),
+            WirOp::ConstInt { .. }
+            | WirOp::IntNeg { .. }
+            | WirOp::IntNot { .. }
+            | WirOp::FloatNeg { .. } => None,
+            WirOp::StaticGet { ty, .. } => (!(is_int_field(*ty)
+                || ty.is_reference()
+                || matches!(ty, RegType::LongLo | RegType::DoubleLo)))
+            .then(|| format!("unsupported-static-get-type {ty:?}")),
             WirOp::NewInstance { .. }
             | WirOp::ConstString { .. }
             | WirOp::ConstClass { .. }
@@ -563,22 +680,32 @@ pub fn object_codegen_reject_reason(
             | WirOp::LongConst { .. }
             | WirOp::LongShift { .. }
             | WirOp::IntToLong { .. } => None,
-            WirOp::IntBinOp { kind, .. } => bin_kind(*kind)
-                .is_none()
-                .then(|| format!("unsupported-int-bin {kind:?}")),
-            WirOp::Move { ty, .. } => (!(is_int_field(*ty) || ty.is_reference()))
-                .then(|| format!("unsupported-move-type {ty:?}")),
-            WirOp::FieldGet { ty, .. } => (!(is_int_field(*ty) || ty.is_reference()))
-                .then(|| format!("unsupported-field-get-type {ty:?}")),
-            WirOp::FieldSet { ty, .. } => (!(is_int_field(*ty) || ty.is_reference()))
-                .then(|| format!("unsupported-field-set-type {ty:?}")),
-            WirOp::IntBinLit { kind, .. } => lit_kind(*kind)
-                .is_none()
-                .then(|| format!("unsupported-int-lit {kind:?}")),
-            WirOp::HandlerFieldGet { ty, .. } => (!(is_int_field(*ty) || ty.is_reference()))
-                .then(|| format!("unsupported-handler-get-type {ty:?}")),
-            WirOp::HandlerFieldSet { ty, .. } => (!(is_int_field(*ty) || ty.is_reference()))
-                .then(|| format!("unsupported-handler-set-type {ty:?}")),
+            WirOp::IntBinOp { kind, .. } => (!matches!(kind, IntBinKind::Div | IntBinKind::Rem)
+                && bin_kind(*kind).is_none())
+            .then(|| format!("unsupported-int-bin {kind:?}")),
+            WirOp::Move { ty, .. } => (!(is_int_field(*ty)
+                || ty.is_reference()
+                || matches!(ty, RegType::LongLo | RegType::DoubleLo | RegType::Const64Lo)))
+            .then(|| format!("unsupported-move-type {ty:?}")),
+            WirOp::FieldGet { ty, .. } => (!(is_int_field(*ty)
+                || ty.is_reference()
+                || matches!(ty, RegType::LongLo | RegType::DoubleLo)))
+            .then(|| format!("unsupported-field-get-type {ty:?}")),
+            WirOp::FieldSet { ty, .. } => (!(is_int_field(*ty)
+                || ty.is_reference()
+                || matches!(ty, RegType::LongLo | RegType::DoubleLo)))
+            .then(|| format!("unsupported-field-set-type {ty:?}")),
+            WirOp::IntBinLit { kind, .. } => (!matches!(kind, IntBinKind::Div | IntBinKind::Rem)
+                && lit_kind(*kind).is_none())
+            .then(|| format!("unsupported-int-lit {kind:?}")),
+            WirOp::HandlerFieldGet { ty, .. } => (!(is_int_field(*ty)
+                || ty.is_reference()
+                || matches!(ty, RegType::LongLo | RegType::DoubleLo)))
+            .then(|| format!("unsupported-handler-get-type {ty:?}")),
+            WirOp::HandlerFieldSet { ty, .. } => (!(is_int_field(*ty)
+                || ty.is_reference()
+                || matches!(ty, RegType::LongLo | RegType::DoubleLo)))
+            .then(|| format!("unsupported-handler-set-type {ty:?}")),
             WirOp::Goto { target: t } => target(*t)
                 .is_none()
                 .then(|| format!("missing-goto-target {t}")),
@@ -588,11 +715,14 @@ pub fn object_codegen_reject_reason(
             WirOp::IfZero { target: t, .. } => target(*t)
                 .is_none()
                 .then(|| format!("missing-ifz-target {t}")),
-            WirOp::CheckCast { .. } => None,
-            WirOp::Return { ty, .. } => {
-                (!(ty.is_reference() || is_int_field(*ty) || matches!(ty, RegType::LongLo)))
-                    .then(|| format!("unsupported-return-type {ty:?}"))
-            }
+            WirOp::CheckCast { .. }
+            | WirOp::CmpLong { .. }
+            | WirOp::ArrayLength { .. }
+            | WirOp::ArraySet { .. } => None,
+            WirOp::Return { ty, .. } => (!(ty.is_reference()
+                || is_int_field(*ty)
+                || matches!(ty, RegType::LongLo | RegType::DoubleLo | RegType::Const64Lo)))
+            .then(|| format!("unsupported-return-type {ty:?}")),
             WirOp::LongBinOp { kind, .. } => matches!(kind, LongBinKind::Div | LongBinKind::Rem)
                 .then(|| format!("unsupported-long-bin {kind:?}")),
             WirOp::FloatBinOp { kind, .. } => {
@@ -611,9 +741,7 @@ pub fn object_codegen_reject_reason(
                 | ConvKind::IntToShort => None,
                 _ => Some(format!("unsupported-convert {kind:?}")),
             },
-            WirOp::ArrayGet { elem, .. } => {
-                matches!(elem, ArrayElem::Wide).then(|| "unsupported-wide-array-get".to_string())
-            }
+            WirOp::ArrayGet { .. } => None,
             other => Some(format!("unsupported-wir {other:?}")),
         };
         if let Some(reason) = reason {
@@ -807,7 +935,7 @@ mod tests {
 
     // cite: art dex_instruction_list.h#CHECK_CAST
     #[test]
-    fn object_codegen_lowers_check_cast_to_bailout() {
+    fn object_codegen_lowers_check_cast_to_runtime_check() {
         let empty = std::collections::HashSet::new();
         let ops = wir_to_object_ops(
             &[(
@@ -822,12 +950,19 @@ mod tests {
         )
         .expect("object ops");
 
-        assert_eq!(ops, vec![ObjectOp::Bail { pc: 9 }]);
+        assert_eq!(
+            ops,
+            vec![ObjectOp::CheckCast {
+                reg: 1,
+                type_index: 42,
+                pc: 9,
+            }]
+        );
     }
 
     // cite: art nterp.cc#NterpGetStaticField
     #[test]
-    fn object_codegen_rejects_static_get_that_can_run_class_initialization() {
+    fn object_codegen_lowers_static_get_to_runtime_guarded_sget() {
         let empty = std::collections::HashSet::new();
         let wir = [(
             5,
@@ -838,13 +973,83 @@ mod tests {
             },
         )];
 
-        assert!(wir_to_object_ops(&wir, &empty, &empty).is_none());
         assert_eq!(
-            object_codegen_reject_reason(&wir, &empty, &empty),
-            Some(
-                "pc=5 static-get-requires-interpreter-clinit op=StaticGet { dst: 0, field_index: 7, ty: Int32 }"
-                    .to_owned()
-            )
+            wir_to_object_ops(&wir, &empty, &empty),
+            Some(vec![ObjectOp::SgetInt {
+                dst: 0,
+                field_index: 7,
+                pc: 5,
+            }])
+        );
+    }
+
+    // cite: art optimizing_compiler.cc#TryCompile
+    #[test]
+    fn object_codegen_resolves_branch_targets_after_float_bitcast_fusion() {
+        let empty = std::collections::HashSet::new();
+        let bits_to_float = std::collections::HashSet::from([77u32]);
+        let wir = [
+            (
+                0,
+                WirOp::Invoke {
+                    kind: crate::dex3oat::wir::CallKind::FrameworkBoundary,
+                    dex_kind: crate::dex3oat::wir::InvokeKind::Static,
+                    method_index: 77,
+                    args: vec![1],
+                },
+            ),
+            (
+                3,
+                WirOp::MoveResult {
+                    dst: 1,
+                    ty: RegType::Float,
+                },
+            ),
+            (
+                4,
+                WirOp::IfZero {
+                    a: 0,
+                    cmp: IfCmp::Eq,
+                    target: 7,
+                },
+            ),
+            (6, WirOp::ConstInt { dst: 2, value: 9 }),
+            (
+                7,
+                WirOp::Move {
+                    dst: 3,
+                    src: 1,
+                    ty: RegType::Float,
+                },
+            ),
+            (
+                8,
+                WirOp::Return {
+                    src: 3,
+                    ty: RegType::Float,
+                },
+            ),
+        ];
+
+        let ops = wir_to_object_ops(&wir, &empty, &bits_to_float).expect("object ops");
+        assert_eq!(
+            ops,
+            vec![
+                ObjectOp::BitsToFloat {
+                    dst: 1,
+                    src: 1,
+                    pc: 0,
+                },
+                ObjectOp::IfZero {
+                    a: 0,
+                    cmp: JitCmp::Eq,
+                    target: 3,
+                    pc: 4,
+                },
+                ObjectOp::Const { dst: 2, literal: 9 },
+                ObjectOp::Move { dst: 3, src: 1 },
+                ObjectOp::Return { src: 3, pc: 8 },
+            ]
         );
     }
 }

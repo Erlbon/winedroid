@@ -196,10 +196,51 @@ pub fn renumber(graph: &mut Graph) {
 
 // cite: art linear_order.h#LinearizeGraph
 pub fn flatten(graph: &Graph) -> Vec<(usize, WirOp)> {
+    let mut next_synthetic_pc = graph
+        .blocks
+        .iter()
+        .flat_map(|block| block.instructions.iter())
+        .map(|instr| instr.pc)
+        .max()
+        .map_or(0, |max_pc| max_pc + 1);
+    let first_pc_of = |start: BlockId| -> Option<usize> {
+        let mut cursor = start;
+        for _ in 0..graph.blocks.len() {
+            let block = graph.blocks.get(cursor)?;
+            if let Some(first) = block.instructions.first() {
+                return Some(first.pc);
+            }
+            cursor = *block.successors.first()?;
+        }
+        None
+    };
+
     let mut out = Vec::new();
-    for block in &graph.blocks {
+    for (index, block) in graph.blocks.iter().enumerate() {
         for instr in &block.instructions {
             out.push((instr.pc, instr.op.clone()));
+        }
+        let falls_through = !matches!(
+            block.instructions.last().map(|instr| &instr.op),
+            Some(
+                WirOp::Goto { .. }
+                    | WirOp::Return { .. }
+                    | WirOp::ReturnVoid
+                    | WirOp::Throw { .. }
+                    | WirOp::Switch { .. }
+            )
+        );
+        if falls_through {
+            if let Some(&fallthrough_id) = block.successors.first() {
+                let next_non_empty = ((index + 1)..graph.blocks.len())
+                    .find(|&candidate| !graph.blocks[candidate].instructions.is_empty());
+                if next_non_empty != Some(fallthrough_id) {
+                    if let Some(target_pc) = first_pc_of(fallthrough_id) {
+                        out.push((next_synthetic_pc, WirOp::Goto { target: target_pc }));
+                        next_synthetic_pc += 1;
+                    }
+                }
+            }
         }
     }
     out

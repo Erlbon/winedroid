@@ -653,4 +653,107 @@ mod tests {
         }
         assert!(inlined_env_seen, "callee instructions were spliced in");
     }
+
+    // cite: art linear_order.h#LinearizeGraph
+    // cite: art nodes.cc#InlineInto
+    #[test]
+    fn inline_in_branching_block_flattens_with_explicit_fallthrough() {
+        let callee_wir = vec![
+            (0, WirOp::ConstInt { dst: 1, value: 1 }),
+            (
+                1,
+                WirOp::IntBinOp {
+                    dst: 0,
+                    a: 0,
+                    b: 1,
+                    kind: crate::dex3oat::wir::IntBinKind::Add,
+                },
+            ),
+            (
+                2,
+                WirOp::Return {
+                    src: 0,
+                    ty: RegType::Int32,
+                },
+            ),
+        ];
+        let callee = build(&callee_wir, 2).expect("callee graph");
+
+        let caller_wir = vec![
+            (
+                0,
+                WirOp::Invoke {
+                    kind: CallKind::AppDirect,
+                    dex_kind: crate::dex3oat::wir::InvokeKind::Static,
+                    method_index: 7,
+                    args: vec![0],
+                },
+            ),
+            (
+                1,
+                WirOp::MoveResult {
+                    dst: 1,
+                    ty: RegType::Int32,
+                },
+            ),
+            (
+                2,
+                WirOp::IfZero {
+                    a: 1,
+                    cmp: IfCmp::Eq,
+                    target: 5,
+                },
+            ),
+            (3, WirOp::ConstInt { dst: 2, value: 42 }),
+            (
+                4,
+                WirOp::Return {
+                    src: 2,
+                    ty: RegType::Int32,
+                },
+            ),
+            (5, WirOp::ConstInt { dst: 2, value: 99 }),
+            (
+                6,
+                WirOp::Return {
+                    src: 2,
+                    ty: RegType::Int32,
+                },
+            ),
+        ];
+        let mut caller = build(&caller_wir, 3).expect("caller graph");
+        annotate_environments(&mut caller, 1, declaring_class(1));
+        inline_call(
+            &mut caller,
+            0,
+            0,
+            &callee,
+            7,
+            &declaring_class(7),
+            &[0],
+            &[RegType::Int32],
+        )
+        .expect("inline succeeds");
+
+        let flattened = crate::dex3oat::graph::flatten(&caller);
+        for (arg, expected) in [(0, 42), (-1, 99)] {
+            let mut graph_frame = vec![int(0); caller.register_count as usize];
+            graph_frame[0] = int(arg);
+            assert_eq!(
+                execute(&caller, &mut graph_frame, &mut Dex3oatHeap::default()),
+                ExecOutcome::Return(int(expected))
+            );
+
+            let mut flat_frame = vec![int(0); caller.register_count as usize];
+            flat_frame[0] = int(arg);
+            assert_eq!(
+                crate::dex3oat::exec::execute(
+                    &flattened,
+                    &mut flat_frame,
+                    &mut Dex3oatHeap::default()
+                ),
+                ExecOutcome::Return(int(expected))
+            );
+        }
+    }
 }

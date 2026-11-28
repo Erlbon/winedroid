@@ -704,11 +704,6 @@ impl DexRunInvocationHandler<'_> {
         &mut self,
         invocation: DexInvocationFrame<'_>,
     ) -> Result<DexInvocationResult> {
-        #[cfg(all(feature = "jit", not(target_family = "wasm")))]
-        if jit_dispatch_enabled() {
-            return self.invoke(invocation.materialize()?);
-        }
-
         if cached_env_flag(&DEX_TRACE, "WINEDROID_DEX_TRACE") || method_trace_prefixes().is_some() {
             return self.invoke(invocation.materialize()?);
         }
