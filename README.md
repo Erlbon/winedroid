@@ -1,7 +1,9 @@
+
+
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/icon/logo-light.png">
-  <source media="(prefers-color-scheme: light)" srcset="assets/icon/logo-dark.png">
-  <img src="assets/logo-dark.png" alt="WineDroid" width="240">
+  <source media="(prefers-color-scheme: dark)" srcset="assets/icon/logo-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="assets/icon/logo-light.png">
+  <img alt="Fallback image description" src="assets/icon/logo-light.png">
 </picture>
 
 <br />
