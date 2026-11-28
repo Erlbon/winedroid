@@ -1,10 +1,10 @@
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="/assets/logo-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="/assets/logo-light.png">
-  <img src="/assets/logo-light.png" alt="WineDroid" width="240">
+  <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="assets/logo-light.png">
+  <img src="assets/logo-light.png" alt="WineDroid" width="240">
 </picture>
 
-\\
+\
 
 An experimental Android compatibility layer for macOS, Linux, and the browser.
 Inspired by Wine: run Android APKs without booting an Android OS.
