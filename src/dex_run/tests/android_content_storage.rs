@@ -293,8 +293,8 @@ fn context_impl_get_external_files_dirs_returns_single_primary_volume_entry() {
             .runtime
             .borrow()
             .array_entries
-            .get(&map_identity_key(&array)),
-        Some(&vec![DexValue::Reference(std::rc::Rc::from(
+            .get_values(&map_identity_key(&array)),
+        Some(vec![DexValue::Reference(std::rc::Rc::from(
             "Ljava/io/File;:/storage/emulated/0/Android/data/com.example/files"
         ))])
     );

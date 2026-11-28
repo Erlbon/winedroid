@@ -1021,10 +1021,12 @@ impl DexProgram {
     pub(super) fn reflect_method_argument_values(&self, value: &DexValue) -> Option<Vec<DexValue>> {
         match value {
             DexValue::Null | DexValue::Int(0) => Some(Vec::new()),
-            DexValue::Object(_) | DexValue::Reference(_) => {
-                let array_key = map_identity_key(value);
-                self.runtime.borrow().array_entries.get(&array_key).cloned()
-            }
+            DexValue::Object(_) | DexValue::Reference(_) => self
+                .runtime
+                .borrow()
+                .array_entries
+                .get_by_value(value)
+                .map(RuntimeArray::to_dex_values),
             DexValue::Uninitialized
             | DexValue::Int(_)
             | DexValue::Long(_)
@@ -1236,7 +1238,7 @@ impl DexProgram {
             .borrow()
             .array_entries
             .get(parameter_key)?
-            .clone();
+            .to_dex_values();
         let mut descriptors = Vec::with_capacity(parameters.len());
 
         for parameter in parameters {

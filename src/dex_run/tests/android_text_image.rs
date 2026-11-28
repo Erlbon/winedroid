@@ -1603,8 +1603,8 @@ fn builtin_layout_alignment_values_returns_android_enum_order() {
             .runtime
             .borrow()
             .array_entries
-            .get(&map_identity_key(&array)),
-        Some(&vec![
+            .get_values(&map_identity_key(&array)),
+        Some(vec![
             DexValue::Reference(std::rc::Rc::from(
                 "Landroid/text/Layout$Alignment;.ALIGN_NORMAL"
             )),

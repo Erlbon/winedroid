@@ -48,7 +48,7 @@ pub(super) struct DexRuntimeState {
     pub(super) iterator_positions: HashMap<String, usize>,
     pub(super) iterator_sources: HashMap<String, String>,
     pub(super) iterator_last_returned_indices: HashMap<String, usize>,
-    pub(super) array_entries: HashMap<String, Vec<DexValue>>,
+    pub(super) array_entries: ArrayStore,
     pub(super) json_entries: HashMap<(String, String), DexValue>,
     pub(super) content_values_entries: HashMap<(String, String), DexValue>,
     pub(super) bundle_entries: HashMap<(String, String), DexValue>,
@@ -195,27 +195,25 @@ impl DexRuntimeState {
         id
     }
 
-    pub(super) fn field(&self, owner_key: &str, field_signature: &str) -> Option<&DexValue> {
+    pub(super) fn field(&self, owner_key: &str, field_signature: &str) -> Option<DexValue> {
         match parse_owner(owner_key)? {
             Ok(id) => self.instance_fields.object_field(id, field_signature),
             Err(reference) => self
                 .reference_fields
-                .reference_field(reference, field_signature),
+                .reference_field(reference, field_signature)
+                .cloned(),
         }
     }
 
-    pub(super) fn value_field(
-        &self,
-        object: &DexValue,
-        field_signature: &str,
-    ) -> Option<&DexValue> {
+    pub(super) fn value_field(&self, object: &DexValue, field_signature: &str) -> Option<DexValue> {
         match object {
             DexValue::Object(object) => self
                 .instance_fields
                 .object_field(object.id, field_signature),
             DexValue::Reference(reference) => self
                 .reference_fields
-                .reference_field(reference, field_signature),
+                .reference_field(reference, field_signature)
+                .cloned(),
             _ => None,
         }
     }
@@ -225,7 +223,7 @@ impl DexRuntimeState {
         object: &DexValue,
         field_signature: &str,
         ic: &mut Option<(u32, u16)>,
-    ) -> Option<&DexValue> {
+    ) -> Option<DexValue> {
         match object {
             DexValue::Object(object) => {
                 self.instance_fields
@@ -233,7 +231,8 @@ impl DexRuntimeState {
             }
             DexValue::Reference(reference) => self
                 .reference_fields
-                .reference_field(reference, field_signature),
+                .reference_field(reference, field_signature)
+                .cloned(),
             _ => None,
         }
     }
@@ -274,7 +273,7 @@ impl DexRuntimeState {
         key: (String, String),
         value: DexValue,
     ) -> Option<DexValue> {
-        let previous = self.field(&key.0, &key.1).cloned();
+        let previous = self.field(&key.0, &key.1);
         self.set_field(&key.0, &key.1, value);
         previous
     }
@@ -286,7 +285,7 @@ impl DexRuntimeState {
         }
     }
 
-    pub(super) fn iter_fields(&self) -> impl Iterator<Item = ((OwnerRef<'_>, &str), &DexValue)> {
+    pub(super) fn iter_fields(&self) -> impl Iterator<Item = ((OwnerRef<'_>, &str), DexValue)> {
         self.iter_field_owners().flat_map(|(owner, fields)| {
             fields
                 .iter()
@@ -326,7 +325,7 @@ impl DexRuntimeState {
             iterator_positions: HashMap::new(),
             iterator_sources: HashMap::new(),
             iterator_last_returned_indices: HashMap::new(),
-            array_entries: HashMap::new(),
+            array_entries: ArrayStore::default(),
             json_entries: HashMap::new(),
             content_values_entries: HashMap::new(),
             bundle_entries: HashMap::new(),
@@ -1074,12 +1073,532 @@ pub(super) struct RuntimeTypedArray {
     pub(super) values: HashMap<i32, ResourcePrimitive>,
 }
 
-#[derive(Debug, Default)]
+// cite: art array.h#Array, PrimitiveArray, ObjectArray
+pub(crate) const ARRAY_KIND_NONE: u8 = 0;
+pub(crate) const ARRAY_KIND_INT: u8 = 1;
+pub(crate) const ARRAY_KIND_LONG: u8 = 2;
+pub(crate) const ARRAY_KIND_OBJECT: u8 = 3;
+
+const FIELD_TAG_UNSET: u8 = 0;
+const FIELD_TAG_NULL: u8 = 1;
+const FIELD_TAG_INT: u8 = 2;
+const FIELD_TAG_LONG: u8 = 3;
+const FIELD_TAG_FLOAT: u8 = 4;
+const FIELD_TAG_STRING: u8 = 5;
+const FIELD_TAG_REFERENCE: u8 = 6;
+const FIELD_TAG_OBJECT: u8 = 7;
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct JitArrayHeader {
+    pub(crate) data: *mut u8,
+    pub(crate) len: u32,
+    pub(crate) kind: u8,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct JitObjectHeader {
+    pub(crate) tags: *mut u8,
+    pub(crate) words: *mut u64,
+    pub(crate) layout: u32,
+    pub(crate) len: u32,
+}
+
+impl Default for JitObjectHeader {
+    fn default() -> Self {
+        Self {
+            tags: std::ptr::null_mut(),
+            words: std::ptr::null_mut(),
+            layout: u32::MAX,
+            len: 0,
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct JitHeapView {
+    pub(crate) objects_ptr: *const JitObjectHeader,
+    pub(crate) objects_len: usize,
+    pub(crate) arrays_ptr: *const JitArrayHeader,
+    pub(crate) arrays_len: usize,
+}
+
+impl Default for JitHeapView {
+    fn default() -> Self {
+        Self {
+            objects_ptr: std::ptr::null(),
+            objects_len: 0,
+            arrays_ptr: std::ptr::null(),
+            arrays_len: 0,
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct JitFieldCacheSlot {
+    pub(crate) layout: u32,
+    pub(crate) slot: u32,
+}
+
+impl Default for JitFieldCacheSlot {
+    fn default() -> Self {
+        Self {
+            layout: u32::MAX - 1,
+            slot: u32::MAX,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum RuntimeArray {
+    Int(Vec<i32>),
+    Long(Vec<i64>),
+    Object(Vec<DexValue>),
+}
+
+impl RuntimeArray {
+    pub(super) fn from_descriptor_and_size(descriptor: &str, size: usize) -> Self {
+        match descriptor {
+            "[Z" | "[B" | "[C" | "[S" | "[I" => Self::Int(vec![0; size]),
+            "[J" => Self::Long(vec![0; size]),
+            _ => Self::Object(vec![
+                super::bootstrap_fields::default_array_value(descriptor);
+                size
+            ]),
+        }
+    }
+
+    pub(super) fn from_descriptor_and_values(descriptor: &str, values: Vec<DexValue>) -> Self {
+        match descriptor {
+            "[Z" | "[B" | "[C" | "[S" | "[I" => {
+                if values.iter().all(|v| matches!(v, DexValue::Int(_))) {
+                    let ints = values
+                        .into_iter()
+                        .map(|v| match v {
+                            DexValue::Int(i) => i,
+                            _ => unreachable!(),
+                        })
+                        .collect();
+                    Self::Int(ints)
+                } else {
+                    Self::Object(values)
+                }
+            }
+            "[J" => {
+                if values.iter().all(|v| matches!(v, DexValue::Long(_))) {
+                    let longs = values
+                        .into_iter()
+                        .map(|v| match v {
+                            DexValue::Long(l) => l,
+                            _ => unreachable!(),
+                        })
+                        .collect();
+                    Self::Long(longs)
+                } else {
+                    Self::Object(values)
+                }
+            }
+            _ => Self::Object(values),
+        }
+    }
+
+    #[inline]
+    pub(super) fn len(&self) -> usize {
+        match self {
+            Self::Int(v) => v.len(),
+            Self::Long(v) => v.len(),
+            Self::Object(v) => v.len(),
+        }
+    }
+
+    #[inline]
+    pub(super) fn get_value(&self, index: usize) -> Option<DexValue> {
+        match self {
+            Self::Int(v) => v.get(index).copied().map(DexValue::Int),
+            Self::Long(v) => v.get(index).copied().map(DexValue::Long),
+            Self::Object(v) => v.get(index).cloned(),
+        }
+    }
+
+    #[inline]
+    pub(super) fn get_int(&self, index: usize) -> Option<i32> {
+        match self {
+            Self::Int(v) => v.get(index).copied(),
+            Self::Object(v) => match v.get(index)? {
+                DexValue::Int(i) => Some(*i),
+                _ => None,
+            },
+            Self::Long(_) => None,
+        }
+    }
+
+    #[inline]
+    pub(super) fn get_long(&self, index: usize) -> Option<i64> {
+        match self {
+            Self::Long(v) => v.get(index).copied(),
+            Self::Object(v) => match v.get(index)? {
+                DexValue::Long(l) => Some(*l),
+                _ => None,
+            },
+            Self::Int(_) => None,
+        }
+    }
+
+    #[inline]
+    pub(super) fn set_int(&mut self, index: usize, value: i32) -> bool {
+        match self {
+            Self::Int(v) => match v.get_mut(index) {
+                Some(slot) => {
+                    *slot = value;
+                    true
+                }
+                None => false,
+            },
+            Self::Object(v) => match v.get_mut(index) {
+                Some(slot) => {
+                    *slot = DexValue::Int(value);
+                    true
+                }
+                None => false,
+            },
+            Self::Long(_) => false,
+        }
+    }
+
+    #[inline]
+    pub(super) fn set_long(&mut self, index: usize, value: i64) -> bool {
+        match self {
+            Self::Long(v) => match v.get_mut(index) {
+                Some(slot) => {
+                    *slot = value;
+                    true
+                }
+                None => false,
+            },
+            Self::Object(v) => match v.get_mut(index) {
+                Some(slot) => {
+                    *slot = DexValue::Long(value);
+                    true
+                }
+                None => false,
+            },
+            Self::Int(_) => false,
+        }
+    }
+
+    pub(super) fn set_value(&mut self, index: usize, value: DexValue) -> Option<bool> {
+        if index >= self.len() {
+            return None;
+        }
+        match (self, value) {
+            (Self::Int(v), DexValue::Int(i)) => {
+                v[index] = i;
+                Some(false)
+            }
+            (Self::Long(v), DexValue::Long(l)) => {
+                v[index] = l;
+                Some(false)
+            }
+            (Self::Object(v), value) => {
+                v[index] = value;
+                Some(false)
+            }
+            (array, value) => {
+                let mut boxed = array.to_dex_values();
+                boxed[index] = value;
+                *array = Self::Object(boxed);
+                Some(true)
+            }
+        }
+    }
+
+    pub(super) fn to_dex_values(&self) -> Vec<DexValue> {
+        match self {
+            Self::Int(v) => v.iter().copied().map(DexValue::Int).collect(),
+            Self::Long(v) => v.iter().copied().map(DexValue::Long).collect(),
+            Self::Object(v) => v.clone(),
+        }
+    }
+
+    pub(super) fn slice_to_dex_values(
+        &self,
+        range: std::ops::Range<usize>,
+    ) -> Option<Vec<DexValue>> {
+        if range.end > self.len() || range.start > range.end {
+            return None;
+        }
+        Some(match self {
+            Self::Int(v) => v[range].iter().copied().map(DexValue::Int).collect(),
+            Self::Long(v) => v[range].iter().copied().map(DexValue::Long).collect(),
+            Self::Object(v) => v[range].to_vec(),
+        })
+    }
+
+    pub(super) fn equals(&self, other: &Self) -> bool {
+        if self.len() != other.len() {
+            return false;
+        }
+        match (self, other) {
+            (Self::Int(a), Self::Int(b)) => a == b,
+            (Self::Long(a), Self::Long(b)) => a == b,
+            (Self::Object(a), Self::Object(b)) => a == b,
+            _ => (0..self.len()).all(|i| self.get_value(i) == other.get_value(i)),
+        }
+    }
+
+    pub(super) fn header(&mut self) -> JitArrayHeader {
+        match self {
+            Self::Int(v) => JitArrayHeader {
+                data: v.as_mut_ptr() as *mut u8,
+                len: u32::try_from(v.len()).unwrap_or(u32::MAX),
+                kind: ARRAY_KIND_INT,
+            },
+            Self::Long(v) => JitArrayHeader {
+                data: v.as_mut_ptr() as *mut u8,
+                len: u32::try_from(v.len()).unwrap_or(u32::MAX),
+                kind: ARRAY_KIND_LONG,
+            },
+            Self::Object(v) => JitArrayHeader {
+                data: v.as_mut_ptr() as *mut u8,
+                len: u32::try_from(v.len()).unwrap_or(u32::MAX),
+                kind: ARRAY_KIND_OBJECT,
+            },
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(super) struct ArrayStore {
+    objects: Vec<Option<RuntimeArray>>,
+    headers: Vec<JitArrayHeader>,
+    references: crate::fxhash::FxHashMap<String, RuntimeArray>,
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    jit_heap_view: *mut JitHeapView,
+}
+
+impl Default for ArrayStore {
+    fn default() -> Self {
+        Self {
+            objects: Vec::new(),
+            headers: Vec::new(),
+            references: crate::fxhash::FxHashMap::default(),
+            #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+            jit_heap_view: std::ptr::null_mut(),
+        }
+    }
+}
+
+impl ArrayStore {
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    pub(super) fn attach_jit_heap_view(&mut self, view: *mut JitHeapView) {
+        self.jit_heap_view = view;
+        self.sync_jit_heap_view();
+    }
+
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    #[inline]
+    fn sync_jit_heap_view(&self) {
+        if !self.jit_heap_view.is_null() {
+            unsafe {
+                (*self.jit_heap_view).arrays_ptr = self.headers.as_ptr();
+                (*self.jit_heap_view).arrays_len = self.headers.len();
+            }
+        }
+    }
+
+    pub(super) fn insert_object(&mut self, id: u64, mut array: RuntimeArray) {
+        let Ok(index) = usize::try_from(id) else {
+            return;
+        };
+        let mut grew = false;
+        if index >= self.objects.len() {
+            self.objects.resize_with(index + 1, || None);
+            self.headers.resize(index + 1, JitArrayHeader::default());
+            grew = true;
+        }
+        self.headers[index] = array.header();
+        self.objects[index] = Some(array);
+        #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+        if grew {
+            self.sync_jit_heap_view();
+        }
+        #[cfg(not(all(feature = "jit", not(target_family = "wasm"))))]
+        let _ = grew;
+    }
+
+    pub(super) fn insert_for_value(&mut self, receiver: &DexValue, array: RuntimeArray) {
+        if let DexValue::Object(object) = receiver {
+            self.insert_object(object.id, array);
+        } else {
+            self.references.insert(map_identity_key(receiver), array);
+        }
+    }
+
+    pub(super) fn insert(&mut self, key: String, values: Vec<DexValue>) {
+        if let Some(Ok(id)) = parse_owner(&key) {
+            self.insert_object(id, RuntimeArray::Object(values));
+        } else {
+            self.references.insert(key, RuntimeArray::Object(values));
+        }
+    }
+
+    #[inline]
+    pub(super) fn get_by_id(&self, id: u64) -> Option<&RuntimeArray> {
+        let index = usize::try_from(id).ok()?;
+        self.objects.get(index)?.as_ref()
+    }
+
+    #[inline]
+    pub(super) fn get_by_id_mut(&mut self, id: u64) -> Option<&mut RuntimeArray> {
+        let index = usize::try_from(id).ok()?;
+        self.objects.get_mut(index)?.as_mut()
+    }
+
+    #[inline]
+    pub(super) fn get_by_value(&self, array: &DexValue) -> Option<&RuntimeArray> {
+        if let DexValue::Object(object) = array {
+            self.get_by_id(object.id)
+        } else {
+            self.references.get(&map_identity_key(array))
+        }
+    }
+
+    #[inline]
+    pub(super) fn get_by_value_mut(&mut self, array: &DexValue) -> Option<&mut RuntimeArray> {
+        if let DexValue::Object(object) = array {
+            self.get_by_id_mut(object.id)
+        } else {
+            self.references.get_mut(&map_identity_key(array))
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn get_values(&self, key: &str) -> Option<Vec<DexValue>> {
+        self.get(key).map(RuntimeArray::to_dex_values)
+    }
+
+    pub(super) fn get(&self, key: &str) -> Option<&RuntimeArray> {
+        match parse_owner(key) {
+            Some(Ok(id)) => self.get_by_id(id),
+            _ => self.references.get(key),
+        }
+    }
+
+    pub(super) fn find_matching_key(
+        &self,
+        mut matches: impl FnMut(&str) -> bool,
+    ) -> Option<&RuntimeArray> {
+        for (id, entry) in self.objects.iter().enumerate() {
+            if let Some(array) = entry {
+                let key = format!("object:{id}");
+                if matches(&key) {
+                    return Some(array);
+                }
+            }
+        }
+        for (key, array) in &self.references {
+            if matches(key) {
+                return Some(array);
+            }
+        }
+        None
+    }
+
+    #[inline]
+    pub(super) fn len_by_id(&self, id: u64) -> Option<usize> {
+        self.get_by_id(id).map(RuntimeArray::len)
+    }
+
+    #[inline]
+    pub(super) fn read_value_by_id(&self, id: u64, index: usize) -> Option<DexValue> {
+        self.get_by_id(id)?.get_value(index)
+    }
+
+    #[inline]
+    pub(super) fn read_int_by_id(&self, id: u64, index: usize) -> Option<i32> {
+        self.get_by_id(id)?.get_int(index)
+    }
+
+    #[inline]
+    pub(super) fn read_long_by_id(&self, id: u64, index: usize) -> Option<i64> {
+        self.get_by_id(id)?.get_long(index)
+    }
+
+    #[inline]
+    pub(super) fn set_value_by_id(&mut self, id: u64, index: usize, value: DexValue) -> bool {
+        let Ok(slot_idx) = usize::try_from(id) else {
+            return false;
+        };
+        let Some(Some(array)) = self.objects.get_mut(slot_idx) else {
+            return false;
+        };
+        let Some(promoted) = array.set_value(index, value) else {
+            return false;
+        };
+        if promoted {
+            self.headers[slot_idx] = array.header();
+        }
+        true
+    }
+
+    #[inline]
+    pub(super) fn set_int_by_id(&mut self, id: u64, index: usize, value: i32) -> bool {
+        let Some(array) = self.get_by_id_mut(id) else {
+            return false;
+        };
+        array.set_int(index, value)
+    }
+
+    #[inline]
+    pub(super) fn set_long_by_id(&mut self, id: u64, index: usize, value: i64) -> bool {
+        let Some(array) = self.get_by_id_mut(id) else {
+            return false;
+        };
+        array.set_long(index, value)
+    }
+
+    pub(super) fn set_value_for_array(
+        &mut self,
+        array: &DexValue,
+        index: usize,
+        value: DexValue,
+    ) -> bool {
+        if let DexValue::Object(object) = array {
+            self.set_value_by_id(object.id, index, value)
+        } else if let Some(entry) = self.references.get_mut(&map_identity_key(array)) {
+            entry.set_value(index, value).is_some()
+        } else {
+            false
+        }
+    }
+}
+
+#[derive(Debug)]
 pub(super) struct InstanceFieldStore {
     objects: Vec<Option<ObjectData>>,
+    headers: Vec<JitObjectHeader>,
     class_indices: crate::fxhash::FxHashMap<String, u32>,
     defined_class_layouts: crate::fxhash::FxHashSet<String>,
     layouts: Vec<FieldLayout>,
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    jit_heap_view: *mut JitHeapView,
+}
+
+impl Default for InstanceFieldStore {
+    fn default() -> Self {
+        Self {
+            objects: Vec::new(),
+            headers: Vec::new(),
+            class_indices: crate::fxhash::FxHashMap::default(),
+            defined_class_layouts: crate::fxhash::FxHashSet::default(),
+            layouts: Vec::new(),
+            #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+            jit_heap_view: std::ptr::null_mut(),
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -1103,9 +1622,128 @@ struct ObjectData {
 enum FieldStorage {
     Slots {
         layout: u32,
-        values: Vec<Option<DexValue>>,
+        tags: Vec<u8>,
+        words: Vec<u64>,
+        boxed: Vec<Option<std::rc::Rc<str>>>,
     },
     Map(crate::fxhash::FxHashMap<String, DexValue>),
+}
+
+#[inline]
+fn decode_slot_value(
+    tags: &[u8],
+    words: &[u64],
+    boxed: &[Option<std::rc::Rc<str>>],
+    slot: usize,
+) -> Option<DexValue> {
+    let tag = *tags.get(slot)?;
+    if tag == FIELD_TAG_UNSET {
+        return None;
+    }
+    let word = *words.get(slot)?;
+    match tag {
+        FIELD_TAG_NULL => Some(DexValue::Null),
+        FIELD_TAG_INT => Some(DexValue::Int(word as u32 as i32)),
+        FIELD_TAG_LONG => Some(DexValue::Long(word as i64)),
+        FIELD_TAG_FLOAT => Some(DexValue::Float(f32::from_bits(word as u32))),
+        FIELD_TAG_STRING => Some(DexValue::String(boxed.get(slot)?.as_ref()?.clone())),
+        FIELD_TAG_REFERENCE => Some(DexValue::Reference(boxed.get(slot)?.as_ref()?.clone())),
+        FIELD_TAG_OBJECT => Some(DexValue::Object(crate::dex_interpreter::DexObjectRef {
+            id: word,
+            class_descriptor: boxed.get(slot)?.as_ref()?.clone(),
+        })),
+        _ => None,
+    }
+}
+
+#[inline]
+fn write_slot_value(
+    tags: &mut Vec<u8>,
+    words: &mut Vec<u64>,
+    boxed: &mut Vec<Option<std::rc::Rc<str>>>,
+    slot: usize,
+    layout_slots: usize,
+    value: DexValue,
+) -> bool {
+    let mut resized = false;
+    if tags.len() <= slot {
+        let target_len = (slot + 1).max(layout_slots);
+        tags.resize(target_len, FIELD_TAG_UNSET);
+        words.resize(target_len, 0);
+        resized = true;
+    }
+    match value {
+        DexValue::Uninitialized => {
+            tags[slot] = FIELD_TAG_UNSET;
+            words[slot] = 0;
+            if let Some(entry) = boxed.get_mut(slot) {
+                *entry = None;
+            }
+        }
+        DexValue::Null => {
+            tags[slot] = FIELD_TAG_NULL;
+            words[slot] = 0;
+            if let Some(entry) = boxed.get_mut(slot) {
+                *entry = None;
+            }
+        }
+        DexValue::Int(v) => {
+            tags[slot] = FIELD_TAG_INT;
+            words[slot] = u64::from(v as u32);
+            if let Some(entry) = boxed.get_mut(slot) {
+                *entry = None;
+            }
+        }
+        DexValue::Long(v) => {
+            tags[slot] = FIELD_TAG_LONG;
+            words[slot] = v as u64;
+            if let Some(entry) = boxed.get_mut(slot) {
+                *entry = None;
+            }
+        }
+        DexValue::Float(v) => {
+            tags[slot] = FIELD_TAG_FLOAT;
+            words[slot] = u64::from(v.to_bits());
+            if let Some(entry) = boxed.get_mut(slot) {
+                *entry = None;
+            }
+        }
+        DexValue::String(s) => {
+            if boxed.len() <= slot {
+                boxed.resize_with(slot + 1, || None);
+            }
+            tags[slot] = FIELD_TAG_STRING;
+            words[slot] = 0;
+            boxed[slot] = Some(s);
+        }
+        DexValue::Reference(r) => {
+            if boxed.len() <= slot {
+                boxed.resize_with(slot + 1, || None);
+            }
+            tags[slot] = FIELD_TAG_REFERENCE;
+            words[slot] = 0;
+            boxed[slot] = Some(r);
+        }
+        DexValue::Object(obj) => {
+            if boxed.len() <= slot {
+                boxed.resize_with(slot + 1, || None);
+            }
+            tags[slot] = FIELD_TAG_OBJECT;
+            words[slot] = obj.id;
+            boxed[slot] = Some(obj.class_descriptor);
+        }
+    }
+    resized
+}
+
+#[inline]
+fn slot_header(layout: u32, tags: &mut Vec<u8>, words: &mut Vec<u64>) -> JitObjectHeader {
+    JitObjectHeader {
+        tags: tags.as_mut_ptr(),
+        words: words.as_mut_ptr(),
+        layout,
+        len: u32::try_from(tags.len()).unwrap_or(u32::MAX),
+    }
 }
 
 // cite: art object-inl.h#GetField32, SetField32, GetFieldObject, SetFieldObject
@@ -1161,25 +1799,40 @@ enum FieldsViewKind<'a> {
 pub(super) enum FieldsIter<'a> {
     Slots {
         layout: &'a FieldLayout,
-        values: std::iter::Enumerate<std::slice::Iter<'a, Option<DexValue>>>,
+        tags: &'a [u8],
+        words: &'a [u64],
+        boxed: &'a [Option<std::rc::Rc<str>>],
+        index: usize,
     },
     Map(std::collections::hash_map::Iter<'a, String, DexValue>),
 }
 
 impl<'a> Iterator for FieldsIter<'a> {
-    type Item = (&'a str, &'a DexValue);
+    type Item = (&'a str, DexValue);
 
     fn next(&mut self) -> Option<Self::Item> {
         match self {
-            FieldsIter::Slots { layout, values } => loop {
-                let (slot, value) = values.next()?;
-                let Some(value) = value.as_ref() else {
+            FieldsIter::Slots {
+                layout,
+                tags,
+                words,
+                boxed,
+                index,
+            } => loop {
+                let slot = *index;
+                if slot >= tags.len() {
+                    return None;
+                }
+                *index += 1;
+                let Some(value) = decode_slot_value(tags, words, boxed, slot) else {
                     continue;
                 };
                 let signature = layout.signatures.get(slot)?;
                 return Some((signature.as_str(), value));
             },
-            FieldsIter::Map(iter) => iter.next().map(|(key, value)| (key.as_str(), value)),
+            FieldsIter::Map(iter) => iter
+                .next()
+                .map(|(key, value)| (key.as_str(), value.clone())),
         }
     }
 }
@@ -1220,35 +1873,50 @@ impl<'a> FieldsView<'a> {
         }
     }
 
-    pub(super) fn get_slot(&self, slot: u16) -> Option<&'a DexValue> {
+    pub(super) fn get_slot(&self, slot: u16) -> Option<DexValue> {
         let FieldsViewKind::Object { data, .. } = self.kind else {
             return None;
         };
         match &data.storage {
-            FieldStorage::Slots { values, .. } => values.get(slot as usize)?.as_ref(),
+            FieldStorage::Slots {
+                tags, words, boxed, ..
+            } => decode_slot_value(tags, words, boxed, slot as usize),
             FieldStorage::Map(_) => None,
         }
     }
 
-    pub(super) fn get(&self, field_signature: &str) -> Option<&'a DexValue> {
+    pub(super) fn get(&self, field_signature: &str) -> Option<DexValue> {
         match self.kind {
             FieldsViewKind::Object { data, layouts } => match &data.storage {
-                FieldStorage::Slots { layout, values } => {
+                FieldStorage::Slots {
+                    layout,
+                    tags,
+                    words,
+                    boxed,
+                } => {
                     let slot = *layouts[*layout as usize].slots.get(field_signature)?;
-                    values.get(slot as usize)?.as_ref()
+                    decode_slot_value(tags, words, boxed, slot as usize)
                 }
-                FieldStorage::Map(map) => map.get(field_signature),
+                FieldStorage::Map(map) => map.get(field_signature).cloned(),
             },
-            FieldsViewKind::Map(fields) => fields.get(field_signature),
+            FieldsViewKind::Map(fields) => fields.get(field_signature).cloned(),
         }
     }
 
     pub(super) fn iter(&self) -> FieldsIter<'a> {
         match self.kind {
             FieldsViewKind::Object { data, layouts } => match &data.storage {
-                FieldStorage::Slots { layout, values } => FieldsIter::Slots {
+                FieldStorage::Slots {
+                    layout,
+                    tags,
+                    words,
+                    boxed,
+                } => FieldsIter::Slots {
                     layout: &layouts[*layout as usize],
-                    values: values.iter().enumerate(),
+                    tags,
+                    words,
+                    boxed,
+                    index: 0,
                 },
                 FieldStorage::Map(map) => FieldsIter::Map(map.iter()),
             },
@@ -1256,7 +1924,7 @@ impl<'a> FieldsView<'a> {
         }
     }
 
-    pub(super) fn values(&self) -> impl Iterator<Item = &'a DexValue> + 'a {
+    pub(super) fn values(&self) -> impl Iterator<Item = DexValue> + 'a {
         self.iter().map(|(_, value)| value)
     }
 }
@@ -1366,11 +2034,31 @@ impl InstanceFieldStore {
         Some((layout, slot))
     }
 
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    pub(super) fn attach_jit_heap_view(&mut self, view: *mut JitHeapView) {
+        self.jit_heap_view = view;
+        self.sync_jit_heap_view();
+    }
+
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    #[inline]
+    fn sync_jit_heap_view(&self) {
+        if !self.jit_heap_view.is_null() {
+            unsafe {
+                (*self.jit_heap_view).objects_ptr = self.headers.as_ptr();
+                (*self.jit_heap_view).objects_len = self.headers.len();
+            }
+        }
+    }
+
     pub(super) fn register_object_id(&mut self, id: u64, class_descriptor: String) {
         let layout = self.layout_index(&class_descriptor);
         let index = id as usize;
+        let mut grew = false;
         if self.objects.len() <= index {
             self.objects.resize_with(index + 1, || None);
+            self.headers.resize(index + 1, JitObjectHeader::default());
+            grew = true;
         }
         match &mut self.objects[index] {
             Some(data) => data.class_descriptor = Some(class_descriptor),
@@ -1379,21 +2067,34 @@ impl InstanceFieldStore {
                     class_descriptor: Some(class_descriptor),
                     storage: FieldStorage::Slots {
                         layout,
-                        values: Vec::new(),
+                        tags: Vec::new(),
+                        words: Vec::new(),
+                        boxed: Vec::new(),
                     },
                 });
             }
         }
+        #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+        if grew {
+            self.sync_jit_heap_view();
+        }
+        #[cfg(not(all(feature = "jit", not(target_family = "wasm"))))]
+        let _ = grew;
     }
 
-    pub(super) fn object_field(&self, id: u64, field_signature: &str) -> Option<&DexValue> {
+    pub(super) fn object_field(&self, id: u64, field_signature: &str) -> Option<DexValue> {
         let data = self.object_data(id)?;
         match &data.storage {
-            FieldStorage::Slots { layout, values } => {
+            FieldStorage::Slots {
+                layout,
+                tags,
+                words,
+                boxed,
+            } => {
                 let slot = *self.layouts[*layout as usize].slots.get(field_signature)?;
-                values.get(slot as usize)?.as_ref()
+                decode_slot_value(tags, words, boxed, slot as usize)
             }
-            FieldStorage::Map(map) => map.get(field_signature),
+            FieldStorage::Map(map) => map.get(field_signature).cloned(),
         }
     }
 
@@ -1403,12 +2104,15 @@ impl InstanceFieldStore {
         id: u64,
         expected_layout: u32,
         slot: u16,
-    ) -> Option<&DexValue> {
+    ) -> Option<DexValue> {
         let data = self.object_data(id)?;
         match &data.storage {
-            FieldStorage::Slots { layout, values } if *layout == expected_layout => {
-                values.get(slot as usize)?.as_ref()
-            }
+            FieldStorage::Slots {
+                layout,
+                tags,
+                words,
+                boxed,
+            } if *layout == expected_layout => decode_slot_value(tags, words, boxed, slot as usize),
             _ => None,
         }
     }
@@ -1421,26 +2125,36 @@ impl InstanceFieldStore {
         slot: u16,
         value: DexValue,
     ) -> bool {
-        let Some(Some(data)) = self.objects.get_mut(id as usize) else {
+        let index = id as usize;
+        let Some(Some(data)) = self.objects.get_mut(index) else {
             return false;
         };
         match &mut data.storage {
-            FieldStorage::Slots { layout, values } if *layout == expected_layout => {
-                let slot = slot as usize;
-                if values.len() <= slot {
-                    values.resize_with(slot + 1, || None);
+            FieldStorage::Slots {
+                layout,
+                tags,
+                words,
+                boxed,
+            } if *layout == expected_layout => {
+                let layout_slots = self
+                    .layouts
+                    .get(*layout as usize)
+                    .map_or(0, |entry| entry.signatures.len());
+                if write_slot_value(tags, words, boxed, slot as usize, layout_slots, value) {
+                    self.headers[index] = slot_header(*layout, tags, words);
                 }
-                values[slot] = Some(value);
                 true
             }
             _ => false,
         }
     }
 
-    pub(super) fn object_field_slot(&self, id: u64, slot: u16) -> Option<&DexValue> {
+    pub(super) fn object_field_slot(&self, id: u64, slot: u16) -> Option<DexValue> {
         let data = self.object_data(id)?;
         match &data.storage {
-            FieldStorage::Slots { values, .. } => values.get(slot as usize)?.as_ref(),
+            FieldStorage::Slots {
+                tags, words, boxed, ..
+            } => decode_slot_value(tags, words, boxed, slot as usize),
             FieldStorage::Map(_) => None,
         }
     }
@@ -1450,20 +2164,25 @@ impl InstanceFieldStore {
         id: u64,
         field_signature: &str,
         ic: &mut Option<(u32, u16)>,
-    ) -> Option<&DexValue> {
+    ) -> Option<DexValue> {
         let data = self.object_data(id)?;
         match &data.storage {
-            FieldStorage::Slots { layout, values } => {
+            FieldStorage::Slots {
+                layout,
+                tags,
+                words,
+                boxed,
+            } => {
                 if let Some((ic_layout, ic_slot)) = ic {
                     if *ic_layout == *layout {
-                        return values.get(*ic_slot as usize)?.as_ref();
+                        return decode_slot_value(tags, words, boxed, *ic_slot as usize);
                     }
                 }
                 let slot = *self.layouts[*layout as usize].slots.get(field_signature)?;
                 *ic = Some((*layout, slot));
-                values.get(slot as usize)?.as_ref()
+                decode_slot_value(tags, words, boxed, slot as usize)
             }
-            FieldStorage::Map(map) => map.get(field_signature),
+            FieldStorage::Map(map) => map.get(field_signature).cloned(),
         }
     }
 
@@ -1475,8 +2194,11 @@ impl InstanceFieldStore {
         ic: &mut Option<(u32, u16)>,
     ) {
         let index = id as usize;
+        let mut grew = false;
         if self.objects.len() <= index {
             self.objects.resize_with(index + 1, || None);
+            self.headers.resize(index + 1, JitObjectHeader::default());
+            grew = true;
         }
         let assigned = match &self.objects[index] {
             Some(ObjectData {
@@ -1492,23 +2214,30 @@ impl InstanceFieldStore {
                         slot
                     }
                 };
-                Some(slot)
+                Some((layout, slot))
             }
             _ => None,
         };
+        let layout_slots = assigned
+            .and_then(|(layout, _)| self.layouts.get(layout as usize))
+            .map_or(0, |entry| entry.signatures.len());
         match (&mut self.objects[index], assigned) {
             (
                 Some(ObjectData {
-                    storage: FieldStorage::Slots { values, .. },
+                    storage:
+                        FieldStorage::Slots {
+                            layout,
+                            tags,
+                            words,
+                            boxed,
+                        },
                     ..
                 }),
-                Some(slot),
+                Some((_, slot)),
             ) => {
-                let slot = slot as usize;
-                if values.len() <= slot {
-                    values.resize_with(slot + 1, || None);
+                if write_slot_value(tags, words, boxed, slot as usize, layout_slots, value) {
+                    self.headers[index] = slot_header(*layout, tags, words);
                 }
-                values[slot] = Some(value);
             }
             (
                 Some(ObjectData {
@@ -1529,28 +2258,49 @@ impl InstanceFieldStore {
             }
             (Some(_), _) => {}
         }
+        #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+        if grew {
+            self.sync_jit_heap_view();
+        }
+        #[cfg(not(all(feature = "jit", not(target_family = "wasm"))))]
+        let _ = grew;
     }
 
     pub(super) fn set_object_field_slot(&mut self, id: u64, slot: u16, value: DexValue) -> bool {
-        let Some(data) = self.objects.get_mut(id as usize).and_then(Option::as_mut) else {
+        let index = id as usize;
+        let layout_slots = match self.objects.get(index).and_then(Option::as_ref) {
+            Some(ObjectData {
+                storage: FieldStorage::Slots { layout, .. },
+                ..
+            }) => self
+                .layouts
+                .get(*layout as usize)
+                .map_or(0, |entry| entry.signatures.len()),
+            _ => return false,
+        };
+        let Some(data) = self.objects.get_mut(index).and_then(Option::as_mut) else {
             return false;
         };
-        let FieldStorage::Slots { values, .. } = &mut data.storage else {
+        let FieldStorage::Slots {
+            layout,
+            tags,
+            words,
+            boxed,
+        } = &mut data.storage
+        else {
             return false;
         };
-        let slot = slot as usize;
-        if values.len() <= slot {
-            values.resize_with(slot + 1, || None);
+        if write_slot_value(tags, words, boxed, slot as usize, layout_slots, value) {
+            self.headers[index] = slot_header(*layout, tags, words);
         }
-        values[slot] = Some(value);
         true
     }
 
-    pub(super) fn get(&self, key: &(String, String)) -> Option<&DexValue> {
+    pub(super) fn get(&self, key: &(String, String)) -> Option<DexValue> {
         self.get_field(&key.0, &key.1)
     }
 
-    pub(super) fn get_field(&self, owner_key: &str, field_signature: &str) -> Option<&DexValue> {
+    pub(super) fn get_field(&self, owner_key: &str, field_signature: &str) -> Option<DexValue> {
         let Ok(id) = parse_owner(owner_key)? else {
             return None;
         };
@@ -1564,9 +2314,20 @@ impl InstanceFieldStore {
     ) -> Option<DexValue> {
         let data = self.objects.get_mut(id as usize)?.as_mut()?;
         match &mut data.storage {
-            FieldStorage::Slots { layout, values } => {
-                let slot = *self.layouts[*layout as usize].slots.get(field_signature)?;
-                values.get_mut(slot as usize)?.take()
+            FieldStorage::Slots {
+                layout,
+                tags,
+                words,
+                boxed,
+            } => {
+                let slot = *self.layouts[*layout as usize].slots.get(field_signature)? as usize;
+                let previous = decode_slot_value(tags, words, boxed, slot)?;
+                tags[slot] = FIELD_TAG_UNSET;
+                words[slot] = 0;
+                if let Some(entry) = boxed.get_mut(slot) {
+                    *entry = None;
+                }
+                Some(previous)
             }
             FieldStorage::Map(map) => map.remove(field_signature),
         }

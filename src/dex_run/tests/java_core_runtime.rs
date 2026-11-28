@@ -472,8 +472,8 @@ fn builtin_throwable_string_constructors_store_message_when_invoked() {
             .runtime
             .borrow()
             .array_entries
-            .get(&empty_suppressed_array_key),
-        Some(&Vec::new())
+            .get_values(&empty_suppressed_array_key),
+        Some(Vec::new())
     );
     assert_eq!(
         program.invoke_builtin_method(
@@ -496,8 +496,8 @@ fn builtin_throwable_string_constructors_store_message_when_invoked() {
             .runtime
             .borrow()
             .array_entries
-            .get(&suppressed_array_key),
-        Some(&vec![exception.clone()])
+            .get_values(&suppressed_array_key),
+        Some(vec![exception.clone()])
     );
     let Some(DexExecutionResult::Value(returned_suppressed_array)) =
         program.invoke_builtin_method(&get_suppressed, Some(&test_invocation(vec![fatal_error])))
@@ -510,8 +510,8 @@ fn builtin_throwable_string_constructors_store_message_when_invoked() {
             .runtime
             .borrow()
             .array_entries
-            .get(&returned_suppressed_array_key),
-        Some(&vec![exception])
+            .get_values(&returned_suppressed_array_key),
+        Some(vec![exception])
     );
 }
 
@@ -765,8 +765,8 @@ fn builtin_system_arraycopy_copies_array_entries_with_overlap() {
             .runtime
             .borrow()
             .array_entries
-            .get(&map_identity_key(&target)),
-        Some(&vec![
+            .get_values(&map_identity_key(&target)),
+        Some(vec![
             DexValue::String(std::rc::Rc::from("b")),
             DexValue::String(std::rc::Rc::from("c")),
             DexValue::Null,
@@ -790,8 +790,8 @@ fn builtin_system_arraycopy_copies_array_entries_with_overlap() {
             .runtime
             .borrow()
             .array_entries
-            .get(&map_identity_key(&overlap)),
-        Some(&vec![
+            .get_values(&map_identity_key(&overlap)),
+        Some(vec![
             DexValue::String(std::rc::Rc::from("a")),
             DexValue::String(std::rc::Rc::from("a")),
             DexValue::String(std::rc::Rc::from("b")),

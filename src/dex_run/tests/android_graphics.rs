@@ -111,8 +111,8 @@ fn builtin_paint_style_values_returns_android_enum_order() {
             .runtime
             .borrow()
             .array_entries
-            .get(&map_identity_key(&array)),
-        Some(&vec![
+            .get_values(&map_identity_key(&array)),
+        Some(vec![
             DexValue::Reference(std::rc::Rc::from("Landroid/graphics/Paint$Style;.FILL")),
             DexValue::Reference(std::rc::Rc::from("Landroid/graphics/Paint$Style;.STROKE")),
             DexValue::Reference(std::rc::Rc::from(
@@ -162,8 +162,8 @@ fn builtin_paint_cap_values_returns_android_enum_order() {
             .runtime
             .borrow()
             .array_entries
-            .get(&map_identity_key(&array)),
-        Some(&vec![
+            .get_values(&map_identity_key(&array)),
+        Some(vec![
             DexValue::Reference(std::rc::Rc::from("Landroid/graphics/Paint$Cap;.BUTT")),
             DexValue::Reference(std::rc::Rc::from("Landroid/graphics/Paint$Cap;.ROUND")),
             DexValue::Reference(std::rc::Rc::from("Landroid/graphics/Paint$Cap;.SQUARE")),
@@ -211,8 +211,8 @@ fn builtin_paint_join_values_returns_android_enum_order() {
             .runtime
             .borrow()
             .array_entries
-            .get(&map_identity_key(&array)),
-        Some(&vec![
+            .get_values(&map_identity_key(&array)),
+        Some(vec![
             DexValue::Reference(std::rc::Rc::from("Landroid/graphics/Paint$Join;.MITER")),
             DexValue::Reference(std::rc::Rc::from("Landroid/graphics/Paint$Join;.ROUND")),
             DexValue::Reference(std::rc::Rc::from("Landroid/graphics/Paint$Join;.BEVEL")),
@@ -4190,8 +4190,8 @@ fn builtin_matrix_no_arg_constructor_stores_identity_state() {
             .runtime
             .borrow()
             .array_entries
-            .get(&map_identity_key(&values)),
-        Some(&translated.values.map(DexValue::Float).to_vec())
+            .get_values(&map_identity_key(&values)),
+        Some(translated.values.map(DexValue::Float).to_vec())
     );
     assert_eq!(
         program.invoke_builtin_method(&reset, Some(&test_invocation(vec![matrix.clone()]))),

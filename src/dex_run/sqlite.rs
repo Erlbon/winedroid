@@ -511,9 +511,8 @@ impl DexProgram {
         match value {
             DexValue::Null | DexValue::Int(0) => Some(Vec::new()),
             DexValue::Object(_) | DexValue::Reference(_) => {
-                let key = map_identity_key(value);
                 let runtime = self.runtime.borrow();
-                let values = runtime.array_entries.get(&key)?;
+                let values = runtime.array_entries.get_by_value(value)?.to_dex_values();
 
                 values.iter().map(dex_value_to_sqlite_value).collect()
             }

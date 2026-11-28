@@ -63,34 +63,46 @@ impl DexProgram {
         values: Vec<DexValue>,
     ) -> DexValue {
         let array = self.allocate_object(class_descriptor);
-        let array_key = map_identity_key(&array);
         let class_descriptor = value_class_descriptor(&array).unwrap_or("");
-        let values = values
+        let values: Vec<DexValue> = values
             .into_iter()
             .map(|value| {
                 normalize_array_value_for_descriptor(class_descriptor, value)
                     .unwrap_or(DexValue::Uninitialized)
             })
             .collect();
+        let storage = RuntimeArray::from_descriptor_and_values(class_descriptor, values);
 
         self.runtime
             .borrow_mut()
             .array_entries
-            .insert(array_key, values);
+            .insert_for_value(&array, storage);
 
+        array
+    }
+
+    pub(super) fn allocate_runtime_array(
+        &self,
+        class_descriptor: String,
+        storage: RuntimeArray,
+    ) -> DexValue {
+        let array = self.allocate_object(class_descriptor);
+        self.runtime
+            .borrow_mut()
+            .array_entries
+            .insert_for_value(&array, storage);
         array
     }
 
     pub(super) fn allocate_array(&self, class_descriptor: String, size: i32) -> Option<DexValue> {
         let size = usize::try_from(size).ok()?;
-        let default_value = default_array_value(&class_descriptor);
+        let storage = RuntimeArray::from_descriptor_and_size(&class_descriptor, size);
         let array = self.allocate_object(class_descriptor);
-        let array_key = map_identity_key(&array);
 
         self.runtime
             .borrow_mut()
             .array_entries
-            .insert(array_key, vec![default_value; size]);
+            .insert_for_value(&array, storage);
 
         Some(array)
     }
@@ -107,15 +119,14 @@ impl DexProgram {
             return None;
         }
 
-        let array_key = map_identity_key(receiver);
-        let values = self
+        let cloned = self
             .runtime
             .borrow()
             .array_entries
-            .get(&array_key)
-            .cloned()?;
+            .get_by_value(receiver)?
+            .clone();
 
-        Some(self.allocate_filled_array(descriptor.to_owned(), values))
+        Some(self.allocate_runtime_array(descriptor.to_owned(), cloned))
     }
 
     pub(super) fn store_constructor_argument_in_field(
@@ -159,10 +170,7 @@ impl DexProgram {
     ) -> Option<DexValue> {
         let runtime = self.runtime.borrow();
         match object {
-            DexValue::Object(object) => runtime
-                .instance_fields
-                .object_field(object.id, signature)
-                .cloned(),
+            DexValue::Object(object) => runtime.instance_fields.object_field(object.id, signature),
             DexValue::Reference(reference) => runtime
                 .reference_fields
                 .reference_field(reference, signature)

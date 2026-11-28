@@ -206,10 +206,12 @@ impl DexProgram {
 
         let new_values = match &invocation.arguments[1] {
             DexValue::Null | DexValue::Int(0) => Vec::new(),
-            DexValue::Object(_) | DexValue::Reference(_) => {
-                let array_key = map_identity_key(&invocation.arguments[1]);
-                self.runtime.borrow().array_entries.get(&array_key)?.clone()
-            }
+            DexValue::Object(_) | DexValue::Reference(_) => self
+                .runtime
+                .borrow()
+                .array_entries
+                .get_by_value(&invocation.arguments[1])?
+                .to_dex_values(),
             DexValue::Uninitialized
             | DexValue::Int(_)
             | DexValue::Long(_)
@@ -227,8 +229,11 @@ impl DexProgram {
         let old_values = self
             .read_stored_instance_field(&invocation.arguments[0], &drawable_state_field())
             .and_then(|state_array| {
-                let state_key = map_identity_key(&state_array);
-                self.runtime.borrow().array_entries.get(&state_key).cloned()
+                self.runtime
+                    .borrow()
+                    .array_entries
+                    .get_by_value(&state_array)
+                    .map(RuntimeArray::to_dex_values)
             })
             .unwrap_or_default();
         let changed = old_values != new_values;
@@ -490,8 +495,12 @@ impl DexProgram {
             return None;
         }
 
-        let array_key = map_identity_key(&invocation.arguments[1]);
-        let source = self.runtime.borrow().array_entries.get(&array_key)?.clone();
+        let source = self
+            .runtime
+            .borrow()
+            .array_entries
+            .get_by_value(&invocation.arguments[1])?
+            .to_dex_values();
         if source.len() < 9 {
             return None;
         }
@@ -570,15 +579,23 @@ impl DexProgram {
             .cloned()
             .unwrap_or_else(AndroidMatrixState::identity)
             .values;
-        let array_key = map_identity_key(&invocation.arguments[1]);
         let mut runtime = self.runtime.borrow_mut();
-        let target = runtime.array_entries.get_mut(&array_key)?;
-        if target.len() < values.len() {
+        let target_len = runtime
+            .array_entries
+            .get_by_value(&invocation.arguments[1])?
+            .len();
+        if target_len < values.len() {
             return None;
         }
 
         for (index, value) in values.iter().copied().enumerate() {
-            target[index] = DexValue::Float(value);
+            if !runtime.array_entries.set_value_for_array(
+                &invocation.arguments[1],
+                index,
+                DexValue::Float(value),
+            ) {
+                return None;
+            }
         }
 
         Some(())
@@ -1073,8 +1090,12 @@ impl DexProgram {
             return None;
         }
 
-        let radii_key = map_identity_key(&invocation.arguments[2]);
-        let radii_values = self.runtime.borrow().array_entries.get(&radii_key)?.clone();
+        let radii_values = self
+            .runtime
+            .borrow()
+            .array_entries
+            .get_by_value(&invocation.arguments[2])?
+            .to_dex_values();
         if radii_values.len() != 8 {
             return None;
         }
@@ -4018,7 +4039,7 @@ impl DexProgram {
             owner_key.to_owned(),
             text_view_text_size_field().display_signature(),
         );
-        let value = self.runtime.borrow().field(&key.0, &key.1).cloned()?;
+        let value = self.runtime.borrow().field(&key.0, &key.1)?;
         let DexValue::Float(size) = value else {
             return None;
         };

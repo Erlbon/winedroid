@@ -2202,16 +2202,15 @@ impl DexProgram {
 
         let fields = runtime.fields_of(&owner_key)?;
         for field_value in fields.values() {
-            let Some(descriptor) = value_class_descriptor(field_value) else {
+            let Some(descriptor) = value_class_descriptor(&field_value) else {
                 continue;
             };
             if !descriptor.starts_with('[') {
                 continue;
             }
 
-            let array_key = map_identity_key(field_value);
-            let values = runtime.array_entries.get(&array_key)?;
-            array_values.push(values.clone());
+            let values = runtime.array_entries.get_by_value(&field_value)?;
+            array_values.push(values.to_dex_values());
         }
 
         if array_values.len() != 1 {
@@ -4785,8 +4784,12 @@ impl DexProgram {
             return None;
         }
 
-        let array_key = map_identity_key(&invocation.arguments[0]);
-        let values = self.runtime.borrow().array_entries.get(&array_key)?.clone();
+        let values = self
+            .runtime
+            .borrow()
+            .array_entries
+            .get_by_value(&invocation.arguments[0])?
+            .to_dex_values();
         let list = self.allocate_object("Ljava/util/Arrays$ArrayList;".to_owned());
         let list_key = map_identity_key(&list);
 
@@ -4820,18 +4823,31 @@ impl DexProgram {
             return None;
         }
 
-        let array_key = map_identity_key(&invocation.arguments[0]);
         let from_index = usize::try_from(from_index).ok()?;
         let to_index = usize::try_from(to_index).ok()?;
         let mut runtime = self.runtime.borrow_mut();
-        let values = runtime.array_entries.get_mut(&array_key)?;
+        let values = runtime
+            .array_entries
+            .get_by_value_mut(&invocation.arguments[0])?;
 
         if to_index > values.len() {
             return None;
         }
 
-        for slot in &mut values[from_index..to_index] {
-            *slot = DexValue::Long(value);
+        match values {
+            RuntimeArray::Long(slice) => slice[from_index..to_index].fill(value),
+            RuntimeArray::Object(slice) => slice[from_index..to_index].fill(DexValue::Long(value)),
+            RuntimeArray::Int(_) => {
+                for index in from_index..to_index {
+                    if !runtime.array_entries.set_value_for_array(
+                        &invocation.arguments[0],
+                        index,
+                        DexValue::Long(value),
+                    ) {
+                        return None;
+                    }
+                }
+            }
         }
 
         Some(())
@@ -4856,18 +4872,31 @@ impl DexProgram {
             return None;
         }
 
-        let array_key = map_identity_key(&invocation.arguments[0]);
         let from_index = usize::try_from(from_index).ok()?;
         let to_index = usize::try_from(to_index).ok()?;
         let mut runtime = self.runtime.borrow_mut();
-        let values = runtime.array_entries.get_mut(&array_key)?;
+        let values = runtime
+            .array_entries
+            .get_by_value_mut(&invocation.arguments[0])?;
 
         if to_index > values.len() {
             return None;
         }
 
-        for slot in &mut values[from_index..to_index] {
-            *slot = DexValue::Int(value);
+        match values {
+            RuntimeArray::Int(slice) => slice[from_index..to_index].fill(value),
+            RuntimeArray::Object(slice) => slice[from_index..to_index].fill(DexValue::Int(value)),
+            RuntimeArray::Long(_) => {
+                for index in from_index..to_index {
+                    if !runtime.array_entries.set_value_for_array(
+                        &invocation.arguments[0],
+                        index,
+                        DexValue::Int(value),
+                    ) {
+                        return None;
+                    }
+                }
+            }
         }
 
         Some(())
@@ -4889,19 +4918,27 @@ impl DexProgram {
             return None;
         }
 
-        let array_key = map_identity_key(&invocation.arguments[0]);
         let from_index = usize::try_from(from_index).ok()?;
         let to_index = usize::try_from(to_index).ok()?;
         let fill_value = invocation.arguments[3].clone();
         let mut runtime = self.runtime.borrow_mut();
-        let values = runtime.array_entries.get_mut(&array_key)?;
+        let len = runtime
+            .array_entries
+            .get_by_value(&invocation.arguments[0])?
+            .len();
 
-        if to_index > values.len() {
+        if to_index > len {
             return None;
         }
 
-        for slot in &mut values[from_index..to_index] {
-            *slot = fill_value.clone();
+        for index in from_index..to_index {
+            if !runtime.array_entries.set_value_for_array(
+                &invocation.arguments[0],
+                index,
+                fill_value.clone(),
+            ) {
+                return None;
+            }
         }
 
         Some(())
@@ -4919,13 +4956,15 @@ impl DexProgram {
             return Some(0);
         }
 
-        let left_key = map_identity_key(&invocation.arguments[0]);
-        let right_key = map_identity_key(&invocation.arguments[1]);
         let runtime = self.runtime.borrow();
-        let left = runtime.array_entries.get(&left_key)?;
-        let right = runtime.array_entries.get(&right_key)?;
+        let left = runtime
+            .array_entries
+            .get_by_value(&invocation.arguments[0])?;
+        let right = runtime
+            .array_entries
+            .get_by_value(&invocation.arguments[1])?;
 
-        Some(i32::from(left == right))
+        Some(i32::from(left.equals(right)))
     }
 
     pub(super) fn arrays_sort_int_range(&self, invocation: &DexInvocation) -> Option<()> {
@@ -4942,25 +4981,32 @@ impl DexProgram {
             return None;
         }
 
-        let array_key = map_identity_key(&invocation.arguments[0]);
         let from_index = usize::try_from(from_index).ok()?;
         let to_index = usize::try_from(to_index).ok()?;
         let mut runtime = self.runtime.borrow_mut();
-        let values = runtime.array_entries.get_mut(&array_key)?;
+        let values = runtime
+            .array_entries
+            .get_by_value_mut(&invocation.arguments[0])?;
         if to_index > values.len() {
             return None;
         }
 
-        let mut ints = Vec::with_capacity(to_index.saturating_sub(from_index));
-        for value in &values[from_index..to_index] {
-            let DexValue::Int(value) = value else {
-                return None;
-            };
-            ints.push(*value);
-        }
-        ints.sort_unstable();
-        for (slot, value) in values[from_index..to_index].iter_mut().zip(ints) {
-            *slot = DexValue::Int(value);
+        match values {
+            RuntimeArray::Int(slice) => slice[from_index..to_index].sort_unstable(),
+            RuntimeArray::Object(slice) => {
+                let mut ints = Vec::with_capacity(to_index.saturating_sub(from_index));
+                for value in &slice[from_index..to_index] {
+                    let DexValue::Int(value) = value else {
+                        return None;
+                    };
+                    ints.push(*value);
+                }
+                ints.sort_unstable();
+                for (slot, value) in slice[from_index..to_index].iter_mut().zip(ints) {
+                    *slot = DexValue::Int(value);
+                }
+            }
+            RuntimeArray::Long(_) => return None,
         }
 
         Some(())
@@ -4983,13 +5029,18 @@ impl DexProgram {
             return None;
         }
 
-        let array_key = map_identity_key(&invocation.arguments[0]);
-        let original = self.runtime.borrow().array_entries.get(&array_key)?.clone();
-        let mut copied = Vec::with_capacity(usize::try_from(new_length).ok()?);
-
-        for index in 0..usize::try_from(new_length).ok()? {
-            copied.push(original.get(index).cloned().unwrap_or(DexValue::Null));
-        }
+        let new_len = usize::try_from(new_length).ok()?;
+        let copied = {
+            let runtime = self.runtime.borrow();
+            let original = runtime
+                .array_entries
+                .get_by_value(&invocation.arguments[0])?;
+            let mut copied = Vec::with_capacity(new_len);
+            for index in 0..new_len {
+                copied.push(original.get_value(index).unwrap_or(DexValue::Null));
+            }
+            copied
+        };
 
         Some(self.allocate_filled_array(array_descriptor.to_owned(), copied))
     }
@@ -5025,18 +5076,22 @@ impl DexProgram {
             None => source_descriptor.to_owned(),
         };
 
-        let array_key = map_identity_key(&invocation.arguments[0]);
-        let original = self.runtime.borrow().array_entries.get(&array_key)?.clone();
         let from = usize::try_from(from).ok()?;
         let to = usize::try_from(to).ok()?;
-        if from > original.len() {
-            return None;
-        }
-
-        let mut copied = Vec::with_capacity(to - from);
-        for index in from..to {
-            copied.push(original.get(index).cloned().unwrap_or(DexValue::Null));
-        }
+        let copied = {
+            let runtime = self.runtime.borrow();
+            let original = runtime
+                .array_entries
+                .get_by_value(&invocation.arguments[0])?;
+            if from > original.len() {
+                return None;
+            }
+            let mut copied = Vec::with_capacity(to - from);
+            for index in from..to {
+                copied.push(original.get_value(index).unwrap_or(DexValue::Null));
+            }
+            copied
+        };
 
         Some(self.allocate_filled_array(copy_descriptor, copied))
     }
@@ -5053,15 +5108,26 @@ impl DexProgram {
             return None;
         }
 
-        let array_key = map_identity_key(&invocation.arguments[0]);
-        let original = self.runtime.borrow().array_entries.get(&array_key)?.clone();
-        let mut copied = Vec::with_capacity(usize::try_from(new_length).ok()?);
+        let new_len = usize::try_from(new_length).ok()?;
+        let copied = {
+            let runtime = self.runtime.borrow();
+            let original = runtime
+                .array_entries
+                .get_by_value(&invocation.arguments[0])?;
+            let mut copied = vec![0i32; new_len];
+            let copy_len = new_len.min(original.len());
+            match original {
+                RuntimeArray::Int(src) => copied[..copy_len].copy_from_slice(&src[..copy_len]),
+                _ => {
+                    for (index, slot) in copied.iter_mut().take(copy_len).enumerate() {
+                        *slot = original.get_int(index).unwrap_or(0);
+                    }
+                }
+            }
+            copied
+        };
 
-        for index in 0..usize::try_from(new_length).ok()? {
-            copied.push(original.get(index).cloned().unwrap_or(DexValue::Int(0)));
-        }
-
-        Some(self.allocate_filled_array("[I".to_owned(), copied))
+        Some(self.allocate_runtime_array("[I".to_owned(), RuntimeArray::Int(copied)))
     }
 
     pub(super) fn arrays_copy_of_long(&self, invocation: &DexInvocation) -> Option<DexValue> {
@@ -5076,15 +5142,26 @@ impl DexProgram {
             return None;
         }
 
-        let array_key = map_identity_key(&invocation.arguments[0]);
-        let original = self.runtime.borrow().array_entries.get(&array_key)?.clone();
-        let mut copied = Vec::with_capacity(usize::try_from(new_length).ok()?);
+        let new_len = usize::try_from(new_length).ok()?;
+        let copied = {
+            let runtime = self.runtime.borrow();
+            let original = runtime
+                .array_entries
+                .get_by_value(&invocation.arguments[0])?;
+            let mut copied = vec![0i64; new_len];
+            let copy_len = new_len.min(original.len());
+            match original {
+                RuntimeArray::Long(src) => copied[..copy_len].copy_from_slice(&src[..copy_len]),
+                _ => {
+                    for (index, slot) in copied.iter_mut().take(copy_len).enumerate() {
+                        *slot = original.get_long(index).unwrap_or(0);
+                    }
+                }
+            }
+            copied
+        };
 
-        for index in 0..usize::try_from(new_length).ok()? {
-            copied.push(original.get(index).cloned().unwrap_or(DexValue::Long(0)));
-        }
-
-        Some(self.allocate_filled_array("[J".to_owned(), copied))
+        Some(self.allocate_runtime_array("[J".to_owned(), RuntimeArray::Long(copied)))
     }
 
     pub(super) fn arrays_sort_object_with_comparator(
@@ -5099,12 +5176,16 @@ impl DexProgram {
             )));
         }
 
-        let array_key = map_identity_key(&invocation.arguments[0]);
         let array_len = {
             let runtime = self.runtime.borrow();
-            let values = runtime.array_entries.get(&array_key).ok_or_else(|| {
-                WinedroidError::new("Arrays.sort(Object[],Comparator) received an unknown array")
-            })?;
+            let values = runtime
+                .array_entries
+                .get_by_value(&invocation.arguments[0])
+                .ok_or_else(|| {
+                    WinedroidError::new(
+                        "Arrays.sort(Object[],Comparator) received an unknown array",
+                    )
+                })?;
             i32::try_from(values.len()).map_err(|_| {
                 WinedroidError::new("Arrays.sort(Object[],Comparator) array length overflowed")
             })?
@@ -5155,7 +5236,6 @@ impl DexProgram {
             )));
         }
 
-        let array_key = map_identity_key(&invocation.arguments[0]);
         let from_index = usize::try_from(from_index).map_err(|_| {
             WinedroidError::new("Arrays.sort(Object[],int,int,Comparator) fromIndex overflowed")
         })?;
@@ -5164,11 +5244,14 @@ impl DexProgram {
         })?;
         let mut range = {
             let runtime = self.runtime.borrow();
-            let values = runtime.array_entries.get(&array_key).ok_or_else(|| {
-                WinedroidError::new(
-                    "Arrays.sort(Object[],int,int,Comparator) received an unknown array",
-                )
-            })?;
+            let values = runtime
+                .array_entries
+                .get_by_value(&invocation.arguments[0])
+                .ok_or_else(|| {
+                    WinedroidError::new(
+                        "Arrays.sort(Object[],int,int,Comparator) received an unknown array",
+                    )
+                })?;
             if to_index > values.len() {
                 return Err(WinedroidError::new(format!(
                     "Arrays.sort(Object[],int,int,Comparator) range end {to_index} exceeds array length {}",
@@ -5176,7 +5259,9 @@ impl DexProgram {
                 )));
             }
 
-            values[from_index..to_index].to_vec()
+            values
+                .slice_to_dex_values(from_index..to_index)
+                .unwrap_or_default()
         };
 
         if range.len() > 1 {
@@ -5208,13 +5293,16 @@ impl DexProgram {
         }
 
         let mut runtime = self.runtime.borrow_mut();
-        let values = runtime.array_entries.get_mut(&array_key).ok_or_else(|| {
-            WinedroidError::new(
-                "Arrays.sort(Object[],int,int,Comparator) array disappeared during sort",
-            )
-        })?;
         for (offset, value) in range.into_iter().enumerate() {
-            values[from_index + offset] = value;
+            if !runtime.array_entries.set_value_for_array(
+                &invocation.arguments[0],
+                from_index + offset,
+                value,
+            ) {
+                return Err(WinedroidError::new(
+                    "Arrays.sort(Object[],int,int,Comparator) array disappeared during sort",
+                ));
+            }
         }
 
         Ok(())
@@ -5544,10 +5632,9 @@ impl DexProgram {
             return None;
         }
 
-        let array_key = map_identity_key(&array);
         let target_length = {
             let runtime = self.runtime.borrow();
-            runtime.array_entries.get(&array_key)?.len()
+            runtime.array_entries.get_by_value(&array)?.len()
         };
 
         let target = if target_length >= value_count {
@@ -5556,18 +5643,25 @@ impl DexProgram {
             self.allocate_array(array_descriptor.to_owned(), value_count_i32)?
         };
 
-        let target_key = map_identity_key(&target);
         let mut runtime = self.runtime.borrow_mut();
-        let target_values = runtime.array_entries.get_mut(&target_key)?;
+        let target_len = runtime.array_entries.get_by_value(&target)?.len();
 
         for (index, value) in values.into_iter().enumerate() {
-            let slot = target_values.get_mut(index)?;
-            *slot = value;
+            if !runtime
+                .array_entries
+                .set_value_for_array(&target, index, value)
+            {
+                return None;
+            }
         }
 
-        if target_values.len() > value_count {
-            let null_slot = target_values.get_mut(value_count)?;
-            *null_slot = DexValue::Null;
+        if target_len > value_count {
+            if !runtime
+                .array_entries
+                .set_value_for_array(&target, value_count, DexValue::Null)
+            {
+                return None;
+            }
         }
 
         Some(target)

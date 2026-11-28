@@ -13,7 +13,7 @@ macro_rules! rt_int_field {
         IC.with(|cell| {
             let mut ic = cell.get();
             let out = match $rt.value_field_cached($obj, &$field.display_signature(), &mut ic) {
-                Some(DexValue::Int(value)) => Some(*value),
+                Some(DexValue::Int(value)) => Some(value),
                 _ => None,
             };
             cell.set(ic);
@@ -30,7 +30,7 @@ macro_rules! rt_float_field {
         IC.with(|cell| {
             let mut ic = cell.get();
             let out = match $rt.value_field_cached($obj, &$field.display_signature(), &mut ic) {
-                Some(DexValue::Float(value)) => Some(*value),
+                Some(DexValue::Float(value)) => Some(value),
                 _ => None,
             };
             cell.set(ic);
@@ -2412,7 +2412,7 @@ fn dialog_reachable_object_keys(runtime: &DexRuntimeState, start_key: &str) -> B
                 continue;
             }
 
-            let Some(value_key) = dialog_reachable_object_key(value) else {
+            let Some(value_key) = dialog_reachable_object_key(&value) else {
                 continue;
             };
             if !visited.insert(value_key.clone()) {
@@ -2425,14 +2425,10 @@ fn dialog_reachable_object_keys(runtime: &DexRuntimeState, start_key: &str) -> B
 
     // cite: frameworks-base Dialog.java#setContentView
     // cite: frameworks-base ViewGroup.java#addView
-    if let Some(content_view) = runtime
-        .instance_fields
-        .get(&(
-            start_key.to_owned(),
-            dialog_content_view_field().display_signature(),
-        ))
-        .cloned()
-    {
+    if let Some(content_view) = runtime.instance_fields.get(&(
+        start_key.to_owned(),
+        dialog_content_view_field().display_signature(),
+    )) {
         if let Some(content_view_key) = dialog_reachable_object_key(&content_view) {
             if visited.insert(content_view_key.clone()) {
                 pending.push_back((content_view_key, 0));
@@ -2477,7 +2473,7 @@ fn dialog_state_object_keys(
             continue;
         }
 
-        if dialog_text_field(field) || layout_id_from_value(value).is_some() {
+        if dialog_text_field(field) || layout_id_from_value(&value).is_some() {
             state_keys.insert(owner_key.to_string());
         }
     }
@@ -2509,7 +2505,7 @@ fn dialog_text_values(runtime: &DexRuntimeState, object_keys: &BTreeSet<String>)
             continue;
         }
 
-        let Some(text) = runtime_char_sequence_text(runtime, value) else {
+        let Some(text) = runtime_char_sequence_text(runtime, &value) else {
             continue;
         };
         let text = text.trim();
@@ -2576,7 +2572,7 @@ fn dialog_content_layouts(runtime: &DexRuntimeState, object_keys: &BTreeSet<Stri
         if !object_keys.contains(&owner_key.to_string()) {
             continue;
         }
-        if let Some(layout_id) = layout_id_from_value(value) {
+        if let Some(layout_id) = layout_id_from_value(&value) {
             layout_ids.insert(layout_id);
         }
     }
@@ -2687,7 +2683,7 @@ fn preference_group_children(
             continue;
         }
 
-        let list_key = map_identity_key(value);
+        let list_key = map_identity_key(&value);
         let Some(children) = runtime.list_entries.get(&list_key) else {
             continue;
         };
@@ -2909,14 +2905,14 @@ fn preference_bool_field(
         return None;
     };
 
-    Some(*value != 0)
+    Some(value != 0)
 }
 
-fn preference_field_value<'runtime>(
-    runtime: &'runtime DexRuntimeState,
+fn preference_field_value(
+    runtime: &DexRuntimeState,
     owner_key: &str,
     field_signatures: &[&str],
-) -> Option<&'runtime DexValue> {
+) -> Option<DexValue> {
     field_signatures.iter().find_map(|field_signature| {
         runtime
             .instance_fields
@@ -2932,12 +2928,12 @@ fn preference_string_array_field(
     let Some(value) = preference_field_value(runtime, owner_key, field_signatures) else {
         return Vec::new();
     };
-    let array_key = map_identity_key(value);
-    let Some(values) = runtime.array_entries.get(&array_key) else {
+    let Some(values) = runtime.array_entries.get_by_value(&value) else {
         return Vec::new();
     };
 
     values
+        .to_dex_values()
         .iter()
         .filter_map(|value| runtime_char_sequence_text(runtime, value))
         .collect()
@@ -2952,6 +2948,7 @@ fn preference_icon_resource_id(runtime: &DexRuntimeState, owner_key: &str) -> Op
             "Landroidx/preference/Preference;.j:Landroid/graphics/drawable/Drawable;",
         ],
     )
+    .as_ref()
     .and_then(drawable_resource_id_from_value);
 
     if drawable.is_some() {
@@ -2966,6 +2963,7 @@ fn preference_icon_resource_id(runtime: &DexRuntimeState, owner_key: &str) -> Op
             "Landroidx/preference/Preference;.i:I",
         ],
     )
+    .as_ref()
     .and_then(dex_int_value)
     .and_then(|resource_id| u32::try_from(resource_id).ok())
     .filter(|resource_id| *resource_id != 0)
@@ -2978,7 +2976,7 @@ fn preference_field_text(
 ) -> Option<String> {
     let value = preference_field_value(runtime, owner_key, field_signatures)?;
 
-    runtime_char_sequence_text(runtime, value)
+    runtime_char_sequence_text(runtime, &value)
 }
 
 fn preference_field_string(
@@ -2991,7 +2989,7 @@ fn preference_field_string(
         return None;
     };
 
-    Some(text.clone().to_string())
+    Some(text.to_string())
 }
 
 fn runtime_canvas_frame_snapshot(runtime: &DexRuntimeState) -> Vec<DexRuntimeCanvasFrame> {
@@ -3493,7 +3491,7 @@ fn runtime_paint_color_filter(
 
     Some(Some(DexRuntimeCanvasColorFilter {
         color,
-        blend_mode: runtime_canvas_blend_mode_value(mode)?,
+        blend_mode: runtime_canvas_blend_mode_value(&mode)?,
     }))
 }
 
@@ -3575,6 +3573,7 @@ fn runtime_bitmap_canvas_key(runtime: &DexRuntimeState, bitmap: &DexValue) -> Op
     if let Some(owner) = BITMAP_OWNER_MEMO.with(|m| m.borrow().get(&bitmap_key).cloned()) {
         let still_bound = runtime
             .field(&owner, &canvas_bitmap_signature)
+            .as_ref()
             .map(map_identity_key)
             == Some(bitmap_key.clone());
         if still_bound {
@@ -3589,7 +3588,7 @@ fn runtime_bitmap_canvas_key(runtime: &DexRuntimeState, bitmap: &DexValue) -> Op
         .iter_field_owners()
         .find_map(|(owner_key, object_fields)| {
             let value = object_fields.get(&canvas_bitmap_signature)?;
-            (map_identity_key(value) == bitmap_key).then(|| owner_key.to_string())
+            (map_identity_key(&value) == bitmap_key).then(|| owner_key.to_string())
         });
     if let Some(owner) = &found {
         BITMAP_OWNER_MEMO.with(|m| {
@@ -3616,7 +3615,7 @@ fn runtime_paint_blend_mode(
     // cite: frameworks-base Paint.java#setBlendMode
     match runtime_instance_field(runtime, paint, &paint_blend_mode_field()) {
         Some(DexValue::Reference(value)) => {
-            runtime_canvas_blend_mode_value(value).unwrap_or(DexRuntimeCanvasBlendMode::SrcOver)
+            runtime_canvas_blend_mode_value(&value).unwrap_or(DexRuntimeCanvasBlendMode::SrcOver)
         }
         _ => DexRuntimeCanvasBlendMode::SrcOver,
     }
@@ -3702,7 +3701,7 @@ fn runtime_instance_int_field(
         return None;
     };
 
-    Some(*value)
+    Some(value)
 }
 
 fn runtime_instance_float_field(
@@ -3711,8 +3710,8 @@ fn runtime_instance_float_field(
     field: &DexFieldId,
 ) -> Option<f32> {
     match runtime_instance_field(runtime, object, field)? {
-        DexValue::Float(value) => Some(*value),
-        DexValue::Int(bits) => Some(f32::from_bits(*bits as u32)),
+        DexValue::Float(value) => Some(value),
+        DexValue::Int(bits) => Some(f32::from_bits(bits as u32)),
         DexValue::Uninitialized
         | DexValue::Null
         | DexValue::Long(_)
@@ -3722,11 +3721,11 @@ fn runtime_instance_float_field(
     }
 }
 
-fn runtime_instance_field<'a>(
-    runtime: &'a DexRuntimeState,
+fn runtime_instance_field(
+    runtime: &DexRuntimeState,
     object: &DexValue,
     field: &DexFieldId,
-) -> Option<&'a DexValue> {
+) -> Option<DexValue> {
     runtime.value_field(object, &field.display_signature())
 }
 
@@ -3800,7 +3799,7 @@ fn view_field_snapshot(
             },
             None => [None; 6],
         };
-        let field = |index: usize, signature: &str| -> Option<&DexValue> {
+        let field = |index: usize, signature: &str| -> Option<DexValue> {
             match slots[index] {
                 Some(slot) => object_fields.get_slot(slot),
                 None => object_fields.get(signature),
@@ -3811,7 +3810,7 @@ fn view_field_snapshot(
             match texts.get(&view_id) {
                 Some((existing, _)) if *existing > priority => {}
                 _ => {
-                    texts.insert(view_id, (priority, text.clone().to_string()));
+                    texts.insert(view_id, (priority, text.to_string()));
                 }
             }
         }
@@ -3820,14 +3819,14 @@ fn view_field_snapshot(
             match visibilities.get(&view_id) {
                 Some((existing, _)) if *existing > priority => {}
                 _ => {
-                    visibilities.insert(view_id, (priority, *visibility));
+                    visibilities.insert(view_id, (priority, visibility));
                 }
             }
         }
 
         if let Some(value) = field(2, &drawable_field) {
             if let Some(drawable_resource_id) =
-                drawable_resource_id_from_snapshot_field(runtime, value)
+                drawable_resource_id_from_snapshot_field(runtime, &value)
             {
                 match images.get(&view_id) {
                     Some((existing, _)) if *existing > priority => {}
@@ -3845,15 +3844,17 @@ fn view_field_snapshot(
         }) {
             if let Some(DexValue::Int(selection_start)) = field(3, &start_field) {
                 let selection_end = field(4, &end_field)
+                    .as_ref()
                     .and_then(dex_int_value)
-                    .unwrap_or(*selection_start);
+                    .unwrap_or(selection_start);
                 let cursor_visible = field(5, &cursor_visible_field)
+                    .as_ref()
                     .and_then(dex_int_value)
                     .unwrap_or(1)
                     != 0;
                 cursors.push(DexViewTextCursor {
                     view_id,
-                    selection_start: *selection_start,
+                    selection_start,
                     selection_end,
                     cursor_visible,
                 });
@@ -3930,7 +3931,7 @@ fn drawable_resource_id_from_snapshot_field(
                 .instance_fields
                 .object_field(object.id, &signature)?
             {
-                DexValue::Int(resource_id) => u32::try_from(*resource_id).ok(),
+                DexValue::Int(resource_id) => u32::try_from(resource_id).ok(),
                 _ => None,
             }
         }

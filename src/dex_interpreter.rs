@@ -594,6 +594,10 @@ pub trait DexInvocationHandler {
         )))
     }
 
+    fn array_length_by_id(&mut self, _object_id: u64) -> Option<i32> {
+        None
+    }
+
     fn read_array(&mut self, read: DexArrayRead) -> Result<DexValue> {
         Err(WinedroidError::new(format!(
             "DEX array read not implemented\ndestination register: v{}\narray register: v{}\nindex register: v{}\nindex: {}\narray: {}\nnext missing primitive: array value storage",
@@ -603,6 +607,18 @@ pub trait DexInvocationHandler {
             read.index,
             read.array
         )))
+    }
+
+    fn read_array_int_by_id(&mut self, _object_id: u64, _index: i32) -> Option<i32> {
+        None
+    }
+
+    fn read_array_long_by_id(&mut self, _object_id: u64, _index: i32) -> Option<i64> {
+        None
+    }
+
+    fn read_array_by_id(&mut self, _object_id: u64, _index: i32) -> Option<DexValue> {
+        None
     }
 
     fn write_array(&mut self, write: DexArrayWrite) -> Result<()> {
@@ -615,6 +631,18 @@ pub trait DexInvocationHandler {
             write.array,
             write.value
         )))
+    }
+
+    fn write_array_int_by_id(&mut self, _object_id: u64, _index: i32, _value: i32) -> bool {
+        false
+    }
+
+    fn write_array_long_by_id(&mut self, _object_id: u64, _index: i32, _value: i64) -> bool {
+        false
+    }
+
+    fn write_array_by_id(&mut self, _object_id: u64, _index: i32, _value: DexValue) -> bool {
+        false
     }
 
     fn allocate_filled_array(&mut self, array: DexFilledNewArray) -> Result<DexValue> {
@@ -1017,11 +1045,22 @@ impl DexFrame {
         (self.tags.as_mut_ptr() as *mut u8, self.words.as_mut_ptr())
     }
 
-    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
     #[inline]
     pub(crate) fn read_object_id(&self, register: u16) -> Option<u64> {
         let index = usize::from(register);
         (*self.tags.get(index)? == RegTag::Object).then(|| self.words[index])
+    }
+
+    #[inline]
+    pub(crate) fn read_int_if_int(&self, register: u16) -> Option<i32> {
+        let index = usize::from(register);
+        (*self.tags.get(index)? == RegTag::Int).then(|| self.words[index] as u32 as i32)
+    }
+
+    #[inline]
+    pub(crate) fn read_long_if_long(&self, register: u16) -> Option<i64> {
+        let index = usize::from(register);
+        (*self.tags.get(index)? == RegTag::Long).then(|| self.words[index] as i64)
     }
 
     #[cfg(all(feature = "jit", not(target_family = "wasm")))]
@@ -1699,12 +1738,19 @@ fn continue_code(
                 let method_metric_start = crate::method_metrics::start_timing();
                 let destination_register = u16::from(nibble_a(instruction));
                 let array_register = u16::from(nibble_b(instruction));
-                let array = frame.read_value(array_register)?;
-                let value = invocation_handler.array_length(DexArrayLength {
-                    destination_register,
-                    array_register,
-                    array,
-                })?;
+                let value = if let Some(len) = frame
+                    .read_object_id(array_register)
+                    .and_then(|id| invocation_handler.array_length_by_id(id))
+                {
+                    len
+                } else {
+                    let array = frame.read_value(array_register)?;
+                    invocation_handler.array_length(DexArrayLength {
+                        destination_register,
+                        array_register,
+                        array,
+                    })?
+                };
                 crate::method_metrics::record_array_op_elapsed(method_metric_start);
                 frame.set_int(destination_register, value)?;
                 pc += 1;
@@ -1900,20 +1946,53 @@ fn continue_code(
                 let array_and_index = read_next_code_unit(code, pc)?;
                 let array_register = array_and_index & 0x00ff;
                 let index_register = array_and_index >> 8;
-                let array = frame.read_value(array_register)?;
                 let index = frame.read_int(index_register)?;
-                let value = invocation_handler.read_array(DexArrayRead {
-                    destination_register,
-                    array_register,
-                    index_register,
-                    array,
-                    index,
-                })?;
-                crate::method_metrics::record_array_op_elapsed(method_metric_start);
-                frame.set_register(destination_register, value)?;
-                if opcode == 0x45 {
-                    let value = frame.read_long(destination_register)?;
-                    frame.set_long(destination_register + 1, value)?;
+                let mut handled = false;
+                if let Some(array_id) = frame.read_object_id(array_register) {
+                    if opcode == 0x45 {
+                        if let Some(long_value) =
+                            invocation_handler.read_array_long_by_id(array_id, index)
+                        {
+                            crate::method_metrics::record_array_op_elapsed(method_metric_start);
+                            frame.set_long_pair(destination_register, long_value)?;
+                            handled = true;
+                        }
+                    } else if opcode != 0x46 {
+                        if let Some(int_value) =
+                            invocation_handler.read_array_int_by_id(array_id, index)
+                        {
+                            crate::method_metrics::record_array_op_elapsed(method_metric_start);
+                            frame.set_int(destination_register, int_value)?;
+                            handled = true;
+                        }
+                    }
+                    if !handled {
+                        if let Some(value) = invocation_handler.read_array_by_id(array_id, index) {
+                            crate::method_metrics::record_array_op_elapsed(method_metric_start);
+                            frame.set_register(destination_register, value)?;
+                            if opcode == 0x45 {
+                                let value = frame.read_long(destination_register)?;
+                                frame.set_long(destination_register + 1, value)?;
+                            }
+                            handled = true;
+                        }
+                    }
+                }
+                if !handled {
+                    let array = frame.read_value(array_register)?;
+                    let value = invocation_handler.read_array(DexArrayRead {
+                        destination_register,
+                        array_register,
+                        index_register,
+                        array,
+                        index,
+                    })?;
+                    crate::method_metrics::record_array_op_elapsed(method_metric_start);
+                    frame.set_register(destination_register, value)?;
+                    if opcode == 0x45 {
+                        let value = frame.read_long(destination_register)?;
+                        frame.set_long(destination_register + 1, value)?;
+                    }
                 }
                 pc += 2;
             }
@@ -1923,18 +2002,37 @@ fn continue_code(
                 let array_and_index = read_next_code_unit(code, pc)?;
                 let array_register = array_and_index & 0x00ff;
                 let index_register = array_and_index >> 8;
-                let value = frame.read_value(value_register)?;
-                let array = frame.read_value(array_register)?;
                 let index = frame.read_int(index_register)?;
-
-                invocation_handler.write_array(DexArrayWrite {
-                    value_register,
-                    array_register,
-                    index_register,
-                    value,
-                    array,
-                    index,
-                })?;
+                let mut handled = false;
+                if let Some(array_id) = frame.read_object_id(array_register) {
+                    if opcode == 0x4c {
+                        if let Some(long_value) = frame.read_long_if_long(value_register) {
+                            handled = invocation_handler
+                                .write_array_long_by_id(array_id, index, long_value);
+                        }
+                    } else if opcode != 0x4d {
+                        if let Some(int_value) = frame.read_int_if_int(value_register) {
+                            handled = invocation_handler
+                                .write_array_int_by_id(array_id, index, int_value);
+                        }
+                    }
+                    if !handled {
+                        let value = frame.read_value(value_register)?;
+                        handled = invocation_handler.write_array_by_id(array_id, index, value);
+                    }
+                }
+                if !handled {
+                    let value = frame.read_value(value_register)?;
+                    let array = frame.read_value(array_register)?;
+                    invocation_handler.write_array(DexArrayWrite {
+                        value_register,
+                        array_register,
+                        index_register,
+                        value,
+                        array,
+                        index,
+                    })?;
+                }
                 crate::method_metrics::record_array_op_elapsed(method_metric_start);
                 pc += 2;
             }

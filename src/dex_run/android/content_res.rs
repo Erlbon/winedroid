@@ -165,7 +165,7 @@ impl DexProgram {
 
         for (field_signature, value) in updates {
             let field_key = (receiver_key.clone(), field_signature.clone());
-            if runtime.field(&field_key.0, &field_key.1) == Some(&value) {
+            if runtime.field(&field_key.0, &field_key.1).as_ref() == Some(&value) {
                 continue;
             }
 
@@ -184,9 +184,7 @@ impl DexProgram {
                 owner_key.matches_key(delta_key)
                     && configuration_field_name(field_signature).is_some()
             })
-            .map(|((_owner_key, field_signature), value)| {
-                (field_signature.to_owned(), value.clone())
-            })
+            .map(|((_owner_key, field_signature), value)| (field_signature.to_owned(), value))
             .collect()
     }
 
@@ -1106,12 +1104,10 @@ impl DexProgram {
         };
         let styleable_entries = runtime
             .array_entries
-            .iter()
-            .find(|(key, _)| typed_array_reference_contains_key(&typed_array_key, key))
-            .map(|(_, values)| values)?;
-        let styleable_entry = styleable_entries.get(index)?;
-        let attribute_name = self.styleable_attribute_name(styleable_entry)?;
-        let attribute_resource_id = Self::styleable_attribute_resource_id(styleable_entry);
+            .find_matching_key(|key| typed_array_reference_contains_key(&typed_array_key, key))?;
+        let styleable_entry = styleable_entries.get_value(index)?;
+        let attribute_name = self.styleable_attribute_name(&styleable_entry)?;
+        let attribute_resource_id = Self::styleable_attribute_resource_id(&styleable_entry);
         // cite: frameworks-base AttributeResolution.cpp#XmlAttributeFinder
         // cite: frameworks-base ResourceTypes.cpp#getAttributeNameResID
         let attribute = match attribute_resource_id {
@@ -1892,7 +1888,7 @@ impl DexProgram {
                 continue;
             }
 
-            let list_key = map_identity_key(value);
+            let list_key = map_identity_key(&value);
             if let Some(values) = runtime.list_entries.get(&list_key) {
                 candidate_lists.push(values.clone());
             }
@@ -3016,12 +3012,11 @@ impl DexProgram {
     }
 
     fn styleable_entries(&self, styleable: &DexValue) -> Option<Vec<DexValue>> {
-        let styleable_key = map_identity_key(styleable);
         self.runtime
             .borrow()
             .array_entries
-            .get(&styleable_key)
-            .cloned()
+            .get_by_value(styleable)
+            .map(RuntimeArray::to_dex_values)
     }
 }
 

@@ -319,6 +319,19 @@ pub fn wir_to_object_ops(
                 kind: JitUnOp::Not,
                 pc,
             },
+            // cite: art interpreter_switch_impl-inl.h#NEG_LONG, NOT_LONG
+            WirOp::LongNeg { dst, src } => ObjectOp::LongUnOp {
+                dst: *dst,
+                src: *src,
+                kind: JitUnOp::Neg,
+                pc,
+            },
+            WirOp::LongNot { dst, src } => ObjectOp::LongUnOp {
+                dst: *dst,
+                src: *src,
+                kind: JitUnOp::Not,
+                pc,
+            },
             WirOp::HandlerFieldGet {
                 dst,
                 obj,
@@ -678,6 +691,8 @@ pub fn object_codegen_reject_reason(
             | WirOp::Throw { .. }
             | WirOp::ReturnVoid
             | WirOp::LongConst { .. }
+            | WirOp::LongNeg { .. }
+            | WirOp::LongNot { .. }
             | WirOp::LongShift { .. }
             | WirOp::IntToLong { .. } => None,
             WirOp::IntBinOp { kind, .. } => (!matches!(kind, IntBinKind::Div | IntBinKind::Rem)

@@ -1568,9 +1568,8 @@ fn measured_cubic_cut_intrinsic_allocates_recorded_graphics_shapes_objects() {
             .runtime
             .borrow()
             .array_entries
-            .get(&key)
+            .get_values(&key)
             .expect("array entries")
-            .clone()
     };
 
     assert_eq!(
@@ -1812,8 +1811,12 @@ fn object_array_gap_insert_intrinsic_grows_and_shifts_entries() {
         .expect("stored array");
     let stored_key = map_identity_key(&stored_array);
     assert_eq!(
-        program.runtime.borrow().array_entries.get(&stored_key),
-        Some(&vec![first, second.clone(), second])
+        program
+            .runtime
+            .borrow()
+            .array_entries
+            .get_values(&stored_key),
+        Some(vec![first, second.clone(), second])
     );
 }
 
@@ -1895,8 +1898,12 @@ fn object_array_append_intrinsic_grows_writes_size_and_mod_count() {
         .expect("stored array");
     let stored_key = map_identity_key(&stored_array);
     assert_eq!(
-        program.runtime.borrow().array_entries.get(&stored_key),
-        Some(&vec![first, second])
+        program
+            .runtime
+            .borrow()
+            .array_entries
+            .get_values(&stored_key),
+        Some(vec![first, second])
     );
 }
 
@@ -2036,11 +2043,11 @@ fn slot_object_gap_ensure_intrinsic_moves_grows_and_updates_anchor_fields() {
     let runtime = program.runtime.borrow();
     let object_values = runtime
         .array_entries
-        .get(&object_key)
+        .get_values(&object_key)
         .expect("object array values");
     let group_values = runtime
         .array_entries
-        .get(&group_key)
+        .get_values(&group_key)
         .expect("group array values");
     assert_eq!(object_values.len(), 32);
     assert_eq!(object_values[0], first);
@@ -2167,8 +2174,12 @@ fn slot_object_update_intrinsic_replaces_current_slot_and_returns_previous_value
         .expect("stored object array");
     let object_key = map_identity_key(&stored_object_array);
     assert_eq!(
-        program.runtime.borrow().array_entries.get(&object_key),
-        Some(&vec![first, new, third])
+        program
+            .runtime
+            .borrow()
+            .array_entries
+            .get_values(&object_key),
+        Some(vec![first, new, third])
     );
 }
 
@@ -2299,7 +2310,7 @@ fn slot_object_update_intrinsic_inserts_grows_gap_and_writes_new_slot() {
     let runtime = program.runtime.borrow();
     let object_values = runtime
         .array_entries
-        .get(&object_key)
+        .get_values(&object_key)
         .expect("object array values");
     assert_eq!(object_values.len(), 32);
     assert_eq!(object_values[0], first);
@@ -3284,8 +3295,12 @@ fn stores_filled_array_values_by_allocated_array_identity() {
         })
     );
     assert_eq!(
-        program.runtime.borrow().array_entries.get(&array_key),
-        Some(&vec![
+        program
+            .runtime
+            .borrow()
+            .array_entries
+            .get_values(&array_key),
+        Some(vec![
             DexValue::String(std::rc::Rc::from("left")),
             DexValue::String(std::rc::Rc::from("right"))
         ])
@@ -3312,8 +3327,12 @@ fn stores_new_array_length_by_allocated_array_identity() {
         })
     );
     assert_eq!(
-        program.runtime.borrow().array_entries.get(&array_key),
-        Some(&vec![DexValue::Null, DexValue::Null, DexValue::Null])
+        program
+            .runtime
+            .borrow()
+            .array_entries
+            .get_values(&array_key),
+        Some(vec![DexValue::Null, DexValue::Null, DexValue::Null])
     );
     assert_eq!(program.array_length(&array), Some(3));
 }
@@ -3331,12 +3350,20 @@ fn stores_new_primitive_array_with_zero_values() {
     let float_array_key = map_identity_key(&float_array);
 
     assert_eq!(
-        program.runtime.borrow().array_entries.get(&array_key),
-        Some(&vec![DexValue::Int(0), DexValue::Int(0)])
+        program
+            .runtime
+            .borrow()
+            .array_entries
+            .get_values(&array_key),
+        Some(vec![DexValue::Int(0), DexValue::Int(0)])
     );
     assert_eq!(
-        program.runtime.borrow().array_entries.get(&float_array_key),
-        Some(&vec![DexValue::Int(0), DexValue::Int(0)])
+        program
+            .runtime
+            .borrow()
+            .array_entries
+            .get_values(&float_array_key),
+        Some(vec![DexValue::Int(0), DexValue::Int(0)])
     );
     assert_eq!(program.array_length(&array), Some(2));
     assert_eq!(program.array_length(&float_array), Some(2));
@@ -3493,7 +3520,7 @@ fn art_object_inl_reference_fields_stay_out_of_allocated_object_store() {
     );
     assert_eq!(
         runtime.field(&owner_key, &signature),
-        Some(&DexValue::Int(1))
+        Some(DexValue::Int(1))
     );
     assert_eq!(
         runtime.instance_fields.get_field(&owner_key, &signature),
@@ -3583,9 +3610,9 @@ fn slot_backed_fields_iter_skips_unset_leading_and_middle_slots() {
     let (fourth_signature, fourth_value) = fields.next().expect("fourth slot should be visible");
 
     assert_eq!(second_signature, signatures[1].as_ref());
-    assert_eq!(second_value, &DexValue::Int(20));
+    assert_eq!(second_value, DexValue::Int(20));
     assert_eq!(fourth_signature, signatures[3].as_ref());
-    assert_eq!(fourth_value, &DexValue::Int(40));
+    assert_eq!(fourth_value, DexValue::Int(40));
     assert!(fields.next().is_none());
 }
 
@@ -3636,9 +3663,9 @@ fn art_inherited_field_iteration_skips_unset_shadow_slot_without_hiding_later_fi
         .expect("later child field should remain visible");
 
     assert_eq!(parent_signature, parent_value.signature.as_ref());
-    assert_eq!(parent_stored_value, &DexValue::Int(10));
+    assert_eq!(parent_stored_value, DexValue::Int(10));
     assert_eq!(child_signature, child_only.signature.as_ref());
-    assert_eq!(child_stored_value, &DexValue::Int(30));
+    assert_eq!(child_stored_value, DexValue::Int(30));
     assert!(fields.next().is_none());
 }
 

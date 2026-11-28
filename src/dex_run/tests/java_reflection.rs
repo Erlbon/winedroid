@@ -489,8 +489,8 @@ fn builtin_reflect_array_new_instance_allocates_array_from_class_reference() {
             .runtime
             .borrow()
             .array_entries
-            .get(&map_identity_key(&object_array)),
-        Some(&vec![DexValue::Null, DexValue::Null])
+            .get_values(&map_identity_key(&object_array)),
+        Some(vec![DexValue::Null, DexValue::Null])
     );
 
     let Some(DexExecutionResult::Value(int_array)) = program.invoke_builtin_method(
@@ -514,8 +514,8 @@ fn builtin_reflect_array_new_instance_allocates_array_from_class_reference() {
             .runtime
             .borrow()
             .array_entries
-            .get(&map_identity_key(&int_array)),
-        Some(&vec![DexValue::Int(0)])
+            .get_values(&map_identity_key(&int_array)),
+        Some(vec![DexValue::Int(0)])
     );
 }
 
@@ -785,8 +785,7 @@ fn builtin_class_get_declared_fields_returns_dex_fields_and_reads_values() {
         .runtime
         .borrow()
         .array_entries
-        .get(&map_identity_key(&field_array))
-        .cloned()
+        .get_values(&map_identity_key(&field_array))
         .expect("field array entries should exist");
     let static_field = fields[0].clone();
     let instance_field = fields[1].clone();
@@ -2203,7 +2202,7 @@ fn builtin_accessible_object_accessibility_methods_are_bootstrapped() {
             .borrow()
             .array_entries
             .get(&map_identity_key(&annotations))
-            .map(Vec::len),
+            .map(RuntimeArray::len),
         Some(0)
     );
 }

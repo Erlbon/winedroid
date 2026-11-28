@@ -433,13 +433,19 @@ impl DexProgram {
             return None;
         }
 
-        let array_key = atomic_reference_key(&invocation.arguments[0])?;
         let index = usize::try_from(primitive_int_argument(&invocation.arguments[1])?).ok()?;
         let value = atomic_reference_value(&invocation.arguments[2])?;
         let mut runtime = self.runtime.borrow_mut();
-        let slot = runtime.array_entries.get_mut(&array_key)?.get_mut(index)?;
-        let previous = slot.clone();
-        *slot = value;
+        let previous = runtime
+            .array_entries
+            .get_by_value(&invocation.arguments[0])?
+            .get_value(index)?;
+        if !runtime
+            .array_entries
+            .set_value_for_array(&invocation.arguments[0], index, value)
+        {
+            return None;
+        }
 
         Some(previous)
     }
@@ -452,18 +458,25 @@ impl DexProgram {
             return None;
         }
 
-        let array_key = atomic_reference_key(&invocation.arguments[0])?;
         let index = usize::try_from(primitive_int_argument(&invocation.arguments[1])?).ok()?;
         let expected = atomic_reference_value(&invocation.arguments[2])?;
         let update = atomic_reference_value(&invocation.arguments[3])?;
         let mut runtime = self.runtime.borrow_mut();
-        let slot = runtime.array_entries.get_mut(&array_key)?.get_mut(index)?;
+        let current = runtime
+            .array_entries
+            .get_by_value(&invocation.arguments[0])?
+            .get_value(index)?;
 
-        if *slot != expected {
+        if current != expected {
             return Some(0);
         }
 
-        *slot = update;
+        if !runtime
+            .array_entries
+            .set_value_for_array(&invocation.arguments[0], index, update)
+        {
+            return None;
+        }
         Some(1)
     }
 

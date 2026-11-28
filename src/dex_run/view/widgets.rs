@@ -959,7 +959,7 @@ impl DexProgram {
                 continue;
             }
 
-            let value_key = map_identity_key(value);
+            let value_key = map_identity_key(&value);
             if runtime.menus.contains_key(&value_key) {
                 return Some(value_key);
             }

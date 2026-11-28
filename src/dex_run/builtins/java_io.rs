@@ -1180,8 +1180,8 @@ impl DexProgram {
             .runtime
             .borrow()
             .array_entries
-            .get(&map_identity_key(&unfiltered))
-            .cloned()
+            .get_by_value(&unfiltered)
+            .map(RuntimeArray::to_dex_values)
             .unwrap_or_default();
 
         let Some(filter_class) = value_class_descriptor(&filter).map(str::to_owned) else {

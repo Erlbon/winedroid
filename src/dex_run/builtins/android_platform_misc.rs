@@ -2705,10 +2705,12 @@ impl DexProgram {
     ) -> Option<()> {
         let values = match selection_args {
             DexValue::Null | DexValue::Int(0) => Vec::new(),
-            DexValue::Object(_) | DexValue::Reference(_) => {
-                let key = map_identity_key(selection_args);
-                self.runtime.borrow().array_entries.get(&key)?.clone()
-            }
+            DexValue::Object(_) | DexValue::Reference(_) => self
+                .runtime
+                .borrow()
+                .array_entries
+                .get_by_value(selection_args)?
+                .to_dex_values(),
             DexValue::Uninitialized
             | DexValue::Int(_)
             | DexValue::Long(_)

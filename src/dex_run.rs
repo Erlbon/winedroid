@@ -43,6 +43,11 @@ mod heap;
 mod helpers;
 mod host_actions;
 mod invocation;
+#[cfg(all(feature = "jit", not(target_family = "wasm")))]
+pub(crate) use runtime::{
+    JitArrayHeader, JitFieldCacheSlot, JitHeapView, JitObjectHeader, ARRAY_KIND_INT,
+    ARRAY_KIND_LONG, ARRAY_KIND_NONE,
+};
 mod java_big_decimal;
 mod java_primitives;
 mod java_text;
@@ -440,6 +445,8 @@ struct DexProgram {
     sqlite_sessions: RefCell<HashMap<SqliteSessionKey, RuntimeSqliteSession>>,
     #[cfg(all(feature = "jit", not(target_family = "wasm")))]
     jit_cache: RefCell<crate::jit::JitCache>,
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    jit_heap_view: Box<std::cell::UnsafeCell<JitHeapView>>,
 }
 
 enum RuntimeSqliteConnection {
@@ -679,11 +686,20 @@ impl DexProgram {
             caches: RefCell::new(DexRuntimeCaches::default()),
             #[cfg(all(feature = "jit", not(target_family = "wasm")))]
             jit_cache: RefCell::new(crate::jit::JitCache::new()),
+            #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+            jit_heap_view: Box::new(std::cell::UnsafeCell::new(JitHeapView::default())),
             runtime: RefCell::new(DexRuntimeState::new()),
             sqlite_guest_database_paths: RefCell::new(HashMap::new()),
             sqlite_sessions: RefCell::new(HashMap::new()),
         };
 
+        #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+        {
+            let mut runtime = program.runtime.borrow_mut();
+            let view = program.jit_heap_view.get();
+            runtime.instance_fields.attach_jit_heap_view(view);
+            runtime.array_entries.attach_jit_heap_view(view);
+        }
         program.apply_configured_frame_interval();
         program.write_bootstrap_configuration_fields();
 
@@ -913,12 +929,11 @@ impl DexProgram {
         };
         let mut cache = self.field_inline_cache(dex_file_index, field_index);
         let before = cache;
-        let value = self
-            .runtime
-            .borrow()
-            .instance_fields
-            .object_field_cached(object_ref.id, signature, &mut cache)
-            .cloned();
+        let value = self.runtime.borrow().instance_fields.object_field_cached(
+            object_ref.id,
+            signature,
+            &mut cache,
+        );
         if cache != before {
             self.store_field_inline_cache(dex_file_index, field_index, cache);
         }
@@ -948,15 +963,13 @@ impl DexProgram {
                 .runtime
                 .borrow()
                 .instance_fields
-                .object_field(object_ref.id, &resolved.signature)
-                .cloned());
+                .object_field(object_ref.id, &resolved.signature));
         };
         Ok(self
             .runtime
             .borrow()
             .instance_fields
-            .object_field_slot(object_ref.id, slot)
-            .cloned())
+            .object_field_slot(object_ref.id, slot))
     }
 
     fn write_stored_instance_field_ic(
@@ -2109,25 +2122,30 @@ impl DexProgram {
             current_class_descriptor: Some(resolved.class_descriptor.clone()),
             depth,
         };
+        let heap_ptr = self.jit_heap_view_ptr();
+        let field_caches_ptr = meta.field_caches_ptr();
         let (tags_ptr, words_ptr) = frame.raw_parts_mut();
         let mut env = JitObjectEnv {
+            invoked: 0,
             frame: &mut frame,
             handler: &mut handler,
             invokes: &meta.invokes,
             invoke_caches: &meta.invoke_caches,
+            field_caches: &meta.field_caches,
             outcome: None,
             last_result: None,
             resume_pc: None,
             stop_result: None,
             stop_pc: 0,
             hard_error: None,
-            invoked: false,
         };
         let status = unsafe {
             compiled.call_direct(
                 &mut env as *mut JitObjectEnv as *mut std::ffi::c_void,
                 tags_ptr,
                 words_ptr,
+                heap_ptr,
+                field_caches_ptr,
             )
         };
         let JitObjectEnv {
@@ -2151,9 +2169,15 @@ impl DexProgram {
             stop_result,
             stop_pc,
             hard_error,
-            invoked,
+            invoked != 0,
             cgdiff_expected,
         )
+    }
+
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    #[inline]
+    fn jit_heap_view_ptr(&self) -> *const JitHeapView {
+        self.jit_heap_view.get() as *const JitHeapView
     }
 
     #[cfg(all(feature = "jit", not(target_family = "wasm")))]
@@ -4556,18 +4580,20 @@ struct JitInvokeCache {
 }
 
 #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+#[repr(C)]
 struct JitObjectEnv<'a, 'b> {
+    invoked: u8,
     frame: &'a mut DexFrame,
     handler: &'a mut DexRunInvocationHandler<'b>,
     invokes: &'a [crate::jit::CompiledInvoke],
     invoke_caches: &'a [std::cell::RefCell<Option<Box<dyn std::any::Any>>>],
+    field_caches: &'a [std::cell::UnsafeCell<JitFieldCacheSlot>],
     outcome: Option<DexExecutionResult>,
     last_result: Option<DexPendingResult>,
     resume_pc: Option<u32>,
     stop_result: Option<DexInvocationResult>,
     stop_pc: u32,
     hard_error: Option<WinedroidError>,
-    invoked: bool,
 }
 
 #[cfg(all(feature = "jit", not(target_family = "wasm")))]
@@ -4642,15 +4668,15 @@ fn jit_seed_field_inline_cache(
     dex_file_index: usize,
     field_index: u32,
     object_id: u64,
-) {
+) -> Option<(u32, u16)> {
     let Ok(resolved) = program.resolved_instance_field(dex_file_index, field_index) else {
-        return;
+        return None;
     };
     let signature = match &resolved {
         Some(resolved) => Rc::clone(&resolved.signature),
         None => match program.field_signature_by_index(dex_file_index, field_index) {
             Ok(sig) => sig,
-            Err(_) => return,
+            Err(_) => return None,
         },
     };
     let mut cache = None;
@@ -4662,6 +4688,20 @@ fn jit_seed_field_inline_cache(
     if cache.is_some() {
         program.store_field_inline_cache(dex_file_index, field_index, cache);
     }
+    cache
+}
+
+#[cfg(all(feature = "jit", not(target_family = "wasm")))]
+#[inline]
+fn jit_update_field_cache(env: &JitObjectEnv, site: u32, layout: u32, slot: u16) {
+    if let Some(cell) = env.field_caches.get(site as usize) {
+        unsafe {
+            *cell.get() = JitFieldCacheSlot {
+                layout,
+                slot: u32::from(slot),
+            };
+        }
+    }
 }
 
 #[cfg(all(feature = "jit", not(target_family = "wasm")))]
@@ -4671,6 +4711,7 @@ extern "C" fn jit_rt_iget_int(
     obj: u32,
     field_index: u32,
     pc: u32,
+    site: u32,
 ) -> i32 {
     let env = unsafe { &mut *(env as *mut JitObjectEnv) };
     let dex = env.handler.current_dex_file_index;
@@ -4684,18 +4725,20 @@ extern "C" fn jit_rt_iget_int(
                         .instance_fields
                         .object_field_if_layout(object_id, ic_layout, ic_slot)
                     {
-                        Some(DexValue::Int(value)) => Some(Ok(*value)),
-                        Some(DexValue::Float(value)) => Some(Err(*value)),
+                        Some(DexValue::Int(value)) => Some(Ok(value)),
+                        Some(DexValue::Float(value)) => Some(Err(value)),
                         _ => None,
                     }
                 };
                 match hit {
                     Some(Ok(value)) => {
                         let _ = env.frame.set_int(dst_reg, value);
+                        jit_update_field_cache(env, site, ic_layout, ic_slot);
                         return 0;
                     }
                     Some(Err(value)) => {
                         let _ = env.frame.set_float(dst_reg, value);
+                        jit_update_field_cache(env, site, ic_layout, ic_slot);
                         return 0;
                     }
                     None => {}
@@ -4724,7 +4767,11 @@ extern "C" fn jit_rt_iget_int(
                     return 1;
                 }
             };
-            jit_seed_field_inline_cache(program, dex, field_index, object_id);
+            if let Some((layout, slot)) =
+                jit_seed_field_inline_cache(program, dex, field_index, object_id)
+            {
+                jit_update_field_cache(env, site, layout, slot);
+            }
             return status;
         }
     }
@@ -4737,14 +4784,15 @@ extern "C" fn jit_rt_iget_int(
         object_register: obj as u16,
         object,
     };
-    match env.handler.read_instance_field(access) {
+    let status = match env.handler.read_instance_field(access) {
         Ok(DexValue::Int(value)) => jit_store_value(env, dst, DexValue::Int(value), pc),
         Ok(DexValue::Float(value)) => jit_store_value(env, dst, DexValue::Float(value), pc),
         _ => {
             env.resume_pc = Some(pc);
             1
         }
-    }
+    };
+    status
 }
 
 #[cfg(all(feature = "jit", not(target_family = "wasm")))]
@@ -4756,10 +4804,50 @@ extern "C" fn jit_rt_aget(
     pc: u32,
 ) -> i32 {
     let env = unsafe { &mut *(env as *mut JitObjectEnv) };
-    let Some(array_val) = jit_frame_value(env, array, pc) else {
+    let Some(index_i32) = jit_frame_int(env, index, pc) else {
         return 1;
     };
-    let Some(index_i32) = jit_frame_int(env, index, pc) else {
+    if let (Some(array_id), Ok(idx)) = (
+        env.frame.read_object_id(array as u16),
+        usize::try_from(index_i32),
+    ) {
+        let runtime = env.handler.program.runtime.borrow();
+        if let Some(entry) = runtime.array_entries.get_by_id(array_id) {
+            match entry {
+                RuntimeArray::Int(values) => {
+                    if let Some(&val) = values.get(idx) {
+                        drop(runtime);
+                        return match env.frame.set_int(dst as u16, val) {
+                            Ok(()) => 0,
+                            Err(_) => {
+                                env.resume_pc = Some(pc);
+                                1
+                            }
+                        };
+                    }
+                }
+                RuntimeArray::Long(values) => {
+                    if let Some(&val) = values.get(idx) {
+                        drop(runtime);
+                        return match env.frame.set_long(dst as u16, val) {
+                            Ok(()) => 0,
+                            Err(_) => {
+                                env.resume_pc = Some(pc);
+                                1
+                            }
+                        };
+                    }
+                }
+                RuntimeArray::Object(values) => {
+                    if let Some(val) = values.get(idx).cloned() {
+                        drop(runtime);
+                        return jit_store_value(env, dst, val, pc);
+                    }
+                }
+            }
+        }
+    }
+    let Some(array_val) = jit_frame_value(env, array, pc) else {
         return 1;
     };
     let read = DexArrayRead {
@@ -4788,10 +4876,31 @@ extern "C" fn jit_rt_aget_wide(
     pc: u32,
 ) -> i32 {
     let env = unsafe { &mut *(env as *mut JitObjectEnv) };
-    let Some(array_val) = jit_frame_value(env, array, pc) else {
+    let Some(index_i32) = jit_frame_int(env, index, pc) else {
         return 1;
     };
-    let Some(index_i32) = jit_frame_int(env, index, pc) else {
+    if let (Some(array_id), Ok(idx)) = (
+        env.frame.read_object_id(array as u16),
+        usize::try_from(index_i32),
+    ) {
+        if let Some(val) = env
+            .handler
+            .program
+            .runtime
+            .borrow()
+            .array_entries
+            .read_long_by_id(array_id, idx)
+        {
+            return match env.frame.set_long_pair(dst as u16, val) {
+                Ok(()) => 0,
+                Err(_) => {
+                    env.resume_pc = Some(pc);
+                    1
+                }
+            };
+        }
+    }
+    let Some(array_val) = jit_frame_value(env, array, pc) else {
         return 1;
     };
     let read = DexArrayRead {
@@ -4843,7 +4952,7 @@ extern "C" fn jit_rt_iget_object(
                     .instance_fields
                     .object_field_if_layout(object_id, ic_layout, ic_slot)
                 {
-                    let _ = env.frame.set_register_from_value(dst_reg, value);
+                    let _ = env.frame.set_register_from_value(dst_reg, &value);
                     return 0;
                 }
             }
@@ -4863,7 +4972,7 @@ extern "C" fn jit_rt_iget_object(
                     return 1;
                 }
             };
-            jit_seed_field_inline_cache(program, dex, field_index, object_id);
+            let _ = jit_seed_field_inline_cache(program, dex, field_index, object_id);
             return status;
         }
     }
@@ -4876,13 +4985,14 @@ extern "C" fn jit_rt_iget_object(
         object_register: obj as u16,
         object,
     };
-    match env.handler.read_instance_field(access) {
+    let status = match env.handler.read_instance_field(access) {
         Ok(value) => jit_store_value(env, dst, value, pc),
         Err(_) => {
             env.resume_pc = Some(pc);
             1
         }
-    }
+    };
+    status
 }
 
 #[cfg(all(feature = "jit", not(target_family = "wasm")))]
@@ -4892,6 +5002,7 @@ extern "C" fn jit_rt_iput_field(
     obj: u32,
     field_index: u32,
     pc: u32,
+    site: u32,
 ) -> i32 {
     let env = unsafe { &mut *(env as *mut JitObjectEnv) };
     let dex = env.handler.current_dex_file_index;
@@ -4909,7 +5020,8 @@ extern "C" fn jit_rt_iput_field(
                     .instance_fields
                     .set_object_field_if_layout(object_id, ic_layout, ic_slot, value)
                 {
-                    env.invoked = true;
+                    env.invoked = 1;
+                    jit_update_field_cache(env, site, ic_layout, ic_slot);
                     return 0;
                 }
             }
@@ -4928,8 +5040,12 @@ extern "C" fn jit_rt_iput_field(
             };
             match env.handler.write_instance_field(write) {
                 Ok(()) => {
-                    env.invoked = true;
-                    jit_seed_field_inline_cache(program, dex, field_index, object_id);
+                    env.invoked = 1;
+                    if let Some((layout, slot)) =
+                        jit_seed_field_inline_cache(program, dex, field_index, object_id)
+                    {
+                        jit_update_field_cache(env, site, layout, slot);
+                    }
                     return 0;
                 }
                 Err(_) => {
@@ -4958,7 +5074,7 @@ extern "C" fn jit_rt_iput_field(
     };
     match env.handler.write_instance_field(write) {
         Ok(()) => {
-            env.invoked = true;
+            env.invoked = 1;
             0
         }
         Err(_) => {
@@ -5131,6 +5247,7 @@ extern "C" fn jit_rt_iget_long(
     obj: u32,
     field_index: u32,
     pc: u32,
+    site: u32,
 ) -> i32 {
     let env = unsafe { &mut *(env as *mut JitObjectEnv) };
     let dex = env.handler.current_dex_file_index;
@@ -5144,12 +5261,13 @@ extern "C" fn jit_rt_iget_long(
                         .instance_fields
                         .object_field_if_layout(object_id, ic_layout, ic_slot)
                     {
-                        Some(DexValue::Long(value)) => Some(*value),
+                        Some(DexValue::Long(value)) => Some(value),
                         _ => None,
                     }
                 };
                 if let Some(value) = hit {
                     let _ = env.frame.set_long_pair(dst_reg, value);
+                    jit_update_field_cache(env, site, ic_layout, ic_slot);
                     return 0;
                 }
             }
@@ -5172,7 +5290,11 @@ extern "C" fn jit_rt_iget_long(
                     return 1;
                 }
             };
-            jit_seed_field_inline_cache(program, dex, field_index, object_id);
+            if let Some((layout, slot)) =
+                jit_seed_field_inline_cache(program, dex, field_index, object_id)
+            {
+                jit_update_field_cache(env, site, layout, slot);
+            }
             return status;
         }
     }
@@ -5185,7 +5307,7 @@ extern "C" fn jit_rt_iget_long(
         object_register: obj as u16,
         object,
     };
-    match env.handler.read_instance_field(access) {
+    let status = match env.handler.read_instance_field(access) {
         Ok(DexValue::Long(value)) => match env.frame.set_long_pair(dst as u16, value) {
             Ok(()) => 0,
             Err(_) => {
@@ -5197,7 +5319,8 @@ extern "C" fn jit_rt_iget_long(
             env.resume_pc = Some(pc);
             1
         }
-    }
+    };
+    status
 }
 
 // cite: art interpreter_switch_impl-inl.h#ARRAY_LENGTH
@@ -5209,6 +5332,25 @@ extern "C" fn jit_rt_array_length(
     pc: u32,
 ) -> i32 {
     let env = unsafe { &mut *(env as *mut JitObjectEnv) };
+    if let Some(array_id) = env.frame.read_object_id(array as u16) {
+        if let Some(len) = env
+            .handler
+            .program
+            .runtime
+            .borrow()
+            .array_entries
+            .len_by_id(array_id)
+            .and_then(|len| i32::try_from(len).ok())
+        {
+            return match env.frame.set_int(dst as u16, len) {
+                Ok(()) => 0,
+                Err(_) => {
+                    env.resume_pc = Some(pc);
+                    1
+                }
+            };
+        }
+    }
     let Some(array_val) = jit_frame_value(env, array, pc) else {
         return 1;
     };
@@ -5242,10 +5384,54 @@ extern "C" fn jit_rt_aput(
     pc: u32,
 ) -> i32 {
     let env = unsafe { &mut *(env as *mut JitObjectEnv) };
-    let Some(array_val) = jit_frame_value(env, array, pc) else {
+    let Some(index_i32) = jit_frame_int(env, index, pc) else {
         return 1;
     };
-    let Some(index_i32) = jit_frame_int(env, index, pc) else {
+    if let (Some(array_id), Ok(idx)) = (
+        env.frame.read_object_id(array as u16),
+        usize::try_from(index_i32),
+    ) {
+        if let Some(int_val) = env.frame.read_int_if_int(src as u16) {
+            if env
+                .handler
+                .program
+                .runtime
+                .borrow_mut()
+                .array_entries
+                .set_int_by_id(array_id, idx, int_val)
+            {
+                env.invoked = 1;
+                return 0;
+            }
+        } else if let Some(long_val) = env.frame.read_long_if_long(src as u16) {
+            if env
+                .handler
+                .program
+                .runtime
+                .borrow_mut()
+                .array_entries
+                .set_long_by_id(array_id, idx, long_val)
+            {
+                env.invoked = 1;
+                return 0;
+            }
+        } else if let Some(value) = jit_frame_value(env, src, pc) {
+            if env
+                .handler
+                .program
+                .runtime
+                .borrow_mut()
+                .array_entries
+                .set_value_by_id(array_id, idx, value)
+            {
+                env.invoked = 1;
+                return 0;
+            }
+        } else {
+            return 1;
+        }
+    }
+    let Some(array_val) = jit_frame_value(env, array, pc) else {
         return 1;
     };
     let Some(value) = jit_frame_value(env, src, pc) else {
@@ -5261,7 +5447,7 @@ extern "C" fn jit_rt_aput(
     };
     match env.handler.write_array(write) {
         Ok(()) => {
-            env.invoked = true;
+            env.invoked = 1;
             0
         }
         Err(_) => {
@@ -5473,12 +5659,12 @@ extern "C" fn jit_rt_invoke(env: *mut std::ffi::c_void, site: u32, packed_result
     let env = unsafe { &mut *(env as *mut JitObjectEnv) };
     let site_idx = site as usize;
     let Some(invoke) = env.invokes.get(site_idx) else {
-        env.invoked = true;
+        env.invoked = 1;
         env.resume_pc = Some(site);
         return 1;
     };
     let pc = invoke.pc;
-    env.invoked = true;
+    env.invoked = 1;
 
     let diagnostic_tracing = method_wall_histogram_enabled()
         || method_count_histogram_enabled()
@@ -5513,25 +5699,30 @@ extern "C" fn jit_rt_invoke(env: *mut std::ffi::c_void, site: u32, packed_result
                     current_class_descriptor: Some(cached.resolved.class_descriptor.clone()),
                     depth: env.handler.depth + 1,
                 };
+                let heap_ptr = program.jit_heap_view_ptr();
+                let field_caches_ptr = cached.meta.field_caches_ptr();
                 let (tags_ptr, words_ptr) = callee_frame.raw_parts_mut();
                 let mut callee_env = JitObjectEnv {
+                    invoked: 0,
                     frame: &mut callee_frame,
                     handler: &mut callee_handler,
                     invokes: &cached.meta.invokes,
                     invoke_caches: &cached.meta.invoke_caches,
+                    field_caches: &cached.meta.field_caches,
                     outcome: None,
                     last_result: None,
                     resume_pc: None,
                     stop_result: None,
                     stop_pc: 0,
                     hard_error: None,
-                    invoked: false,
                 };
                 let status = unsafe {
                     cached.compiled.call_direct(
                         &mut callee_env as *mut JitObjectEnv as *mut std::ffi::c_void,
                         tags_ptr,
                         words_ptr,
+                        heap_ptr,
+                        field_caches_ptr,
                     )
                 };
                 let JitObjectEnv {
@@ -5599,7 +5790,7 @@ extern "C" fn jit_rt_invoke(env: *mut std::ffi::c_void, site: u32, packed_result
                     stop_result,
                     stop_pc,
                     hard_error,
-                    callee_invoked,
+                    callee_invoked != 0,
                     None,
                 );
                 if let Some(exec_result) = finished {
@@ -5773,8 +5964,8 @@ extern "C" fn jit_rt_new_instance(
     pc: u32,
 ) -> i32 {
     let env = unsafe { &mut *(env as *mut JitObjectEnv) };
-    env.invoked = true;
-    match env
+    env.invoked = 1;
+    let status = match env
         .handler
         .allocate_object(dex_interpreter::DexNewInstance {
             type_index,
@@ -5785,7 +5976,8 @@ extern "C" fn jit_rt_new_instance(
             env.resume_pc = Some(pc);
             1
         }
-    }
+    };
+    status
 }
 
 #[cfg(all(feature = "jit", not(target_family = "wasm")))]
@@ -5796,7 +5988,7 @@ extern "C" fn jit_rt_const_string(
     pc: u32,
 ) -> i32 {
     let env = unsafe { &mut *(env as *mut JitObjectEnv) };
-    match env.handler.load_string(dex_interpreter::DexStringAccess {
+    let status = match env.handler.load_string(dex_interpreter::DexStringAccess {
         string_index,
         destination_register: dst as u16,
     }) {
@@ -5805,7 +5997,8 @@ extern "C" fn jit_rt_const_string(
             env.resume_pc = Some(pc);
             1
         }
-    }
+    };
+    status
 }
 
 #[cfg(all(feature = "jit", not(target_family = "wasm")))]
@@ -5816,8 +6009,8 @@ extern "C" fn jit_rt_const_class(
     pc: u32,
 ) -> i32 {
     let env = unsafe { &mut *(env as *mut JitObjectEnv) };
-    env.invoked = true;
-    match env.handler.load_class(dex_interpreter::DexClassAccess {
+    env.invoked = 1;
+    let status = match env.handler.load_class(dex_interpreter::DexClassAccess {
         type_index,
         destination_register: dst as u16,
     }) {
@@ -5826,7 +6019,8 @@ extern "C" fn jit_rt_const_class(
             env.resume_pc = Some(pc);
             1
         }
-    }
+    };
+    status
 }
 
 #[cfg(all(feature = "jit", not(target_family = "wasm")))]
@@ -7221,9 +7415,8 @@ impl DexRunInvocationHandler<'_> {
         else {
             return Ok(None);
         };
-        let matrix_key = map_identity_key(&matrix);
         let runtime = self.program.runtime.borrow();
-        let Some(values) = runtime.array_entries.get(&matrix_key) else {
+        let Some(values) = runtime.array_entries.get_by_value(&matrix) else {
             return Ok(None);
         };
         if values.len() < 16 {
@@ -7233,7 +7426,10 @@ impl DexRunInvocationHandler<'_> {
         }
         let mut matrix = [0.0f32; 16];
         for (index, target) in matrix.iter_mut().enumerate() {
-            let Some(value) = read_float_argument(&values[index]) else {
+            let Some(value) = values
+                .get_value(index)
+                .and_then(|entry| read_float_argument(&entry))
+            else {
                 return Ok(None);
             };
             *target = value;
@@ -8706,16 +8902,15 @@ impl DexRunInvocationHandler<'_> {
         if !array_descriptor.starts_with("[L") {
             return Ok(None);
         }
-        let array_key = map_identity_key(&array);
         let runtime = self.program.runtime.borrow();
-        let Some(values) = runtime.array_entries.get(&array_key) else {
+        let Some(values) = runtime.array_entries.get_by_value(&array) else {
             return Ok(None);
         };
         if size > values.len() {
             return Ok(None);
         }
 
-        Ok(Some(values[..size].to_vec()))
+        Ok(values.slice_to_dex_values(0..size))
     }
 
     fn read_intrinsic_runtime_list_values(&self, list: &DexValue) -> Option<Vec<DexValue>> {
@@ -8928,10 +9123,12 @@ impl DexRunInvocationHandler<'_> {
             return Ok(None);
         };
 
-        let array_key = map_identity_key(&array);
         let capacity = {
             let runtime = self.program.runtime.borrow();
-            runtime.array_entries.get(&array_key).map(Vec::len)
+            runtime
+                .array_entries
+                .get_by_value(&array)
+                .map(RuntimeArray::len)
         };
         let Some(capacity) = capacity else {
             return Ok(None);
@@ -8945,10 +9142,10 @@ impl DexRunInvocationHandler<'_> {
             };
             let copied = {
                 let runtime = self.program.runtime.borrow();
-                let Some(values) = runtime.array_entries.get(&array_key) else {
+                let Some(values) = runtime.array_entries.get_by_value(&array) else {
                     return Ok(None);
                 };
-                let mut copied = values.clone();
+                let mut copied = values.to_dex_values();
                 copied.resize(new_capacity, DexValue::Null);
                 copied
             };
@@ -8962,18 +9159,27 @@ impl DexRunInvocationHandler<'_> {
             array = new_array;
         }
 
-        let array_key = map_identity_key(&array);
         {
             let mut runtime = self.program.runtime.borrow_mut();
-            let Some(values) = runtime.array_entries.get_mut(&array_key) else {
+            let Some(values) = runtime.array_entries.get_by_value_mut(&array) else {
                 return Ok(None);
             };
             if new_size > values.len() || size > values.len() || index > size {
                 return Ok(None);
             }
             if count > 0 {
-                for source in (index..size).rev() {
-                    values[source + count] = values[source].clone();
+                match values {
+                    RuntimeArray::Object(entries) => {
+                        for source in (index..size).rev() {
+                            entries[source + count] = entries[source].clone();
+                        }
+                    }
+                    RuntimeArray::Int(entries) => {
+                        entries.copy_within(index..size, index + count);
+                    }
+                    RuntimeArray::Long(entries) => {
+                        entries.copy_within(index..size, index + count);
+                    }
                 }
             }
         }
@@ -9052,10 +9258,12 @@ impl DexRunInvocationHandler<'_> {
         if !array_descriptor.starts_with("[L") {
             return Ok(None);
         }
-        let array_key = map_identity_key(&array);
         let capacity = {
             let runtime = self.program.runtime.borrow();
-            runtime.array_entries.get(&array_key).map(Vec::len)
+            runtime
+                .array_entries
+                .get_by_value(&array)
+                .map(RuntimeArray::len)
         };
         let Some(capacity) = capacity else {
             return Ok(None);
@@ -9069,10 +9277,10 @@ impl DexRunInvocationHandler<'_> {
             };
             let copied = {
                 let runtime = self.program.runtime.borrow();
-                let Some(values) = runtime.array_entries.get(&array_key) else {
+                let Some(values) = runtime.array_entries.get_by_value(&array) else {
                     return Ok(None);
                 };
-                let mut copied = values.clone();
+                let mut copied = values.to_dex_values();
                 copied.resize(new_capacity, DexValue::Null);
                 copied
             };
@@ -9247,10 +9455,9 @@ impl DexRunInvocationHandler<'_> {
             if !array_descriptor.starts_with("[L") {
                 return Ok(None);
             }
-            let array_key = map_identity_key(&object_array);
             let copied = {
                 let runtime = self.program.runtime.borrow();
-                let Some(values) = runtime.array_entries.get(&array_key) else {
+                let Some(values) = runtime.array_entries.get_by_value(&object_array) else {
                     return Ok(None);
                 };
                 let capacity = values.len();
@@ -9277,10 +9484,16 @@ impl DexRunInvocationHandler<'_> {
                 let tail_target = gap_start + new_gap_size;
                 let mut copied = vec![DexValue::Null; new_capacity];
                 for index in 0..gap_start {
-                    copied[index] = values[index].clone();
+                    let Some(val) = values.get_value(index) else {
+                        return Ok(None);
+                    };
+                    copied[index] = val;
                 }
                 for source in tail_start..capacity {
-                    copied[tail_target + (source - tail_start)] = values[source].clone();
+                    let Some(val) = values.get_value(source) else {
+                        return Ok(None);
+                    };
+                    copied[tail_target + (source - tail_start)] = val;
                 }
                 let Some(new_gap_size) = i32::try_from(new_gap_size).ok() else {
                     return Ok(None);
@@ -9466,16 +9679,15 @@ impl DexRunInvocationHandler<'_> {
         else {
             return Ok(None);
         };
-        let object_key = map_identity_key(&object_array);
         let old_value = {
             let runtime = self.program.runtime.borrow();
-            let Some(values) = runtime.array_entries.get(&object_key) else {
+            let Some(values) = runtime.array_entries.get_by_value(&object_array) else {
                 return Ok(None);
             };
-            let Some(old_value) = values.get(slot_address) else {
+            let Some(old_value) = values.get_value(slot_address) else {
                 return Ok(None);
             };
-            old_value.clone()
+            old_value
         };
 
         if !self.write_intrinsic_instance_int(
@@ -9488,13 +9700,12 @@ impl DexRunInvocationHandler<'_> {
         }
         {
             let mut runtime = self.program.runtime.borrow_mut();
-            let Some(values) = runtime.array_entries.get_mut(&object_key) else {
+            if !runtime
+                .array_entries
+                .set_value_for_array(&object_array, slot_address, value)
+            {
                 return Ok(None);
-            };
-            let Some(slot) = values.get_mut(slot_address) else {
-                return Ok(None);
-            };
-            *slot = value;
+            }
         }
 
         Ok(Some(DexInvocationResult::Value(old_value)))
@@ -9576,15 +9787,12 @@ impl DexRunInvocationHandler<'_> {
         if !object_descriptor.starts_with("[L") || group_descriptor != "[I" {
             return Ok(None);
         }
-        let object_key = map_identity_key(&object_array);
-        let group_key = map_identity_key(&group_array);
-
         let (object_capacity, group_capacity) = {
             let runtime = self.program.runtime.borrow();
-            let Some(object_values) = runtime.array_entries.get(&object_key) else {
+            let Some(object_values) = runtime.array_entries.get_by_value(&object_array) else {
                 return Ok(None);
             };
-            let Some(group_values) = runtime.array_entries.get(&group_key) else {
+            let Some(group_values) = runtime.array_entries.get_by_value(&group_array) else {
                 return Ok(None);
             };
             (object_values.len(), group_values.len())
@@ -9645,7 +9853,7 @@ impl DexRunInvocationHandler<'_> {
                     else {
                         return Ok(None);
                     };
-                    let Some(value) = self.read_int_array_entry(&group_key, entry) else {
+                    let Some(value) = self.read_int_array_entry(&group_array, entry) else {
                         return Ok(None);
                     };
                     if value < 0 {
@@ -9676,7 +9884,7 @@ impl DexRunInvocationHandler<'_> {
                     else {
                         return Ok(None);
                     };
-                    let Some(value) = self.read_int_array_entry(&group_key, entry) else {
+                    let Some(value) = self.read_int_array_entry(&group_array, entry) else {
                         return Ok(None);
                     };
                     if value >= 0 {
@@ -9699,31 +9907,59 @@ impl DexRunInvocationHandler<'_> {
 
         if gap_start_usize != old_gap_start_usize {
             let mut runtime = self.program.runtime.borrow_mut();
-            let Some(values) = runtime.array_entries.get_mut(&object_key) else {
+            let Some(values) = runtime.array_entries.get_by_value_mut(&object_array) else {
                 return Ok(None);
             };
             if gap_start_usize < old_gap_start_usize {
-                for source in (gap_start_usize..old_gap_start_usize).rev() {
-                    values[source + gap_size_usize] = values[source].clone();
+                match values {
+                    RuntimeArray::Object(entries) => {
+                        for source in (gap_start_usize..old_gap_start_usize).rev() {
+                            entries[source + gap_size_usize] = entries[source].clone();
+                        }
+                    }
+                    RuntimeArray::Int(entries) => {
+                        entries.copy_within(
+                            gap_start_usize..old_gap_start_usize,
+                            gap_start_usize + gap_size_usize,
+                        );
+                    }
+                    RuntimeArray::Long(entries) => {
+                        entries.copy_within(
+                            gap_start_usize..old_gap_start_usize,
+                            gap_start_usize + gap_size_usize,
+                        );
+                    }
                 }
             } else {
                 let source_start = old_gap_start_usize + gap_size_usize;
                 let count = gap_start_usize - old_gap_start_usize;
-                for offset in 0..count {
-                    values[old_gap_start_usize + offset] = values[source_start + offset].clone();
+                match values {
+                    RuntimeArray::Object(entries) => {
+                        for offset in 0..count {
+                            entries[old_gap_start_usize + offset] =
+                                entries[source_start + offset].clone();
+                        }
+                    }
+                    RuntimeArray::Int(entries) => {
+                        entries
+                            .copy_within(source_start..(source_start + count), old_gap_start_usize);
+                    }
+                    RuntimeArray::Long(entries) => {
+                        entries
+                            .copy_within(source_start..(source_start + count), old_gap_start_usize);
+                    }
                 }
             }
         }
         if !anchor_updates.is_empty() {
             let mut runtime = self.program.runtime.borrow_mut();
-            let Some(values) = runtime.array_entries.get_mut(&group_key) else {
+            let Some(values) = runtime.array_entries.get_by_value_mut(&group_array) else {
                 return Ok(None);
             };
             for (entry, updated) in anchor_updates {
-                if entry >= values.len() {
+                if !values.set_int(entry, updated) {
                     return Ok(None);
                 }
-                values[entry] = DexValue::Int(updated);
             }
         }
         if old_anchor != new_anchor
@@ -9815,15 +10051,13 @@ impl DexRunInvocationHandler<'_> {
             return Ok(None);
         }
 
-        let receiver_group_key = map_identity_key(&receiver_groups);
-        let groups_key = map_identity_key(&groups);
-        let object_key = map_identity_key(&object_array);
         let (capacity, used_slots) = {
             let runtime = self.program.runtime.borrow();
-            let Some(receiver_group_values) = runtime.array_entries.get(&receiver_group_key) else {
+            let Some(receiver_group_values) = runtime.array_entries.get_by_value(&receiver_groups)
+            else {
                 return Ok(None);
             };
-            let Some(object_values) = runtime.array_entries.get(&object_key) else {
+            let Some(object_values) = runtime.array_entries.get_by_value(&object_array) else {
                 return Ok(None);
             };
             let Some(object_gap_size) = usize::try_from(object_gap_size).ok() else {
@@ -9853,7 +10087,7 @@ impl DexRunInvocationHandler<'_> {
         else {
             return Ok(None);
         };
-        let Some(anchor) = self.read_int_array_entry(&groups_key, entry) else {
+        let Some(anchor) = self.read_int_array_entry(&groups, entry) else {
             return Ok(None);
         };
         let index = if anchor < 0 {
@@ -9910,10 +10144,9 @@ impl DexRunInvocationHandler<'_> {
         if group_gap_size < 0 {
             return Ok(None);
         }
-        let group_key = map_identity_key(&group_array);
         let capacity = {
             let runtime = self.program.runtime.borrow();
-            let Some(values) = runtime.array_entries.get(&group_key) else {
+            let Some(values) = runtime.array_entries.get_by_value(&group_array) else {
                 return Ok(None);
             };
             if values.len() % 5 != 0 {
@@ -9983,12 +10216,13 @@ impl DexRunInvocationHandler<'_> {
         Ok(Some(DexInvocationResult::Value(DexValue::Int(address))))
     }
 
-    fn read_int_array_entry(&self, array_key: &str, index: usize) -> Option<i32> {
-        let runtime = self.program.runtime.borrow();
-        match runtime.array_entries.get(array_key)?.get(index)? {
-            DexValue::Int(value) => Some(*value),
-            _ => None,
-        }
+    fn read_int_array_entry(&self, array: &DexValue, index: usize) -> Option<i32> {
+        self.program
+            .runtime
+            .borrow()
+            .array_entries
+            .get_by_value(array)?
+            .get_int(index)
     }
 
     fn read_intrinsic_instance_field(
@@ -11482,6 +11716,16 @@ impl DexInvocationHandler for DexRunInvocationHandler<'_> {
         })
     }
 
+    fn array_length_by_id(&mut self, object_id: u64) -> Option<i32> {
+        let len = self
+            .program
+            .runtime
+            .borrow()
+            .array_entries
+            .len_by_id(object_id)?;
+        i32::try_from(len).ok()
+    }
+
     fn read_array(&mut self, read: DexArrayRead) -> Result<DexValue> {
         self.program
             .read_array_value(&read.array, read.index)
@@ -11491,6 +11735,33 @@ impl DexInvocationHandler for DexRunInvocationHandler<'_> {
                     read.array_register, read.index_register, read.index, read.array
                 ))
             })
+    }
+
+    fn read_array_int_by_id(&mut self, object_id: u64, index: i32) -> Option<i32> {
+        let index = usize::try_from(index).ok()?;
+        self.program
+            .runtime
+            .borrow()
+            .array_entries
+            .read_int_by_id(object_id, index)
+    }
+
+    fn read_array_long_by_id(&mut self, object_id: u64, index: i32) -> Option<i64> {
+        let index = usize::try_from(index).ok()?;
+        self.program
+            .runtime
+            .borrow()
+            .array_entries
+            .read_long_by_id(object_id, index)
+    }
+
+    fn read_array_by_id(&mut self, object_id: u64, index: i32) -> Option<DexValue> {
+        let index = usize::try_from(index).ok()?;
+        self.program
+            .runtime
+            .borrow()
+            .array_entries
+            .read_value_by_id(object_id, index)
     }
 
     fn write_array(&mut self, write: DexArrayWrite) -> Result<()> {
@@ -11507,6 +11778,39 @@ impl DexInvocationHandler for DexRunInvocationHandler<'_> {
                     write.value
                 ))
             })
+    }
+
+    fn write_array_int_by_id(&mut self, object_id: u64, index: i32, value: i32) -> bool {
+        let Ok(index) = usize::try_from(index) else {
+            return false;
+        };
+        self.program
+            .runtime
+            .borrow_mut()
+            .array_entries
+            .set_int_by_id(object_id, index, value)
+    }
+
+    fn write_array_long_by_id(&mut self, object_id: u64, index: i32, value: i64) -> bool {
+        let Ok(index) = usize::try_from(index) else {
+            return false;
+        };
+        self.program
+            .runtime
+            .borrow_mut()
+            .array_entries
+            .set_long_by_id(object_id, index, value)
+    }
+
+    fn write_array_by_id(&mut self, object_id: u64, index: i32, value: DexValue) -> bool {
+        let Ok(index) = usize::try_from(index) else {
+            return false;
+        };
+        self.program
+            .runtime
+            .borrow_mut()
+            .array_entries
+            .set_value_by_id(object_id, index, value)
     }
 
     fn allocate_filled_array(&mut self, array: DexFilledNewArray) -> Result<DexValue> {

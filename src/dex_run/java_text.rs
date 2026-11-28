@@ -113,13 +113,13 @@ impl DexProgram {
             _ => return None,
         };
         let next_index = boundary_index.checked_add(1)?;
-        let entries = self
+        let Some(boundary) = self
             .runtime
             .borrow()
             .array_entries
-            .get(&map_identity_key(&boundary_array))?
-            .clone();
-        let Some(DexValue::Int(boundary)) = entries.get(next_index as usize) else {
+            .get_by_value(&boundary_array)?
+            .get_int(next_index as usize)
+        else {
             return Some(-1);
         };
 
@@ -128,7 +128,7 @@ impl DexProgram {
             &break_iterator_int_field("boundaryIndex"),
             DexValue::Int(next_index),
         )
-        .then_some(*boundary)
+        .then_some(boundary)
     }
 
     fn character_iterator_line_boundaries(&self, iterator: &DexValue) -> Option<Vec<i32>> {
@@ -528,8 +528,12 @@ impl DexProgram {
     }
 
     pub(super) fn array_length(&self, array: &DexValue) -> Option<i32> {
-        let array_key = map_identity_key(array);
-        let length = self.runtime.borrow().array_entries.get(&array_key)?.len();
+        let length = self
+            .runtime
+            .borrow()
+            .array_entries
+            .get_by_value(array)?
+            .len();
 
         i32::try_from(length).ok()
     }
@@ -539,13 +543,11 @@ impl DexProgram {
             return None;
         }
 
-        let array_key = map_identity_key(array);
         self.runtime
             .borrow()
             .array_entries
-            .get(&array_key)?
-            .get(index as usize)
-            .cloned()
+            .get_by_value(array)?
+            .get_value(index as usize)
     }
 
     pub(super) fn write_array_value(
@@ -558,16 +560,13 @@ impl DexProgram {
             return None;
         }
 
-        let array_key = map_identity_key(array);
         let class_descriptor = value_class_descriptor(array).unwrap_or("");
         let value = normalize_array_value_for_descriptor(class_descriptor, value)?;
         let mut runtime = self.runtime.borrow_mut();
-        let values = runtime.array_entries.get_mut(&array_key)?;
-        let slot = values.get_mut(index as usize)?;
-
-        *slot = value;
-
-        Some(())
+        runtime
+            .array_entries
+            .set_value_for_array(array, index as usize, value)
+            .then_some(())
     }
 
     pub(super) fn system_arraycopy(&self, invocation: &DexInvocation) -> Option<()> {
@@ -575,12 +574,12 @@ impl DexProgram {
             return None;
         }
 
-        let source_key = map_identity_key(&invocation.arguments[0]);
+        let source = &invocation.arguments[0];
         let DexValue::Int(source_position) = invocation.arguments[1] else {
             return None;
         };
-        let target_key = map_identity_key(&invocation.arguments[2]);
-        let target_descriptor = value_class_descriptor(&invocation.arguments[2]).unwrap_or("");
+        let target = &invocation.arguments[2];
+        let target_descriptor = value_class_descriptor(target).unwrap_or("");
         let DexValue::Int(target_position) = invocation.arguments[3] else {
             return None;
         };
@@ -594,28 +593,111 @@ impl DexProgram {
         let source_end = source_position.checked_add(length)?;
         let target_end = target_position.checked_add(length)?;
 
-        let copied_values = {
+        if source == target {
+            let mut runtime = self.runtime.borrow_mut();
+            let values = runtime.array_entries.get_by_value_mut(target)?;
+            if source_end > values.len() || target_end > values.len() {
+                return None;
+            }
+            match values {
+                RuntimeArray::Int(slice) => {
+                    slice.copy_within(source_position..source_end, target_position)
+                }
+                RuntimeArray::Long(slice) => {
+                    slice.copy_within(source_position..source_end, target_position)
+                }
+                RuntimeArray::Object(slice) => {
+                    let copied = slice[source_position..source_end].to_vec();
+                    for (index, value) in copied.into_iter().enumerate() {
+                        let value = normalize_array_value_for_descriptor(target_descriptor, value)?;
+                        slice[target_position + index] = value;
+                    }
+                }
+            }
+            return Some(());
+        }
+
+        enum CopiedSlice {
+            Int(Vec<i32>),
+            Long(Vec<i64>),
+            Object(Vec<DexValue>),
+        }
+
+        let copied = {
             let runtime = self.runtime.borrow();
-            let source_values = runtime.array_entries.get(&source_key)?;
+            let source_values = runtime.array_entries.get_by_value(source)?;
             if source_end > source_values.len() {
                 return None;
             }
-
-            source_values[source_position..source_end].to_vec()
+            match source_values {
+                RuntimeArray::Int(v) => CopiedSlice::Int(v[source_position..source_end].to_vec()),
+                RuntimeArray::Long(v) => CopiedSlice::Long(v[source_position..source_end].to_vec()),
+                RuntimeArray::Object(v) => {
+                    CopiedSlice::Object(v[source_position..source_end].to_vec())
+                }
+            }
         };
 
         let mut runtime = self.runtime.borrow_mut();
-        let target_values = runtime.array_entries.get_mut(&target_key)?;
-        if target_end > target_values.len() {
+        let target_len = runtime.array_entries.get_by_value(target)?.len();
+        if target_end > target_len {
             return None;
         }
-
-        for (index, value) in copied_values.into_iter().enumerate() {
-            let value = normalize_array_value_for_descriptor(target_descriptor, value)?;
-            target_values[target_position + index] = value;
+        match (copied, runtime.array_entries.get_by_value_mut(target)?) {
+            (CopiedSlice::Int(src), RuntimeArray::Int(dst)) => {
+                dst[target_position..target_end].copy_from_slice(&src);
+                Some(())
+            }
+            (CopiedSlice::Long(src), RuntimeArray::Long(dst)) => {
+                dst[target_position..target_end].copy_from_slice(&src);
+                Some(())
+            }
+            (CopiedSlice::Int(src), _) => {
+                for (index, value) in src.into_iter().enumerate() {
+                    let value = normalize_array_value_for_descriptor(
+                        target_descriptor,
+                        DexValue::Int(value),
+                    )?;
+                    if !runtime.array_entries.set_value_for_array(
+                        target,
+                        target_position + index,
+                        value,
+                    ) {
+                        return None;
+                    }
+                }
+                Some(())
+            }
+            (CopiedSlice::Long(src), _) => {
+                for (index, value) in src.into_iter().enumerate() {
+                    let value = normalize_array_value_for_descriptor(
+                        target_descriptor,
+                        DexValue::Long(value),
+                    )?;
+                    if !runtime.array_entries.set_value_for_array(
+                        target,
+                        target_position + index,
+                        value,
+                    ) {
+                        return None;
+                    }
+                }
+                Some(())
+            }
+            (CopiedSlice::Object(src), _) => {
+                for (index, value) in src.into_iter().enumerate() {
+                    let value = normalize_array_value_for_descriptor(target_descriptor, value)?;
+                    if !runtime.array_entries.set_value_for_array(
+                        target,
+                        target_position + index,
+                        value,
+                    ) {
+                        return None;
+                    }
+                }
+                Some(())
+            }
         }
-
-        Some(())
     }
 
     pub(super) fn initialize_string_from_char_array(
@@ -676,8 +758,12 @@ impl DexProgram {
             | DexValue::Reference(_) => return None,
         }
 
-        let array_key = map_identity_key(&invocation.arguments[1]);
-        let count = self.runtime.borrow().array_entries.get(&array_key)?.len();
+        let count = self
+            .runtime
+            .borrow()
+            .array_entries
+            .get_by_value(&invocation.arguments[1])?
+            .len();
         let count = i32::try_from(count).ok()?;
         let text = self.char_array_string(
             &invocation.arguments[1],
@@ -2224,19 +2310,17 @@ impl DexProgram {
         let offset = usize::try_from(offset).ok()?;
         let count = usize::try_from(count).ok()?;
         let end = offset.checked_add(count)?;
-        let array_key = map_identity_key(array);
-        let values = self.runtime.borrow().array_entries.get(&array_key)?.clone();
+        let runtime = self.runtime.borrow();
+        let array_values = runtime.array_entries.get_by_value(array)?;
 
-        if end > values.len() {
+        if end > array_values.len() {
             return None;
         }
 
         let mut units = Vec::with_capacity(count);
-        for value in &values[offset..end] {
-            let DexValue::Int(unit) = value else {
-                return None;
-            };
-            units.push(u16::try_from(*unit).ok()?);
+        for index in offset..end {
+            let unit = array_values.get_int(index)?;
+            units.push(u16::try_from(unit).ok()?);
         }
 
         String::from_utf16(&units).ok()
@@ -2363,15 +2447,17 @@ impl DexProgram {
             return None;
         }
 
-        let array_key = map_identity_key(&invocation.arguments[3]);
+        let array_arg = &invocation.arguments[3];
         let mut runtime = self.runtime.borrow_mut();
-        let dst = runtime.array_entries.get_mut(&array_key)?;
+        let dst = runtime.array_entries.get_by_value_mut(array_arg)?;
         if dst_begin + (src_end - src_begin) > dst.len() {
             return None;
         }
 
         for (offset, unit) in units[src_begin..src_end].iter().enumerate() {
-            dst[dst_begin + offset] = DexValue::Int(i32::from(*unit));
+            if !dst.set_int(dst_begin + offset, i32::from(*unit)) {
+                return None;
+            }
         }
 
         Some(())
@@ -2776,8 +2862,12 @@ impl DexProgram {
             }
             _ => return None,
         };
-        let array_key = map_identity_key(argument_array);
-        let values = self.runtime.borrow().array_entries.get(&array_key)?.clone();
+        let values = self
+            .runtime
+            .borrow()
+            .array_entries
+            .get_by_value(argument_array)?
+            .to_dex_values();
 
         format_java_string(format, &values)
     }
@@ -3267,7 +3357,7 @@ impl DexProgram {
         }
 
         let reader_key = map_identity_key(&invocation.arguments[0]);
-        let array_key = map_identity_key(&invocation.arguments[1]);
+        let array_arg = &invocation.arguments[1];
         let DexValue::Int(offset) = invocation.arguments[2] else {
             return None;
         };
@@ -3278,7 +3368,7 @@ impl DexProgram {
         let length = usize::try_from(length).ok()?;
 
         let mut runtime = self.runtime.borrow_mut();
-        let array_len = runtime.array_entries.get(&array_key)?.len();
+        let array_len = runtime.array_entries.get_by_value(array_arg)?.len();
         if offset > array_len {
             return None;
         }
@@ -3312,9 +3402,11 @@ impl DexProgram {
             (units, read_count)
         };
 
-        let array = runtime.array_entries.get_mut(&array_key)?;
+        let array = runtime.array_entries.get_by_value_mut(array_arg)?;
         for (index, unit) in units.into_iter().enumerate() {
-            array[offset + index] = DexValue::Int(i32::from(unit));
+            if !array.set_int(offset + index, i32::from(unit)) {
+                return None;
+            }
         }
 
         i32::try_from(read_count).ok()

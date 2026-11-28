@@ -2701,15 +2701,13 @@ impl DexProgram {
         let mut suppressed = match self
             .read_stored_instance_field(&invocation.arguments[0], &throwable_suppressed_field())
         {
-            Some(array) => {
-                let array_key = map_identity_key(&array);
-                self.runtime
-                    .borrow()
-                    .array_entries
-                    .get(&array_key)
-                    .cloned()
-                    .unwrap_or_default()
-            }
+            Some(array) => self
+                .runtime
+                .borrow()
+                .array_entries
+                .get_by_value(&array)
+                .map(RuntimeArray::to_dex_values)
+                .unwrap_or_default(),
             None => Vec::new(),
         };
         suppressed.push(invocation.arguments[1].clone());
@@ -2732,15 +2730,13 @@ impl DexProgram {
         let suppressed = match self
             .read_stored_instance_field(&invocation.arguments[0], &throwable_suppressed_field())
         {
-            Some(array) => {
-                let array_key = map_identity_key(&array);
-                self.runtime
-                    .borrow()
-                    .array_entries
-                    .get(&array_key)
-                    .cloned()
-                    .unwrap_or_default()
-            }
+            Some(array) => self
+                .runtime
+                .borrow()
+                .array_entries
+                .get_by_value(&array)
+                .map(RuntimeArray::to_dex_values)
+                .unwrap_or_default(),
             None => Vec::new(),
         };
 

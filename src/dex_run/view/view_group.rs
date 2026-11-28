@@ -897,21 +897,23 @@ impl DexProgram {
             return None;
         }
 
-        let array_key = map_identity_key(&invocation.arguments[1]);
         let (left, top) = if on_screen {
             self.view_location_on_screen(&invocation.arguments[0])?
         } else {
             self.view_location_in_window(&invocation.arguments[0])?
         };
         let mut runtime = self.runtime.borrow_mut();
-        let values = runtime.array_entries.get_mut(&array_key)?;
+        let values = runtime
+            .array_entries
+            .get_by_value_mut(&invocation.arguments[1])?;
 
         if values.len() < 2 {
             return None;
         }
 
-        values[0] = DexValue::Int(left);
-        values[1] = DexValue::Int(top);
+        if !values.set_int(0, left) || !values.set_int(1, top) {
+            return None;
+        }
 
         Some(())
     }

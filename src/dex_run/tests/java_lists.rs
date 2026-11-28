@@ -937,8 +937,8 @@ fn builtin_arrays_fill_long_range_updates_array_entries() {
             .runtime
             .borrow()
             .array_entries
-            .get(&map_identity_key(&array)),
-        Some(&vec![
+            .get_values(&map_identity_key(&array)),
+        Some(vec![
             DexValue::Long(1),
             DexValue::Long(9),
             DexValue::Long(9),
@@ -1151,8 +1151,8 @@ fn builtin_arrays_fill_int_range_updates_array_entries() {
             .runtime
             .borrow()
             .array_entries
-            .get(&map_identity_key(&array)),
-        Some(&vec![
+            .get_values(&map_identity_key(&array)),
+        Some(vec![
             DexValue::Int(1),
             DexValue::Int(-1),
             DexValue::Int(-1),
@@ -1199,8 +1199,8 @@ fn builtin_arrays_sort_int_range_updates_array_entries() {
             .runtime
             .borrow()
             .array_entries
-            .get(&map_identity_key(&array)),
-        Some(&vec![
+            .get_values(&map_identity_key(&array)),
+        Some(vec![
             DexValue::Int(9),
             DexValue::Int(1),
             DexValue::Int(4),
@@ -1254,8 +1254,8 @@ fn builtin_arrays_fill_object_range_updates_array_entries() {
             .runtime
             .borrow()
             .array_entries
-            .get(&map_identity_key(&array)),
-        Some(&vec![
+            .get_values(&map_identity_key(&array)),
+        Some(vec![
             DexValue::String(std::rc::Rc::from("keep-left")),
             value.clone(),
             value,
@@ -1360,16 +1360,16 @@ fn builtin_arrays_copy_of_object_resizes_array_entries() {
             .runtime
             .borrow()
             .array_entries
-            .get(&map_identity_key(&grown)),
-        Some(&vec![left.clone(), right, DexValue::Null])
+            .get_values(&map_identity_key(&grown)),
+        Some(vec![left.clone(), right, DexValue::Null])
     );
     assert_eq!(
         program
             .runtime
             .borrow()
             .array_entries
-            .get(&map_identity_key(&truncated)),
-        Some(&vec![left])
+            .get_values(&map_identity_key(&truncated)),
+        Some(vec![left])
     );
 }
 
@@ -1406,8 +1406,8 @@ fn builtin_arrays_copy_of_int_resizes_array_entries() {
             .runtime
             .borrow()
             .array_entries
-            .get(&map_identity_key(&grown)),
-        Some(&vec![
+            .get_values(&map_identity_key(&grown)),
+        Some(vec![
             DexValue::Int(4),
             DexValue::Int(7),
             DexValue::Int(0),
@@ -1419,8 +1419,8 @@ fn builtin_arrays_copy_of_int_resizes_array_entries() {
             .runtime
             .borrow()
             .array_entries
-            .get(&map_identity_key(&truncated)),
-        Some(&vec![DexValue::Int(4)])
+            .get_values(&map_identity_key(&truncated)),
+        Some(vec![DexValue::Int(4)])
     );
 }
 
@@ -1457,8 +1457,8 @@ fn builtin_arrays_copy_of_long_resizes_array_entries() {
             .runtime
             .borrow()
             .array_entries
-            .get(&map_identity_key(&grown)),
-        Some(&vec![
+            .get_values(&map_identity_key(&grown)),
+        Some(vec![
             DexValue::Long(4),
             DexValue::Long(7),
             DexValue::Long(0),
@@ -1470,8 +1470,8 @@ fn builtin_arrays_copy_of_long_resizes_array_entries() {
             .runtime
             .borrow()
             .array_entries
-            .get(&map_identity_key(&truncated)),
-        Some(&vec![DexValue::Long(4)])
+            .get_values(&map_identity_key(&truncated)),
+        Some(vec![DexValue::Long(4)])
     );
 }
 
