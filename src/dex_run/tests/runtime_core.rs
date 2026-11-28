@@ -3598,7 +3598,7 @@ fn slot_backed_fields_iter_skips_unset_leading_and_middle_slots() {
         std::rc::Rc::from("Lexample/Sparse;.fourth:I"),
     ];
     store.define_class_layout("Lexample/Sparse;", &signatures);
-    store.register_object_id(1, "Lexample/Sparse;".to_owned());
+    store.register_object_id(1, "Lexample/Sparse;");
     assert!(store.set_object_field_slot(1, 1, DexValue::Int(20)));
     assert!(store.set_object_field_slot(1, 3, DexValue::Int(40)));
 

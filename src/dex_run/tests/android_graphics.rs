@@ -1459,9 +1459,7 @@ fn view_snapshot_replays_bitmap_backing_canvas_ops() {
             (303, "Landroid/graphics/Rect;"),
             (304, "Landroid/graphics/Paint;"),
         ] {
-            runtime
-                .instance_fields
-                .register_object_id(id, descriptor.to_owned());
+            runtime.instance_fields.register_object_id(id, descriptor);
         }
     }
 

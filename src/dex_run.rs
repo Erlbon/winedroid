@@ -46,7 +46,7 @@ mod invocation;
 #[cfg(all(feature = "jit", not(target_family = "wasm")))]
 pub(crate) use runtime::{
     JitArrayHeader, JitFieldCacheSlot, JitHeapView, JitObjectHeader, ARRAY_KIND_INT,
-    ARRAY_KIND_LONG, ARRAY_KIND_NONE,
+    ARRAY_KIND_LONG, ARRAY_KIND_NONE, ARRAY_KIND_OBJECT,
 };
 mod java_big_decimal;
 mod java_primitives;
@@ -440,6 +440,7 @@ struct DexProgram {
     config: WinedroidConfig,
     caches: RefCell<DexRuntimeCaches>,
     runtime: RefCell<DexRuntimeState>,
+    object_class_view: Box<std::cell::UnsafeCell<crate::dex_interpreter::ObjectClassView>>,
     sqlite_guest_database_paths:
         RefCell<HashMap<String, crate::guest_filesystem::ResolvedGuestPath>>,
     sqlite_sessions: RefCell<HashMap<SqliteSessionKey, RuntimeSqliteSession>>,
@@ -689,16 +690,24 @@ impl DexProgram {
             #[cfg(all(feature = "jit", not(target_family = "wasm")))]
             jit_heap_view: Box::new(std::cell::UnsafeCell::new(JitHeapView::default())),
             runtime: RefCell::new(DexRuntimeState::new()),
+            object_class_view: Box::new(std::cell::UnsafeCell::new(
+                crate::dex_interpreter::ObjectClassView::default(),
+            )),
             sqlite_guest_database_paths: RefCell::new(HashMap::new()),
             sqlite_sessions: RefCell::new(HashMap::new()),
         };
 
-        #[cfg(all(feature = "jit", not(target_family = "wasm")))]
         {
             let mut runtime = program.runtime.borrow_mut();
-            let view = program.jit_heap_view.get();
-            runtime.instance_fields.attach_jit_heap_view(view);
-            runtime.array_entries.attach_jit_heap_view(view);
+            let class_view = program.object_class_view.get();
+            runtime.instance_fields.attach_object_class_view(class_view);
+            runtime.array_entries.attach_object_class_view(class_view);
+            #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+            {
+                let view = program.jit_heap_view.get();
+                runtime.instance_fields.attach_jit_heap_view(view);
+                runtime.array_entries.attach_jit_heap_view(view);
+            }
         }
         program.apply_configured_frame_interval();
         program.write_bootstrap_configuration_fields();
@@ -2392,6 +2401,11 @@ impl DexProgram {
         }
     }
 
+    #[inline]
+    fn enter_object_class_scope(&self) -> crate::dex_interpreter::ObjectClassScope {
+        crate::dex_interpreter::ObjectClassScope::enter(self.object_class_view.get())
+    }
+
     fn execute_method(
         &self,
         apk_path: Option<&Path>,
@@ -2399,6 +2413,7 @@ impl DexProgram {
         initial_arguments: Option<&[DexValue]>,
         depth: usize,
     ) -> Result<DexExecutionResult> {
+        let _object_class_scope = self.enter_object_class_scope();
         let method_started_at = trace::enabled("perf").then(Instant::now);
         let _method_stat = trace::stat_span("perf", "dex execute_method wall");
         trace::count("perf", "dex execute_method calls", 1);
@@ -3257,6 +3272,7 @@ impl DexProgram {
         mut execution: DexParkedExecution,
         depth: usize,
     ) -> Result<()> {
+        let _object_class_scope = self.enter_object_class_scope();
         let mut invocation_result = DexInvocationResult::Void;
 
         while let Some(step) = execution.pop_next_step() {
@@ -4838,8 +4854,56 @@ extern "C" fn jit_rt_aget(
                         };
                     }
                 }
-                RuntimeArray::Object(values) => {
-                    if let Some(val) = values.get(idx).cloned() {
+                RuntimeArray::Object { .. } => {
+                    if let Some((tag, word)) = entry.get_tag_word(idx) {
+                        match tag {
+                            FIELD_TAG_OBJECT => {
+                                drop(runtime);
+                                return match env.frame.set_object_id(dst as u16, word) {
+                                    Ok(()) => 0,
+                                    Err(_) => {
+                                        env.resume_pc = Some(pc);
+                                        1
+                                    }
+                                };
+                            }
+                            FIELD_TAG_NULL => {
+                                drop(runtime);
+                                return match env.frame.set_null(dst as u16) {
+                                    Ok(()) => 0,
+                                    Err(_) => {
+                                        env.resume_pc = Some(pc);
+                                        1
+                                    }
+                                };
+                            }
+                            FIELD_TAG_INT => {
+                                drop(runtime);
+                                return match env.frame.set_int(dst as u16, word as u32 as i32) {
+                                    Ok(()) => 0,
+                                    Err(_) => {
+                                        env.resume_pc = Some(pc);
+                                        1
+                                    }
+                                };
+                            }
+                            FIELD_TAG_FLOAT => {
+                                drop(runtime);
+                                return match env
+                                    .frame
+                                    .set_float(dst as u16, f32::from_bits(word as u32))
+                                {
+                                    Ok(()) => 0,
+                                    Err(_) => {
+                                        env.resume_pc = Some(pc);
+                                        1
+                                    }
+                                };
+                            }
+                            _ => {}
+                        }
+                    }
+                    if let Some(val) = entry.get_value(idx) {
                         drop(runtime);
                         return jit_store_value(env, dst, val, pc);
                     }
@@ -4940,6 +5004,7 @@ extern "C" fn jit_rt_iget_object(
     obj: u32,
     field_index: u32,
     pc: u32,
+    site: u32,
 ) -> i32 {
     let env = unsafe { &mut *(env as *mut JitObjectEnv) };
     let dex = env.handler.current_dex_file_index;
@@ -4947,13 +5012,37 @@ extern "C" fn jit_rt_iget_object(
     if let (Ok(dst_reg), Ok(obj_reg)) = (u16::try_from(dst), u16::try_from(obj)) {
         if let Some(object_id) = env.frame.read_object_id(obj_reg) {
             if let Some((ic_layout, ic_slot)) = program.field_inline_cache(dex, field_index) {
-                let runtime = program.runtime.borrow();
-                if let Some(value) = runtime
-                    .instance_fields
-                    .object_field_if_layout(object_id, ic_layout, ic_slot)
-                {
-                    let _ = env.frame.set_register_from_value(dst_reg, &value);
-                    return 0;
+                let fast = {
+                    let runtime = program.runtime.borrow();
+                    match runtime
+                        .instance_fields
+                        .object_field_tag_word_if_layout(object_id, ic_layout, ic_slot)
+                    {
+                        Some((FIELD_TAG_OBJECT, word)) => Some(Ok(Some(word))),
+                        Some((FIELD_TAG_NULL, _)) => Some(Ok(None)),
+                        _ => runtime
+                            .instance_fields
+                            .object_field_if_layout(object_id, ic_layout, ic_slot)
+                            .map(Err),
+                    }
+                };
+                match fast {
+                    Some(Ok(Some(word))) => {
+                        let _ = env.frame.set_object_id(dst_reg, word);
+                        jit_update_field_cache(env, site, ic_layout, ic_slot);
+                        return 0;
+                    }
+                    Some(Ok(None)) => {
+                        let _ = env.frame.set_null(dst_reg);
+                        jit_update_field_cache(env, site, ic_layout, ic_slot);
+                        return 0;
+                    }
+                    Some(Err(value)) => {
+                        let _ = env.frame.set_register_from_value(dst_reg, &value);
+                        jit_update_field_cache(env, site, ic_layout, ic_slot);
+                        return 0;
+                    }
+                    None => {}
                 }
             }
             let Some(object) = jit_frame_value(env, obj, pc) else {
@@ -4972,7 +5061,11 @@ extern "C" fn jit_rt_iget_object(
                     return 1;
                 }
             };
-            let _ = jit_seed_field_inline_cache(program, dex, field_index, object_id);
+            if let Some((layout, slot)) =
+                jit_seed_field_inline_cache(program, dex, field_index, object_id)
+            {
+                jit_update_field_cache(env, site, layout, slot);
+            }
             return status;
         }
     }
@@ -5415,6 +5508,30 @@ extern "C" fn jit_rt_aput(
                 env.invoked = 1;
                 return 0;
             }
+        } else if let Some(obj_id) = env.frame.read_registered_object_id(src as u16) {
+            if env
+                .handler
+                .program
+                .runtime
+                .borrow_mut()
+                .array_entries
+                .set_object_id_by_id(array_id, idx, obj_id)
+            {
+                env.invoked = 1;
+                return 0;
+            }
+        } else if env.frame.is_null(src as u16) {
+            if env
+                .handler
+                .program
+                .runtime
+                .borrow_mut()
+                .array_entries
+                .set_null_by_id(array_id, idx)
+            {
+                env.invoked = 1;
+                return 0;
+            }
         } else if let Some(value) = jit_frame_value(env, src, pc) {
             if env
                 .handler
@@ -5464,6 +5581,7 @@ extern "C" fn jit_rt_check_cast(
     reg: u32,
     type_index: u32,
     pc: u32,
+    site: u32,
 ) -> i32 {
     let env = unsafe { &mut *(env as *mut JitObjectEnv) };
     if let Ok(register) = u16::try_from(reg) {
@@ -5474,6 +5592,16 @@ extern "C" fn jit_rt_check_cast(
                 if reference_descriptor(&target_desc) == Some(target_desc.as_str())
                     && program.descriptor_matches_type(src_desc, &target_desc)
                 {
+                    if let Some(object_id) = env.frame.read_object_id(register) {
+                        if let Some(layout) = program
+                            .runtime
+                            .borrow()
+                            .instance_fields
+                            .object_layout(object_id)
+                        {
+                            jit_update_field_cache(env, site, layout, 0);
+                        }
+                    }
                     return 0;
                 }
             }
@@ -5488,7 +5616,23 @@ extern "C" fn jit_rt_check_cast(
         value,
     };
     match env.handler.check_cast(check) {
-        Ok(DexCheckCastResult::Success) => 0,
+        Ok(DexCheckCastResult::Success) => {
+            if let Ok(register) = u16::try_from(reg) {
+                if let Some(object_id) = env.frame.read_object_id(register) {
+                    if let Some(layout) = env
+                        .handler
+                        .program
+                        .runtime
+                        .borrow()
+                        .instance_fields
+                        .object_layout(object_id)
+                    {
+                        jit_update_field_cache(env, site, layout, 0);
+                    }
+                }
+            }
+            0
+        }
         Ok(DexCheckCastResult::Throw(_)) | Err(_) => {
             env.resume_pc = Some(pc);
             1
@@ -9168,19 +9312,7 @@ impl DexRunInvocationHandler<'_> {
                 return Ok(None);
             }
             if count > 0 {
-                match values {
-                    RuntimeArray::Object(entries) => {
-                        for source in (index..size).rev() {
-                            entries[source + count] = entries[source].clone();
-                        }
-                    }
-                    RuntimeArray::Int(entries) => {
-                        entries.copy_within(index..size, index + count);
-                    }
-                    RuntimeArray::Long(entries) => {
-                        entries.copy_within(index..size, index + count);
-                    }
-                }
+                values.copy_within(index..size, index + count);
             }
         }
 
@@ -9911,44 +10043,14 @@ impl DexRunInvocationHandler<'_> {
                 return Ok(None);
             };
             if gap_start_usize < old_gap_start_usize {
-                match values {
-                    RuntimeArray::Object(entries) => {
-                        for source in (gap_start_usize..old_gap_start_usize).rev() {
-                            entries[source + gap_size_usize] = entries[source].clone();
-                        }
-                    }
-                    RuntimeArray::Int(entries) => {
-                        entries.copy_within(
-                            gap_start_usize..old_gap_start_usize,
-                            gap_start_usize + gap_size_usize,
-                        );
-                    }
-                    RuntimeArray::Long(entries) => {
-                        entries.copy_within(
-                            gap_start_usize..old_gap_start_usize,
-                            gap_start_usize + gap_size_usize,
-                        );
-                    }
-                }
+                values.copy_within(
+                    gap_start_usize..old_gap_start_usize,
+                    gap_start_usize + gap_size_usize,
+                );
             } else {
                 let source_start = old_gap_start_usize + gap_size_usize;
                 let count = gap_start_usize - old_gap_start_usize;
-                match values {
-                    RuntimeArray::Object(entries) => {
-                        for offset in 0..count {
-                            entries[old_gap_start_usize + offset] =
-                                entries[source_start + offset].clone();
-                        }
-                    }
-                    RuntimeArray::Int(entries) => {
-                        entries
-                            .copy_within(source_start..(source_start + count), old_gap_start_usize);
-                    }
-                    RuntimeArray::Long(entries) => {
-                        entries
-                            .copy_within(source_start..(source_start + count), old_gap_start_usize);
-                    }
-                }
+                values.copy_within(source_start..(source_start + count), old_gap_start_usize);
             }
         }
         if !anchor_updates.is_empty() {

@@ -20,15 +20,14 @@ impl DexProgram {
         let id = runtime.next_object_id;
         runtime.next_object_id += 1;
 
-        let object = DexObjectRef {
-            id,
-            class_descriptor: std::rc::Rc::from(class_descriptor),
-        };
-        runtime
+        let class_descriptor = runtime
             .instance_fields
-            .register_object_id(id, object.class_descriptor.clone().to_string());
+            .register_object_id(id, &class_descriptor);
 
-        DexValue::Object(object)
+        DexValue::Object(DexObjectRef {
+            id,
+            class_descriptor,
+        })
     }
 
     pub(super) fn allocate_generated_exception(

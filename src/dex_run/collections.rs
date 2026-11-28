@@ -4836,7 +4836,7 @@ impl DexProgram {
 
         match values {
             RuntimeArray::Long(slice) => slice[from_index..to_index].fill(value),
-            RuntimeArray::Object(slice) => slice[from_index..to_index].fill(DexValue::Long(value)),
+            RuntimeArray::Object { .. } => values.fill_long_range(from_index..to_index, value),
             RuntimeArray::Int(_) => {
                 for index in from_index..to_index {
                     if !runtime.array_entries.set_value_for_array(
@@ -4885,7 +4885,7 @@ impl DexProgram {
 
         match values {
             RuntimeArray::Int(slice) => slice[from_index..to_index].fill(value),
-            RuntimeArray::Object(slice) => slice[from_index..to_index].fill(DexValue::Int(value)),
+            RuntimeArray::Object { .. } => values.fill_int_range(from_index..to_index, value),
             RuntimeArray::Long(_) => {
                 for index in from_index..to_index {
                     if !runtime.array_entries.set_value_for_array(
@@ -4993,17 +4993,9 @@ impl DexProgram {
 
         match values {
             RuntimeArray::Int(slice) => slice[from_index..to_index].sort_unstable(),
-            RuntimeArray::Object(slice) => {
-                let mut ints = Vec::with_capacity(to_index.saturating_sub(from_index));
-                for value in &slice[from_index..to_index] {
-                    let DexValue::Int(value) = value else {
-                        return None;
-                    };
-                    ints.push(*value);
-                }
-                ints.sort_unstable();
-                for (slot, value) in slice[from_index..to_index].iter_mut().zip(ints) {
-                    *slot = DexValue::Int(value);
+            RuntimeArray::Object { .. } => {
+                if !values.sort_int_range(from_index..to_index) {
+                    return None;
                 }
             }
             RuntimeArray::Long(_) => return None,

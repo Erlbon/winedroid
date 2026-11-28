@@ -606,11 +606,16 @@ impl DexProgram {
                 RuntimeArray::Long(slice) => {
                     slice.copy_within(source_position..source_end, target_position)
                 }
-                RuntimeArray::Object(slice) => {
-                    let copied = slice[source_position..source_end].to_vec();
-                    for (index, value) in copied.into_iter().enumerate() {
-                        let value = normalize_array_value_for_descriptor(target_descriptor, value)?;
-                        slice[target_position + index] = value;
+                RuntimeArray::Object { .. } => {
+                    if target_descriptor.starts_with("[L") || target_descriptor.starts_with("[[") {
+                        values.copy_within(source_position..source_end, target_position);
+                    } else {
+                        let copied = values.slice_to_dex_values(source_position..source_end)?;
+                        for (index, value) in copied.into_iter().enumerate() {
+                            let value =
+                                normalize_array_value_for_descriptor(target_descriptor, value)?;
+                            values.set_value(target_position + index, value)?;
+                        }
                     }
                 }
             }
@@ -632,9 +637,9 @@ impl DexProgram {
             match source_values {
                 RuntimeArray::Int(v) => CopiedSlice::Int(v[source_position..source_end].to_vec()),
                 RuntimeArray::Long(v) => CopiedSlice::Long(v[source_position..source_end].to_vec()),
-                RuntimeArray::Object(v) => {
-                    CopiedSlice::Object(v[source_position..source_end].to_vec())
-                }
+                RuntimeArray::Object { .. } => CopiedSlice::Object(
+                    source_values.slice_to_dex_values(source_position..source_end)?,
+                ),
             }
         };
 
