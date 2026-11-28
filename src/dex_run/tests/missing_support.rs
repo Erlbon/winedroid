@@ -40,7 +40,7 @@ fn run_two_missing_calls(program: &DexProgram) -> Result<DexExecutionResult> {
     let mut handler = DexRunInvocationHandler {
         program,
         current_dex_file_index: 0,
-        current_class_descriptor: Some("Ldiagnostic/Caller;".to_owned()),
+        current_class_descriptor: Some(std::rc::Rc::from("Ldiagnostic/Caller;")),
         depth: 0,
     };
     dex_interpreter::interpret_code_with_initial_arguments_in_context(&code, None, &mut handler, 0)

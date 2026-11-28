@@ -20,7 +20,7 @@ use crate::dex_interpreter::{
 use crate::error::{Result, WinedroidError};
 
 // cite: art inliner.cc#kMaximumNumberOfCumulatedDexRegisters
-pub(super) const INLINE_REGISTER_BUDGET: u16 = 32;
+pub(super) const INLINE_REGISTER_BUDGET: u16 = 48;
 
 struct CachedCallee {
     wir: Vec<(usize, WirOp)>,
@@ -372,7 +372,7 @@ impl<'a> Dex3oatBridge<'a> {
             self,
         )?;
         let wir = lower_method(&code.instructions, &verified, self)?;
-        if wir.len() > 16 {
+        if wir.len() > 24 {
             return None;
         }
         for (_, op) in &wir {
@@ -496,10 +496,10 @@ impl<'a> Dex3oatBridge<'a> {
             0,
             Rc::from(resolved.class_descriptor.as_str()),
         );
-        if std::env::var_os("WINEDROID_DEX3OAT_INLINE").is_some() {
+        if std::env::var_os("WD_NO_INLINE").is_none() {
             let ceiling = code.registers_size.saturating_add(INLINE_REGISTER_BUDGET);
             let resolve = |method_index: u32| self.inlinable_graph_callee(method_index);
-            crate::dex3oat::graph_inline::run_inliner(&mut graph, &resolve, 48, ceiling);
+            crate::dex3oat::graph_inline::run_inliner(&mut graph, &resolve, 64, ceiling);
             self.run_devirt_inline(&mut graph, ceiling);
         }
         crate::dex3oat::graph_opt::constant_fold(&mut graph);
@@ -545,10 +545,10 @@ impl<'a> Dex3oatBridge<'a> {
             0,
             Rc::from(resolved.class_descriptor.as_str()),
         );
-        if std::env::var_os("WINEDROID_DEX3OAT_INLINE").is_some() {
+        if std::env::var_os("WD_NO_INLINE").is_none() {
             let ceiling = code.registers_size.saturating_add(INLINE_REGISTER_BUDGET);
             let resolve = |method_index: u32| self.inlinable_graph_callee(method_index);
-            crate::dex3oat::graph_inline::run_inliner(&mut graph, &resolve, 48, ceiling);
+            crate::dex3oat::graph_inline::run_inliner(&mut graph, &resolve, 64, ceiling);
             self.run_devirt_inline(&mut graph, ceiling);
         }
         crate::dex3oat::graph_opt::constant_fold(&mut graph);

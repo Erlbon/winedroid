@@ -46,6 +46,15 @@ impl DexFile {
         &self.source_name
     }
 
+    // cite: art dex_file.h#Header
+    pub fn header_signature(&self) -> &[u8] {
+        if self.data.len() >= 32 {
+            &self.data[8..32]
+        } else {
+            &self.data
+        }
+    }
+
     pub fn method(&self, method_index: u32) -> Result<&DexMethodId> {
         self.methods.get(method_index as usize).ok_or_else(|| {
             WinedroidError::new(format!(

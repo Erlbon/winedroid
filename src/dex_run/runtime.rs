@@ -1167,6 +1167,37 @@ impl Default for JitFieldCacheSlot {
     }
 }
 
+pub(crate) const INVOKE_CACHE_EMPTY: u32 = u32::MAX - 1;
+pub(crate) const INVOKE_CACHE_DIRECT: u32 = u32::MAX;
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct JitInvokeCacheSlot {
+    pub(crate) expected_layout: u32,
+    pub(crate) register_count: u16,
+    pub(crate) first_param_reg: u16,
+    pub(crate) direct_safe: u8,
+    pub(crate) entry: *const u8,
+    pub(crate) callee_field_caches: *const JitFieldCacheSlot,
+    pub(crate) callee_invoke_caches: *const JitInvokeCacheSlot,
+    pub(crate) target: *const std::ffi::c_void,
+}
+
+impl Default for JitInvokeCacheSlot {
+    fn default() -> Self {
+        Self {
+            expected_layout: INVOKE_CACHE_EMPTY,
+            register_count: 0,
+            first_param_reg: 0,
+            direct_safe: 0,
+            entry: std::ptr::null(),
+            callee_field_caches: std::ptr::null(),
+            callee_invoke_caches: std::ptr::null(),
+            target: std::ptr::null(),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(super) enum RuntimeArray {
     Int(Vec<i32>),
@@ -2528,8 +2559,9 @@ impl InstanceFieldStore {
         self.objects.get(id as usize)?.as_ref()
     }
 
-    pub(super) fn object_class_descriptor(&self, id: u64) -> Option<&str> {
-        self.object_data(id)?.class_descriptor.as_deref()
+    #[inline]
+    pub(super) fn object_class_rc(&self, id: u64) -> Option<Rc<str>> {
+        self.object_data(id)?.class_descriptor.clone()
     }
 
     #[inline]
@@ -2728,6 +2760,54 @@ impl InstanceFieldStore {
                     layout_slots,
                     value,
                 ) {
+                    self.headers[index] = slot_header(*layout, tags, words);
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    #[inline]
+    pub(super) fn set_object_field_tag_word_if_layout(
+        &mut self,
+        id: u64,
+        expected_layout: u32,
+        slot: u16,
+        tag: u8,
+        word: u64,
+    ) -> bool {
+        let index = id as usize;
+        let Some(Some(data)) = self.objects.get_mut(index) else {
+            return false;
+        };
+        match &mut data.storage {
+            FieldStorage::Slots {
+                layout,
+                tags,
+                words,
+                boxed,
+            } if *layout == expected_layout => {
+                let slot_idx = slot as usize;
+                let mut resized = false;
+                if tags.len() <= slot_idx {
+                    let layout_slots = self
+                        .layouts
+                        .get(*layout as usize)
+                        .map_or(0, |entry| entry.signatures.len());
+                    let target_len = (slot_idx + 1).max(layout_slots);
+                    tags.resize(target_len, FIELD_TAG_UNSET);
+                    words.resize(target_len, 0);
+                    resized = true;
+                }
+                tags[slot_idx] = tag;
+                words[slot_idx] = word;
+                if let Some(entry) = boxed.get_mut(slot_idx) {
+                    if entry.is_some() {
+                        *entry = None;
+                    }
+                }
+                if resized {
                     self.headers[index] = slot_header(*layout, tags, words);
                 }
                 true

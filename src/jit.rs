@@ -8,8 +8,8 @@ use cranelift_module::{Linkage, Module};
 use std::collections::HashMap;
 
 use crate::dex_run::{
-    JitArrayHeader, JitFieldCacheSlot, JitHeapView, JitObjectHeader, ARRAY_KIND_INT,
-    ARRAY_KIND_LONG, ARRAY_KIND_NONE, ARRAY_KIND_OBJECT,
+    JitArrayHeader, JitFieldCacheSlot, JitHeapView, JitInvokeCacheSlot, JitObjectHeader,
+    ARRAY_KIND_INT, ARRAY_KIND_LONG, ARRAY_KIND_NONE, ARRAY_KIND_OBJECT,
 };
 use crate::trace;
 
@@ -172,7 +172,7 @@ impl SharedIntCompiler {
 }
 
 // cite: art jit-inl.h#Jit::AddSamples
-const HOT_METHOD_THRESHOLD: u32 = 2048;
+const HOT_METHOD_THRESHOLD: u32 = 128;
 
 pub fn hot_method_threshold() -> u32 {
     static THRESHOLD: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
@@ -195,7 +195,15 @@ enum JitEntry {
 #[derive(Default)]
 pub struct JitCache {
     shared_int: Option<SharedIntCompiler>,
-    shared_object: Option<SharedObjectCompiler>,
+    blob_compiler: Option<BlobCompiler>,
+    code_slabs: CodeSlabAllocator,
+    bg: Option<BackgroundObjectCompiler>,
+    pending_meta: crate::fxhash::FxHashMap<(usize, u32), CompiledMeta>,
+    preloaded:
+        crate::fxhash::FxHashMap<(usize, u32), (CompiledObjectFn, std::rc::Rc<CompiledMeta>)>,
+    aot_entries: Vec<((usize, u32), CompiledCodeBlob, std::rc::Rc<CompiledMeta>)>,
+    aot_dirty: bool,
+    record_aot: bool,
     #[cfg(test)]
     entries: crate::fxhash::FxHashMap<(usize, u32), JitEntry>,
     #[cfg(test)]
@@ -929,8 +937,76 @@ pub struct ObjectMethodAbi {
         reg: u32,
         type_index: u32,
         pc: u32,
+        site: u32,
     ) -> i32,
     pub bail: extern "C" fn(env: *mut std::ffi::c_void, pc: u32) -> i32,
+}
+
+const ABI_SYM_GET_INT: u32 = 0;
+const ABI_SYM_SET_INT: u32 = 1;
+const ABI_SYM_GET_LONG: u32 = 2;
+const ABI_SYM_SET_LONG: u32 = 3;
+const ABI_SYM_GET_FLOAT_BITS: u32 = 4;
+const ABI_SYM_SET_FLOAT_BITS: u32 = 5;
+const ABI_SYM_IGET_INT: u32 = 6;
+const ABI_SYM_AGET: u32 = 7;
+const ABI_SYM_AGET_WIDE: u32 = 8;
+const ABI_SYM_MOVE: u32 = 9;
+const ABI_SYM_IGET_OBJECT: u32 = 10;
+const ABI_SYM_IGET_LONG: u32 = 11;
+const ABI_SYM_ARRAY_LENGTH: u32 = 12;
+const ABI_SYM_APUT: u32 = 13;
+const ABI_SYM_CHECK_CAST: u32 = 14;
+const ABI_SYM_IPUT_FIELD: u32 = 15;
+const ABI_SYM_SGET_INT: u32 = 16;
+const ABI_SYM_SGET_OBJECT: u32 = 17;
+const ABI_SYM_SGET_LONG: u32 = 18;
+const ABI_SYM_INVOKE: u32 = 19;
+const ABI_SYM_MOVE_RESULT: u32 = 20;
+const ABI_SYM_RETURN_INT: u32 = 21;
+const ABI_SYM_RETURN_VOID: u32 = 22;
+const ABI_SYM_RETURN_OBJECT: u32 = 23;
+const ABI_SYM_NEW_INSTANCE: u32 = 24;
+const ABI_SYM_CONST_STRING: u32 = 25;
+const ABI_SYM_CONST_CLASS: u32 = 26;
+const ABI_SYM_INSTANCE_OF: u32 = 27;
+const ABI_SYM_BAIL: u32 = 28;
+const ABI_SYM_COUNT: usize = 29;
+
+impl ObjectMethodAbi {
+    fn symbol_table(&self) -> [*const u8; ABI_SYM_COUNT] {
+        [
+            self.get_int as *const u8,
+            self.set_int as *const u8,
+            self.get_long as *const u8,
+            self.set_long as *const u8,
+            self.get_float_bits as *const u8,
+            self.set_float_bits as *const u8,
+            self.iget_int as *const u8,
+            self.aget as *const u8,
+            self.aget_wide as *const u8,
+            self.move_reg as *const u8,
+            self.iget_object as *const u8,
+            self.iget_long as *const u8,
+            self.array_length as *const u8,
+            self.aput as *const u8,
+            self.check_cast as *const u8,
+            self.iput_field as *const u8,
+            self.sget_int as *const u8,
+            self.sget_object as *const u8,
+            self.sget_long as *const u8,
+            self.invoke as *const u8,
+            self.move_result as *const u8,
+            self.return_int as *const u8,
+            self.return_void as *const u8,
+            self.return_object as *const u8,
+            self.new_instance as *const u8,
+            self.const_string as *const u8,
+            self.const_class as *const u8,
+            self.instance_of as *const u8,
+            self.bail as *const u8,
+        ]
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1231,6 +1307,9 @@ const REG_TAG_OBJECT: i64 = 7;
 pub const JIT_STATUS_RETURN_VOID: i32 = 4;
 pub const JIT_STATUS_RETURN_PRIM_TAG: i32 = 5;
 pub const JIT_STATUS_RETURN_OBJ_TAG: i32 = 6;
+pub const JIT_STATUS_DIRECT_RETRY: i32 = 7;
+pub const DIRECT_CALL_MAX_REGS: u16 = 32;
+const DIRECT_CALL_MAX_DEPTH: i64 = 32;
 
 #[derive(Clone, Copy)]
 pub struct CompiledObjectFn {
@@ -1238,6 +1317,11 @@ pub struct CompiledObjectFn {
 }
 
 impl CompiledObjectFn {
+    #[inline]
+    pub fn entry_ptr(&self) -> *const u8 {
+        self.entry
+    }
+
     pub unsafe fn call_direct(
         &self,
         env: *mut std::ffi::c_void,
@@ -1245,6 +1329,7 @@ impl CompiledObjectFn {
         words_ptr: *mut u64,
         heap_ptr: *const JitHeapView,
         field_caches_ptr: *const JitFieldCacheSlot,
+        invoke_caches_ptr: *const JitInvokeCacheSlot,
     ) -> i32 {
         let func: extern "C" fn(
             *mut std::ffi::c_void,
@@ -1252,8 +1337,59 @@ impl CompiledObjectFn {
             *mut u64,
             *const JitHeapView,
             *const JitFieldCacheSlot,
+            *const JitInvokeCacheSlot,
         ) -> i32 = std::mem::transmute(self.entry);
-        func(env, tags_ptr, words_ptr, heap_ptr, field_caches_ptr)
+        func(
+            env,
+            tags_ptr,
+            words_ptr,
+            heap_ptr,
+            field_caches_ptr,
+            invoke_caches_ptr,
+        )
+    }
+}
+
+fn compute_direct_safe(ops: &[ObjectOp]) -> u8 {
+    let mut saw_write = false;
+    let mut has_invoke = false;
+    for op in ops {
+        match op {
+            ObjectOp::NewInstance { .. }
+            | ObjectOp::ConstString { .. }
+            | ObjectOp::ConstClass { .. }
+            | ObjectOp::SgetInt { .. }
+            | ObjectOp::SgetObject { .. }
+            | ObjectOp::SgetLong { .. }
+            | ObjectOp::Bail { .. } => return 0,
+            ObjectOp::IputField { .. } | ObjectOp::ArraySet { .. } => {
+                if saw_write || has_invoke {
+                    return 0;
+                }
+                saw_write = true;
+            }
+            ObjectOp::Invoke { .. } | ObjectOp::MoveResult { .. } => {
+                if saw_write {
+                    return 0;
+                }
+                has_invoke = true;
+            }
+            ObjectOp::Const { .. }
+            | ObjectOp::LongConst { .. }
+            | ObjectOp::ReturnVoid
+            | ObjectOp::Return { .. }
+            | ObjectOp::ReturnObject { .. } => {}
+            _ => {
+                if saw_write {
+                    return 0;
+                }
+            }
+        }
+    }
+    if saw_write {
+        2
+    } else {
+        1
     }
 }
 
@@ -1799,6 +1935,886 @@ fn object_long_stable_registers(
         .collect()
 }
 
+#[derive(Debug, Clone)]
+struct SendInvoke {
+    pc: u32,
+    kind: crate::dex_interpreter::DexInvokeKind,
+    argument_registers: crate::dex_interpreter::DexInvocationRegisters,
+}
+
+impl From<&CompiledInvoke> for SendInvoke {
+    fn from(invoke: &CompiledInvoke) -> Self {
+        Self {
+            pc: invoke.pc,
+            kind: invoke.kind,
+            argument_registers: invoke.argument_registers.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CodeRelocKind {
+    Abs8 = 1,
+    Abs4 = 2,
+    X86PcRel4 = 3,
+    Arm64Call = 4,
+    Aarch64AdrPrelPgHi21 = 5,
+    Aarch64AddAbsLo12Nc = 6,
+}
+
+impl CodeRelocKind {
+    fn from_cranelift(reloc: cranelift_codegen::binemit::Reloc) -> Option<Self> {
+        use cranelift_codegen::binemit::Reloc;
+        match reloc {
+            Reloc::Abs8 => Some(Self::Abs8),
+            Reloc::Abs4 => Some(Self::Abs4),
+            Reloc::X86PCRel4 | Reloc::X86CallPCRel4 => Some(Self::X86PcRel4),
+            Reloc::Arm64Call => Some(Self::Arm64Call),
+            Reloc::Aarch64AdrPrelPgHi21 => Some(Self::Aarch64AdrPrelPgHi21),
+            Reloc::Aarch64AddAbsLo12Nc => Some(Self::Aarch64AddAbsLo12Nc),
+            _ => None,
+        }
+    }
+
+    fn from_u8(v: u8) -> Option<Self> {
+        match v {
+            1 => Some(Self::Abs8),
+            2 => Some(Self::Abs4),
+            3 => Some(Self::X86PcRel4),
+            4 => Some(Self::Arm64Call),
+            5 => Some(Self::Aarch64AdrPrelPgHi21),
+            6 => Some(Self::Aarch64AddAbsLo12Nc),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RelocTargetKind {
+    AbiSym(u16),
+    SelfOffset(u32),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CodeReloc {
+    offset: u32,
+    kind: CodeRelocKind,
+    target: RelocTargetKind,
+    addend: i64,
+}
+
+#[derive(Debug, Clone)]
+struct CompiledCodeBlob {
+    code: Vec<u8>,
+    relocs: Vec<CodeReloc>,
+    min_regs: u16,
+    field_sites: usize,
+    direct_safe: u8,
+}
+
+// cite: art jit_memory_region.cc#AllocateCode
+struct CodeSlab {
+    ptr: *mut u8,
+    len: usize,
+}
+
+impl Drop for CodeSlab {
+    fn drop(&mut self) {
+        if !self.ptr.is_null() && self.len != 0 {
+            unsafe {
+                libc::munmap(self.ptr as *mut libc::c_void, self.len);
+            }
+        }
+    }
+}
+
+// cite: art jit_code_cache.cc#AddMethod
+#[derive(Default)]
+struct CodeSlabAllocator {
+    slabs: Vec<CodeSlab>,
+}
+
+impl CodeSlabAllocator {
+    fn page_size() -> usize {
+        let size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+        if size > 0 {
+            size as usize
+        } else {
+            4096
+        }
+    }
+
+    fn install_batch(
+        &mut self,
+        blobs: &[&CompiledCodeBlob],
+        abi: ObjectMethodAbi,
+    ) -> Option<Vec<CompiledObjectFn>> {
+        if blobs.is_empty() {
+            return Some(Vec::new());
+        }
+        let mut offsets = Vec::with_capacity(blobs.len());
+        let mut total: usize = 0;
+        for blob in blobs {
+            total = (total + 15) & !15;
+            offsets.push(total);
+            total = total.checked_add(blob.code.len())?;
+        }
+        if total == 0 {
+            return None;
+        }
+        let page = Self::page_size();
+        let alloc_len = total.checked_add(page - 1)? & !(page - 1);
+        let ptr = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                alloc_len,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+                -1,
+                0,
+            )
+        };
+        if ptr == libc::MAP_FAILED || ptr.is_null() {
+            return None;
+        }
+        let base = ptr as *mut u8;
+        let slab = CodeSlab {
+            ptr: base,
+            len: alloc_len,
+        };
+        let syms = abi.symbol_table();
+        let mut entries = Vec::with_capacity(blobs.len());
+        for (blob, &off) in blobs.iter().zip(offsets.iter()) {
+            let fn_ptr = unsafe { base.add(off) };
+            unsafe {
+                std::ptr::copy_nonoverlapping(blob.code.as_ptr(), fn_ptr, blob.code.len());
+            }
+            for reloc in &blob.relocs {
+                let rel_off = reloc.offset as usize;
+                if rel_off >= blob.code.len() {
+                    return None;
+                }
+                let at = unsafe { fn_ptr.add(rel_off) };
+                let sym_addr = match reloc.target {
+                    RelocTargetKind::AbiSym(idx) => *syms.get(usize::from(idx))?,
+                    RelocTargetKind::SelfOffset(code_off) => {
+                        let co = code_off as usize;
+                        if co > blob.code.len() {
+                            return None;
+                        }
+                        unsafe { fn_ptr.add(co) as *const u8 }
+                    }
+                };
+                let target = unsafe { sym_addr.offset(isize::try_from(reloc.addend).ok()?) };
+                match reloc.kind {
+                    CodeRelocKind::Abs8 => {
+                        if rel_off + 8 > blob.code.len() {
+                            return None;
+                        }
+                        unsafe {
+                            std::ptr::write_unaligned(at as *mut u64, target as usize as u64);
+                        }
+                    }
+                    CodeRelocKind::Abs4 => {
+                        if rel_off + 4 > blob.code.len() {
+                            return None;
+                        }
+                        let val = u32::try_from(target as usize).ok()?;
+                        unsafe {
+                            std::ptr::write_unaligned(at as *mut u32, val);
+                        }
+                    }
+                    CodeRelocKind::X86PcRel4 => {
+                        if rel_off + 4 > blob.code.len() {
+                            return None;
+                        }
+                        let pcrel = i32::try_from((target as isize) - (at as isize)).ok()?;
+                        unsafe {
+                            std::ptr::write_unaligned(at as *mut i32, pcrel);
+                        }
+                    }
+                    CodeRelocKind::Arm64Call => {
+                        if rel_off + 4 > blob.code.len() {
+                            return None;
+                        }
+                        let diff = ((target as isize) - (at as isize)) >> 2;
+                        if diff >> 26 != -1 && diff >> 26 != 0 {
+                            return None;
+                        }
+                        let imm26 = ((diff as u32) << 6) >> 6;
+                        unsafe {
+                            let iptr = at as *mut u32;
+                            let inst = iptr.read_unaligned();
+                            iptr.write_unaligned(inst | imm26);
+                        }
+                    }
+                    CodeRelocKind::Aarch64AdrPrelPgHi21 => {
+                        if rel_off + 4 > blob.code.len() {
+                            return None;
+                        }
+                        let pcrel =
+                            i32::try_from(((target as isize) & !0xfff) - ((at as isize) & !0xfff))
+                                .ok()?;
+                        let hi21 = (pcrel >> 12) as u32;
+                        let lo = (hi21 & 0x3) << 29;
+                        let hi = (hi21 & 0x1ffffc) << 3;
+                        unsafe {
+                            let iptr = at as *mut u32;
+                            let inst = iptr.read_unaligned();
+                            iptr.write_unaligned(inst | lo | hi);
+                        }
+                    }
+                    CodeRelocKind::Aarch64AddAbsLo12Nc => {
+                        if rel_off + 4 > blob.code.len() {
+                            return None;
+                        }
+                        let imm12 = ((target as usize as u32) & 0xfff) << 10;
+                        unsafe {
+                            let iptr = at as *mut u32;
+                            let inst = iptr.read_unaligned();
+                            iptr.write_unaligned(inst | imm12);
+                        }
+                    }
+                }
+            }
+            entries.push(CompiledObjectFn {
+                entry: fn_ptr as *const u8,
+            });
+        }
+        let rc = unsafe {
+            libc::mprotect(
+                slab.ptr as *mut libc::c_void,
+                slab.len,
+                libc::PROT_READ | libc::PROT_EXEC,
+            )
+        };
+        if rc != 0 {
+            return None;
+        }
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        unsafe {
+            extern "C" {
+                fn sys_icache_invalidate(start: *mut std::ffi::c_void, len: usize);
+            }
+            sys_icache_invalidate(slab.ptr as *mut std::ffi::c_void, slab.len);
+        }
+        self.slabs.push(slab);
+        Some(entries)
+    }
+
+    fn install_one(
+        &mut self,
+        blob: &CompiledCodeBlob,
+        abi: ObjectMethodAbi,
+    ) -> Option<CompiledObjectFn> {
+        let mut v = self.install_batch(&[blob], abi)?;
+        v.pop()
+    }
+}
+
+struct ObjectFuncRefs {
+    get_ref: cranelift_codegen::ir::FuncRef,
+    set_ref: cranelift_codegen::ir::FuncRef,
+    get_long_ref: cranelift_codegen::ir::FuncRef,
+    set_long_ref: cranelift_codegen::ir::FuncRef,
+    get_float_bits_ref: cranelift_codegen::ir::FuncRef,
+    set_float_bits_ref: cranelift_codegen::ir::FuncRef,
+    iget_ref: cranelift_codegen::ir::FuncRef,
+    aget_ref: cranelift_codegen::ir::FuncRef,
+    aget_wide_ref: cranelift_codegen::ir::FuncRef,
+    move_ref: cranelift_codegen::ir::FuncRef,
+    iget_obj_ref: cranelift_codegen::ir::FuncRef,
+    iget_long_ref: cranelift_codegen::ir::FuncRef,
+    array_length_ref: cranelift_codegen::ir::FuncRef,
+    aput_ref: cranelift_codegen::ir::FuncRef,
+    check_cast_ref: cranelift_codegen::ir::FuncRef,
+    iput_ref: cranelift_codegen::ir::FuncRef,
+    sget_int_ref: cranelift_codegen::ir::FuncRef,
+    sget_obj_ref: cranelift_codegen::ir::FuncRef,
+    sget_long_ref: cranelift_codegen::ir::FuncRef,
+    invoke_ref: cranelift_codegen::ir::FuncRef,
+    move_result_ref: cranelift_codegen::ir::FuncRef,
+    return_int_ref: cranelift_codegen::ir::FuncRef,
+    return_void_ref: cranelift_codegen::ir::FuncRef,
+    return_object_ref: cranelift_codegen::ir::FuncRef,
+    new_instance_ref: cranelift_codegen::ir::FuncRef,
+    const_string_ref: cranelift_codegen::ir::FuncRef,
+    const_class_ref: cranelift_codegen::ir::FuncRef,
+    instance_of_ref: cranelift_codegen::ir::FuncRef,
+    bail_ref: cranelift_codegen::ir::FuncRef,
+}
+
+fn build_native_isa() -> Option<cranelift_codegen::isa::OwnedTargetIsa> {
+    let mut flag_builder = settings::builder();
+    let opt_level = std::env::var("WD_JIT_OPT_LEVEL").unwrap_or_else(|_| "none".to_owned());
+    flag_builder.set("opt_level", &opt_level).ok()?;
+    flag_builder.set("use_colocated_libcalls", "false").ok()?;
+    flag_builder.set("is_pic", "false").ok()?;
+    cranelift_native::builder()
+        .ok()?
+        .finish(settings::Flags::new(flag_builder))
+        .ok()
+}
+
+fn declare_object_user_helpers(
+    func: &mut cranelift_codegen::ir::Function,
+    ptr: types::Type,
+    call_conv: cranelift_codegen::isa::CallConv,
+) -> ObjectFuncRefs {
+    use cranelift_codegen::ir::{ExtFuncData, ExternalName, Signature, UserExternalName};
+
+    let make_sig = |param_types: &[types::Type], ret: Option<types::Type>| {
+        let mut sig = Signature::new(call_conv);
+        for &ty in param_types {
+            sig.params.push(AbiParam::new(ty));
+        }
+        if let Some(r) = ret {
+            sig.returns.push(AbiParam::new(r));
+        }
+        sig
+    };
+    let sig_p2_rl = make_sig(&[ptr, types::I32, types::I32], Some(types::I64));
+    let sig_p2 = make_sig(&[ptr, types::I32, types::I32], None);
+    let sig_p1 = make_sig(&[ptr, types::I32], None);
+    let sig_p0 = make_sig(&[ptr], None);
+    let sig_p1_r = make_sig(&[ptr, types::I32], Some(types::I32));
+    let sig_p2_r = make_sig(&[ptr, types::I32, types::I32], Some(types::I32));
+    let sig_p3_r = make_sig(&[ptr, types::I32, types::I32, types::I32], Some(types::I32));
+    let sig_p4_r = make_sig(
+        &[ptr, types::I32, types::I32, types::I32, types::I32],
+        Some(types::I32),
+    );
+    let sig_p5_r = make_sig(
+        &[
+            ptr,
+            types::I32,
+            types::I32,
+            types::I32,
+            types::I32,
+            types::I32,
+        ],
+        Some(types::I32),
+    );
+    let sig_get_long = make_sig(&[ptr, types::I32, types::I32, ptr], Some(types::I64));
+    let sig_set_long = make_sig(&[ptr, types::I32, types::I64], None);
+
+    let mut imp = |sym_id: u32, sig: &Signature| {
+        let sig_ref = func.import_signature(sig.clone());
+        let name_ref = func.declare_imported_user_function(UserExternalName::new(0, sym_id));
+        func.import_function(ExtFuncData {
+            name: ExternalName::user(name_ref),
+            signature: sig_ref,
+            colocated: false,
+        })
+    };
+
+    ObjectFuncRefs {
+        get_ref: imp(ABI_SYM_GET_INT, &sig_p2_rl),
+        set_ref: imp(ABI_SYM_SET_INT, &sig_p2),
+        get_long_ref: imp(ABI_SYM_GET_LONG, &sig_get_long),
+        set_long_ref: imp(ABI_SYM_SET_LONG, &sig_set_long),
+        get_float_bits_ref: imp(ABI_SYM_GET_FLOAT_BITS, &sig_p2_rl),
+        set_float_bits_ref: imp(ABI_SYM_SET_FLOAT_BITS, &sig_p2),
+        iget_ref: imp(ABI_SYM_IGET_INT, &sig_p5_r),
+        aget_ref: imp(ABI_SYM_AGET, &sig_p4_r),
+        aget_wide_ref: imp(ABI_SYM_AGET_WIDE, &sig_p4_r),
+        move_ref: imp(ABI_SYM_MOVE, &sig_p2),
+        iget_obj_ref: imp(ABI_SYM_IGET_OBJECT, &sig_p5_r),
+        iget_long_ref: imp(ABI_SYM_IGET_LONG, &sig_p5_r),
+        array_length_ref: imp(ABI_SYM_ARRAY_LENGTH, &sig_p3_r),
+        aput_ref: imp(ABI_SYM_APUT, &sig_p4_r),
+        check_cast_ref: imp(ABI_SYM_CHECK_CAST, &sig_p4_r),
+        iput_ref: imp(ABI_SYM_IPUT_FIELD, &sig_p5_r),
+        sget_int_ref: imp(ABI_SYM_SGET_INT, &sig_p3_r),
+        sget_obj_ref: imp(ABI_SYM_SGET_OBJECT, &sig_p3_r),
+        sget_long_ref: imp(ABI_SYM_SGET_LONG, &sig_p3_r),
+        invoke_ref: imp(ABI_SYM_INVOKE, &sig_p2_r),
+        move_result_ref: imp(ABI_SYM_MOVE_RESULT, &sig_p3_r),
+        return_int_ref: imp(ABI_SYM_RETURN_INT, &sig_p2_r),
+        return_void_ref: imp(ABI_SYM_RETURN_VOID, &sig_p0),
+        return_object_ref: imp(ABI_SYM_RETURN_OBJECT, &sig_p1),
+        new_instance_ref: imp(ABI_SYM_NEW_INSTANCE, &sig_p3_r),
+        const_string_ref: imp(ABI_SYM_CONST_STRING, &sig_p3_r),
+        const_class_ref: imp(ABI_SYM_CONST_CLASS, &sig_p3_r),
+        instance_of_ref: imp(ABI_SYM_INSTANCE_OF, &sig_p5_r),
+        bail_ref: imp(ABI_SYM_BAIL, &sig_p1_r),
+    }
+}
+
+// cite: art jit_compiler.cc#CompileMethod
+struct BlobCompiler {
+    isa: cranelift_codegen::isa::OwnedTargetIsa,
+    ctx: cranelift_codegen::Context,
+    builder_ctx: FunctionBuilderContext,
+}
+
+impl BlobCompiler {
+    fn new() -> Option<Self> {
+        let isa = build_native_isa()?;
+        Some(Self {
+            isa,
+            ctx: cranelift_codegen::Context::new(),
+            builder_ctx: FunctionBuilderContext::new(),
+        })
+    }
+
+    fn compile(
+        &mut self,
+        ops: &[ObjectOp],
+        first_param_reg: u16,
+        invokes: &[SendInvoke],
+    ) -> Option<CompiledCodeBlob> {
+        use cranelift_codegen::ir::ExternalName;
+        use cranelift_codegen::FinalizedRelocTarget;
+
+        self.ctx.clear();
+        let ptr = self.isa.frontend_config().pointer_type();
+        let call_conv = self.isa.default_call_conv();
+        self.ctx.func.signature = cranelift_codegen::ir::Signature::new(call_conv);
+        for _ in 0..6 {
+            self.ctx.func.signature.params.push(AbiParam::new(ptr));
+        }
+        self.ctx
+            .func
+            .signature
+            .returns
+            .push(AbiParam::new(types::I32));
+        let helpers = declare_object_user_helpers(&mut self.ctx.func, ptr, call_conv);
+        let (min_regs, field_sites, direct_safe) = build_object_function_ir(
+            ptr,
+            call_conv,
+            &mut self.ctx.func,
+            &mut self.builder_ctx,
+            &helpers,
+            ops,
+            first_param_reg,
+            invokes,
+            true,
+        )?;
+        let mut ctrl = cranelift_codegen::control::ControlPlane::default();
+        self.ctx.compile(&*self.isa, &mut ctrl).ok()?;
+        let compiled = self.ctx.compiled_code()?;
+        let code = compiled.code_buffer().to_vec();
+        let user_funcs = self.ctx.func.params.user_named_funcs();
+        let mut relocs = Vec::with_capacity(compiled.buffer.relocs().len());
+        for reloc in compiled.buffer.relocs() {
+            let kind = CodeRelocKind::from_cranelift(reloc.kind)?;
+            let target = match &reloc.target {
+                FinalizedRelocTarget::ExternalName(ExternalName::User(uref)) => {
+                    let sym_id = user_funcs[*uref].index;
+                    if (sym_id as usize) >= ABI_SYM_COUNT {
+                        return None;
+                    }
+                    RelocTargetKind::AbiSym(sym_id as u16)
+                }
+                FinalizedRelocTarget::Func(code_offset) => {
+                    RelocTargetKind::SelfOffset(*code_offset)
+                }
+                _ => return None,
+            };
+            relocs.push(CodeReloc {
+                offset: reloc.offset,
+                kind,
+                target,
+                addend: reloc.addend,
+            });
+        }
+        Some(CompiledCodeBlob {
+            code,
+            relocs,
+            min_regs,
+            field_sites,
+            direct_safe,
+        })
+    }
+}
+
+struct CompileJob {
+    key: (usize, u32),
+    ops: Vec<ObjectOp>,
+    first_param_reg: u16,
+    invokes: Vec<SendInvoke>,
+}
+
+struct CompileDone {
+    key: (usize, u32),
+    blob: Option<CompiledCodeBlob>,
+}
+
+// cite: art thread_pool.cc#ThreadPoolWorker::Run
+struct BackgroundObjectCompiler {
+    tx: Option<std::sync::mpsc::Sender<CompileJob>>,
+    rx: std::sync::mpsc::Receiver<CompileDone>,
+    ready_count: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+
+impl BackgroundObjectCompiler {
+    fn new() -> Self {
+        let (job_tx, job_rx) = std::sync::mpsc::channel::<CompileJob>();
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<CompileDone>();
+        let ready_count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let worker_ready = std::sync::Arc::clone(&ready_count);
+        let worker_stop = std::sync::Arc::clone(&stop);
+        let worker = std::thread::Builder::new()
+            .name("winedroid-jit".to_owned())
+            .spawn(move || {
+                let mut compiler = BlobCompiler::new();
+                while let Ok(job) = job_rx.recv() {
+                    if worker_stop.load(std::sync::atomic::Ordering::Relaxed) {
+                        break;
+                    }
+                    let blob = compiler
+                        .as_mut()
+                        .and_then(|c| c.compile(&job.ops, job.first_param_reg, &job.invokes));
+                    if done_tx.send(CompileDone { key: job.key, blob }).is_err() {
+                        break;
+                    }
+                    worker_ready.fetch_add(1, std::sync::atomic::Ordering::Release);
+                }
+            })
+            .ok();
+        Self {
+            tx: Some(job_tx),
+            rx: done_rx,
+            ready_count,
+            stop,
+            worker,
+        }
+    }
+
+    fn submit(&self, job: CompileJob) -> bool {
+        self.tx.as_ref().is_some_and(|tx| tx.send(job).is_ok())
+    }
+
+    #[inline]
+    fn has_ready(&self) -> bool {
+        self.ready_count.load(std::sync::atomic::Ordering::Acquire) > 0
+    }
+
+    fn drain_done(&self) -> Vec<CompileDone> {
+        let mut out = Vec::new();
+        while let Ok(done) = self.rx.try_recv() {
+            self.ready_count
+                .fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+            out.push(done);
+        }
+        out
+    }
+}
+
+impl Drop for BackgroundObjectCompiler {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.tx.take();
+        if let Some(handle) = self.worker.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+const AOT_CACHE_MAGIC: &[u8; 4] = b"WJTA";
+const AOT_CACHE_VERSION: u32 = 1;
+
+fn aot_arch_tag() -> u32 {
+    if cfg!(target_arch = "x86_64") {
+        1
+    } else if cfg!(target_arch = "aarch64") {
+        2
+    } else {
+        0
+    }
+}
+
+fn aot_mode_hash() -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut mix = |bytes: &[u8]| {
+        for &b in bytes {
+            hash ^= u64::from(b);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+    };
+    let opt = std::env::var("WD_JIT_OPT_LEVEL").unwrap_or_else(|_| "none".to_owned());
+    mix(opt.as_bytes());
+    mix(&[u8::from(std::env::var_os("WD_NO_INLINE").is_some())]);
+    mix(&[u8::from(
+        std::env::var_os("WINEDROID_DEX3OAT_GRAPH").is_some(),
+    )]);
+    mix(&[u8::from(
+        std::env::var_os("WINEDROID_DEX3OAT_JIT").is_some(),
+    )]);
+    hash
+}
+
+fn invoke_kind_to_u8(kind: crate::dex_interpreter::DexInvokeKind) -> u8 {
+    use crate::dex_interpreter::DexInvokeKind;
+    match kind {
+        DexInvokeKind::Virtual => 0,
+        DexInvokeKind::Super => 1,
+        DexInvokeKind::Direct => 2,
+        DexInvokeKind::Static => 3,
+        DexInvokeKind::Interface => 4,
+    }
+}
+
+fn invoke_kind_from_u8(v: u8) -> Option<crate::dex_interpreter::DexInvokeKind> {
+    use crate::dex_interpreter::DexInvokeKind;
+    match v {
+        0 => Some(DexInvokeKind::Virtual),
+        1 => Some(DexInvokeKind::Super),
+        2 => Some(DexInvokeKind::Direct),
+        3 => Some(DexInvokeKind::Static),
+        4 => Some(DexInvokeKind::Interface),
+        _ => None,
+    }
+}
+
+// cite: art oat_writer.cc#OatWriter::WriteOatDexFiles
+fn serialize_aot_cache(
+    dex_checksum: u64,
+    entries: &[((usize, u32), CompiledCodeBlob, std::rc::Rc<CompiledMeta>)],
+) -> Vec<u8> {
+    let mut out = Vec::with_capacity(entries.len() * 512 + 32);
+    out.extend_from_slice(AOT_CACHE_MAGIC);
+    out.extend_from_slice(&AOT_CACHE_VERSION.to_le_bytes());
+    out.extend_from_slice(&aot_arch_tag().to_le_bytes());
+    out.extend_from_slice(&aot_mode_hash().to_le_bytes());
+    out.extend_from_slice(&dex_checksum.to_le_bytes());
+    out.extend_from_slice(&(entries.len() as u32).to_le_bytes());
+    for ((dex_idx, code_off), blob, meta) in entries {
+        out.extend_from_slice(&(*dex_idx as u32).to_le_bytes());
+        out.extend_from_slice(&code_off.to_le_bytes());
+        out.extend_from_slice(&blob.min_regs.to_le_bytes());
+        out.extend_from_slice(&meta.register_count.to_le_bytes());
+        out.extend_from_slice(&(blob.field_sites as u32).to_le_bytes());
+        out.push(blob.direct_safe);
+        out.extend_from_slice(&(blob.code.len() as u32).to_le_bytes());
+        out.extend_from_slice(&blob.code);
+        out.extend_from_slice(&(blob.relocs.len() as u32).to_le_bytes());
+        for reloc in &blob.relocs {
+            out.extend_from_slice(&reloc.offset.to_le_bytes());
+            out.push(reloc.kind as u8);
+            match reloc.target {
+                RelocTargetKind::AbiSym(sym) => {
+                    out.push(0);
+                    out.extend_from_slice(&u32::from(sym).to_le_bytes());
+                }
+                RelocTargetKind::SelfOffset(off) => {
+                    out.push(1);
+                    out.extend_from_slice(&off.to_le_bytes());
+                }
+            }
+            out.extend_from_slice(&reloc.addend.to_le_bytes());
+        }
+        out.extend_from_slice(&(meta.invokes.len() as u32).to_le_bytes());
+        for invoke in &meta.invokes {
+            out.extend_from_slice(&invoke.pc.to_le_bytes());
+            out.push(invoke_kind_to_u8(invoke.kind));
+            out.push(u8::from(invoke.range));
+            out.extend_from_slice(&invoke.method_index.to_le_bytes());
+            out.extend_from_slice(&(invoke.argument_registers.len() as u16).to_le_bytes());
+            for &reg in &invoke.argument_registers {
+                out.extend_from_slice(&reg.to_le_bytes());
+            }
+            match &invoke.declaring_class_descriptor {
+                Some(desc) => {
+                    out.push(1);
+                    out.extend_from_slice(&(desc.len() as u32).to_le_bytes());
+                    out.extend_from_slice(desc.as_bytes());
+                }
+                None => out.push(0),
+            }
+        }
+        out.extend_from_slice(&(meta.deopt.len() as u32).to_le_bytes());
+        for (&pc, frames) in &meta.deopt {
+            out.extend_from_slice(&pc.to_le_bytes());
+            out.extend_from_slice(&(frames.len() as u16).to_le_bytes());
+            for frame in frames {
+                out.extend_from_slice(&frame.method_index.to_le_bytes());
+                out.extend_from_slice(&(frame.dex_pc as u32).to_le_bytes());
+                out.extend_from_slice(&frame.reg_base.to_le_bytes());
+                out.extend_from_slice(&frame.reg_count.to_le_bytes());
+                match &frame.declaring_class_descriptor {
+                    Some(desc) => {
+                        out.push(1);
+                        out.extend_from_slice(&(desc.len() as u32).to_le_bytes());
+                        out.extend_from_slice(desc.as_bytes());
+                    }
+                    None => out.push(0),
+                }
+            }
+        }
+    }
+    out
+}
+
+// cite: art oat_file.cc#OatFile::Setup
+fn deserialize_aot_cache(
+    bytes: &[u8],
+    expected_dex_checksum: u64,
+) -> Option<Vec<((usize, u32), CompiledCodeBlob, CompiledMeta)>> {
+    struct Cursor<'a> {
+        data: &'a [u8],
+        pos: usize,
+    }
+    impl<'a> Cursor<'a> {
+        fn take(&mut self, n: usize) -> Option<&'a [u8]> {
+            let end = self.pos.checked_add(n)?;
+            let slice = self.data.get(self.pos..end)?;
+            self.pos = end;
+            Some(slice)
+        }
+        fn u8(&mut self) -> Option<u8> {
+            Some(self.take(1)?[0])
+        }
+        fn u16(&mut self) -> Option<u16> {
+            Some(u16::from_le_bytes(self.take(2)?.try_into().ok()?))
+        }
+        fn u32(&mut self) -> Option<u32> {
+            Some(u32::from_le_bytes(self.take(4)?.try_into().ok()?))
+        }
+        fn u64(&mut self) -> Option<u64> {
+            Some(u64::from_le_bytes(self.take(8)?.try_into().ok()?))
+        }
+        fn i64(&mut self) -> Option<i64> {
+            Some(i64::from_le_bytes(self.take(8)?.try_into().ok()?))
+        }
+        fn opt_rc_str(&mut self) -> Option<Option<std::rc::Rc<str>>> {
+            match self.u8()? {
+                0 => Some(None),
+                1 => {
+                    let len = self.u32()? as usize;
+                    let s = std::str::from_utf8(self.take(len)?).ok()?;
+                    Some(Some(std::rc::Rc::from(s)))
+                }
+                _ => None,
+            }
+        }
+    }
+
+    let mut cur = Cursor {
+        data: bytes,
+        pos: 0,
+    };
+    if cur.take(4)? != AOT_CACHE_MAGIC {
+        return None;
+    }
+    if cur.u32()? != AOT_CACHE_VERSION {
+        return None;
+    }
+    if cur.u32()? != aot_arch_tag() {
+        return None;
+    }
+    if cur.u64()? != aot_mode_hash() {
+        return None;
+    }
+    if cur.u64()? != expected_dex_checksum {
+        return None;
+    }
+    let count = cur.u32()? as usize;
+    let mut entries = Vec::with_capacity(count);
+    for _ in 0..count {
+        let dex_idx = cur.u32()? as usize;
+        let code_off = cur.u32()?;
+        let min_regs = cur.u16()?;
+        let register_count = cur.u16()?;
+        let field_sites = cur.u32()? as usize;
+        let direct_safe = cur.u8()?;
+        let code_len = cur.u32()? as usize;
+        let code = cur.take(code_len)?.to_vec();
+        let relocs_len = cur.u32()? as usize;
+        let mut relocs = Vec::with_capacity(relocs_len);
+        for _ in 0..relocs_len {
+            let offset = cur.u32()?;
+            let kind = CodeRelocKind::from_u8(cur.u8()?)?;
+            let target = match cur.u8()? {
+                0 => {
+                    let sym = cur.u32()?;
+                    if (sym as usize) >= ABI_SYM_COUNT {
+                        return None;
+                    }
+                    RelocTargetKind::AbiSym(sym as u16)
+                }
+                1 => RelocTargetKind::SelfOffset(cur.u32()?),
+                _ => return None,
+            };
+            let addend = cur.i64()?;
+            relocs.push(CodeReloc {
+                offset,
+                kind,
+                target,
+                addend,
+            });
+        }
+        let invokes_len = cur.u32()? as usize;
+        let mut invokes = Vec::with_capacity(invokes_len);
+        for _ in 0..invokes_len {
+            let pc = cur.u32()?;
+            let kind = invoke_kind_from_u8(cur.u8()?)?;
+            let range = cur.u8()? != 0;
+            let method_index = cur.u32()?;
+            let arg_len = cur.u16()? as usize;
+            let mut argument_registers =
+                crate::dex_interpreter::DexInvocationRegisters::with_capacity(arg_len);
+            for _ in 0..arg_len {
+                argument_registers.push(cur.u16()?);
+            }
+            let declaring_class_descriptor = cur.opt_rc_str()?;
+            invokes.push(CompiledInvoke {
+                pc,
+                kind,
+                range,
+                method_index,
+                argument_registers,
+                declaring_class_descriptor,
+            });
+        }
+        let deopt_len = cur.u32()? as usize;
+        let mut deopt = HashMap::with_capacity(deopt_len);
+        for _ in 0..deopt_len {
+            let pc = cur.u32()?;
+            let frames_len = cur.u16()? as usize;
+            let mut frames = Vec::with_capacity(frames_len);
+            for _ in 0..frames_len {
+                let method_index = cur.u32()?;
+                let dex_pc = cur.u32()? as usize;
+                let reg_base = cur.u16()?;
+                let reg_count = cur.u16()?;
+                let declaring_class_descriptor = cur.opt_rc_str()?;
+                frames.push(crate::dex3oat::deopt::ResumePoint {
+                    method_index,
+                    declaring_class_descriptor,
+                    dex_pc,
+                    reg_base,
+                    reg_count,
+                });
+            }
+            deopt.insert(pc, frames);
+        }
+        let mut meta = CompiledMeta::new(deopt, invokes, register_count.max(min_regs));
+        meta.set_field_cache_count(field_sites);
+        meta.direct_safe = direct_safe;
+        entries.push((
+            (dex_idx, code_off),
+            CompiledCodeBlob {
+                code,
+                relocs,
+                min_regs,
+                field_sites,
+                direct_safe,
+            },
+            meta,
+        ));
+    }
+    if cur.pos != bytes.len() {
+        return None;
+    }
+    Some(entries)
+}
+
+#[cfg(test)]
 // cite: art jit_code_cache.cc#AddMethod
 struct ObjectHelperIds {
     get_id: cranelift_module::FuncId,
@@ -1832,6 +2848,7 @@ struct ObjectHelperIds {
     bail_id: cranelift_module::FuncId,
 }
 
+#[cfg(test)]
 fn init_object_module(abi: ObjectMethodAbi) -> Option<(JITModule, ObjectHelperIds)> {
     let mut flag_builder = settings::builder();
     let opt_level = std::env::var("WD_JIT_OPT_LEVEL").unwrap_or_else(|_| "none".to_owned());
@@ -2012,7 +3029,7 @@ fn init_object_module(abi: ObjectMethodAbi) -> Option<(JITModule, ObjectHelperId
             .declare_function("rt_const_class", Linkage::Import, &sig_p3_r)
             .ok()?,
         instance_of_id: module
-            .declare_function("rt_instance_of", Linkage::Import, &sig_p4_r)
+            .declare_function("rt_instance_of", Linkage::Import, &sig_p5_r)
             .ok()?,
         bail_id: module
             .declare_function("rt_bail", Linkage::Import, &sig_p1_r)
@@ -2021,25 +3038,21 @@ fn init_object_module(abi: ObjectMethodAbi) -> Option<(JITModule, ObjectHelperId
     Some((module, helpers))
 }
 
+#[cfg(test)]
 // cite: art jit_code_cache.cc#AddMethod
 struct SharedObjectCompiler {
-    module: JITModule,
-    helpers: ObjectHelperIds,
-    ctx: cranelift_codegen::Context,
-    builder_ctx: FunctionBuilderContext,
-    next_id: u64,
+    compiler: BlobCompiler,
+    slabs: CodeSlabAllocator,
+    abi: ObjectMethodAbi,
 }
 
+#[cfg(test)]
 impl SharedObjectCompiler {
     fn new(abi: ObjectMethodAbi) -> Option<Self> {
-        let (module, helpers) = init_object_module(abi)?;
-        let ctx = module.make_context();
         Some(Self {
-            module,
-            helpers,
-            ctx,
-            builder_ctx: FunctionBuilderContext::new(),
-            next_id: 0,
+            compiler: BlobCompiler::new()?,
+            slabs: CodeSlabAllocator::default(),
+            abi,
         })
     }
 
@@ -2048,22 +3061,11 @@ impl SharedObjectCompiler {
         ops: &[ObjectOp],
         first_param_reg: u16,
         invokes: &[CompiledInvoke],
-    ) -> Option<(CompiledObjectFn, u16, usize)> {
-        let id = self.next_id;
-        self.next_id += 1;
-        let name = format!("jit_obj_{id}");
-        let (entry, min_regs, field_sites) = define_object_method(
-            &mut self.module,
-            &self.helpers,
-            &mut self.ctx,
-            &mut self.builder_ctx,
-            &name,
-            ops,
-            first_param_reg,
-            invokes,
-            true,
-        )?;
-        Some((CompiledObjectFn { entry }, min_regs, field_sites))
+    ) -> Option<(CompiledObjectFn, u16, usize, u8)> {
+        let send_invokes: Vec<SendInvoke> = invokes.iter().map(SendInvoke::from).collect();
+        let blob = self.compiler.compile(ops, first_param_reg, &send_invokes)?;
+        let entry = self.slabs.install_one(&blob, self.abi)?;
+        Some((entry, blob.min_regs, blob.field_sites, blob.direct_safe))
     }
 }
 
@@ -2073,20 +3075,65 @@ pub fn compile_object_method(
     first_param_reg: u16,
     abi: ObjectMethodAbi,
 ) -> Option<CompiledObjectMethod> {
-    let (mut module, helpers) = init_object_module(abi)?;
+    let (mut module, helper_ids) = init_object_module(abi)?;
     let mut ctx = module.make_context();
     let mut builder_ctx = FunctionBuilderContext::new();
-    let (entry, _, _) = define_object_method(
-        &mut module,
-        &helpers,
-        &mut ctx,
+    module.clear_context(&mut ctx);
+    let ptr = module.target_config().pointer_type();
+    let call_conv = module.isa().default_call_conv();
+    ctx.func.signature.params.push(AbiParam::new(ptr));
+    ctx.func.signature.returns.push(AbiParam::new(types::I32));
+    let helpers = ObjectFuncRefs {
+        get_ref: module.declare_func_in_func(helper_ids.get_id, &mut ctx.func),
+        set_ref: module.declare_func_in_func(helper_ids.set_id, &mut ctx.func),
+        get_long_ref: module.declare_func_in_func(helper_ids.get_long_id, &mut ctx.func),
+        set_long_ref: module.declare_func_in_func(helper_ids.set_long_id, &mut ctx.func),
+        get_float_bits_ref: module
+            .declare_func_in_func(helper_ids.get_float_bits_id, &mut ctx.func),
+        set_float_bits_ref: module
+            .declare_func_in_func(helper_ids.set_float_bits_id, &mut ctx.func),
+        iget_ref: module.declare_func_in_func(helper_ids.iget_id, &mut ctx.func),
+        aget_ref: module.declare_func_in_func(helper_ids.aget_id, &mut ctx.func),
+        aget_wide_ref: module.declare_func_in_func(helper_ids.aget_wide_id, &mut ctx.func),
+        move_ref: module.declare_func_in_func(helper_ids.move_id, &mut ctx.func),
+        iget_obj_ref: module.declare_func_in_func(helper_ids.iget_obj_id, &mut ctx.func),
+        iget_long_ref: module.declare_func_in_func(helper_ids.iget_long_id, &mut ctx.func),
+        array_length_ref: module.declare_func_in_func(helper_ids.array_length_id, &mut ctx.func),
+        aput_ref: module.declare_func_in_func(helper_ids.aput_id, &mut ctx.func),
+        check_cast_ref: module.declare_func_in_func(helper_ids.check_cast_id, &mut ctx.func),
+        iput_ref: module.declare_func_in_func(helper_ids.iput_id, &mut ctx.func),
+        sget_int_ref: module.declare_func_in_func(helper_ids.sget_int_id, &mut ctx.func),
+        sget_obj_ref: module.declare_func_in_func(helper_ids.sget_obj_id, &mut ctx.func),
+        sget_long_ref: module.declare_func_in_func(helper_ids.sget_long_id, &mut ctx.func),
+        invoke_ref: module.declare_func_in_func(helper_ids.invoke_id, &mut ctx.func),
+        move_result_ref: module.declare_func_in_func(helper_ids.move_result_id, &mut ctx.func),
+        return_int_ref: module.declare_func_in_func(helper_ids.return_int_id, &mut ctx.func),
+        return_void_ref: module.declare_func_in_func(helper_ids.return_void_id, &mut ctx.func),
+        return_object_ref: module.declare_func_in_func(helper_ids.return_object_id, &mut ctx.func),
+        new_instance_ref: module.declare_func_in_func(helper_ids.new_instance_id, &mut ctx.func),
+        const_string_ref: module.declare_func_in_func(helper_ids.const_string_id, &mut ctx.func),
+        const_class_ref: module.declare_func_in_func(helper_ids.const_class_id, &mut ctx.func),
+        instance_of_ref: module.declare_func_in_func(helper_ids.instance_of_id, &mut ctx.func),
+        bail_ref: module.declare_func_in_func(helper_ids.bail_id, &mut ctx.func),
+    };
+    build_object_function_ir(
+        ptr,
+        call_conv,
+        &mut ctx.func,
         &mut builder_ctx,
-        "object_method",
+        &helpers,
         ops,
         first_param_reg,
         &[],
         false,
     )?;
+    let func_id = module
+        .declare_function("object_method", Linkage::Export, &ctx.func.signature)
+        .ok()?;
+    module.define_function(func_id, &mut ctx).ok()?;
+    module.clear_context(&mut ctx);
+    module.finalize_definitions().ok()?;
+    let entry = module.get_finalized_function(func_id);
     Some(CompiledObjectMethod {
         _module: module,
         entry,
@@ -2094,17 +3141,17 @@ pub fn compile_object_method(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn define_object_method(
-    module: &mut JITModule,
-    helpers: &ObjectHelperIds,
-    ctx: &mut cranelift_codegen::Context,
+fn build_object_function_ir(
+    ptr: types::Type,
+    call_conv: cranelift_codegen::isa::CallConv,
+    func: &mut cranelift_codegen::ir::Function,
     builder_ctx: &mut FunctionBuilderContext,
-    name: &str,
+    helpers: &ObjectFuncRefs,
     ops: &[ObjectOp],
     first_param_reg: u16,
-    invokes: &[CompiledInvoke],
+    invokes: &[SendInvoke],
     direct_frame: bool,
-) -> Option<(*const u8, u16, usize)> {
+) -> Option<(u16, usize, u8)> {
     use cranelift_codegen::ir::condcodes::IntCC;
 
     if ops.is_empty() {
@@ -2146,47 +3193,51 @@ fn define_object_method(
         }
     }
 
-    module.clear_context(ctx);
-    let ptr = module.target_config().pointer_type();
-    ctx.func.signature.params.push(AbiParam::new(ptr));
-    if direct_frame {
-        ctx.func.signature.params.push(AbiParam::new(ptr));
-        ctx.func.signature.params.push(AbiParam::new(ptr));
-        ctx.func.signature.params.push(AbiParam::new(ptr));
-        ctx.func.signature.params.push(AbiParam::new(ptr));
-    }
-    ctx.func.signature.returns.push(AbiParam::new(types::I32));
+    let direct_safe = if direct_frame {
+        compute_direct_safe(ops)
+    } else {
+        0
+    };
 
-    let mut fb = FunctionBuilder::new(&mut ctx.func, builder_ctx);
-    let get_ref = module.declare_func_in_func(helpers.get_id, fb.func);
-    let set_ref = module.declare_func_in_func(helpers.set_id, fb.func);
-    let get_long_ref = module.declare_func_in_func(helpers.get_long_id, fb.func);
-    let set_long_ref = module.declare_func_in_func(helpers.set_long_id, fb.func);
-    let get_float_bits_ref = module.declare_func_in_func(helpers.get_float_bits_id, fb.func);
-    let set_float_bits_ref = module.declare_func_in_func(helpers.set_float_bits_id, fb.func);
-    let iget_ref = module.declare_func_in_func(helpers.iget_id, fb.func);
-    let aget_ref = module.declare_func_in_func(helpers.aget_id, fb.func);
-    let aget_wide_ref = module.declare_func_in_func(helpers.aget_wide_id, fb.func);
-    let move_ref = module.declare_func_in_func(helpers.move_id, fb.func);
-    let iget_obj_ref = module.declare_func_in_func(helpers.iget_obj_id, fb.func);
-    let iget_long_ref = module.declare_func_in_func(helpers.iget_long_id, fb.func);
-    let array_length_ref = module.declare_func_in_func(helpers.array_length_id, fb.func);
-    let aput_ref = module.declare_func_in_func(helpers.aput_id, fb.func);
-    let check_cast_ref = module.declare_func_in_func(helpers.check_cast_id, fb.func);
-    let iput_ref = module.declare_func_in_func(helpers.iput_id, fb.func);
-    let sget_int_ref = module.declare_func_in_func(helpers.sget_int_id, fb.func);
-    let sget_obj_ref = module.declare_func_in_func(helpers.sget_obj_id, fb.func);
-    let sget_long_ref = module.declare_func_in_func(helpers.sget_long_id, fb.func);
-    let invoke_ref = module.declare_func_in_func(helpers.invoke_id, fb.func);
-    let move_result_ref = module.declare_func_in_func(helpers.move_result_id, fb.func);
-    let return_int_ref = module.declare_func_in_func(helpers.return_int_id, fb.func);
-    let return_void_ref = module.declare_func_in_func(helpers.return_void_id, fb.func);
-    let return_object_ref = module.declare_func_in_func(helpers.return_object_id, fb.func);
-    let new_instance_ref = module.declare_func_in_func(helpers.new_instance_id, fb.func);
-    let const_string_ref = module.declare_func_in_func(helpers.const_string_id, fb.func);
-    let const_class_ref = module.declare_func_in_func(helpers.const_class_id, fb.func);
-    let instance_of_ref = module.declare_func_in_func(helpers.instance_of_id, fb.func);
-    let bail_ref = module.declare_func_in_func(helpers.bail_id, fb.func);
+    let mut fb = FunctionBuilder::new(func, builder_ctx);
+    let direct_call_sig = if direct_frame {
+        let mut sig = cranelift_codegen::ir::Signature::new(call_conv);
+        for _ in 0..6 {
+            sig.params.push(AbiParam::new(ptr));
+        }
+        sig.returns.push(AbiParam::new(types::I32));
+        Some(fb.import_signature(sig))
+    } else {
+        None
+    };
+    let get_ref = helpers.get_ref;
+    let set_ref = helpers.set_ref;
+    let get_long_ref = helpers.get_long_ref;
+    let set_long_ref = helpers.set_long_ref;
+    let get_float_bits_ref = helpers.get_float_bits_ref;
+    let set_float_bits_ref = helpers.set_float_bits_ref;
+    let iget_ref = helpers.iget_ref;
+    let aget_ref = helpers.aget_ref;
+    let aget_wide_ref = helpers.aget_wide_ref;
+    let move_ref = helpers.move_ref;
+    let iget_obj_ref = helpers.iget_obj_ref;
+    let iget_long_ref = helpers.iget_long_ref;
+    let array_length_ref = helpers.array_length_ref;
+    let aput_ref = helpers.aput_ref;
+    let check_cast_ref = helpers.check_cast_ref;
+    let iput_ref = helpers.iput_ref;
+    let sget_int_ref = helpers.sget_int_ref;
+    let sget_obj_ref = helpers.sget_obj_ref;
+    let sget_long_ref = helpers.sget_long_ref;
+    let invoke_ref = helpers.invoke_ref;
+    let move_result_ref = helpers.move_result_ref;
+    let return_int_ref = helpers.return_int_ref;
+    let return_void_ref = helpers.return_void_ref;
+    let return_object_ref = helpers.return_object_ref;
+    let new_instance_ref = helpers.new_instance_ref;
+    let const_string_ref = helpers.const_string_ref;
+    let const_class_ref = helpers.const_class_ref;
+    let bail_ref = helpers.bail_ref;
 
     let entry = fb.create_block();
     fb.append_block_params_for_function_params(entry);
@@ -2201,10 +3252,27 @@ fn define_object_method(
     } else {
         None
     };
+    let invoke_caches_ptr = direct_frame.then(|| fb.block_params(entry)[5]);
     let mut field_site_idx: u32 = 0;
 
     let exit_block = fb.create_block();
     let exit_status = fb.append_block_param(exit_block, types::I32);
+    let direct_retry_block = (direct_safe != 0).then(|| fb.create_block());
+    let direct_call_slots = (direct_frame && !invokes.is_empty()).then(|| {
+        (
+            fb.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 4, 2)),
+            fb.create_sized_stack_slot(StackSlotData::new(
+                StackSlotKind::ExplicitSlot,
+                u32::from(DIRECT_CALL_MAX_REGS),
+                3,
+            )),
+            fb.create_sized_stack_slot(StackSlotData::new(
+                StackSlotKind::ExplicitSlot,
+                u32::from(DIRECT_CALL_MAX_REGS) * 8,
+                3,
+            )),
+        )
+    });
 
     let mut op_block: HashMap<usize, Block> = HashMap::new();
     for (index, leader) in is_leader.iter().enumerate() {
@@ -2240,7 +3308,17 @@ fn define_object_method(
     fb.ins().jump(op_block[&0], &[]);
 
     let reg = |fb: &mut FunctionBuilder, r: u16| fb.ins().iconst(types::I32, i64::from(r));
+    let guard_direct_slow = |fb: &mut FunctionBuilder| {
+        if let Some(retry_block) = direct_retry_block {
+            let is_direct = fb.ins().load(types::I8, MemFlags::trusted(), env, 1);
+            let rt_block = fb.create_block();
+            fb.ins().brif(is_direct, retry_block, &[], rt_block, &[]);
+            fb.switch_to_block(rt_block);
+            fb.seal_block(rt_block);
+        }
+    };
     let emit_bail_jump = |fb: &mut FunctionBuilder, pc: u32| {
+        guard_direct_slow(fb);
         let pcv = fb.ins().iconst(types::I32, i64::from(pc));
         let call = fb.ins().call(bail_ref, &[env, pcv]);
         let status = fb.inst_results(call)[0];
@@ -2873,6 +3951,7 @@ fn define_object_method(
 
                     fb.switch_to_block(slow_block);
                     fb.seal_block(slow_block);
+                    guard_direct_slow(&mut fb);
                     let d = reg(&mut fb, *dst);
                     let o = reg(&mut fb, *obj);
                     let f = fb.ins().iconst(types::I32, i64::from(*field_index));
@@ -3045,6 +4124,7 @@ fn define_object_method(
 
                     fb.switch_to_block(slow_block);
                     fb.seal_block(slow_block);
+                    guard_direct_slow(&mut fb);
                     let d = reg(&mut fb, *dst);
                     let a = reg(&mut fb, *array);
                     let i = reg(&mut fb, *index);
@@ -3155,6 +4235,7 @@ fn define_object_method(
 
                     fb.switch_to_block(slow_block);
                     fb.seal_block(slow_block);
+                    guard_direct_slow(&mut fb);
                     let d = reg(&mut fb, *dst);
                     let a = reg(&mut fb, *array);
                     let i = reg(&mut fb, *index);
@@ -3380,6 +4461,7 @@ fn define_object_method(
 
                     fb.switch_to_block(slow_block);
                     fb.seal_block(slow_block);
+                    guard_direct_slow(&mut fb);
                     let d = reg(&mut fb, *dst);
                     let o = reg(&mut fb, *obj);
                     let f = fb.ins().iconst(types::I32, i64::from(*field_index));
@@ -3513,6 +4595,7 @@ fn define_object_method(
 
                     fb.switch_to_block(slow_block);
                     fb.seal_block(slow_block);
+                    guard_direct_slow(&mut fb);
                     let d = reg(&mut fb, *dst);
                     let o = reg(&mut fb, *obj);
                     let f = fb.ins().iconst(types::I32, i64::from(*field_index));
@@ -3600,6 +4683,7 @@ fn define_object_method(
 
                     fb.switch_to_block(slow_block);
                     fb.seal_block(slow_block);
+                    guard_direct_slow(&mut fb);
                     let d = reg(&mut fb, *dst);
                     let a = reg(&mut fb, *array);
                     let pcv = fb.ins().iconst(types::I32, i64::from(pc));
@@ -3818,6 +4902,7 @@ fn define_object_method(
 
                     fb.switch_to_block(slow_block);
                     fb.seal_block(slow_block);
+                    guard_direct_slow(&mut fb);
                     let a = reg(&mut fb, *array);
                     let i = reg(&mut fb, *index);
                     let s = reg(&mut fb, *src);
@@ -3916,6 +5001,7 @@ fn define_object_method(
 
                     fb.switch_to_block(slow_block);
                     fb.seal_block(slow_block);
+                    guard_direct_slow(&mut fb);
                     let r = reg(&mut fb, *value_reg);
                     let t = fb.ins().iconst(types::I32, i64::from(*type_index));
                     let pcv = fb.ins().iconst(types::I32, i64::from(pc));
@@ -4081,6 +5167,7 @@ fn define_object_method(
 
                     fb.switch_to_block(slow_block);
                     fb.seal_block(slow_block);
+                    guard_direct_slow(&mut fb);
                     let v = reg(&mut fb, *val);
                     let o = reg(&mut fb, *obj);
                     let f = fb.ins().iconst(types::I32, i64::from(*field_index));
@@ -4171,14 +5258,126 @@ fn define_object_method(
                 type_index,
                 ..
             } => {
-                let d = reg(&mut fb, *dst);
-                let r = reg(&mut fb, *value_reg);
-                let t = fb.ins().iconst(types::I32, i64::from(*type_index));
-                let pcv = fb.ins().iconst(types::I32, i64::from(pc));
-                let call = fb.ins().call(instance_of_ref, &[env, d, r, t, pcv]);
-                let status = fb.inst_results(call)[0];
-                check_status(&mut fb, status, exit_block);
-                reload(&mut fb, *dst);
+                let site = field_site_idx;
+                field_site_idx += 1;
+                if let (Some((tags_ptr, words_ptr)), Some((heap_ptr, field_caches_ptr))) =
+                    (frame_ptrs, heap_ptrs)
+                {
+                    let tag = fb.ins().load(
+                        types::I8,
+                        MemFlags::trusted(),
+                        tags_ptr,
+                        i32::from(*value_reg),
+                    );
+                    let is_null = fb.ins().icmp_imm(IntCC::Equal, tag, REG_TAG_NULL);
+                    let b_null = fb.create_block();
+                    let b_obj_check = fb.create_block();
+                    let slow_block = fb.create_block();
+                    let done_block = fb.create_block();
+                    fb.ins().brif(is_null, b_null, &[], b_obj_check, &[]);
+
+                    fb.switch_to_block(b_null);
+                    fb.seal_block(b_null);
+                    let zero = fb.ins().iconst(types::I32, 0);
+                    write_reg(&mut fb, *dst, zero);
+                    fb.ins().jump(done_block, &[]);
+
+                    fb.switch_to_block(b_obj_check);
+                    fb.seal_block(b_obj_check);
+                    let is_obj = fb.ins().icmp_imm(IntCC::Equal, tag, REG_TAG_OBJECT);
+                    let b_bounds = fb.create_block();
+                    fb.ins().brif(is_obj, b_bounds, &[], slow_block, &[]);
+
+                    fb.switch_to_block(b_bounds);
+                    fb.seal_block(b_bounds);
+                    let obj_id = fb.ins().load(
+                        ptr,
+                        MemFlags::trusted(),
+                        words_ptr,
+                        i32::from(*value_reg) * 8,
+                    );
+                    let objects_len = fb.ins().load(
+                        ptr,
+                        MemFlags::trusted(),
+                        heap_ptr,
+                        std::mem::offset_of!(JitHeapView, objects_len) as i32,
+                    );
+                    let in_objs = fb.ins().icmp(IntCC::UnsignedLessThan, obj_id, objects_len);
+                    let b_hdr = fb.create_block();
+                    fb.ins().brif(in_objs, b_hdr, &[], slow_block, &[]);
+
+                    fb.switch_to_block(b_hdr);
+                    fb.seal_block(b_hdr);
+                    let objects_ptr = fb.ins().load(
+                        ptr,
+                        MemFlags::trusted(),
+                        heap_ptr,
+                        std::mem::offset_of!(JitHeapView, objects_ptr) as i32,
+                    );
+                    let hdr_off = fb
+                        .ins()
+                        .imul_imm(obj_id, std::mem::size_of::<JitObjectHeader>() as i64);
+                    let hdr_ptr = fb.ins().iadd(objects_ptr, hdr_off);
+                    let hdr_layout = fb.ins().load(
+                        types::I32,
+                        MemFlags::trusted(),
+                        hdr_ptr,
+                        std::mem::offset_of!(JitObjectHeader, layout) as i32,
+                    );
+                    let cache_off =
+                        (site as i32) * (std::mem::size_of::<JitFieldCacheSlot>() as i32);
+                    let cached_layout = fb.ins().load(
+                        types::I32,
+                        MemFlags::trusted(),
+                        field_caches_ptr,
+                        cache_off + (std::mem::offset_of!(JitFieldCacheSlot, layout) as i32),
+                    );
+                    let layout_ok = fb.ins().icmp(IntCC::Equal, hdr_layout, cached_layout);
+                    let b_fast = fb.create_block();
+                    fb.ins().brif(layout_ok, b_fast, &[], slow_block, &[]);
+
+                    fb.switch_to_block(b_fast);
+                    fb.seal_block(b_fast);
+                    let cached_res = fb.ins().load(
+                        types::I32,
+                        MemFlags::trusted(),
+                        field_caches_ptr,
+                        cache_off + (std::mem::offset_of!(JitFieldCacheSlot, slot) as i32),
+                    );
+                    write_reg(&mut fb, *dst, cached_res);
+                    fb.ins().jump(done_block, &[]);
+
+                    fb.switch_to_block(slow_block);
+                    fb.seal_block(slow_block);
+                    guard_direct_slow(&mut fb);
+                    let d = reg(&mut fb, *dst);
+                    let r = reg(&mut fb, *value_reg);
+                    let t = fb.ins().iconst(types::I32, i64::from(*type_index));
+                    let pcv = fb.ins().iconst(types::I32, i64::from(pc));
+                    let sv = fb.ins().iconst(types::I32, i64::from(site));
+                    let call = fb
+                        .ins()
+                        .call(helpers.instance_of_ref, &[env, d, r, t, pcv, sv]);
+                    let status = fb.inst_results(call)[0];
+                    check_status(&mut fb, status, exit_block);
+                    reload(&mut fb, *dst);
+                    fb.ins().jump(done_block, &[]);
+
+                    fb.switch_to_block(done_block);
+                    fb.seal_block(done_block);
+                } else {
+                    let d = reg(&mut fb, *dst);
+                    let r = reg(&mut fb, *value_reg);
+                    let t = fb.ins().iconst(types::I32, i64::from(*type_index));
+                    let pcv = fb.ins().iconst(types::I32, i64::from(pc));
+                    let sv = fb.ins().iconst(types::I32, i64::from(site));
+                    let call = fb
+                        .ins()
+                        .call(helpers.instance_of_ref, &[env, d, r, t, pcv, sv]);
+                    let status = fb.inst_results(call)[0];
+                    check_status(&mut fb, status, exit_block);
+                    reload(&mut fb, *dst);
+                }
             }
             ObjectOp::Move { dst, src } => {
                 if let Some((tags_ptr, words_ptr)) = frame_ptrs {
@@ -4212,6 +5411,7 @@ fn define_object_method(
 
                     fb.switch_to_block(slow_block);
                     fb.seal_block(slow_block);
+                    guard_direct_slow(&mut fb);
                     let d = reg(&mut fb, *dst);
                     let s_ = reg(&mut fb, *src);
                     fb.ins().call(move_ref, &[env, d, s_]);
@@ -4227,12 +5427,19 @@ fn define_object_method(
             }
             ObjectOp::Invoke { .. } => {
                 flush_all(&mut fb);
+                let mut result_info: Option<(u16, bool)> = None;
+                let mut unfused_move_result = false;
                 let (site, packed_result) = if direct_frame {
                     let idx = *invoke_index_by_pc.get(&pc)?;
                     let packed = match ops.get(index + 1) {
                         Some(ObjectOp::MoveResult { dst, wide, .. }) if !is_leader[index + 1] => {
                             skip_next = true;
+                            result_info = Some((*dst, *wide));
                             (1u32 << 16) | (u32::from(*dst) << 1) | u32::from(*wide)
+                        }
+                        Some(ObjectOp::MoveResult { .. }) => {
+                            unfused_move_result = true;
+                            0
                         }
                         _ => 0,
                     };
@@ -4240,13 +5447,376 @@ fn define_object_method(
                 } else {
                     (pc, 0)
                 };
-                let site_v = fb.ins().iconst(types::I32, i64::from(site));
-                let res_v = fb.ins().iconst(types::I32, i64::from(packed_result));
-                let call = fb.ins().call(invoke_ref, &[env, site_v, res_v]);
-                let status = fb.inst_results(call)[0];
-                check_status(&mut fb, status, exit_block);
+                if let (
+                    Some((tags_ptr, words_ptr)),
+                    Some((heap_ptr, _)),
+                    Some(ic_base),
+                    Some(sig_direct),
+                    Some((direct_env_slot, callee_tags_slot, callee_words_slot)),
+                    false,
+                ) = (
+                    frame_ptrs,
+                    heap_ptrs,
+                    invoke_caches_ptr,
+                    direct_call_sig,
+                    direct_call_slots,
+                    unfused_move_result,
+                ) {
+                    let invoke = &invokes[site as usize];
+                    let slow_block = fb.create_block();
+                    let done_block = fb.create_block();
+                    let cur_depth = fb.ins().load(types::I8, MemFlags::trusted(), env, 2);
+                    let depth_ok = fb.ins().icmp_imm(
+                        IntCC::UnsignedLessThan,
+                        cur_depth,
+                        DIRECT_CALL_MAX_DEPTH,
+                    );
+                    let b_slot = fb.create_block();
+                    fb.ins().brif(depth_ok, b_slot, &[], slow_block, &[]);
+
+                    fb.switch_to_block(b_slot);
+                    fb.seal_block(b_slot);
+                    let slot_off =
+                        (site as i32) * (std::mem::size_of::<JitInvokeCacheSlot>() as i32);
+                    let ds = fb.ins().load(
+                        types::I8,
+                        MemFlags::trusted(),
+                        ic_base,
+                        slot_off + (std::mem::offset_of!(JitInvokeCacheSlot, direct_safe) as i32),
+                    );
+                    let ds_nz = fb.ins().icmp_imm(IntCC::NotEqual, ds, 0);
+                    let cur_is_direct = fb.ins().load(types::I8, MemFlags::trusted(), env, 1);
+                    let ds_sum = fb.ins().iadd(ds, cur_is_direct);
+                    let ds_ok = fb.ins().icmp_imm(IntCC::UnsignedLessThanOrEqual, ds_sum, 2);
+                    let slot_ok = fb.ins().band(ds_nz, ds_ok);
+                    let b_recv = fb.create_block();
+                    fb.ins().brif(slot_ok, b_recv, &[], slow_block, &[]);
+
+                    fb.switch_to_block(b_recv);
+                    fb.seal_block(b_recv);
+                    let is_virtual = matches!(
+                        invoke.kind,
+                        crate::dex_interpreter::DexInvokeKind::Virtual
+                            | crate::dex_interpreter::DexInvokeKind::Interface
+                    );
+                    let b_args = if is_virtual {
+                        let Some(&arg0) = invoke.argument_registers.first() else {
+                            return None;
+                        };
+                        let rtag = fb.ins().load(
+                            types::I8,
+                            MemFlags::trusted(),
+                            tags_ptr,
+                            i32::from(arg0),
+                        );
+                        let is_obj = fb.ins().icmp_imm(IntCC::Equal, rtag, REG_TAG_OBJECT);
+                        let b_obj_bounds = fb.create_block();
+                        fb.ins().brif(is_obj, b_obj_bounds, &[], slow_block, &[]);
+
+                        fb.switch_to_block(b_obj_bounds);
+                        fb.seal_block(b_obj_bounds);
+                        let obj_id =
+                            fb.ins()
+                                .load(ptr, MemFlags::trusted(), words_ptr, i32::from(arg0) * 8);
+                        let objects_len = fb.ins().load(
+                            ptr,
+                            MemFlags::trusted(),
+                            heap_ptr,
+                            std::mem::offset_of!(JitHeapView, objects_len) as i32,
+                        );
+                        let in_objs = fb.ins().icmp(IntCC::UnsignedLessThan, obj_id, objects_len);
+                        let b_obj_layout = fb.create_block();
+                        fb.ins().brif(in_objs, b_obj_layout, &[], slow_block, &[]);
+
+                        fb.switch_to_block(b_obj_layout);
+                        fb.seal_block(b_obj_layout);
+                        let objects_ptr = fb.ins().load(
+                            ptr,
+                            MemFlags::trusted(),
+                            heap_ptr,
+                            std::mem::offset_of!(JitHeapView, objects_ptr) as i32,
+                        );
+                        let hdr_off = fb
+                            .ins()
+                            .imul_imm(obj_id, std::mem::size_of::<JitObjectHeader>() as i64);
+                        let hdr_ptr = fb.ins().iadd(objects_ptr, hdr_off);
+                        let hdr_layout = fb.ins().load(
+                            types::I32,
+                            MemFlags::trusted(),
+                            hdr_ptr,
+                            std::mem::offset_of!(JitObjectHeader, layout) as i32,
+                        );
+                        let exp_layout = fb.ins().load(
+                            types::I32,
+                            MemFlags::trusted(),
+                            ic_base,
+                            slot_off
+                                + (std::mem::offset_of!(JitInvokeCacheSlot, expected_layout)
+                                    as i32),
+                        );
+                        let layout_ok = fb.ins().icmp(IntCC::Equal, hdr_layout, exp_layout);
+                        let next = fb.create_block();
+                        fb.ins().brif(layout_ok, next, &[], slow_block, &[]);
+                        fb.switch_to_block(next);
+                        fb.seal_block(next);
+                        next
+                    } else {
+                        b_recv
+                    };
+                    let _ = b_args;
+
+                    let mut arg_tags = Vec::with_capacity(invoke.argument_registers.len());
+                    let mut all_unboxed: Option<cranelift_codegen::ir::Value> = None;
+                    for &arg_reg in &invoke.argument_registers {
+                        let atag = fb.ins().load(
+                            types::I8,
+                            MemFlags::trusted(),
+                            tags_ptr,
+                            i32::from(arg_reg),
+                        );
+                        arg_tags.push(atag);
+                        let shifted = fb.ins().iadd_imm(atag, -1);
+                        let is_prim = fb
+                            .ins()
+                            .icmp_imm(IntCC::UnsignedLessThanOrEqual, shifted, 3);
+                        let is_obj = fb.ins().icmp_imm(IntCC::Equal, atag, REG_TAG_OBJECT);
+                        let ok = fb.ins().bor(is_prim, is_obj);
+                        all_unboxed = Some(match all_unboxed {
+                            Some(prev) => fb.ins().band(prev, ok),
+                            None => ok,
+                        });
+                    }
+                    if let Some(args_ok) = all_unboxed {
+                        let b_call = fb.create_block();
+                        fb.ins().brif(args_ok, b_call, &[], slow_block, &[]);
+                        fb.switch_to_block(b_call);
+                        fb.seal_block(b_call);
+                    }
+
+                    let c_env = fb.ins().stack_addr(ptr, direct_env_slot, 0);
+                    let c_tags = fb.ins().stack_addr(ptr, callee_tags_slot, 0);
+                    let c_words = fb.ins().stack_addr(ptr, callee_words_slot, 0);
+                    let zero8 = fb.ins().iconst(types::I8, 0);
+                    let one8 = fb.ins().iconst(types::I8, 1);
+                    let next_depth = fb.ins().iadd_imm(cur_depth, 1);
+                    fb.ins().store(MemFlags::trusted(), zero8, c_env, 0);
+                    fb.ins().store(MemFlags::trusted(), one8, c_env, 1);
+                    fb.ins().store(MemFlags::trusted(), next_depth, c_env, 2);
+                    fb.ins().store(MemFlags::trusted(), zero8, c_env, 3);
+
+                    let int_tags_8 = fb.ins().iconst(types::I64, 0x0202_0202_0202_0202u64 as i64);
+                    for chunk in 0..4 {
+                        fb.ins()
+                            .store(MemFlags::trusted(), int_tags_8, c_tags, chunk * 8);
+                    }
+                    let first_param_u16 = fb.ins().load(
+                        types::I16,
+                        MemFlags::trusted(),
+                        ic_base,
+                        slot_off
+                            + (std::mem::offset_of!(JitInvokeCacheSlot, first_param_reg) as i32),
+                    );
+                    let first_param = fb.ins().uextend(ptr, first_param_u16);
+                    let c_arg_tags = fb.ins().iadd(c_tags, first_param);
+                    let first_param_words = fb.ins().ishl_imm(first_param, 3);
+                    let c_arg_words = fb.ins().iadd(c_words, first_param_words);
+                    for (arg_i, (&arg_reg, atag)) in
+                        invoke.argument_registers.iter().zip(arg_tags).enumerate()
+                    {
+                        let aword = fb.ins().load(
+                            types::I64,
+                            MemFlags::trusted(),
+                            words_ptr,
+                            i32::from(arg_reg) * 8,
+                        );
+                        fb.ins()
+                            .store(MemFlags::trusted(), atag, c_arg_tags, arg_i as i32);
+                        fb.ins()
+                            .store(MemFlags::trusted(), aword, c_arg_words, (arg_i as i32) * 8);
+                    }
+                    let callee_entry = fb.ins().load(
+                        ptr,
+                        MemFlags::trusted(),
+                        ic_base,
+                        slot_off + (std::mem::offset_of!(JitInvokeCacheSlot, entry) as i32),
+                    );
+                    let callee_fc = fb.ins().load(
+                        ptr,
+                        MemFlags::trusted(),
+                        ic_base,
+                        slot_off
+                            + (std::mem::offset_of!(JitInvokeCacheSlot, callee_field_caches)
+                                as i32),
+                    );
+                    let callee_ic = fb.ins().load(
+                        ptr,
+                        MemFlags::trusted(),
+                        ic_base,
+                        slot_off
+                            + (std::mem::offset_of!(JitInvokeCacheSlot, callee_invoke_caches)
+                                as i32),
+                    );
+                    let call = fb.ins().call_indirect(
+                        sig_direct,
+                        callee_entry,
+                        &[c_env, c_tags, c_words, heap_ptr, callee_fc, callee_ic],
+                    );
+                    let d_status = fb.inst_results(call)[0];
+                    let is_retry = fb.ins().icmp_imm(
+                        IntCC::Equal,
+                        d_status,
+                        i64::from(JIT_STATUS_DIRECT_RETRY),
+                    );
+                    let b_ret = fb.create_block();
+                    fb.ins().brif(is_retry, slow_block, &[], b_ret, &[]);
+
+                    fb.switch_to_block(b_ret);
+                    fb.seal_block(b_ret);
+                    let c_inv = fb.ins().load(types::I8, MemFlags::trusted(), c_env, 0);
+                    let old_inv = fb.ins().load(types::I8, MemFlags::trusted(), env, 0);
+                    let merged_inv = fb.ins().bor(old_inv, c_inv);
+                    fb.ins().store(MemFlags::trusted(), merged_inv, env, 0);
+                    match result_info {
+                        None => {
+                            let is_void = fb.ins().icmp_imm(
+                                IntCC::Equal,
+                                d_status,
+                                i64::from(JIT_STATUS_RETURN_VOID),
+                            );
+                            let hi = fb.ins().ushr_imm(d_status, 16);
+                            let is_prim = fb.ins().icmp_imm(
+                                IntCC::Equal,
+                                hi,
+                                i64::from(JIT_STATUS_RETURN_PRIM_TAG),
+                            );
+                            let is_obj = fb.ins().icmp_imm(
+                                IntCC::Equal,
+                                hi,
+                                i64::from(JIT_STATUS_RETURN_OBJ_TAG),
+                            );
+                            let ok0 = fb.ins().bor(is_void, is_prim);
+                            let ok = fb.ins().bor(ok0, is_obj);
+                            fb.ins().brif(ok, done_block, &[], slow_block, &[]);
+                        }
+                        Some((dst, false)) => {
+                            let hi = fb.ins().ushr_imm(d_status, 16);
+                            let is_prim = fb.ins().icmp_imm(
+                                IntCC::Equal,
+                                hi,
+                                i64::from(JIT_STATUS_RETURN_PRIM_TAG),
+                            );
+                            let is_obj = fb.ins().icmp_imm(
+                                IntCC::Equal,
+                                hi,
+                                i64::from(JIT_STATUS_RETURN_OBJ_TAG),
+                            );
+                            let hi_ok = fb.ins().bor(is_prim, is_obj);
+                            let b_rval = fb.create_block();
+                            fb.ins().brif(hi_ok, b_rval, &[], slow_block, &[]);
+
+                            fb.switch_to_block(b_rval);
+                            fb.seal_block(b_rval);
+                            let src_u32 = fb.ins().band_imm(d_status, 0xffff);
+                            let src_ext = fb.ins().uextend(ptr, src_u32);
+                            let rtag_addr = fb.ins().iadd(c_tags, src_ext);
+                            let rtag = fb.ins().load(types::I8, MemFlags::trusted(), rtag_addr, 0);
+                            let rshifted = fb.ins().iadd_imm(rtag, -1);
+                            let rprim =
+                                fb.ins()
+                                    .icmp_imm(IntCC::UnsignedLessThanOrEqual, rshifted, 3);
+                            let robj = fb.ins().icmp_imm(IntCC::Equal, rtag, REG_TAG_OBJECT);
+                            let r_ok = fb.ins().bor(rprim, robj);
+                            let b_store = fb.create_block();
+                            fb.ins().brif(r_ok, b_store, &[], slow_block, &[]);
+
+                            fb.switch_to_block(b_store);
+                            fb.seal_block(b_store);
+                            let rword_off = fb.ins().ishl_imm(src_ext, 3);
+                            let rword_addr = fb.ins().iadd(c_words, rword_off);
+                            let rword =
+                                fb.ins()
+                                    .load(types::I64, MemFlags::trusted(), rword_addr, 0);
+                            fb.ins()
+                                .store(MemFlags::trusted(), rtag, tags_ptr, i32::from(dst));
+                            fb.ins().store(
+                                MemFlags::trusted(),
+                                rword,
+                                words_ptr,
+                                i32::from(dst) * 8,
+                            );
+                            fb.ins().jump(done_block, &[]);
+                        }
+                        Some((dst, true)) => {
+                            let hi = fb.ins().ushr_imm(d_status, 16);
+                            let is_prim = fb.ins().icmp_imm(
+                                IntCC::Equal,
+                                hi,
+                                i64::from(JIT_STATUS_RETURN_PRIM_TAG),
+                            );
+                            let b_rval = fb.create_block();
+                            fb.ins().brif(is_prim, b_rval, &[], slow_block, &[]);
+
+                            fb.switch_to_block(b_rval);
+                            fb.seal_block(b_rval);
+                            let src_u32 = fb.ins().band_imm(d_status, 0xffff);
+                            let src_ext = fb.ins().uextend(ptr, src_u32);
+                            let rtag_addr = fb.ins().iadd(c_tags, src_ext);
+                            let rtag = fb.ins().load(types::I8, MemFlags::trusted(), rtag_addr, 0);
+                            let is_long = fb.ins().icmp_imm(IntCC::Equal, rtag, REG_TAG_LONG);
+                            let b_store = fb.create_block();
+                            fb.ins().brif(is_long, b_store, &[], slow_block, &[]);
+
+                            fb.switch_to_block(b_store);
+                            fb.seal_block(b_store);
+                            let rword_off = fb.ins().ishl_imm(src_ext, 3);
+                            let rword_addr = fb.ins().iadd(c_words, rword_off);
+                            let rword =
+                                fb.ins()
+                                    .load(types::I64, MemFlags::trusted(), rword_addr, 0);
+                            let ltag = fb.ins().iconst(types::I8, REG_TAG_LONG);
+                            fb.ins()
+                                .store(MemFlags::trusted(), ltag, tags_ptr, i32::from(dst));
+                            fb.ins()
+                                .store(MemFlags::trusted(), ltag, tags_ptr, i32::from(dst) + 1);
+                            fb.ins().store(
+                                MemFlags::trusted(),
+                                rword,
+                                words_ptr,
+                                i32::from(dst) * 8,
+                            );
+                            fb.ins().store(
+                                MemFlags::trusted(),
+                                rword,
+                                words_ptr,
+                                (i32::from(dst) + 1) * 8,
+                            );
+                            fb.ins().jump(done_block, &[]);
+                        }
+                    }
+
+                    fb.switch_to_block(slow_block);
+                    fb.seal_block(slow_block);
+                    guard_direct_slow(&mut fb);
+                    let site_v = fb.ins().iconst(types::I32, i64::from(site));
+                    let res_v = fb.ins().iconst(types::I32, i64::from(packed_result));
+                    let call = fb.ins().call(invoke_ref, &[env, site_v, res_v]);
+                    let status = fb.inst_results(call)[0];
+                    check_status(&mut fb, status, exit_block);
+                    fb.ins().jump(done_block, &[]);
+
+                    fb.switch_to_block(done_block);
+                    fb.seal_block(done_block);
+                } else {
+                    guard_direct_slow(&mut fb);
+                    let site_v = fb.ins().iconst(types::I32, i64::from(site));
+                    let res_v = fb.ins().iconst(types::I32, i64::from(packed_result));
+                    let call = fb.ins().call(invoke_ref, &[env, site_v, res_v]);
+                    let status = fb.inst_results(call)[0];
+                    check_status(&mut fb, status, exit_block);
+                }
             }
             ObjectOp::MoveResult { dst, wide, .. } => {
+                guard_direct_slow(&mut fb);
                 let d = reg(&mut fb, *dst);
                 let w = fb.ins().iconst(types::I32, i64::from(*wide));
                 let pcv = fb.ins().iconst(types::I32, i64::from(pc));
@@ -4479,23 +6049,20 @@ fn define_object_method(
     flush_all(&mut fb);
     fb.ins().return_(&[exit_status]);
     fb.seal_block(exit_block);
+    if let Some(retry_block) = direct_retry_block {
+        fb.switch_to_block(retry_block);
+        let retry = fb
+            .ins()
+            .iconst(types::I32, i64::from(JIT_STATUS_DIRECT_RETRY));
+        fb.ins().return_(&[retry]);
+        fb.seal_block(retry_block);
+    }
     for block in op_block.values() {
         fb.seal_block(*block);
     }
     fb.finalize();
 
-    let func_id = module
-        .declare_function(name, Linkage::Export, &ctx.func.signature)
-        .ok()?;
-    module.define_function(func_id, ctx).ok()?;
-    module.clear_context(ctx);
-    module.finalize_definitions().ok()?;
-
-    Some((
-        module.get_finalized_function(func_id),
-        min_register_count,
-        field_site_idx as usize,
-    ))
+    Some((min_register_count, field_site_idx as usize, direct_safe))
 }
 
 // cite: art dex_instruction_list.h#INVOKE_VIRTUAL, INVOKE_SUPER, INVOKE_DIRECT, INVOKE_STATIC, INVOKE_INTERFACE
@@ -4759,9 +6326,11 @@ pub fn decode_object_subset_with_meta(
 pub struct CompiledMeta {
     pub deopt: HashMap<u32, Vec<crate::dex3oat::deopt::ResumePoint>>,
     pub invokes: Vec<CompiledInvoke>,
-    pub invoke_caches: Vec<std::cell::RefCell<Option<Box<dyn std::any::Any>>>>,
+    pub invoke_caches: Box<[std::cell::UnsafeCell<JitInvokeCacheSlot>]>,
+    pub invoke_targets: Box<[std::cell::UnsafeCell<Option<Box<dyn std::any::Any>>>]>,
     pub field_caches: Box<[std::cell::UnsafeCell<JitFieldCacheSlot>]>,
     pub register_count: u16,
+    pub direct_safe: u8,
 }
 
 impl CompiledMeta {
@@ -4771,14 +6340,19 @@ impl CompiledMeta {
         register_count: u16,
     ) -> Self {
         let invoke_caches = (0..invokes.len())
-            .map(|_| std::cell::RefCell::new(None))
+            .map(|_| std::cell::UnsafeCell::new(JitInvokeCacheSlot::default()))
+            .collect();
+        let invoke_targets = (0..invokes.len())
+            .map(|_| std::cell::UnsafeCell::new(None))
             .collect();
         Self {
             deopt,
             invokes,
             invoke_caches,
+            invoke_targets,
             field_caches: Box::new([]),
             register_count,
+            direct_safe: 0,
         }
     }
 
@@ -4792,6 +6366,11 @@ impl CompiledMeta {
     pub fn field_caches_ptr(&self) -> *const JitFieldCacheSlot {
         self.field_caches.as_ptr() as *const JitFieldCacheSlot
     }
+
+    #[inline]
+    pub fn invoke_caches_ptr(&self) -> *const JitInvokeCacheSlot {
+        self.invoke_caches.as_ptr() as *const JitInvokeCacheSlot
+    }
 }
 
 #[cfg(test)]
@@ -4802,6 +6381,249 @@ enum ObjectJitEntry {
 }
 
 impl JitCache {
+    pub fn enable_aot_recording(&mut self) {
+        self.record_aot = true;
+    }
+
+    // cite: art oat_file.cc#OatFile::Setup
+    pub fn load_aot_cache(
+        &mut self,
+        path: &std::path::Path,
+        dex_checksum: u64,
+        abi: ObjectMethodAbi,
+    ) -> usize {
+        let Ok(bytes) = std::fs::read(path) else {
+            return 0;
+        };
+        let Some(entries) = deserialize_aot_cache(&bytes, dex_checksum) else {
+            return 0;
+        };
+        if entries.is_empty() {
+            return 0;
+        }
+        let blob_refs: Vec<&CompiledCodeBlob> = entries.iter().map(|(_, b, _)| b).collect();
+        let Some(fns) = self.code_slabs.install_batch(&blob_refs, abi) else {
+            return 0;
+        };
+        let count = fns.len();
+        for (((dex_idx, code_off), blob, meta), func) in entries.into_iter().zip(fns) {
+            let meta = std::rc::Rc::new(meta);
+            self.preloaded
+                .insert((dex_idx, code_off), (func, std::rc::Rc::clone(&meta)));
+            if self.record_aot {
+                self.aot_entries.push(((dex_idx, code_off), blob, meta));
+            }
+        }
+        trace::event(
+            "jit",
+            format!("loaded {count} AOT native methods from {}", path.display()),
+        );
+        count
+    }
+
+    #[inline]
+    pub fn preloaded_object(
+        &self,
+        dex_file_index: usize,
+        code_offset: u32,
+    ) -> Option<(CompiledObjectFn, std::rc::Rc<CompiledMeta>)> {
+        self.preloaded
+            .get(&(dex_file_index, code_offset))
+            .map(|(f, m)| (*f, std::rc::Rc::clone(m)))
+    }
+
+    // cite: art oat_writer.cc#OatWriter::WriteOatDexFiles
+    pub fn save_aot_cache(
+        &mut self,
+        path: &std::path::Path,
+        dex_checksum: u64,
+        abi: ObjectMethodAbi,
+    ) {
+        if self.has_ready() {
+            let _ = self.drain_ready(abi);
+        }
+        if !self.aot_dirty || self.aot_entries.is_empty() {
+            return;
+        }
+        if let Some(parent) = path.parent() {
+            if std::fs::create_dir_all(parent).is_err() {
+                return;
+            }
+        }
+        let bytes = serialize_aot_cache(dex_checksum, &self.aot_entries);
+        let tmp_path = path.with_extension("wart.tmp");
+        if std::fs::write(&tmp_path, &bytes).is_ok() && std::fs::rename(&tmp_path, path).is_ok() {
+            self.aot_dirty = false;
+            trace::event(
+                "jit",
+                format!(
+                    "saved {} AOT native methods ({} bytes) to {}",
+                    self.aot_entries.len(),
+                    bytes.len(),
+                    path.display()
+                ),
+            );
+        } else {
+            let _ = std::fs::remove_file(&tmp_path);
+        }
+    }
+
+    #[inline]
+    pub fn has_ready(&self) -> bool {
+        self.bg
+            .as_ref()
+            .is_some_and(BackgroundObjectCompiler::has_ready)
+    }
+
+    pub fn submit_object_ops_async(
+        &mut self,
+        dex_file_index: usize,
+        code_offset: u32,
+        first_param_reg: u16,
+        ops: Vec<ObjectOp>,
+        meta: CompiledMeta,
+    ) -> bool {
+        let key = (dex_file_index, code_offset);
+        if self.pending_meta.contains_key(&key) {
+            return true;
+        }
+        let invokes: Vec<SendInvoke> = meta.invokes.iter().map(SendInvoke::from).collect();
+        let bg = self.bg.get_or_insert_with(BackgroundObjectCompiler::new);
+        if !bg.submit(CompileJob {
+            key,
+            ops,
+            first_param_reg,
+            invokes,
+        }) {
+            return false;
+        }
+        self.pending_meta.insert(key, meta);
+        true
+    }
+
+    #[cfg(test)]
+    pub fn submit_object_async(
+        &mut self,
+        dex_file_index: usize,
+        code_offset: u32,
+        instructions: &[u16],
+        first_param_reg: u16,
+        dex3oat_ops: impl FnOnce() -> Option<(Vec<ObjectOp>, CompiledMeta)>,
+    ) -> bool {
+        let key = (dex_file_index, code_offset);
+        if self.pending_meta.contains_key(&key) {
+            return true;
+        }
+        let Some((ops, meta)) =
+            dex3oat_ops().or_else(|| decode_object_subset_with_meta(instructions))
+        else {
+            return false;
+        };
+        self.submit_object_ops_async(dex_file_index, code_offset, first_param_reg, ops, meta)
+    }
+
+    pub fn drain_ready(
+        &mut self,
+        abi: ObjectMethodAbi,
+    ) -> Vec<(
+        (usize, u32),
+        Option<(CompiledObjectFn, std::rc::Rc<CompiledMeta>)>,
+    )> {
+        let Some(bg) = self.bg.as_ref() else {
+            return Vec::new();
+        };
+        if !bg.has_ready() {
+            return Vec::new();
+        }
+        let done = bg.drain_done();
+        if done.is_empty() {
+            return Vec::new();
+        }
+        let mut ready_blobs: Vec<((usize, u32), CompiledCodeBlob, CompiledMeta)> = Vec::new();
+        let mut results: Vec<(
+            (usize, u32),
+            Option<(CompiledObjectFn, std::rc::Rc<CompiledMeta>)>,
+        )> = Vec::with_capacity(done.len());
+        for item in done {
+            let Some(mut meta) = self.pending_meta.remove(&item.key) else {
+                continue;
+            };
+            match item.blob {
+                Some(blob) => {
+                    meta.register_count = meta.register_count.max(blob.min_regs);
+                    meta.set_field_cache_count(blob.field_sites);
+                    meta.direct_safe = blob.direct_safe;
+                    ready_blobs.push((item.key, blob, meta));
+                }
+                None => {
+                    results.push((item.key, None));
+                }
+            }
+        }
+        if !ready_blobs.is_empty() {
+            let blob_refs: Vec<&CompiledCodeBlob> = ready_blobs.iter().map(|(_, b, _)| b).collect();
+            if let Some(fns) = self.code_slabs.install_batch(&blob_refs, abi) {
+                for ((key, blob, meta), func) in ready_blobs.into_iter().zip(fns) {
+                    trace::event(
+                        "jit",
+                        format!("compiled object method dex={} offset={}", key.0, key.1),
+                    );
+                    let meta = std::rc::Rc::new(meta);
+                    if self.record_aot {
+                        self.aot_entries
+                            .push((key, blob, std::rc::Rc::clone(&meta)));
+                        self.aot_dirty = true;
+                    }
+                    results.push((key, Some((func, meta))));
+                }
+            } else {
+                for (key, _, _) in ready_blobs {
+                    results.push((key, None));
+                }
+            }
+        }
+        results
+    }
+
+    pub fn compile_object_ops_now(
+        &mut self,
+        dex_file_index: usize,
+        code_offset: u32,
+        first_param_reg: u16,
+        abi: ObjectMethodAbi,
+        ops: Vec<ObjectOp>,
+        mut deopt_map: CompiledMeta,
+    ) -> Option<(CompiledObjectFn, std::rc::Rc<CompiledMeta>)> {
+        if self.blob_compiler.is_none() {
+            self.blob_compiler = BlobCompiler::new();
+        }
+        let send_invokes: Vec<SendInvoke> =
+            deopt_map.invokes.iter().map(SendInvoke::from).collect();
+        let blob = self
+            .blob_compiler
+            .as_mut()?
+            .compile(&ops, first_param_reg, &send_invokes)?;
+        let compiled = self.code_slabs.install_one(&blob, abi)?;
+        deopt_map.register_count = deopt_map.register_count.max(blob.min_regs);
+        deopt_map.set_field_cache_count(blob.field_sites);
+        deopt_map.direct_safe = blob.direct_safe;
+        let meta = std::rc::Rc::new(deopt_map);
+        if self.record_aot {
+            self.aot_entries.push((
+                (dex_file_index, code_offset),
+                blob,
+                std::rc::Rc::clone(&meta),
+            ));
+            self.aot_dirty = true;
+        }
+        trace::event(
+            "jit",
+            format!("compiled object method dex={dex_file_index} offset={code_offset}"),
+        );
+        Some((compiled, meta))
+    }
+
+    #[cfg(test)]
     pub fn compile_object_now(
         &mut self,
         dex_file_index: usize,
@@ -4811,26 +6633,16 @@ impl JitCache {
         abi: ObjectMethodAbi,
         dex3oat_ops: impl FnOnce() -> Option<(Vec<ObjectOp>, CompiledMeta)>,
     ) -> Option<(CompiledObjectFn, std::rc::Rc<CompiledMeta>)> {
-        if self.shared_object.is_none() {
-            self.shared_object = SharedObjectCompiler::new(abi);
-        }
-        let (compiled, meta) = dex3oat_ops()
-            .or_else(|| decode_object_subset_with_meta(instructions))
-            .and_then(|(ops, mut deopt_map)| {
-                self.shared_object
-                    .as_mut()?
-                    .compile(&ops, first_param_reg, &deopt_map.invokes)
-                    .map(|(c, min_regs, field_sites)| {
-                        deopt_map.register_count = deopt_map.register_count.max(min_regs);
-                        deopt_map.set_field_cache_count(field_sites);
-                        (c, deopt_map)
-                    })
-            })?;
-        trace::event(
-            "jit",
-            format!("compiled object method dex={dex_file_index} offset={code_offset}"),
-        );
-        Some((compiled, std::rc::Rc::new(meta)))
+        let (ops, deopt_map) =
+            dex3oat_ops().or_else(|| decode_object_subset_with_meta(instructions))?;
+        self.compile_object_ops_now(
+            dex_file_index,
+            code_offset,
+            first_param_reg,
+            abi,
+            ops,
+            deopt_map,
+        )
     }
 
     #[cfg(test)]
@@ -4854,30 +6666,16 @@ impl JitCache {
                 if *count < hot_method_threshold() {
                     return None;
                 }
-                if self.shared_object.is_none() {
-                    self.shared_object = SharedObjectCompiler::new(abi);
-                }
-                let compiled = dex3oat_ops()
-                    .or_else(|| decode_object_subset_with_meta(instructions))
-                    .and_then(|(ops, mut deopt_map)| {
-                        self.shared_object
-                            .as_mut()?
-                            .compile(&ops, first_param_reg, &deopt_map.invokes)
-                            .map(|(c, min_regs, field_sites)| {
-                                deopt_map.register_count = deopt_map.register_count.max(min_regs);
-                                deopt_map.set_field_cache_count(field_sites);
-                                (c, deopt_map)
-                            })
-                    });
+                let compiled = self.compile_object_now(
+                    dex_file_index,
+                    code_offset,
+                    instructions,
+                    first_param_reg,
+                    abi,
+                    dex3oat_ops,
+                );
                 match compiled {
                     Some((compiled, meta)) => {
-                        trace::event(
-                            "jit",
-                            format!(
-                                "compiled object method dex={dex_file_index} offset={code_offset}"
-                            ),
-                        );
-                        let meta = std::rc::Rc::new(meta);
                         self.object_entries.insert(
                             key,
                             ObjectJitEntry::Compiled(compiled, std::rc::Rc::clone(&meta)),
@@ -5240,7 +7038,12 @@ mod tests {
     }
 
     #[repr(C)]
+    #[repr(C)]
     struct MockEnv {
+        invoked: u8,
+        is_direct: u8,
+        direct_depth: u8,
+        _pad: u8,
         regs: [i32; 8],
         fields: std::collections::HashMap<u32, i32>,
         returned: Option<i32>,
@@ -5254,6 +7057,10 @@ mod tests {
 
     fn mock_env(regs: [i32; 8], fields: &[(u32, i32)]) -> MockEnv {
         MockEnv {
+            invoked: 0,
+            is_direct: 0,
+            direct_depth: 0,
+            _pad: 0,
             regs,
             fields: fields.iter().copied().collect(),
             returned: None,
@@ -5456,6 +7263,7 @@ mod tests {
         reg: u32,
         type_index: u32,
         _pc: u32,
+        _site: u32,
     ) -> i32 {
         let env = unsafe { &mut *(env as *mut MockEnv) };
         env.regs[dst as usize] = i32::from(env.regs[reg as usize] == type_index as i32);
@@ -5976,7 +7784,7 @@ mod tests {
             },
             ObjectOp::Return { src: 0, pc: 8 },
         ];
-        let (compiled, min_regs, _) = compiler.compile(&ops, 1, &[]).expect("compile");
+        let (compiled, min_regs, _, _) = compiler.compile(&ops, 1, &[]).expect("compile");
         assert!(min_regs >= 2);
 
         let heap = JitHeapView::default();
@@ -5989,6 +7797,7 @@ mod tests {
                 tags.as_mut_ptr(),
                 words.as_mut_ptr(),
                 &heap,
+                std::ptr::null(),
                 std::ptr::null(),
             )
         };
@@ -6004,6 +7813,7 @@ mod tests {
                 tags.as_mut_ptr(),
                 words.as_mut_ptr(),
                 &heap,
+                std::ptr::null(),
                 std::ptr::null(),
             )
         };
@@ -6077,7 +7887,7 @@ mod tests {
             },
             ObjectOp::Return { src: 6, pc: 2 },
         ];
-        let (cmp_fn, _, _) = compiler.compile(&cmp_ops, 2, &[]).expect("compile cmp");
+        let (cmp_fn, _, _, _) = compiler.compile(&cmp_ops, 2, &[]).expect("compile cmp");
         let heap = JitHeapView::default();
         let mut env = mock_env([0; 8], &[]);
         for (lhs, rhs, expected) in [(10i64, 20i64, -1i32), (20, 20, 0), (30, 20, 1)] {
@@ -6097,6 +7907,7 @@ mod tests {
                     tags.as_mut_ptr(),
                     words.as_mut_ptr(),
                     &heap,
+                    std::ptr::null(),
                     std::ptr::null(),
                 )
             };
@@ -6118,7 +7929,7 @@ mod tests {
             },
             ObjectOp::Return { src: 0, pc: 8 },
         ];
-        let (div_fn, _, _) = compiler.compile(&div_ops, 1, &[]).expect("compile div");
+        let (div_fn, _, _, _) = compiler.compile(&div_ops, 1, &[]).expect("compile div");
         let mut tags = [REG_TAG_INT as u8; 3];
         let mut words = [0u64, i32::MIN as u32 as u64, (-1i32) as u32 as u64];
         let status = unsafe {
@@ -6127,6 +7938,7 @@ mod tests {
                 tags.as_mut_ptr(),
                 words.as_mut_ptr(),
                 &heap,
+                std::ptr::null(),
                 std::ptr::null(),
             )
         };
@@ -6140,6 +7952,7 @@ mod tests {
                 tags.as_mut_ptr(),
                 words.as_mut_ptr(),
                 &heap,
+                std::ptr::null(),
                 std::ptr::null(),
             )
         };
@@ -6185,7 +7998,7 @@ mod tests {
             },
             ObjectOp::Return { src: 2, pc: 4 },
         ];
-        let (arr_fn, _, field_sites) = compiler
+        let (arr_fn, _, field_sites, _) = compiler
             .compile(&array_ops, 4, &[])
             .expect("compile array ops");
         assert_eq!(field_sites, 0);
@@ -6216,8 +8029,16 @@ mod tests {
         #[repr(C)]
         struct TestEnv {
             invoked: u8,
+            is_direct: u8,
+            direct_depth: u8,
+            _pad: u8,
         }
-        let mut test_env = TestEnv { invoked: 0 };
+        let mut test_env = TestEnv {
+            invoked: 0,
+            is_direct: 0,
+            direct_depth: 0,
+            _pad: 0,
+        };
         let mut tags = [
             0u8,
             0,
@@ -6236,6 +8057,7 @@ mod tests {
                 tags.as_mut_ptr(),
                 words.as_mut_ptr(),
                 &heap,
+                std::ptr::null(),
                 std::ptr::null(),
             )
         };
@@ -6274,7 +8096,7 @@ mod tests {
             },
             ObjectOp::Return { src: 1, pc: 3 },
         ];
-        let (fld_fn, _, field_sites) = compiler
+        let (fld_fn, _, field_sites, _) = compiler
             .compile(&field_ops, 4, &[])
             .expect("compile field ops");
         assert_eq!(field_sites, 3);
@@ -6311,6 +8133,7 @@ mod tests {
                 words.as_mut_ptr(),
                 &heap,
                 field_caches.as_ptr(),
+                std::ptr::null(),
             )
         };
         assert_eq!(status, (JIT_STATUS_RETURN_PRIM_TAG << 16) | 1);
@@ -6417,7 +8240,7 @@ mod tests {
             },
             ObjectOp::ReturnObject { src: 2 },
         ];
-        let (func, _, field_sites) = compiler.compile(&ops, 4, &[]).expect("compile object ops");
+        let (func, _, field_sites, _) = compiler.compile(&ops, 4, &[]).expect("compile object ops");
         assert_eq!(field_sites, 3);
 
         let mut obj1_tags = [REG_TAG_OBJECT as u8, REG_TAG_NULL as u8];
@@ -6462,8 +8285,16 @@ mod tests {
         #[repr(C)]
         struct TestEnv {
             invoked: u8,
+            is_direct: u8,
+            direct_depth: u8,
+            _pad: u8,
         }
-        let mut test_env = TestEnv { invoked: 0 };
+        let mut test_env = TestEnv {
+            invoked: 0,
+            is_direct: 0,
+            direct_depth: 0,
+            _pad: 0,
+        };
         let mut tags = [
             0u8,
             0,
@@ -6481,6 +8312,7 @@ mod tests {
                 words.as_mut_ptr(),
                 &heap,
                 field_caches.as_ptr(),
+                std::ptr::null(),
             )
         };
         assert_eq!(status, (JIT_STATUS_RETURN_OBJ_TAG << 16) | 2);
@@ -6493,5 +8325,377 @@ mod tests {
         assert_eq!(tags[2], REG_TAG_OBJECT as u8);
         assert_eq!(words[2], 2);
         assert_eq!(test_env.invoked, 1);
+    }
+
+    // cite: art quick_trampoline_entrypoints.cc#artQuickResolutionTrampoline
+    #[test]
+    fn shared_compiler_direct_jit_to_jit_calls_execute_without_ffi() {
+        extern "C" fn panic_invoke(_env: *mut std::ffi::c_void, _site: u32, _res: u32) -> i32 {
+            panic!("direct JIT-to-JIT call should not hit rt_invoke FFI");
+        }
+        let mut abi = mock_abi();
+        abi.invoke = panic_invoke;
+        let mut compiler = SharedObjectCompiler::new(abi).expect("shared compiler");
+
+        let getter_ops = vec![
+            ObjectOp::IgetInt {
+                dst: 0,
+                obj: 1,
+                field_index: 10,
+                pc: 0,
+            },
+            ObjectOp::BinOpLit {
+                dst: 0,
+                src: 0,
+                literal: 7,
+                kind: JitLitOp::Add,
+                pc: 1,
+            },
+            ObjectOp::Return { src: 0, pc: 2 },
+        ];
+        let (getter_fn, _, getter_fs, getter_ds) = compiler
+            .compile(&getter_ops, 1, &[])
+            .expect("compile getter");
+        assert_eq!(getter_fs, 1);
+        assert_eq!(getter_ds, 1);
+
+        let setter_ops = vec![
+            ObjectOp::IputField {
+                val: 1,
+                obj: 0,
+                field_index: 10,
+                pc: 0,
+            },
+            ObjectOp::ReturnVoid,
+        ];
+        let (setter_fn, _, setter_fs, setter_ds) = compiler
+            .compile(&setter_ops, 0, &[])
+            .expect("compile setter");
+        assert_eq!(setter_fs, 1);
+        assert_eq!(setter_ds, 2);
+
+        let caller_invokes = vec![
+            CompiledInvoke {
+                pc: 0,
+                kind: crate::dex_interpreter::DexInvokeKind::Virtual,
+                range: false,
+                method_index: 1,
+                argument_registers: smallvec::smallvec![2],
+                declaring_class_descriptor: None,
+            },
+            CompiledInvoke {
+                pc: 2,
+                kind: crate::dex_interpreter::DexInvokeKind::Virtual,
+                range: false,
+                method_index: 2,
+                argument_registers: smallvec::smallvec![2, 0],
+                declaring_class_descriptor: None,
+            },
+        ];
+        let caller_ops = vec![
+            ObjectOp::Invoke { pc: 0 },
+            ObjectOp::MoveResult {
+                dst: 0,
+                wide: false,
+                pc: 1,
+            },
+            ObjectOp::Invoke { pc: 2 },
+            ObjectOp::Return { src: 0, pc: 3 },
+        ];
+        let (caller_fn, _, _, _) = compiler
+            .compile(&caller_ops, 2, &caller_invokes)
+            .expect("compile caller");
+
+        let mut obj_tags = [REG_TAG_INT as u8];
+        let mut obj_words = [35u64];
+        let objects = [
+            JitObjectHeader::default(),
+            JitObjectHeader {
+                tags: obj_tags.as_mut_ptr(),
+                words: obj_words.as_mut_ptr(),
+                layout: 4,
+                len: 1,
+            },
+        ];
+        let heap = JitHeapView {
+            objects_ptr: objects.as_ptr(),
+            objects_len: objects.len(),
+            arrays_ptr: std::ptr::null(),
+            arrays_len: 0,
+        };
+        let getter_fc = [JitFieldCacheSlot { layout: 4, slot: 0 }];
+        let setter_fc = [JitFieldCacheSlot { layout: 4, slot: 0 }];
+        let caller_ic = [
+            JitInvokeCacheSlot {
+                expected_layout: 4,
+                register_count: 2,
+                first_param_reg: 1,
+                direct_safe: getter_ds,
+                entry: getter_fn.entry_ptr(),
+                callee_field_caches: getter_fc.as_ptr(),
+                callee_invoke_caches: std::ptr::null(),
+                target: std::ptr::null(),
+            },
+            JitInvokeCacheSlot {
+                expected_layout: 4,
+                register_count: 2,
+                first_param_reg: 0,
+                direct_safe: setter_ds,
+                entry: setter_fn.entry_ptr(),
+                callee_field_caches: setter_fc.as_ptr(),
+                callee_invoke_caches: std::ptr::null(),
+                target: std::ptr::null(),
+            },
+        ];
+        #[repr(C)]
+        struct TestEnv {
+            invoked: u8,
+            is_direct: u8,
+            direct_depth: u8,
+            _pad: u8,
+        }
+        let mut test_env = TestEnv {
+            invoked: 0,
+            is_direct: 0,
+            direct_depth: 0,
+            _pad: 0,
+        };
+        let mut tags = [0u8, 0, REG_TAG_OBJECT as u8];
+        let mut words = [0u64, 0, 1];
+        let status = unsafe {
+            caller_fn.call_direct(
+                &mut test_env as *mut TestEnv as *mut std::ffi::c_void,
+                tags.as_mut_ptr(),
+                words.as_mut_ptr(),
+                &heap,
+                std::ptr::null(),
+                caller_ic.as_ptr(),
+            )
+        };
+        assert_eq!(status, (JIT_STATUS_RETURN_PRIM_TAG << 16) | 0);
+        assert_eq!(words[0] as u32 as i32, 42);
+        assert_eq!(obj_words[0] as u32 as i32, 42);
+        assert_eq!(test_env.invoked, 1);
+    }
+
+    // cite: art interpreter_switch_impl-inl.h#INSTANCE_OF
+    #[test]
+    fn shared_compiler_inlines_instance_of_without_ffi() {
+        extern "C" fn panic_instance_of(
+            _env: *mut std::ffi::c_void,
+            _dst: u32,
+            _reg: u32,
+            _type_index: u32,
+            _pc: u32,
+            _site: u32,
+        ) -> i32 {
+            panic!("inline InstanceOf should not hit FFI");
+        }
+        let mut abi = mock_abi();
+        abi.instance_of = panic_instance_of;
+        let mut compiler = SharedObjectCompiler::new(abi).expect("shared compiler");
+        let ops = vec![
+            ObjectOp::InstanceOf {
+                dst: 0,
+                reg: 1,
+                type_index: 5,
+                pc: 0,
+            },
+            ObjectOp::Return { src: 0, pc: 1 },
+        ];
+        let (func, _, field_sites, direct_safe) =
+            compiler.compile(&ops, 1, &[]).expect("compile instanceof");
+        assert_eq!(field_sites, 1);
+        assert_eq!(direct_safe, 1);
+
+        let objects = [
+            JitObjectHeader::default(),
+            JitObjectHeader {
+                tags: std::ptr::null_mut(),
+                words: std::ptr::null_mut(),
+                layout: 12,
+                len: 0,
+            },
+        ];
+        let heap = JitHeapView {
+            objects_ptr: objects.as_ptr(),
+            objects_len: objects.len(),
+            arrays_ptr: std::ptr::null(),
+            arrays_len: 0,
+        };
+        let field_caches = [JitFieldCacheSlot {
+            layout: 12,
+            slot: 1,
+        }];
+        #[repr(C)]
+        struct TestEnv {
+            invoked: u8,
+            is_direct: u8,
+            direct_depth: u8,
+            _pad: u8,
+        }
+        let mut test_env = TestEnv {
+            invoked: 0,
+            is_direct: 0,
+            direct_depth: 0,
+            _pad: 0,
+        };
+        let mut tags = [0u8, REG_TAG_OBJECT as u8];
+        let mut words = [0u64, 1];
+        let status = unsafe {
+            func.call_direct(
+                &mut test_env as *mut TestEnv as *mut std::ffi::c_void,
+                tags.as_mut_ptr(),
+                words.as_mut_ptr(),
+                &heap,
+                field_caches.as_ptr(),
+                std::ptr::null(),
+            )
+        };
+        assert_eq!(status, (JIT_STATUS_RETURN_PRIM_TAG << 16) | 0);
+        assert_eq!(words[0] as u32 as i32, 1);
+
+        let mut null_tags = [0u8, REG_TAG_NULL as u8];
+        let mut null_words = [0u64, 0];
+        let status = unsafe {
+            func.call_direct(
+                &mut test_env as *mut TestEnv as *mut std::ffi::c_void,
+                null_tags.as_mut_ptr(),
+                null_words.as_mut_ptr(),
+                &heap,
+                field_caches.as_ptr(),
+                std::ptr::null(),
+            )
+        };
+        assert_eq!(status, (JIT_STATUS_RETURN_PRIM_TAG << 16) | 0);
+        assert_eq!(null_words[0] as u32 as i32, 0);
+    }
+
+    // cite: art oat_writer.cc#OatWriter::WriteOatDexFiles
+    // cite: art oat_file.cc#OatFile::Setup
+    #[test]
+    fn aot_native_cache_roundtrip_loads_and_executes() {
+        let dir =
+            std::env::temp_dir().join(format!("winedroid_aot_roundtrip_{}", std::process::id()));
+        let path = dir.join("test_native.wart");
+        let _ = std::fs::remove_file(&path);
+        let checksum = 0x1234_5678_9abc_def0u64;
+        let abi = mock_abi();
+        let ops = vec![
+            ObjectOp::BinOpLit {
+                dst: 0,
+                src: 1,
+                literal: 19,
+                kind: JitLitOp::Add,
+                pc: 0,
+            },
+            ObjectOp::Return { src: 0, pc: 1 },
+        ];
+        let mut writer = JitCache::new();
+        writer.enable_aot_recording();
+        let _ = writer
+            .compile_object_now(0, 0x40, &[], 1, abi, || {
+                Some((
+                    ops.clone(),
+                    CompiledMeta::new(HashMap::new(), Vec::new(), 2),
+                ))
+            })
+            .expect("sync compile");
+        writer.save_aot_cache(&path, checksum, abi);
+        assert!(path.exists());
+
+        let mut reader = JitCache::new();
+        assert_eq!(reader.load_aot_cache(&path, checksum, abi), 1);
+        let (func, meta) = reader.preloaded_object(0, 0x40).expect("preloaded fn");
+        assert_eq!(meta.direct_safe, 1);
+        let heap = JitHeapView::default();
+        #[repr(C)]
+        struct TestEnv {
+            invoked: u8,
+            is_direct: u8,
+            direct_depth: u8,
+            _pad: u8,
+        }
+        let mut test_env = TestEnv {
+            invoked: 0,
+            is_direct: 0,
+            direct_depth: 0,
+            _pad: 0,
+        };
+        let mut tags = [0u8, REG_TAG_INT as u8];
+        let mut words = [0u64, 23];
+        let status = unsafe {
+            func.call_direct(
+                &mut test_env as *mut TestEnv as *mut std::ffi::c_void,
+                tags.as_mut_ptr(),
+                words.as_mut_ptr(),
+                &heap,
+                std::ptr::null(),
+                std::ptr::null(),
+            )
+        };
+        assert_eq!(status, (JIT_STATUS_RETURN_PRIM_TAG << 16) | 0);
+        assert_eq!(words[0] as u32 as i32, 42);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // cite: art thread_pool.cc#ThreadPoolWorker::Run
+    #[test]
+    fn background_compiler_compiles_and_drains_asynchronously() {
+        let abi = mock_abi();
+        let ops = vec![
+            ObjectOp::BinOpLit {
+                dst: 0,
+                src: 1,
+                literal: 100,
+                kind: JitLitOp::Add,
+                pc: 0,
+            },
+            ObjectOp::Return { src: 0, pc: 1 },
+        ];
+        let mut cache = JitCache::new();
+        assert!(cache.submit_object_async(0, 0x80, &[], 1, || {
+            Some((
+                ops.clone(),
+                CompiledMeta::new(HashMap::new(), Vec::new(), 2),
+            ))
+        }));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !cache.has_ready() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let drained = cache.drain_ready(abi);
+        assert_eq!(drained.len(), 1);
+        let (key, compiled) = &drained[0];
+        assert_eq!(*key, (0, 0x80));
+        let (func, _meta) = compiled.as_ref().expect("background compile result");
+        let heap = JitHeapView::default();
+        #[repr(C)]
+        struct TestEnv {
+            invoked: u8,
+            is_direct: u8,
+            direct_depth: u8,
+            _pad: u8,
+        }
+        let mut test_env = TestEnv {
+            invoked: 0,
+            is_direct: 0,
+            direct_depth: 0,
+            _pad: 0,
+        };
+        let mut tags = [0u8, REG_TAG_INT as u8];
+        let mut words = [0u64, 7];
+        let status = unsafe {
+            func.call_direct(
+                &mut test_env as *mut TestEnv as *mut std::ffi::c_void,
+                tags.as_mut_ptr(),
+                words.as_mut_ptr(),
+                &heap,
+                std::ptr::null(),
+                std::ptr::null(),
+            )
+        };
+        assert_eq!(status, (JIT_STATUS_RETURN_PRIM_TAG << 16) | 0);
+        assert_eq!(words[0] as u32 as i32, 107);
     }
 }

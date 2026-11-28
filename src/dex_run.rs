@@ -45,8 +45,9 @@ mod host_actions;
 mod invocation;
 #[cfg(all(feature = "jit", not(target_family = "wasm")))]
 pub(crate) use runtime::{
-    JitArrayHeader, JitFieldCacheSlot, JitHeapView, JitObjectHeader, ARRAY_KIND_INT,
-    ARRAY_KIND_LONG, ARRAY_KIND_NONE, ARRAY_KIND_OBJECT,
+    JitArrayHeader, JitFieldCacheSlot, JitHeapView, JitInvokeCacheSlot, JitObjectHeader,
+    ARRAY_KIND_INT, ARRAY_KIND_LONG, ARRAY_KIND_NONE, ARRAY_KIND_OBJECT, INVOKE_CACHE_DIRECT,
+    INVOKE_CACHE_EMPTY,
 };
 mod java_big_decimal;
 mod java_primitives;
@@ -448,6 +449,23 @@ struct DexProgram {
     jit_cache: RefCell<crate::jit::JitCache>,
     #[cfg(all(feature = "jit", not(target_family = "wasm")))]
     jit_heap_view: Box<std::cell::UnsafeCell<JitHeapView>>,
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    aot_cache_path: Option<PathBuf>,
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    aot_dex_checksum: u64,
+}
+
+#[cfg(all(feature = "jit", not(target_family = "wasm")))]
+impl Drop for DexProgram {
+    fn drop(&mut self) {
+        if let Some(path) = self.aot_cache_path.as_deref() {
+            self.jit_cache.borrow_mut().save_aot_cache(
+                path,
+                self.aot_dex_checksum,
+                Self::object_method_abi(),
+            );
+        }
+    }
 }
 
 enum RuntimeSqliteConnection {
@@ -659,10 +677,30 @@ impl DexProgram {
         package_name: Option<String>,
         application_class_descriptor: Option<String>,
         apk_path: Option<PathBuf>,
-        _app_data_dir: Option<PathBuf>,
+        app_data_dir: Option<PathBuf>,
         resources: Option<Vec<u8>>,
         config: WinedroidConfig,
     ) -> Self {
+        #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+        let (aot_cache_path, aot_dex_checksum) = if jit_dispatch_enabled()
+            && !jit_cgdiff_enabled()
+            && std::env::var_os("WD_NO_AOT_CACHE").is_none()
+        {
+            let checksum = compute_dex_aot_checksum(&dex_files);
+            let path = aot_cache_dir(apk_path.as_deref(), app_data_dir.as_deref())
+                .map(|dir| dir.join(format!("dex3oat_native_{checksum:016x}.wart")));
+            (path, checksum)
+        } else {
+            (None, 0)
+        };
+        #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+        let mut initial_jit_cache = crate::jit::JitCache::new();
+        #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+        if let Some(path) = aot_cache_path.as_deref() {
+            initial_jit_cache.enable_aot_recording();
+            let _span = trace::stat_span("perf", "jit load native aot cache");
+            initial_jit_cache.load_aot_cache(path, aot_dex_checksum, Self::object_method_abi());
+        }
         let program = Self {
             strict_missing: crate::missing::strict_enabled(),
             dex_files,
@@ -676,7 +714,7 @@ impl DexProgram {
             application_label: None,
             apk_path,
             #[cfg(test)]
-            _test_app_data_dir: _app_data_dir,
+            _test_app_data_dir: app_data_dir,
             #[cfg(test)]
             app_device_data_dir: None,
             default_private_storage:
@@ -686,9 +724,13 @@ impl DexProgram {
             config,
             caches: RefCell::new(DexRuntimeCaches::default()),
             #[cfg(all(feature = "jit", not(target_family = "wasm")))]
-            jit_cache: RefCell::new(crate::jit::JitCache::new()),
+            jit_cache: RefCell::new(initial_jit_cache),
             #[cfg(all(feature = "jit", not(target_family = "wasm")))]
             jit_heap_view: Box::new(std::cell::UnsafeCell::new(JitHeapView::default())),
+            #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+            aot_cache_path,
+            #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+            aot_dex_checksum,
             runtime: RefCell::new(DexRuntimeState::new()),
             object_class_view: Box::new(std::cell::UnsafeCell::new(
                 crate::dex_interpreter::ObjectClassView::default(),
@@ -784,6 +826,16 @@ impl DexProgram {
                     .map_err(|error| method_execution_error(resolved, error))?,
             ))
         };
+
+        #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+        if let Some((compiled, meta)) = self
+            .jit_cache
+            .borrow()
+            .preloaded_object(key.dex_file_index, key.code_offset)
+        {
+            *code.jit_obj.borrow_mut() = Some((compiled, meta));
+            code.jit_state.set(JIT_STATE_COMPILED_OBJ);
+        }
 
         self.caches
             .borrow_mut()
@@ -961,8 +1013,7 @@ impl DexProgram {
             .runtime
             .borrow()
             .instance_fields
-            .object_class_descriptor(object_ref.id)
-            .map(str::to_owned)
+            .object_class_rc(object_ref.id)
         else {
             return Ok(None);
         };
@@ -1021,8 +1072,7 @@ impl DexProgram {
             .runtime
             .borrow()
             .instance_fields
-            .object_class_descriptor(object_ref.id)
-            .map(str::to_owned)
+            .object_class_rc(object_ref.id)
         else {
             return Ok(false);
         };
@@ -1637,6 +1687,20 @@ impl DexProgram {
                 }
                 self.compile_and_execute_values(resolved, code, initial_arguments, depth)
             }
+            JIT_STATE_COMPILING => {
+                if self.jit_cache.borrow().has_ready() {
+                    self.drain_background_jit_completions();
+                    if code.jit_state.get() == JIT_STATE_COMPILED_OBJ {
+                        return self.execute_compiled_object_values(
+                            resolved,
+                            code,
+                            initial_arguments,
+                            depth,
+                        );
+                    }
+                }
+                None
+            }
             JIT_STATE_COMPILED_OBJ => {
                 self.execute_compiled_object_values(resolved, code, initial_arguments, depth)
             }
@@ -1709,10 +1773,10 @@ impl DexProgram {
                 .checked_sub(1)
                 .ok_or_else(|| WinedroidError::new("empty deopt stack"))?;
             let mut codes: Vec<Option<Rc<CachedCodeItem>>> = Vec::with_capacity(stack.len());
-            let mut class_descriptors = Vec::with_capacity(stack.len());
+            let mut class_descriptors: Vec<Rc<str>> = Vec::with_capacity(stack.len());
             for (idx, frame) in stack.iter().enumerate() {
-                let class_descriptor = match frame.declaring_class_descriptor.as_deref() {
-                    Some(descriptor) => descriptor.to_owned(),
+                let class_descriptor = match frame.declaring_class_descriptor.as_ref() {
+                    Some(descriptor) => Rc::clone(descriptor),
                     None if idx == 0 => saved_class_descriptor.clone().ok_or_else(|| {
                         WinedroidError::new("outer deopt frame has no declaring class metadata")
                     })?,
@@ -1740,7 +1804,7 @@ impl DexProgram {
             };
 
             let inner = &stack[inner_idx];
-            handler.current_class_descriptor = Some(class_descriptors[inner_idx].clone());
+            handler.current_class_descriptor = Some(Rc::clone(&class_descriptors[inner_idx]));
             let mut result = match innermost_result {
                 Some(invocation_result) => dex_interpreter::complete_invocation_from_pc(
                     code_at(inner_idx),
@@ -1759,7 +1823,7 @@ impl DexProgram {
                 )?,
             };
             for idx in (0..inner_idx).rev() {
-                handler.current_class_descriptor = Some(class_descriptors[idx].clone());
+                handler.current_class_descriptor = Some(Rc::clone(&class_descriptors[idx]));
                 result = dex_interpreter::complete_invocation_from_pc(
                     code_at(idx),
                     dex_file_index,
@@ -1795,6 +1859,16 @@ impl DexProgram {
                 }
                 self.compile_and_execute_from_frame(resolved, code, invocation, depth)
             }
+            JIT_STATE_COMPILING => {
+                if self.jit_cache.borrow().has_ready() {
+                    self.drain_background_jit_completions();
+                    if code.jit_state.get() == JIT_STATE_COMPILED_OBJ {
+                        return self
+                            .execute_compiled_object_from_frame(resolved, code, invocation, depth);
+                    }
+                }
+                None
+            }
             JIT_STATE_COMPILED_OBJ => {
                 self.execute_compiled_object_from_frame(resolved, code, invocation, depth)
             }
@@ -1808,6 +1882,71 @@ impl DexProgram {
     #[cfg(all(feature = "jit", not(target_family = "wasm")))]
     #[cold]
     #[inline(never)]
+    fn drain_background_jit_completions(&self) {
+        let ready = self
+            .jit_cache
+            .borrow_mut()
+            .drain_ready(Self::object_method_abi());
+        if ready.is_empty() {
+            return;
+        }
+        let caches = self.caches.borrow();
+        for ((dex_file_index, code_offset), result) in ready {
+            let key = CodeItemKey {
+                dex_file_index,
+                code_offset,
+            };
+            let Some(code) = caches.code_items.get(&key) else {
+                continue;
+            };
+            match result {
+                Some((compiled, meta)) => {
+                    *code.jit_obj.borrow_mut() = Some((compiled, meta));
+                    code.jit_state.set(JIT_STATE_COMPILED_OBJ);
+                }
+                None => {
+                    code.jit_state.set(JIT_STATE_UNSUPPORTED);
+                }
+            }
+        }
+    }
+
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    fn build_object_ops_for_code(
+        &self,
+        resolved: &ResolvedMethod,
+        code: &DexCodeItem,
+    ) -> Option<(Vec<crate::jit::ObjectOp>, crate::jit::CompiledMeta)> {
+        let dex3oat = if jit_dex3oat_graph_enabled() {
+            dex3oat_bridge::Dex3oatBridge::new(self, resolved.dex_file_index)
+                .object_ops_graph(resolved, code)
+        } else if jit_dex3oat_jit_enabled() {
+            dex3oat_bridge::Dex3oatBridge::new(self, resolved.dex_file_index)
+                .object_ops(resolved, code)
+        } else {
+            None
+        };
+        dex3oat.or_else(|| crate::jit::decode_object_subset_with_meta(&code.instructions))
+    }
+
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    fn submit_object_for_code(&self, resolved: &ResolvedMethod, code: &DexCodeItem) -> bool {
+        let first_param_reg = code.registers_size.saturating_sub(code.ins_size);
+        let Some((ops, meta)) = self.build_object_ops_for_code(resolved, code) else {
+            return false;
+        };
+        self.jit_cache.borrow_mut().submit_object_ops_async(
+            resolved.dex_file_index,
+            resolved.encoded_method.code_offset,
+            first_param_reg,
+            ops,
+            meta,
+        )
+    }
+
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    #[cold]
+    #[inline(never)]
     fn compile_and_execute_from_frame(
         &self,
         resolved: &ResolvedMethod,
@@ -1815,6 +1954,9 @@ impl DexProgram {
         invocation: &DexInvocationFrame<'_>,
         depth: usize,
     ) -> Option<Result<DexExecutionResult>> {
+        if self.jit_cache.borrow().has_ready() {
+            self.drain_background_jit_completions();
+        }
         let all_int_args = invocation.argument_count() == code.ins_size as usize
             && (0..usize::from(code.ins_size))
                 .all(|index| invocation.read_int_argument(index).is_some());
@@ -1832,12 +1974,20 @@ impl DexProgram {
                     .map(Ok);
             }
         }
-        if let Some((compiled, meta)) = self.compile_object_for_code(resolved, code) {
-            *code.jit_obj.borrow_mut() = Some((compiled, meta));
-            code.jit_state.set(JIT_STATE_COMPILED_OBJ);
-            return self.execute_compiled_object_from_frame(resolved, code, invocation, depth);
+        if jit_sync_enabled() || jit_cgdiff_enabled() {
+            if let Some((compiled, meta)) = self.compile_object_for_code(resolved, code) {
+                *code.jit_obj.borrow_mut() = Some((compiled, meta));
+                code.jit_state.set(JIT_STATE_COMPILED_OBJ);
+                return self.execute_compiled_object_from_frame(resolved, code, invocation, depth);
+            }
+            code.jit_state.set(JIT_STATE_UNSUPPORTED);
+            return None;
         }
-        code.jit_state.set(JIT_STATE_UNSUPPORTED);
+        if self.submit_object_for_code(resolved, code) {
+            code.jit_state.set(JIT_STATE_COMPILING);
+        } else {
+            code.jit_state.set(JIT_STATE_UNSUPPORTED);
+        }
         None
     }
 
@@ -1851,6 +2001,9 @@ impl DexProgram {
         initial_arguments: Option<&[DexValue]>,
         depth: usize,
     ) -> Option<Result<DexExecutionResult>> {
+        if self.jit_cache.borrow().has_ready() {
+            self.drain_background_jit_completions();
+        }
         let all_int_args = match initial_arguments {
             Some(arguments) => {
                 arguments.len() == code.ins_size as usize
@@ -1877,12 +2030,25 @@ impl DexProgram {
         if crate::trace::enabled("dex3oat") {
             dex3oat_bridge::probe_coverage(self, resolved, code, initial_arguments);
         }
-        if let Some((compiled, meta)) = self.compile_object_for_code(resolved, code) {
-            *code.jit_obj.borrow_mut() = Some((compiled, meta));
-            code.jit_state.set(JIT_STATE_COMPILED_OBJ);
-            return self.execute_compiled_object_values(resolved, code, initial_arguments, depth);
+        if jit_sync_enabled() || jit_cgdiff_enabled() {
+            if let Some((compiled, meta)) = self.compile_object_for_code(resolved, code) {
+                *code.jit_obj.borrow_mut() = Some((compiled, meta));
+                code.jit_state.set(JIT_STATE_COMPILED_OBJ);
+                return self.execute_compiled_object_values(
+                    resolved,
+                    code,
+                    initial_arguments,
+                    depth,
+                );
+            }
+            code.jit_state.set(JIT_STATE_UNSUPPORTED);
+            return None;
         }
-        code.jit_state.set(JIT_STATE_UNSUPPORTED);
+        if self.submit_object_for_code(resolved, code) {
+            code.jit_state.set(JIT_STATE_COMPILING);
+        } else {
+            code.jit_state.set(JIT_STATE_UNSUPPORTED);
+        }
         None
     }
 
@@ -1982,23 +2148,14 @@ impl DexProgram {
     ) -> Option<(crate::jit::CompiledObjectFn, Rc<crate::jit::CompiledMeta>)> {
         let abi = Self::object_method_abi();
         let first_param_reg = code.registers_size.saturating_sub(code.ins_size);
-        self.jit_cache.borrow_mut().compile_object_now(
+        let (ops, meta) = self.build_object_ops_for_code(resolved, code)?;
+        self.jit_cache.borrow_mut().compile_object_ops_now(
             resolved.dex_file_index,
             resolved.encoded_method.code_offset,
-            &code.instructions,
             first_param_reg,
             abi,
-            || {
-                if jit_dex3oat_graph_enabled() {
-                    dex3oat_bridge::Dex3oatBridge::new(self, resolved.dex_file_index)
-                        .object_ops_graph(resolved, code)
-                } else if jit_dex3oat_jit_enabled() {
-                    dex3oat_bridge::Dex3oatBridge::new(self, resolved.dex_file_index)
-                        .object_ops(resolved, code)
-                } else {
-                    None
-                }
-            },
+            ops,
+            meta,
         )
     }
 
@@ -2068,7 +2225,9 @@ impl DexProgram {
                     let mut cg_handler = DexRunInvocationHandler {
                         program: self,
                         current_dex_file_index: resolved.dex_file_index,
-                        current_class_descriptor: Some(resolved.class_descriptor.clone()),
+                        current_class_descriptor: Some(Rc::from(
+                            resolved.class_descriptor.as_str(),
+                        )),
                         depth,
                     };
                     dex_interpreter::interpret_code_with_initial_arguments_in_context(
@@ -2128,18 +2287,23 @@ impl DexProgram {
         let mut handler = DexRunInvocationHandler {
             program: self,
             current_dex_file_index: resolved.dex_file_index,
-            current_class_descriptor: Some(resolved.class_descriptor.clone()),
+            current_class_descriptor: Some(Rc::from(resolved.class_descriptor.as_str())),
             depth,
         };
         let heap_ptr = self.jit_heap_view_ptr();
         let field_caches_ptr = meta.field_caches_ptr();
+        let invoke_caches_ptr = meta.invoke_caches_ptr();
         let (tags_ptr, words_ptr) = frame.raw_parts_mut();
         let mut env = JitObjectEnv {
             invoked: 0,
+            is_direct: 0,
+            direct_depth: 0,
+            _pad: 0,
             frame: &mut frame,
             handler: &mut handler,
             invokes: &meta.invokes,
             invoke_caches: &meta.invoke_caches,
+            invoke_targets: &meta.invoke_targets,
             field_caches: &meta.field_caches,
             outcome: None,
             last_result: None,
@@ -2155,6 +2319,7 @@ impl DexProgram {
                 words_ptr,
                 heap_ptr,
                 field_caches_ptr,
+                invoke_caches_ptr,
             )
         };
         let JitObjectEnv {
@@ -2442,7 +2607,7 @@ impl DexProgram {
         let mut invocation_handler = DexRunInvocationHandler {
             program: self,
             current_dex_file_index: resolved.dex_file_index,
-            current_class_descriptor: Some(resolved.class_descriptor.clone()),
+            current_class_descriptor: Some(Rc::from(resolved.class_descriptor.as_str())),
             depth,
         };
 
@@ -2567,7 +2732,7 @@ impl DexProgram {
         let mut invocation_handler = DexRunInvocationHandler {
             program: self,
             current_dex_file_index: resolved.dex_file_index,
-            current_class_descriptor: Some(resolved.class_descriptor.clone()),
+            current_class_descriptor: Some(Rc::from(resolved.class_descriptor.as_str())),
             depth,
         };
         dex_interpreter::interpret_code_with_frame_in_context(
@@ -3280,8 +3445,7 @@ impl DexProgram {
                 DexParkedStep::Frame(frame) => {
                     let resume_result =
                         std::mem::replace(&mut invocation_result, DexInvocationResult::Void);
-                    let current_class_descriptor =
-                        frame.current_class_descriptor().map(str::to_owned);
+                    let current_class_descriptor = frame.current_class_descriptor().map(Rc::from);
                     let mut invocation_handler = DexRunInvocationHandler {
                         program: self,
                         current_dex_file_index: frame.dex_file_index(),
@@ -4561,7 +4725,7 @@ impl DexProgram {
 struct DexRunInvocationHandler<'a> {
     program: &'a DexProgram,
     current_dex_file_index: usize,
-    current_class_descriptor: Option<String>,
+    current_class_descriptor: Option<Rc<str>>,
     depth: usize,
 }
 
@@ -4584,9 +4748,47 @@ fn jit_cgdiff_enabled() -> bool {
 }
 
 #[cfg(all(feature = "jit", not(target_family = "wasm")))]
-#[derive(Clone)]
+fn jit_sync_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var_os("WD_JIT_SYNC").is_some())
+}
+
+#[cfg(all(feature = "jit", not(target_family = "wasm")))]
+fn compute_dex_aot_checksum(dex_files: &[DexFile]) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut mix = |bytes: &[u8]| {
+        for &b in bytes {
+            hash ^= u64::from(b);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+    };
+    mix(&(dex_files.len() as u64).to_le_bytes());
+    for dex in dex_files {
+        mix(dex.source_name().as_bytes());
+        mix(dex.header_signature());
+    }
+    hash
+}
+
+// cite: art oat_file_assistant.cc#OatFileAssistant
+#[cfg(all(feature = "jit", not(target_family = "wasm")))]
+fn aot_cache_dir(apk_path: Option<&Path>, app_data_dir: Option<&Path>) -> Option<PathBuf> {
+    if let Some(app_dir) = apk_path
+        .filter(|path| path.file_name().and_then(|name| name.to_str()) == Some("source.apk"))
+        .and_then(Path::parent)
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        return Some(app_dir.join("oat"));
+    }
+    app_data_dir
+        .and_then(Path::parent)
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .map(|parent| parent.join("oat"))
+}
+
+#[cfg(all(feature = "jit", not(target_family = "wasm")))]
 struct JitInvokeCache {
-    receiver_descriptor: Option<Rc<str>>,
+    class_descriptor: Rc<str>,
     resolved: Rc<ResolvedMethod>,
     code: Rc<CachedCodeItem>,
     compiled: crate::jit::CompiledObjectFn,
@@ -4599,10 +4801,14 @@ struct JitInvokeCache {
 #[repr(C)]
 struct JitObjectEnv<'a, 'b> {
     invoked: u8,
+    is_direct: u8,
+    direct_depth: u8,
+    _pad: u8,
     frame: &'a mut DexFrame,
     handler: &'a mut DexRunInvocationHandler<'b>,
     invokes: &'a [crate::jit::CompiledInvoke],
-    invoke_caches: &'a [std::cell::RefCell<Option<Box<dyn std::any::Any>>>],
+    invoke_caches: &'a [std::cell::UnsafeCell<JitInvokeCacheSlot>],
+    invoke_targets: &'a [std::cell::UnsafeCell<Option<Box<dyn std::any::Any>>>],
     field_caches: &'a [std::cell::UnsafeCell<JitFieldCacheSlot>],
     outcome: Option<DexExecutionResult>,
     last_result: Option<DexPendingResult>,
@@ -5297,6 +5503,7 @@ extern "C" fn jit_rt_sget_long(
     }
 }
 
+// cite: art interpreter_switch_impl-inl.h#INSTANCE_OF
 #[cfg(all(feature = "jit", not(target_family = "wasm")))]
 extern "C" fn jit_rt_instance_of(
     env: *mut std::ffi::c_void,
@@ -5304,8 +5511,38 @@ extern "C" fn jit_rt_instance_of(
     reg: u32,
     type_index: u32,
     pc: u32,
+    site: u32,
 ) -> i32 {
     let env = unsafe { &mut *(env as *mut JitObjectEnv) };
+    if let (Ok(dst_reg), Ok(src_reg)) = (u16::try_from(dst), u16::try_from(reg)) {
+        if let Ok(Some(src_desc)) = env.frame.value_class_descriptor(src_reg) {
+            let dex = env.handler.current_dex_file_index;
+            let program = env.handler.program;
+            if let Ok(target_desc) = program.type_descriptor_value(dex, type_index) {
+                if reference_descriptor(&target_desc) == Some(target_desc.as_str()) {
+                    let matched =
+                        i32::from(program.descriptor_matches_type(src_desc, &target_desc));
+                    if let Some(object_id) = env.frame.read_object_id(src_reg) {
+                        if let Some(layout) = program
+                            .runtime
+                            .borrow()
+                            .instance_fields
+                            .object_layout(object_id)
+                        {
+                            jit_update_field_cache(env, site, layout, matched as u16);
+                        }
+                    }
+                    return match env.frame.set_int(dst_reg, matched) {
+                        Ok(()) => 0,
+                        Err(_) => {
+                            env.resume_pc = Some(pc);
+                            1
+                        }
+                    };
+                }
+            }
+        }
+    }
     let Some(value) = jit_frame_value(env, reg, pc) else {
         return 1;
     };
@@ -5316,7 +5553,23 @@ extern "C" fn jit_rt_instance_of(
         value,
     };
     match env.handler.instance_of(check) {
-        Ok(value) => jit_store_value(env, dst, DexValue::Int(value), pc),
+        Ok(value) => {
+            if let Ok(src_reg) = u16::try_from(reg) {
+                if let Some(object_id) = env.frame.read_object_id(src_reg) {
+                    if let Some(layout) = env
+                        .handler
+                        .program
+                        .runtime
+                        .borrow()
+                        .instance_fields
+                        .object_layout(object_id)
+                    {
+                        jit_update_field_cache(env, site, layout, value as u16);
+                    }
+                }
+            }
+            jit_store_value(env, dst, DexValue::Int(value), pc)
+        }
         Err(_) => {
             env.resume_pc = Some(pc);
             1
@@ -5714,43 +5967,50 @@ fn jit_seed_invoke_cache(
     site_idx: usize,
     invoke: &crate::jit::CompiledInvoke,
     receiver_descriptor: Option<&str>,
+    receiver_layout: Option<u32>,
 ) {
     if invoke.declaring_class_descriptor.is_some() {
         return;
     }
-    let Some(slot) = env.invoke_caches.get(site_idx) else {
+    let Some(slot_cell) = env.invoke_caches.get(site_idx) else {
         return;
     };
-    let Ok(mut guard) = slot.try_borrow_mut() else {
+    let Some(target_cell) = env.invoke_targets.get(site_idx) else {
         return;
     };
-    if guard.is_some() {
+    if unsafe { (*target_cell.get()).is_some() } {
         return;
     }
     let program = env.handler.program;
     let dex = env.handler.current_dex_file_index;
     let method_key = method_cache_key(dex, invoke.method_index);
-    let resolved = match invoke.kind {
+    let (resolved, expected_layout) = match invoke.kind {
         DexInvokeKind::Static | DexInvokeKind::Direct => {
             let caches = program.caches.borrow();
             if matches!(caches.null_assert_args.get(&method_key), Some(Some(_))) {
                 return;
             }
-            caches.direct_resolved_methods.get(&method_key).cloned()
+            (
+                caches.direct_resolved_methods.get(&method_key).cloned(),
+                INVOKE_CACHE_DIRECT,
+            )
         }
         DexInvokeKind::Virtual | DexInvokeKind::Interface => {
-            let Some(receiver) = receiver_descriptor else {
+            let (Some(receiver), Some(layout)) = (receiver_descriptor, receiver_layout) else {
                 return;
             };
-            program
-                .caches
-                .borrow()
-                .virtual_resolved_methods
-                .get(&method_key)
-                .and_then(|by_receiver| by_receiver.get(receiver))
-                .cloned()
+            (
+                program
+                    .caches
+                    .borrow()
+                    .virtual_resolved_methods
+                    .get(&method_key)
+                    .and_then(|by_receiver| by_receiver.get(receiver))
+                    .cloned(),
+                layout,
+            )
         }
-        DexInvokeKind::Super => None,
+        DexInvokeKind::Super => (None, INVOKE_CACHE_EMPTY),
     };
     let Some(resolved) = resolved else {
         return;
@@ -5785,15 +6045,37 @@ fn jit_seed_invoke_cache(
         return;
     };
     let register_count = meta.register_count.max(code.registers_size);
-    *guard = Some(Box::new(JitInvokeCache {
-        receiver_descriptor: receiver_descriptor.map(Rc::from),
+    let callee_field_caches = meta.field_caches_ptr();
+    let callee_invoke_caches = meta.invoke_caches_ptr();
+    let direct_safe = if register_count <= crate::jit::DIRECT_CALL_MAX_REGS {
+        meta.direct_safe
+    } else {
+        0
+    };
+    let class_descriptor: Rc<str> = Rc::from(resolved.class_descriptor.as_str());
+    let boxed = Box::new(JitInvokeCache {
+        class_descriptor,
         resolved,
         code,
         compiled,
         meta,
         register_count,
         first_param_reg,
-    }));
+    });
+    let target_ptr = (&*boxed as *const JitInvokeCache) as *const std::ffi::c_void;
+    unsafe {
+        *target_cell.get() = Some(boxed);
+        *slot_cell.get() = JitInvokeCacheSlot {
+            expected_layout,
+            register_count,
+            first_param_reg,
+            direct_safe,
+            entry: compiled.entry_ptr(),
+            callee_field_caches,
+            callee_invoke_caches,
+            target: target_ptr,
+        };
+    }
 }
 
 // cite: art quick_trampoline_entrypoints.cc#artQuickResolutionTrampoline
@@ -5817,41 +6099,53 @@ extern "C" fn jit_rt_invoke(env: *mut std::ffi::c_void, site: u32, packed_result
         || jit_cgdiff_enabled();
 
     if !diagnostic_tracing && env.handler.depth + 1 <= MAX_INVOCATION_DEPTH {
-        let cached = env.invoke_caches.get(site_idx).and_then(|slot| {
-            let guard = slot.try_borrow().ok()?;
-            let entry = guard.as_ref()?.downcast_ref::<JitInvokeCache>()?;
-            match &entry.receiver_descriptor {
-                Some(expected) => {
-                    let arg0 = *invoke.argument_registers.first()?;
-                    let actual = env.frame.object_class_descriptor(arg0).ok()??;
-                    (actual == expected.as_ref()).then(|| entry.clone())
-                }
-                None => Some(entry.clone()),
+        let program = env.handler.program;
+        let cached_hit = env.invoke_caches.get(site_idx).and_then(|cell| {
+            let slot = unsafe { *cell.get() };
+            if slot.entry.is_null() || slot.target.is_null() {
+                return None;
+            }
+            if slot.expected_layout == INVOKE_CACHE_DIRECT {
+                return Some(unsafe { &*(slot.target as *const JitInvokeCache) });
+            }
+            let arg0 = *invoke.argument_registers.first()?;
+            let obj_id = env.frame.read_registered_object_id(arg0)? as usize;
+            let view = unsafe { &*program.jit_heap_view.get() };
+            if obj_id < view.objects_len
+                && unsafe { (*view.objects_ptr.add(obj_id)).layout == slot.expected_layout }
+            {
+                Some(unsafe { &*(slot.target as *const JitInvokeCache) })
+            } else {
+                None
             }
         });
-        if let Some(cached) = cached {
+        if let Some(cached) = cached_hit {
             if let Ok(mut callee_frame) = DexFrame::new_zeroed_from_registers(
                 cached.first_param_reg,
                 cached.register_count,
                 env.frame,
                 &invoke.argument_registers,
             ) {
-                let program = env.handler.program;
                 let mut callee_handler = DexRunInvocationHandler {
                     program,
                     current_dex_file_index: cached.resolved.dex_file_index,
-                    current_class_descriptor: Some(cached.resolved.class_descriptor.clone()),
+                    current_class_descriptor: Some(Rc::clone(&cached.class_descriptor)),
                     depth: env.handler.depth + 1,
                 };
                 let heap_ptr = program.jit_heap_view_ptr();
                 let field_caches_ptr = cached.meta.field_caches_ptr();
+                let invoke_caches_ptr = cached.meta.invoke_caches_ptr();
                 let (tags_ptr, words_ptr) = callee_frame.raw_parts_mut();
                 let mut callee_env = JitObjectEnv {
                     invoked: 0,
+                    is_direct: 0,
+                    direct_depth: 0,
+                    _pad: 0,
                     frame: &mut callee_frame,
                     handler: &mut callee_handler,
                     invokes: &cached.meta.invokes,
                     invoke_caches: &cached.meta.invoke_caches,
+                    invoke_targets: &cached.meta.invoke_targets,
                     field_caches: &cached.meta.field_caches,
                     outcome: None,
                     last_result: None,
@@ -5867,6 +6161,7 @@ extern "C" fn jit_rt_invoke(env: *mut std::ffi::c_void, site: u32, packed_result
                         words_ptr,
                         heap_ptr,
                         field_caches_ptr,
+                        invoke_caches_ptr,
                     )
                 };
                 let JitObjectEnv {
@@ -5947,19 +6242,31 @@ extern "C" fn jit_rt_invoke(env: *mut std::ffi::c_void, site: u32, packed_result
         }
     }
 
-    let receiver_descriptor = matches!(
+    let (receiver_descriptor, receiver_layout) = if matches!(
         invoke.kind,
         DexInvokeKind::Virtual | DexInvokeKind::Interface
-    )
-    .then(|| {
-        let arg0 = *invoke.argument_registers.first()?;
-        env.frame
-            .object_class_descriptor(arg0)
-            .ok()
-            .flatten()
-            .map(str::to_owned)
-    })
-    .flatten();
+    ) {
+        let arg0 = invoke.argument_registers.first().copied();
+        let desc = arg0.and_then(|reg| {
+            env.frame
+                .object_class_descriptor(reg)
+                .ok()
+                .flatten()
+                .map(str::to_owned)
+        });
+        let layout = arg0.and_then(|reg| {
+            let obj_id = env.frame.read_registered_object_id(reg)?;
+            env.handler
+                .program
+                .runtime
+                .borrow()
+                .instance_fields
+                .object_layout(obj_id)
+        });
+        (desc, layout)
+    } else {
+        (None, None)
+    };
 
     let saved_class = invoke
         .declaring_class_descriptor
@@ -5967,7 +6274,7 @@ extern "C" fn jit_rt_invoke(env: *mut std::ffi::c_void, site: u32, packed_result
         .map(|descriptor| {
             std::mem::replace(
                 &mut env.handler.current_class_descriptor,
-                Some(descriptor.as_ref().to_owned()),
+                Some(Rc::clone(descriptor)),
             )
         });
     let frame_invocation = DexInvocationFrame::new(
@@ -5983,7 +6290,13 @@ extern "C" fn jit_rt_invoke(env: *mut std::ffi::c_void, site: u32, packed_result
     }
     let status = jit_apply_invoke_result(env, packed_result, pc, outcome);
     if status == 0 && !diagnostic_tracing {
-        jit_seed_invoke_cache(env, site_idx, invoke, receiver_descriptor.as_deref());
+        jit_seed_invoke_cache(
+            env,
+            site_idx,
+            invoke,
+            receiver_descriptor.as_deref(),
+            receiver_layout,
+        );
     }
     status
 }
@@ -11563,6 +11876,26 @@ impl DexInvocationHandler for DexRunInvocationHandler<'_> {
             ),
         };
         if let Some(value) = stored_value {
+            if let DexValue::Object(obj) = &access.object {
+                if let Some(resolved) = &resolved {
+                    let runtime = self.program.runtime.borrow();
+                    if let (Some(layout), Some(class_desc)) = (
+                        runtime.instance_fields.object_layout(obj.id),
+                        runtime.instance_fields.object_class_rc(obj.id),
+                    ) {
+                        drop(runtime);
+                        if let Some(slot) =
+                            self.program.resolved_slot_for_class(resolved, &class_desc)
+                        {
+                            self.program.store_field_inline_cache(
+                                self.current_dex_file_index,
+                                access.field_index,
+                                Some((layout, slot)),
+                            );
+                        }
+                    }
+                }
+            }
             if let Some(field) = &trace_field {
                 trace_instance_field_read(self.depth, &access, field, &value, "stored");
             }
@@ -11638,6 +11971,26 @@ impl DexInvocationHandler for DexRunInvocationHandler<'_> {
             ),
         };
         if wrote {
+            if let DexValue::Object(obj) = &write.object {
+                if let Some(resolved) = &resolved {
+                    let runtime = self.program.runtime.borrow();
+                    if let (Some(layout), Some(class_desc)) = (
+                        runtime.instance_fields.object_layout(obj.id),
+                        runtime.instance_fields.object_class_rc(obj.id),
+                    ) {
+                        drop(runtime);
+                        if let Some(slot) =
+                            self.program.resolved_slot_for_class(resolved, &class_desc)
+                        {
+                            self.program.store_field_inline_cache(
+                                self.current_dex_file_index,
+                                write.field_index,
+                                Some((layout, slot)),
+                            );
+                        }
+                    }
+                }
+            }
             return Ok(());
         }
 
@@ -11855,6 +12208,79 @@ impl DexInvocationHandler for DexRunInvocationHandler<'_> {
             .borrow()
             .array_entries
             .read_long_by_id(object_id, index)
+    }
+
+    fn read_instance_field_unboxed(
+        &mut self,
+        object_id: u64,
+        field_index: u32,
+    ) -> Option<(u8, u64)> {
+        if cached_env_flag(&DEX_TRACE, "WINEDROID_DEX_TRACE") {
+            return None;
+        }
+        let (ic_layout, ic_slot) = self
+            .program
+            .field_inline_cache(self.current_dex_file_index, field_index)?;
+        let (tag, word) = self
+            .program
+            .runtime
+            .borrow()
+            .instance_fields
+            .object_field_tag_word_if_layout(object_id, ic_layout, ic_slot)?;
+        ((FIELD_TAG_NULL..=FIELD_TAG_FLOAT).contains(&tag) || tag == FIELD_TAG_OBJECT)
+            .then_some((tag, word))
+    }
+
+    fn write_instance_field_unboxed(
+        &mut self,
+        object_id: u64,
+        field_index: u32,
+        tag: u8,
+        word: u64,
+    ) -> bool {
+        if cached_env_flag(&DEX_TRACE, "WINEDROID_DEX_TRACE") {
+            return false;
+        }
+        let Some((ic_layout, ic_slot)) = self
+            .program
+            .field_inline_cache(self.current_dex_file_index, field_index)
+        else {
+            return false;
+        };
+        self.program
+            .runtime
+            .borrow_mut()
+            .instance_fields
+            .set_object_field_tag_word_if_layout(object_id, ic_layout, ic_slot, tag, word)
+    }
+
+    fn read_array_unboxed_by_id(&mut self, object_id: u64, index: i32) -> Option<(u8, u64)> {
+        let idx = usize::try_from(index).ok()?;
+        let runtime = self.program.runtime.borrow();
+        let entry = runtime.array_entries.get_by_id(object_id)?;
+        let (tag, word) = entry.get_tag_word(idx)?;
+        ((FIELD_TAG_NULL..=FIELD_TAG_FLOAT).contains(&tag) || tag == FIELD_TAG_OBJECT)
+            .then_some((tag, word))
+    }
+
+    fn write_array_unboxed_by_id(
+        &mut self,
+        object_id: u64,
+        index: i32,
+        tag: u8,
+        word: u64,
+    ) -> bool {
+        let Ok(idx) = usize::try_from(index) else {
+            return false;
+        };
+        let mut runtime = self.program.runtime.borrow_mut();
+        match tag {
+            FIELD_TAG_OBJECT => runtime
+                .array_entries
+                .set_object_id_by_id(object_id, idx, word),
+            FIELD_TAG_NULL => runtime.array_entries.set_null_by_id(object_id, idx),
+            _ => false,
+        }
     }
 
     fn read_array_by_id(&mut self, object_id: u64, index: i32) -> Option<DexValue> {

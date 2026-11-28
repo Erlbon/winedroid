@@ -340,6 +340,7 @@ pub(super) const JIT_STATE_WARMING: u8 = 0;
 pub(super) const JIT_STATE_UNSUPPORTED: u8 = 1;
 pub(super) const JIT_STATE_COMPILED_INT: u8 = 2;
 pub(super) const JIT_STATE_COMPILED_OBJ: u8 = 3;
+pub(super) const JIT_STATE_COMPILING: u8 = 4;
 
 // cite: art art_method.h#ArtMethod
 pub(super) struct CachedCodeItem {

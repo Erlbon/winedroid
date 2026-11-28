@@ -532,11 +532,29 @@ pub trait DexInvocationHandler {
         )))
     }
 
+    fn read_instance_field_unboxed(
+        &mut self,
+        _object_id: u64,
+        _field_index: u32,
+    ) -> Option<(u8, u64)> {
+        None
+    }
+
     fn write_instance_field(&mut self, write: DexFieldWrite) -> Result<()> {
         Err(WinedroidError::new(format!(
             "DEX instance field write not implemented\nfield index: {}\nvalue register: v{}\nobject register: v{}\nnext missing primitive: object field storage",
             write.field_index, write.value_register, write.object_register
         )))
+    }
+
+    fn write_instance_field_unboxed(
+        &mut self,
+        _object_id: u64,
+        _field_index: u32,
+        _tag: u8,
+        _word: u64,
+    ) -> bool {
+        false
     }
 
     fn read_static_field(
@@ -621,6 +639,10 @@ pub trait DexInvocationHandler {
         None
     }
 
+    fn read_array_unboxed_by_id(&mut self, _object_id: u64, _index: i32) -> Option<(u8, u64)> {
+        None
+    }
+
     fn write_array(&mut self, write: DexArrayWrite) -> Result<()> {
         Err(WinedroidError::new(format!(
             "DEX array write not implemented\nvalue register: v{}\narray register: v{}\nindex register: v{}\nindex: {}\narray: {}\nvalue: {}\nnext missing primitive: array value storage",
@@ -642,6 +664,16 @@ pub trait DexInvocationHandler {
     }
 
     fn write_array_by_id(&mut self, _object_id: u64, _index: i32, _value: DexValue) -> bool {
+        false
+    }
+
+    fn write_array_unboxed_by_id(
+        &mut self,
+        _object_id: u64,
+        _index: i32,
+        _tag: u8,
+        _word: u64,
+    ) -> bool {
         false
     }
 
@@ -1483,6 +1515,51 @@ impl DexFrame {
         self.tags_slice()
             .get(index)
             .is_some_and(|&tag| tag == RegTag::Null)
+    }
+
+    #[inline]
+    pub(crate) fn read_unboxed_tag_word(&self, register: u16) -> Option<(u8, u64)> {
+        let index = usize::from(register);
+        let tag = *self.tags_slice().get(index)?;
+        if matches!(
+            tag,
+            RegTag::Null | RegTag::Int | RegTag::Long | RegTag::Float | RegTag::Object
+        ) {
+            Some((tag as u8, self.words_slice()[index]))
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub(crate) fn set_unboxed_tag_word(&mut self, register: u16, tag: u8, word: u64) -> Result<()> {
+        let index = usize::from(register);
+        if index >= usize::from(self.len) {
+            return Err(WinedroidError::new(format!(
+                "DEX register v{register} is outside the frame"
+            )));
+        }
+        let reg_tag = match tag {
+            1 => RegTag::Null,
+            2 => RegTag::Int,
+            3 => RegTag::Long,
+            4 => RegTag::Float,
+            7 => RegTag::Object,
+            _ => {
+                return Err(WinedroidError::new(format!(
+                    "DEX register v{register} received invalid unboxed tag {tag}"
+                )))
+            }
+        };
+        self.tags_slice_mut()[index] = reg_tag;
+        self.words_slice_mut()[index] = word;
+        if self.has_boxed {
+            let slot = &mut self.boxed_slice_mut()[index];
+            if slot.is_some() {
+                *slot = None;
+            }
+        }
+        Ok(())
     }
 
     #[inline]
@@ -2438,7 +2515,15 @@ fn continue_code(
                             frame.set_long_pair(destination_register, long_value)?;
                             handled = true;
                         }
-                    } else if opcode != 0x46 {
+                    } else if opcode == 0x46 {
+                        if let Some((tag, word)) =
+                            invocation_handler.read_array_unboxed_by_id(array_id, index)
+                        {
+                            crate::method_metrics::record_array_op_elapsed(method_metric_start);
+                            frame.set_unboxed_tag_word(destination_register, tag, word)?;
+                            handled = true;
+                        }
+                    } else {
                         if let Some(int_value) =
                             invocation_handler.read_array_int_by_id(array_id, index)
                         {
@@ -2491,7 +2576,12 @@ fn continue_code(
                             handled = invocation_handler
                                 .write_array_long_by_id(array_id, index, long_value);
                         }
-                    } else if opcode != 0x4d {
+                    } else if opcode == 0x4d {
+                        if let Some((tag, word)) = frame.read_unboxed_tag_word(value_register) {
+                            handled = invocation_handler
+                                .write_array_unboxed_by_id(array_id, index, tag, word);
+                        }
+                    } else {
                         if let Some(int_value) = frame.read_int_if_int(value_register) {
                             handled = invocation_handler
                                 .write_array_int_by_id(array_id, index, int_value);
@@ -2522,23 +2612,43 @@ fn continue_code(
                 let destination_register = u16::from(nibble_a(instruction));
                 let object_register = u16::from(nibble_b(instruction));
                 let field_index = u32::from(read_next_code_unit(code, pc)?);
-                let object = frame.read_value(object_register)?;
-                let value = invocation_handler.read_instance_field(DexFieldAccess {
-                    field_index,
-                    destination_register,
-                    object_register,
-                    object,
-                })?;
-                crate::method_metrics::record_field_op_elapsed(method_metric_start);
-                if opcode == 0x53 {
-                    let DexValue::Long(value) = value else {
-                        return Err(WinedroidError::new(format!(
-                            "iget-wide expected a long field value at instruction {pc}"
-                        )));
-                    };
-                    frame.set_long_pair(destination_register, value)?;
-                } else {
-                    frame.set_register(destination_register, value)?;
+                let mut handled = false;
+                if let Some(object_id) = frame.read_object_id(object_register) {
+                    if let Some((tag, word)) =
+                        invocation_handler.read_instance_field_unboxed(object_id, field_index)
+                    {
+                        if opcode == 0x53 {
+                            if tag == RegTag::Long as u8 {
+                                crate::method_metrics::record_field_op_elapsed(method_metric_start);
+                                frame.set_long_pair(destination_register, word as i64)?;
+                                handled = true;
+                            }
+                        } else {
+                            crate::method_metrics::record_field_op_elapsed(method_metric_start);
+                            frame.set_unboxed_tag_word(destination_register, tag, word)?;
+                            handled = true;
+                        }
+                    }
+                }
+                if !handled {
+                    let object = frame.read_value(object_register)?;
+                    let value = invocation_handler.read_instance_field(DexFieldAccess {
+                        field_index,
+                        destination_register,
+                        object_register,
+                        object,
+                    })?;
+                    crate::method_metrics::record_field_op_elapsed(method_metric_start);
+                    if opcode == 0x53 {
+                        let DexValue::Long(value) = value else {
+                            return Err(WinedroidError::new(format!(
+                                "iget-wide expected a long field value at instruction {pc}"
+                            )));
+                        };
+                        frame.set_long_pair(destination_register, value)?;
+                    } else {
+                        frame.set_register(destination_register, value)?;
+                    }
                 }
                 pc += 2;
             }
@@ -2547,15 +2657,29 @@ fn continue_code(
                 let value_register = u16::from(nibble_a(instruction));
                 let object_register = u16::from(nibble_b(instruction));
                 let field_index = u32::from(read_next_code_unit(code, pc)?);
-                let value = frame.read_value(value_register)?;
-                let object = frame.read_value(object_register)?;
-                invocation_handler.write_instance_field(DexFieldWrite {
-                    field_index,
-                    value_register,
-                    object_register,
-                    value,
-                    object,
-                })?;
+                let mut handled = false;
+                if let (Some(object_id), Some((tag, word))) = (
+                    frame.read_object_id(object_register),
+                    frame.read_unboxed_tag_word(value_register),
+                ) {
+                    handled = invocation_handler.write_instance_field_unboxed(
+                        object_id,
+                        field_index,
+                        tag,
+                        word,
+                    );
+                }
+                if !handled {
+                    let value = frame.read_value(value_register)?;
+                    let object = frame.read_value(object_register)?;
+                    invocation_handler.write_instance_field(DexFieldWrite {
+                        field_index,
+                        value_register,
+                        object_register,
+                        value,
+                        object,
+                    })?;
+                }
                 crate::method_metrics::record_field_op_elapsed(method_metric_start);
                 pc += 2;
             }
