@@ -20,10 +20,10 @@ use crate::host_window::session::{
     automation_interactive_input, automation_script_from_env, click_rendered_target,
     drive_session_frame, idle_wake_seconds, initial_render_scroll_y, install_render_surface_state,
     interactive_pointer_release_action, perform_session_auto_clicks, refresh_idle_render_surface,
-    rendered_click_target_at, run_automation_script, save_screenshot_png, scrolled_render_surface,
-    session_key_input, session_touch_swipe, should_autoclose, ActiveClickHandlerGuard,
-    ActiveRenderSurfaceGuard, InteractivePointerMotionState, InteractivePointerReleaseAction,
-    NativeTextUpdate, SessionLoopHost, SessionSurfaceHost, ACTIVE_RENDER_SURFACE,
+    rendered_click_target_at, run_automation_script, save_screenshot_png, session_key_input,
+    session_touch_swipe, should_autoclose, with_scrolled_active_render_surface,
+    ActiveClickHandlerGuard, ActiveRenderSurfaceGuard, InteractivePointerMotionState,
+    InteractivePointerReleaseAction, NativeTextUpdate, SessionLoopHost, SessionSurfaceHost,
     FALLBACK_FRAMES_PER_SECOND, MAX_EVENT_WAKE_SECONDS, NANOS_PER_SECOND_F64,
 };
 use crate::host_window::{ActivityClickHandler, ActivityWindowRequest};
@@ -51,6 +51,7 @@ struct DesktopApp {
     context: Context<OwnedDisplayHandle>,
     window: Option<Arc<Window>>,
     surface: Option<Surface<OwnedDisplayHandle, Arc<Window>>>,
+    last_surface_size: Option<(NonZeroU32, NonZeroU32)>,
     title: String,
     logical_size: (u32, u32),
     cursor: (f64, f64),
@@ -72,6 +73,7 @@ impl DesktopApp {
             context,
             window: None,
             surface: None,
+            last_surface_size: None,
             title: request.title.clone(),
             logical_size: (request.width, request.height),
             cursor: (0.0, 0.0),
@@ -111,42 +113,40 @@ impl DesktopApp {
         let Some(window) = self.window.as_ref() else {
             return Ok(None);
         };
-        let Some(render_state) = ACTIVE_RENDER_SURFACE.with(|active| active.borrow().clone())
-        else {
-            return Ok(None);
-        };
         let (width, height) = self.logical_size;
-        let render_state = scrolled_render_surface(&render_state, width, height);
-        let image = if include_png {
-            skia_renderer::render_activity_surface_pixels_and_png_scaled(
-                width,
-                height,
-                &render_state.message,
-                &render_state.text_elements,
-                &render_state.runtime_canvas_frames,
-                &render_state.overlays,
-                &render_state.dialogs,
-                render_state.action_bar.as_ref(),
-                render_state.floating_panel,
-                render_state.window_background,
-                window.scale_factor() as f32,
-            )?
-        } else {
-            skia_renderer::render_activity_surface_pixels_scaled(
-                width,
-                height,
-                &render_state.message,
-                &render_state.text_elements,
-                &render_state.runtime_canvas_frames,
-                &render_state.overlays,
-                &render_state.dialogs,
-                render_state.action_bar.as_ref(),
-                render_state.floating_panel,
-                render_state.window_background,
-                window.scale_factor() as f32,
-            )?
-        };
-        Ok(Some(image))
+        let scale = window.scale_factor() as f32;
+        with_scrolled_active_render_surface(width, height, |render_state| {
+            if include_png {
+                skia_renderer::render_activity_surface_pixels_and_png_scaled(
+                    width,
+                    height,
+                    &render_state.message,
+                    &render_state.text_elements,
+                    &render_state.runtime_canvas_frames,
+                    &render_state.overlays,
+                    &render_state.dialogs,
+                    render_state.action_bar.as_ref(),
+                    render_state.floating_panel,
+                    render_state.window_background,
+                    scale,
+                )
+            } else {
+                skia_renderer::render_activity_surface_pixels_scaled(
+                    width,
+                    height,
+                    &render_state.message,
+                    &render_state.text_elements,
+                    &render_state.runtime_canvas_frames,
+                    &render_state.overlays,
+                    &render_state.dialogs,
+                    render_state.action_bar.as_ref(),
+                    render_state.floating_panel,
+                    render_state.window_background,
+                    scale,
+                )
+            }
+        })
+        .transpose()
     }
 
     fn render_present_image(&mut self) -> Result<Option<skia_renderer::SkiaSurfaceImage>> {
@@ -177,20 +177,87 @@ impl DesktopApp {
         self.render_activity_image(include_png)
     }
 
+    fn ensure_surface_size(
+        &mut self,
+        width: u32,
+        height: u32,
+    ) -> Result<Option<(NonZeroU32, NonZeroU32)>> {
+        let Some(surface) = self.surface.as_mut() else {
+            return Ok(None);
+        };
+        let image_width = NonZeroU32::new(width)
+            .ok_or_else(|| WinedroidError::new("desktop renderer produced zero width"))?;
+        let image_height = NonZeroU32::new(height)
+            .ok_or_else(|| WinedroidError::new("desktop renderer produced zero height"))?;
+        let next_size = (image_width, image_height);
+        if self.last_surface_size != Some(next_size) {
+            surface.resize(image_width, image_height).map_err(|error| {
+                WinedroidError::new(format!("failed to resize desktop surface\nerror: {error}"))
+            })?;
+            self.last_surface_size = Some(next_size);
+        }
+        Ok(Some(next_size))
+    }
+
     fn present(&mut self) -> Result<()> {
+        let include_png = std::env::var_os("WINEDROID_RENDER_DUMP_PNG").is_some();
+        if self.screenshot_flash.is_none() && !include_png {
+            let Some(window) = self.window.as_ref() else {
+                return Ok(());
+            };
+            let (width, height) = self.logical_size;
+            let scale = window.scale_factor() as f32;
+            let (pixel_w, pixel_h) = skia_renderer::scaled_surface_size(width, height, scale);
+            if self.ensure_surface_size(pixel_w, pixel_h)?.is_none() {
+                return Ok(());
+            }
+            let Some(surface) = self.surface.as_mut() else {
+                return Ok(());
+            };
+            let mut buffer = surface.buffer_mut().map_err(|error| {
+                WinedroidError::new(format!(
+                    "failed to acquire desktop surface buffer\nerror: {error}"
+                ))
+            })?;
+            let rendered = with_scrolled_active_render_surface(width, height, |render_state| {
+                skia_renderer::render_activity_surface_pixels_into_scaled(
+                    width,
+                    height,
+                    &render_state.message,
+                    &render_state.text_elements,
+                    &render_state.runtime_canvas_frames,
+                    &render_state.overlays,
+                    &render_state.dialogs,
+                    render_state.action_bar.as_ref(),
+                    render_state.floating_panel,
+                    render_state.window_background,
+                    scale,
+                    &mut buffer,
+                )
+            });
+            if let Some(result) = rendered {
+                result?;
+                buffer.present().map_err(|error| {
+                    WinedroidError::new(format!(
+                        "failed to present desktop surface buffer\nerror: {error}"
+                    ))
+                })?;
+            }
+            return Ok(());
+        }
+
         let Some(image) = self.render_present_image()? else {
             return Ok(());
         };
+        if self
+            .ensure_surface_size(image.width, image.height)?
+            .is_none()
+        {
+            return Ok(());
+        }
         let Some(surface) = self.surface.as_mut() else {
             return Ok(());
         };
-        let image_width = NonZeroU32::new(image.width)
-            .ok_or_else(|| WinedroidError::new("desktop renderer produced zero width"))?;
-        let image_height = NonZeroU32::new(image.height)
-            .ok_or_else(|| WinedroidError::new("desktop renderer produced zero height"))?;
-        surface.resize(image_width, image_height).map_err(|error| {
-            WinedroidError::new(format!("failed to resize desktop surface\nerror: {error}"))
-        })?;
         let mut buffer = surface.buffer_mut().map_err(|error| {
             WinedroidError::new(format!(
                 "failed to acquire desktop surface buffer\nerror: {error}"
@@ -356,6 +423,7 @@ impl ApplicationHandler for DesktopApp {
         };
         window.set_ime_allowed(self.interactive_input);
         self.surface = Some(surface);
+        self.last_surface_size = None;
         self.window = Some(window);
         self.window.as_ref().unwrap().request_redraw();
     }

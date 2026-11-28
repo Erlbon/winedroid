@@ -372,7 +372,7 @@ impl<'a> Dex3oatBridge<'a> {
             self,
         )?;
         let wir = lower_method(&code.instructions, &verified, self)?;
-        if wir.len() > 24 {
+        if wir.len() > 28 {
             return None;
         }
         for (_, op) in &wir {
@@ -394,7 +394,7 @@ impl<'a> Dex3oatBridge<'a> {
     // cite: art inliner.cc#TryInlineMonomorphicCall
     // cite: art reference_type_propagation.cc#VisitInvoke
     fn run_devirt_inline(&self, graph: &mut crate::dex3oat::graph::Graph, register_ceiling: u16) {
-        for _ in 0..8 {
+        for _ in 0..10 {
             let mut inlined = false;
             for (block, index, type_index) in crate::dex3oat::rtp::devirtualizable_receivers(graph)
             {
@@ -499,7 +499,7 @@ impl<'a> Dex3oatBridge<'a> {
         if std::env::var_os("WD_NO_INLINE").is_none() {
             let ceiling = code.registers_size.saturating_add(INLINE_REGISTER_BUDGET);
             let resolve = |method_index: u32| self.inlinable_graph_callee(method_index);
-            crate::dex3oat::graph_inline::run_inliner(&mut graph, &resolve, 64, ceiling);
+            crate::dex3oat::graph_inline::run_inliner(&mut graph, &resolve, 80, ceiling);
             self.run_devirt_inline(&mut graph, ceiling);
         }
         crate::dex3oat::graph_opt::constant_fold(&mut graph);
@@ -548,7 +548,7 @@ impl<'a> Dex3oatBridge<'a> {
         if std::env::var_os("WD_NO_INLINE").is_none() {
             let ceiling = code.registers_size.saturating_add(INLINE_REGISTER_BUDGET);
             let resolve = |method_index: u32| self.inlinable_graph_callee(method_index);
-            crate::dex3oat::graph_inline::run_inliner(&mut graph, &resolve, 64, ceiling);
+            crate::dex3oat::graph_inline::run_inliner(&mut graph, &resolve, 80, ceiling);
             self.run_devirt_inline(&mut graph, ceiling);
         }
         crate::dex3oat::graph_opt::constant_fold(&mut graph);

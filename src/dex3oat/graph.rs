@@ -64,6 +64,18 @@ fn explicit_targets(op: &WirOp) -> Vec<usize> {
     match op {
         WirOp::Goto { target } => vec![*target],
         WirOp::IfCmp { target, .. } | WirOp::IfZero { target, .. } => vec![*target],
+        WirOp::Switch {
+            cases,
+            default_target,
+            ..
+        } => {
+            let mut targets = Vec::with_capacity(1 + cases.len());
+            targets.push(*default_target);
+            for (_, target) in cases {
+                targets.push(*target);
+            }
+            targets
+        }
         _ => Vec::new(),
     }
 }
@@ -142,8 +154,18 @@ fn block_successors(
 ) -> Option<Vec<BlockId>> {
     let fallthrough = index + 1;
     match last {
-        WirOp::Return { .. } | WirOp::ReturnVoid | WirOp::Throw { .. } | WirOp::Switch { .. } => {
-            Some(Vec::new())
+        WirOp::Return { .. } | WirOp::ReturnVoid | WirOp::Throw { .. } => Some(Vec::new()),
+        WirOp::Switch {
+            cases,
+            default_target,
+            ..
+        } => {
+            let mut out = Vec::with_capacity(1 + cases.len());
+            out.push(*pc_to_block.get(default_target)?);
+            for (_, target) in cases {
+                out.push(*pc_to_block.get(target)?);
+            }
+            Some(out)
         }
         WirOp::Goto { target } => Some(vec![*pc_to_block.get(target)?]),
         WirOp::IfCmp { target, .. } | WirOp::IfZero { target, .. } => {
@@ -194,6 +216,21 @@ pub fn renumber(graph: &mut Graph) {
                 .get(1)
                 .and_then(|s| resolved_targets[*s])
                 .map(|target| last.op.retarget(|_| target)),
+            WirOp::Switch { value, cases, .. } => {
+                let default_target = successors.first().and_then(|s| resolved_targets[*s]);
+                default_target.and_then(|default_target| {
+                    let mut new_cases = Vec::with_capacity(cases.len());
+                    for (i, (key, _)) in cases.iter().enumerate() {
+                        let target = successors.get(1 + i).and_then(|s| resolved_targets[*s])?;
+                        new_cases.push((*key, target));
+                    }
+                    Some(WirOp::Switch {
+                        value: *value,
+                        cases: new_cases,
+                        default_target,
+                    })
+                })
+            }
             _ => None,
         };
         if let Some(op) = retargeted {

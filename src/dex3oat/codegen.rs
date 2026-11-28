@@ -152,6 +152,7 @@ pub fn wir_to_object_ops(
 ) -> Option<Vec<ObjectOp>> {
     let mut op_index_of_pc: HashMap<usize, usize> = HashMap::with_capacity(wir.len());
     let mut pending_targets: Vec<(usize, usize)> = Vec::new();
+    let mut pending_switches: Vec<(usize, Vec<(i32, usize)>, usize)> = Vec::new();
     let mut ops = Vec::with_capacity(wir.len());
     let mut i = 0;
     while i < wir.len() {
@@ -469,6 +470,19 @@ pub fn wir_to_object_ops(
                     pc,
                 }
             }
+            WirOp::Switch {
+                value,
+                cases,
+                default_target,
+            } => {
+                pending_switches.push((ops.len(), cases.clone(), *default_target));
+                ObjectOp::Switch {
+                    reg: *value,
+                    cases: Vec::new(),
+                    default_target: 0,
+                    pc,
+                }
+            }
             WirOp::CheckCast { reg, type_index } => ObjectOp::CheckCast {
                 reg: *reg,
                 type_index: *type_index,
@@ -646,6 +660,24 @@ pub fn wir_to_object_ops(
             ObjectOp::Goto { target }
             | ObjectOp::IfCmp { target, .. }
             | ObjectOp::IfZero { target, .. } => *target = resolved,
+            _ => return None,
+        }
+    }
+    for (op_index, cases, default_pc) in pending_switches {
+        let resolved_default = *op_index_of_pc.get(&default_pc)?;
+        let mut resolved_cases = Vec::with_capacity(cases.len());
+        for (key, target_pc) in cases {
+            resolved_cases.push((key, *op_index_of_pc.get(&target_pc)?));
+        }
+        match &mut ops[op_index] {
+            ObjectOp::Switch {
+                cases,
+                default_target,
+                ..
+            } => {
+                *cases = resolved_cases;
+                *default_target = resolved_default;
+            }
             _ => return None,
         }
     }

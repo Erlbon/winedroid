@@ -345,26 +345,40 @@ pub(in crate::host_window) fn render_active_surface_for_metrics() {
     }
 }
 
+thread_local! {
+    static METRICS_PRESENT_PIXELS: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
+}
+
 fn render_active_surface_image_for_metrics() -> Result<()> {
     let Some((width, height)) = ACTIVE_RENDER_SURFACE_SIZE.with(|size| *size.borrow()) else {
         return Ok(());
     };
-    let Some(surface) = ACTIVE_RENDER_SURFACE.with(|surface| surface.borrow().clone()) else {
-        return Ok(());
-    };
-    let surface = scrolled_render_surface(&surface, width, height);
-    let _image = skia_renderer::render_activity_surface(
-        width,
-        height,
-        &surface.message,
-        &surface.text_elements,
-        &surface.runtime_canvas_frames,
-        &surface.overlays,
-        &surface.dialogs,
-        surface.action_bar.as_ref(),
-        surface.floating_panel,
-        surface.window_background,
-    )?;
+    let (pixel_w, pixel_h) = skia_renderer::scaled_surface_size(width, height, 1.0);
+    let pixel_len = (pixel_w as usize) * (pixel_h as usize);
+    with_scrolled_active_render_surface(width, height, |surface| {
+        METRICS_PRESENT_PIXELS.with(|pixels| {
+            let mut pixels = pixels.borrow_mut();
+            if pixels.len() != pixel_len {
+                pixels.resize(pixel_len, 0);
+            }
+            skia_renderer::render_activity_surface_pixels_into_scaled(
+                width,
+                height,
+                &surface.message,
+                &surface.text_elements,
+                &surface.runtime_canvas_frames,
+                &surface.overlays,
+                &surface.dialogs,
+                surface.action_bar.as_ref(),
+                surface.floating_panel,
+                surface.window_background,
+                1.0,
+                &mut pixels,
+            )
+            .map(|_| ())
+        })
+    })
+    .transpose()?;
     Ok(())
 }
 
@@ -420,6 +434,25 @@ pub(in crate::host_window) fn initial_render_scroll_y() -> Result<i32> {
     })?;
 
     Ok(parsed.max(0))
+}
+
+pub(in crate::host_window) fn with_scrolled_active_render_surface<R>(
+    surface_width: u32,
+    surface_height: u32,
+    f: impl FnOnce(&ActivitySurfaceState) -> R,
+) -> Option<R> {
+    ACTIVE_RENDER_SURFACE.with(|active| {
+        let borrow = active.borrow();
+        let surface = borrow.as_ref()?;
+        let scroll_y = ACTIVE_RENDER_SCROLL_Y.with(|scroll_y| *scroll_y.borrow());
+        let dialog_item_scroll_offset =
+            ACTIVE_DIALOG_ITEM_SCROLL_OFFSET.with(|offset| *offset.borrow());
+        if scroll_y == 0 && (surface.dialogs.is_empty() || dialog_item_scroll_offset == 0) {
+            return Some(f(surface));
+        }
+        let scrolled = scrolled_render_surface(surface, surface_width, surface_height);
+        Some(f(&scrolled))
+    })
 }
 
 pub(in crate::host_window) fn scrolled_render_surface(

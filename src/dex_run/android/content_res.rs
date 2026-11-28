@@ -2962,16 +2962,82 @@ impl DexProgram {
         )
     }
 
+    // cite: frameworks-base Context.java#obtainStyledAttributes
+    pub(in crate::dex_run) fn context_obtain_styled_attributes_for_style(
+        &self,
+        invocation: &DexInvocation,
+    ) -> Option<DexValue> {
+        if invocation.arguments.len() != 3 {
+            return None;
+        }
+        let DexValue::Int(res_id) = invocation.arguments[1] else {
+            return None;
+        };
+        if !dex_value_is_object_like(&invocation.arguments[0])
+            || !dex_value_is_object_like(&invocation.arguments[2])
+        {
+            return None;
+        }
+
+        let theme = self.ensure_context_theme(&invocation.arguments[0])?;
+        self.theme_obtain_styled_attributes_with_style_from_value(
+            &theme,
+            res_id,
+            &invocation.arguments[2],
+        )
+    }
+
+    // cite: frameworks-base Resources.java#obtainStyledAttributes
+    pub(in crate::dex_run) fn theme_obtain_styled_attributes_for_style(
+        &self,
+        invocation: &DexInvocation,
+    ) -> Option<DexValue> {
+        if invocation.arguments.len() != 3 {
+            return None;
+        }
+        let DexValue::Int(res_id) = invocation.arguments[1] else {
+            return None;
+        };
+        if !dex_value_is_object_like(&invocation.arguments[0])
+            || !dex_value_is_object_like(&invocation.arguments[2])
+        {
+            return None;
+        }
+
+        self.theme_obtain_styled_attributes_with_style_from_value(
+            &invocation.arguments[0],
+            res_id,
+            &invocation.arguments[2],
+        )
+    }
+
     fn theme_obtain_styled_attributes_from_value(
         &self,
         theme: &DexValue,
         styleable: &DexValue,
     ) -> Option<DexValue> {
-        let typed_array = DexValue::Reference(std::rc::Rc::from(format!(
-            "Landroid/content/res/TypedArray;:{}",
-            map_identity_key(styleable)
-        )));
-        let values = self.resolve_theme_styled_attribute_values(theme, styleable);
+        self.theme_obtain_styled_attributes_with_style_from_value(theme, 0, styleable)
+    }
+
+    fn theme_obtain_styled_attributes_with_style_from_value(
+        &self,
+        theme: &DexValue,
+        style_resource_id: i32,
+        styleable: &DexValue,
+    ) -> Option<DexValue> {
+        let typed_array = if style_resource_id == 0 {
+            DexValue::Reference(std::rc::Rc::from(format!(
+                "Landroid/content/res/TypedArray;:{}",
+                map_identity_key(styleable)
+            )))
+        } else {
+            DexValue::Reference(std::rc::Rc::from(format!(
+                "Landroid/content/res/TypedArray;:{style_resource_id}:{}",
+                map_identity_key(styleable)
+            )))
+        };
+        let values =
+            self.resolve_theme_styled_attribute_values(theme, style_resource_id, styleable);
         if !values.is_empty() {
             let typed_array_key = map_identity_key(&typed_array);
             self.runtime
@@ -2986,6 +3052,7 @@ impl DexProgram {
     fn resolve_theme_styled_attribute_values(
         &self,
         theme: &DexValue,
+        style_resource_id: i32,
         styleable: &DexValue,
     ) -> HashMap<i32, resource_table::ResourcePrimitive> {
         let mut values = HashMap::new();
@@ -2997,7 +3064,17 @@ impl DexProgram {
             let Some(attribute_id) = Self::styleable_attribute_resource_id(value) else {
                 continue;
             };
-            let Some(resolved) = self.resolve_theme_attribute(theme, attribute_id) else {
+            let resolved = (style_resource_id != 0)
+                .then(|| {
+                    self.resolve_style_attribute(
+                        style_resource_id as u32,
+                        attribute_id,
+                        &mut HashSet::new(),
+                    )
+                })
+                .flatten()
+                .or_else(|| self.resolve_theme_attribute(theme, attribute_id));
+            let Some(resolved) = resolved else {
                 continue;
             };
             let Ok(index) = i32::try_from(index) else {
@@ -3007,6 +3084,40 @@ impl DexProgram {
         }
 
         values
+    }
+
+    // cite: frameworks-base Resources.java#getString
+    pub(in crate::dex_run) fn context_formatted_string_resource(
+        &self,
+        invocation: &DexInvocation,
+    ) -> Result<Option<DexValue>> {
+        if invocation.arguments.len() != 3 {
+            return Ok(None);
+        }
+        let lookup = DexInvocation {
+            kind: invocation.kind,
+            range: invocation.range,
+            method_index: invocation.method_index,
+            argument_registers: invocation
+                .argument_registers
+                .iter()
+                .take(2)
+                .copied()
+                .collect(),
+            arguments: invocation.arguments[..2].iter().cloned().collect(),
+        };
+        let Some(DexValue::String(raw)) = self.context_string_resource(&lookup)? else {
+            return Ok(None);
+        };
+        let args = self
+            .runtime
+            .borrow()
+            .array_entries
+            .get_by_value(&invocation.arguments[2])
+            .map(RuntimeArray::to_dex_values)
+            .unwrap_or_default();
+        let formatted = format_java_string(&raw, &args).unwrap_or_else(|| raw.to_string());
+        Ok(Some(DexValue::String(std::rc::Rc::from(formatted))))
     }
 
     fn styleable_entries(&self, styleable: &DexValue) -> Option<Vec<DexValue>> {

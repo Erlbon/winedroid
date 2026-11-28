@@ -26,11 +26,17 @@ impl DexProgram {
                 .map(DexExecutionResult::Value);
         }
 
+        // cite: androidx LifecycleRegistry.jvm.kt#handleLifecycleEvent
         if method.class_descriptor == "Landroidx/lifecycle/LifecycleRegistry;"
             && method.name == "handleLifecycleEvent"
             && method
                 .proto
                 .descriptor_is("(Landroidx/lifecycle/Lifecycle$Event;)V")
+            && !self
+                .resolve_exact_method(method)
+                .ok()
+                .flatten()
+                .is_some_and(|resolved| resolved.encoded_method.code_offset != 0)
         {
             return Some(DexExecutionResult::Void);
         }

@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
@@ -195,6 +196,54 @@ pub fn render_activity_surface_pixels_and_png_scaled(
     )
 }
 
+pub fn scaled_surface_size(width: u32, height: u32, pixel_scale: f32) -> (u32, u32) {
+    let (surface_width, surface_height, _) = scaled_surface_dimensions(width, height, pixel_scale);
+    (surface_width as u32, surface_height as u32)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn render_activity_surface_pixels_into_scaled(
+    width: u32,
+    height: u32,
+    message: &str,
+    elements: &[ActivityTextElement],
+    runtime_canvas_frames: &[ActivityRuntimeCanvasFrame],
+    overlays: &[ActivityOverlay],
+    dialogs: &[ActivityDialogOverlay],
+    action_bar: Option<&ActivityActionBar>,
+    floating_panel: Option<ActivityRect>,
+    window_background: Option<u32>,
+    pixel_scale: f32,
+    out_pixels: &mut [u32],
+) -> Result<(u32, u32)> {
+    with_rendered_activity_surface(
+        width,
+        height,
+        message,
+        elements,
+        runtime_canvas_frames,
+        overlays,
+        dialogs,
+        action_bar,
+        floating_panel,
+        window_background,
+        pixel_scale,
+        false,
+        |_png, pixel_bytes, surface_width, surface_height| {
+            let expected = (surface_width as usize) * (surface_height as usize);
+            if out_pixels.len() != expected {
+                return Err(WinedroidError::new(format!(
+                    "Skia softbuffer output pixel count mismatch\nexpected: {expected}\ngot: {}",
+                    out_pixels.len()
+                )));
+            }
+            write_opaque_softbuffer_pixels(pixel_bytes, BACKGROUND, out_pixels);
+            Ok((surface_width as u32, surface_height as u32))
+        },
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
 fn render_activity_surface_scaled_internal(
     width: u32,
     height: u32,
@@ -209,6 +258,61 @@ fn render_activity_surface_scaled_internal(
     pixel_scale: f32,
     output: SkiaSurfaceOutput,
 ) -> Result<SkiaSurfaceImage> {
+    let want_png = matches!(
+        output,
+        SkiaSurfaceOutput::Png | SkiaSurfaceOutput::PixelsAndPng
+    );
+    with_rendered_activity_surface(
+        width,
+        height,
+        message,
+        elements,
+        runtime_canvas_frames,
+        overlays,
+        dialogs,
+        action_bar,
+        floating_panel,
+        window_background,
+        pixel_scale,
+        want_png,
+        |png, pixel_bytes, surface_width, surface_height| {
+            let pixels = match output {
+                SkiaSurfaceOutput::Pixels | SkiaSurfaceOutput::PixelsAndPng => {
+                    opaque_softbuffer_pixels(pixel_bytes, BACKGROUND)
+                }
+                SkiaSurfaceOutput::Png => Vec::new(),
+            };
+
+            Ok(SkiaSurfaceImage {
+                width: surface_width as u32,
+                height: surface_height as u32,
+                png,
+                pixels,
+            })
+        },
+    )
+}
+
+thread_local! {
+    static RASTER_SCRATCH: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+}
+
+#[allow(clippy::too_many_arguments)]
+fn with_rendered_activity_surface<R>(
+    width: u32,
+    height: u32,
+    message: &str,
+    elements: &[ActivityTextElement],
+    runtime_canvas_frames: &[ActivityRuntimeCanvasFrame],
+    overlays: &[ActivityOverlay],
+    dialogs: &[ActivityDialogOverlay],
+    action_bar: Option<&ActivityActionBar>,
+    floating_panel: Option<ActivityRect>,
+    window_background: Option<u32>,
+    pixel_scale: f32,
+    want_png: bool,
+    finish: impl FnOnce(Vec<u8>, &[u8], i32, i32) -> Result<R>,
+) -> Result<R> {
     if width == 0 || height == 0 {
         return Err(WinedroidError::new(format!(
             "Skia render surface requires nonzero dimensions\nsize: {width}x{height}"
@@ -224,152 +328,158 @@ fn render_activity_surface_scaled_internal(
         None,
     );
     let row_bytes = surface_width as usize * 4;
-    let mut pixel_bytes = vec![0u8; row_bytes * surface_height as usize];
-    let mut surface = surfaces::wrap_pixels(&image_info, &mut pixel_bytes, row_bytes, None)
-        .ok_or_else(|| {
-            WinedroidError::new(format!(
-                "failed to create Skia raster surface\nsize: {surface_width}x{surface_height}"
-            ))
-        })?;
-
-    {
-        let canvas = surface.canvas();
-        let theme_colors = surface_theme_colors(elements);
-        // cite: frameworks-base PhoneWindow.java#Window_windowBackground
-        canvas.clear(
-            theme_colors
-                .background_color()
-                .or(window_background.map(android_argb_color))
-                .unwrap_or(BACKGROUND),
-        );
-        canvas.scale((scale, scale));
-
-        if let Some(panel) = floating_panel {
-            canvas.draw_rect(
-                Rect::from_xywh(0.0, 0.0, width as f32, height as f32),
-                &fill_paint(android_argb_color(FLOATING_SCRIM)),
-            );
-            let panel_rect = Rect::from_xywh(
-                panel.x as f32,
-                panel.y as f32,
-                panel.width as f32,
-                panel.height as f32,
-            );
-            let panel_color = theme_colors
-                .background_color()
-                .unwrap_or(android_argb_color(FLOATING_PANEL_FILL));
-            canvas.draw_round_rect(panel_rect, 6.0, 6.0, &fill_paint(panel_color));
-            canvas.save();
-            canvas.clip_rect(panel_rect, None, Some(true));
+    let byte_len = row_bytes * surface_height as usize;
+    RASTER_SCRATCH.with(|scratch| {
+        let mut pixel_bytes = scratch.borrow_mut();
+        if pixel_bytes.len() != byte_len {
+            pixel_bytes.resize(byte_len, 0);
         }
+        let mut surface = surfaces::wrap_pixels(&image_info, &mut pixel_bytes, row_bytes, None)
+            .ok_or_else(|| {
+                WinedroidError::new(format!(
+                    "failed to create Skia raster surface\nsize: {surface_width}x{surface_height}"
+                ))
+            })?;
 
-        if elements.is_empty() {
-            if runtime_canvas_frames.is_empty() {
-                draw_bootstrap_message(canvas, message);
-            } else {
-                let frame = Rect::from_xywh(0.0, 0.0, width as f32, height as f32);
-                for runtime_canvas_frame in runtime_canvas_frames {
-                    draw_runtime_canvas_frame(canvas, &frame, width, height, runtime_canvas_frame);
-                }
-            }
-        } else {
-            // cite: frameworks-base ViewOutlineProvider.java#BACKGROUND
-            for element in elements {
-                if element.elevation_px == 0 || element.background_color.is_none() {
-                    continue;
-                }
-                let frame = element_rect(element, height);
-                draw_elevation_shadow(
-                    canvas,
-                    width,
-                    height,
-                    frame,
-                    element.background_corner_radius as f32,
-                    element.elevation_px as f32,
+        {
+            let canvas = surface.canvas();
+            let theme_colors = surface_theme_colors(elements);
+            // cite: frameworks-base PhoneWindow.java#Window_windowBackground
+            canvas.clear(
+                theme_colors
+                    .background_color()
+                    .or(window_background.map(android_argb_color))
+                    .unwrap_or(BACKGROUND),
+            );
+            canvas.scale((scale, scale));
+
+            if let Some(panel) = floating_panel {
+                canvas.draw_rect(
+                    Rect::from_xywh(0.0, 0.0, width as f32, height as f32),
+                    &fill_paint(android_argb_color(FLOATING_SCRIM)),
                 );
+                let panel_rect = Rect::from_xywh(
+                    panel.x as f32,
+                    panel.y as f32,
+                    panel.width as f32,
+                    panel.height as f32,
+                );
+                let panel_color = theme_colors
+                    .background_color()
+                    .unwrap_or(android_argb_color(FLOATING_PANEL_FILL));
+                canvas.draw_round_rect(panel_rect, 6.0, 6.0, &fill_paint(panel_color));
+                canvas.save();
+                canvas.clip_rect(panel_rect, None, Some(true));
             }
-            for element in elements {
-                if !is_background_only_element(element) {
-                    continue;
+
+            if elements.is_empty() {
+                if runtime_canvas_frames.is_empty() {
+                    draw_bootstrap_message(canvas, message);
+                } else {
+                    let frame = Rect::from_xywh(0.0, 0.0, width as f32, height as f32);
+                    for runtime_canvas_frame in runtime_canvas_frames {
+                        draw_runtime_canvas_frame(
+                            canvas,
+                            &frame,
+                            width,
+                            height,
+                            runtime_canvas_frame,
+                        );
+                    }
                 }
-                draw_text_element(
-                    canvas,
-                    width,
-                    height,
-                    element,
-                    runtime_canvas_frames,
-                    theme_colors,
-                )?;
-            }
-            for element in elements {
-                if is_background_only_element(element) {
-                    continue;
+            } else {
+                // cite: frameworks-base ViewOutlineProvider.java#BACKGROUND
+                for element in elements {
+                    if element.elevation_px == 0 || element.background_color.is_none() {
+                        continue;
+                    }
+                    let frame = element_rect(element, height);
+                    draw_elevation_shadow(
+                        canvas,
+                        width,
+                        height,
+                        frame,
+                        element.background_corner_radius as f32,
+                        element.elevation_px as f32,
+                    );
                 }
-                draw_text_element(
-                    canvas,
-                    width,
-                    height,
-                    element,
-                    runtime_canvas_frames,
-                    theme_colors,
-                )?;
+                for element in elements {
+                    if !is_background_only_element(element) {
+                        continue;
+                    }
+                    draw_text_element(
+                        canvas,
+                        width,
+                        height,
+                        element,
+                        runtime_canvas_frames,
+                        theme_colors,
+                    )?;
+                }
+                for element in elements {
+                    if is_background_only_element(element) {
+                        continue;
+                    }
+                    draw_text_element(
+                        canvas,
+                        width,
+                        height,
+                        element,
+                        runtime_canvas_frames,
+                        theme_colors,
+                    )?;
+                }
+            }
+
+            for overlay in overlays {
+                draw_activity_overlay(canvas, width, height, elements, overlay, theme_colors);
+            }
+
+            if floating_panel.is_some() {
+                canvas.restore();
+            }
+
+            if let Some(action_bar) = action_bar {
+                draw_action_bar(canvas, width, height, action_bar, theme_colors)?;
+            }
+
+            for dialog in dialogs {
+                draw_dialog_overlay(canvas, width, height, dialog, theme_colors)?;
             }
         }
 
-        for overlay in overlays {
-            draw_activity_overlay(canvas, width, height, elements, overlay, theme_colors);
-        }
-
-        if floating_panel.is_some() {
-            canvas.restore();
-        }
-
-        if let Some(action_bar) = action_bar {
-            draw_action_bar(canvas, width, height, action_bar, theme_colors)?;
-        }
-
-        for dialog in dialogs {
-            draw_dialog_overlay(canvas, width, height, dialog, theme_colors)?;
-        }
-    }
-
-    let png = match output {
-        SkiaSurfaceOutput::Png | SkiaSurfaceOutput::PixelsAndPng => {
+        let png = if want_png {
             encode_surface_png(&mut surface)?
-        }
-        SkiaSurfaceOutput::Pixels => Vec::new(),
-    };
-    drop(surface);
-    let pixels = match output {
-        SkiaSurfaceOutput::Pixels | SkiaSurfaceOutput::PixelsAndPng => {
-            opaque_softbuffer_pixels(&pixel_bytes, BACKGROUND)
-        }
-        SkiaSurfaceOutput::Png => Vec::new(),
-    };
-
-    Ok(SkiaSurfaceImage {
-        width: surface_width as u32,
-        height: surface_height as u32,
-        png,
-        pixels,
+        } else {
+            Vec::new()
+        };
+        drop(surface);
+        finish(png, &pixel_bytes, surface_width, surface_height)
     })
 }
 
 fn opaque_softbuffer_pixels(pixel_bytes: &[u8], backdrop: Color) -> Vec<u32> {
-    let mut pixels = Vec::with_capacity(pixel_bytes.len() / 4);
+    let mut pixels = vec![0u32; pixel_bytes.len() / 4];
+    write_opaque_softbuffer_pixels(pixel_bytes, backdrop, &mut pixels);
+    pixels
+}
+
+fn write_opaque_softbuffer_pixels(pixel_bytes: &[u8], backdrop: Color, out: &mut [u32]) {
     let backdrop_blue = backdrop.b();
     let backdrop_green = backdrop.g();
     let backdrop_red = backdrop.r();
 
-    for pixel in pixel_bytes.chunks_exact(4) {
+    for (dst, pixel) in out.iter_mut().zip(pixel_bytes.chunks_exact(4)) {
         let alpha = pixel[3];
-        let blue = composite_premultiplied_channel(pixel[0], alpha, backdrop_blue);
-        let green = composite_premultiplied_channel(pixel[1], alpha, backdrop_green);
-        let red = composite_premultiplied_channel(pixel[2], alpha, backdrop_red);
-        pixels.push(u32::from(red) << 16 | u32::from(green) << 8 | u32::from(blue));
+        *dst = if alpha == 255 {
+            u32::from(pixel[2]) << 16 | u32::from(pixel[1]) << 8 | u32::from(pixel[0])
+        } else {
+            let blue = composite_premultiplied_channel(pixel[0], alpha, backdrop_blue);
+            let green = composite_premultiplied_channel(pixel[1], alpha, backdrop_green);
+            let red = composite_premultiplied_channel(pixel[2], alpha, backdrop_red);
+            u32::from(red) << 16 | u32::from(green) << 8 | u32::from(blue)
+        };
     }
-
-    pixels
 }
 
 // cite: frameworks-base ColorUtils.java#compositeColors, compositeComponent
@@ -3158,19 +3268,31 @@ pub fn measured_label_text_width(text: &str, text_size: f32) -> u32 {
         .ceil() as u32
 }
 
+thread_local! {
+    static UI_FONT_CACHE: RefCell<crate::fxhash::FxHashMap<(u32, bool), Font>> =
+        RefCell::new(crate::fxhash::FxHashMap::default());
+}
+
 fn ui_font(size: f32, strong: bool) -> Font {
-    let typeface = if strong {
-        matched_bold_typeface()
-    } else {
-        matched_regular_typeface()
-    };
-    let mut font = typeface
-        .map(|typeface| Font::new(typeface, size))
-        .unwrap_or_else(Font::default);
-    font.set_size(size);
-    font.set_subpixel(true);
-    font.set_embolden(strong && matched_bold_typeface().is_none());
-    font
+    let key = (size.to_bits(), strong);
+    UI_FONT_CACHE.with(|cache| {
+        if let Some(font) = cache.borrow().get(&key) {
+            return font.clone();
+        }
+        let typeface = if strong {
+            matched_bold_typeface()
+        } else {
+            matched_regular_typeface()
+        };
+        let mut font = typeface
+            .map(|typeface| Font::new(typeface, size))
+            .unwrap_or_else(Font::default);
+        font.set_size(size);
+        font.set_subpixel(true);
+        font.set_embolden(strong && matched_bold_typeface().is_none());
+        cache.borrow_mut().insert(key, font.clone());
+        font
+    })
 }
 
 fn matched_regular_typeface() -> Option<Typeface> {
@@ -5267,5 +5389,58 @@ mod tests {
             aligned_label_text_x(&frame, ActivityTextAlignment::End, 40.0),
             70.0
         );
+    }
+
+    // cite: frameworks-base ColorUtils.java#compositeColors, compositeComponent
+    #[test]
+    fn opaque_softbuffer_pixels_matches_alpha_compositing() {
+        let backdrop = Color::from_argb(255, 244, 246, 248);
+        let bytes = [
+            10u8, 20, 30, 255, 0, 128, 64, 128, 255, 255, 255, 255, 0, 0, 0, 0,
+        ];
+        let actual = opaque_softbuffer_pixels(&bytes, backdrop);
+        let expected: Vec<u32> = bytes
+            .chunks_exact(4)
+            .map(|p| {
+                let b = composite_premultiplied_channel(p[0], p[3], backdrop.b());
+                let g = composite_premultiplied_channel(p[1], p[3], backdrop.g());
+                let r = composite_premultiplied_channel(p[2], p[3], backdrop.r());
+                u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)
+            })
+            .collect();
+        assert_eq!(actual, expected);
+
+        let image = render_activity_surface_pixels_scaled(
+            32,
+            24,
+            "hello",
+            &[],
+            &[],
+            &[],
+            &[],
+            None,
+            None,
+            None,
+            1.0,
+        )
+        .expect("render pixels");
+        let mut direct = vec![0u32; (image.width * image.height) as usize];
+        let size = render_activity_surface_pixels_into_scaled(
+            32,
+            24,
+            "hello",
+            &[],
+            &[],
+            &[],
+            &[],
+            None,
+            None,
+            None,
+            1.0,
+            &mut direct,
+        )
+        .expect("render direct");
+        assert_eq!(size, (image.width, image.height));
+        assert_eq!(direct, image.pixels);
     }
 }

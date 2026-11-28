@@ -819,6 +819,153 @@ impl DexProgram {
             return Some(DexExecutionResult::Value(value));
         }
 
+        // cite: libcore Unsafe.java#putOrderedObject, putObject
+        if method.class_descriptor == "Lsun/misc/Unsafe;"
+            && matches!(method.name.as_str(), "putOrderedObject" | "putObject")
+            && method
+                .proto
+                .descriptor_is("(Ljava/lang/Object;JLjava/lang/Object;)V")
+        {
+            let invocation = invocation?;
+            self.unsafe_put_object_volatile(invocation)?;
+
+            return Some(DexExecutionResult::Void);
+        }
+
+        // cite: libcore Unsafe.java#getObject
+        if method.matches_builtin_signature(
+            "Lsun/misc/Unsafe;",
+            "getObject",
+            "(Ljava/lang/Object;J)Ljava/lang/Object;",
+        ) {
+            let invocation = invocation?;
+            let value = self.unsafe_get_object_volatile(invocation)?;
+
+            return Some(DexExecutionResult::Value(value));
+        }
+
+        // cite: libcore Unsafe.java#getIntVolatile, getInt
+        if method.class_descriptor == "Lsun/misc/Unsafe;"
+            && matches!(method.name.as_str(), "getIntVolatile" | "getInt")
+            && method.proto.descriptor_is("(Ljava/lang/Object;J)I")
+        {
+            let invocation = invocation?;
+            let value = self.unsafe_get_int_volatile(invocation)?;
+
+            return Some(DexExecutionResult::Int(value));
+        }
+
+        // cite: libcore Unsafe.java#putIntVolatile, putInt, putOrderedInt
+        if method.class_descriptor == "Lsun/misc/Unsafe;"
+            && matches!(
+                method.name.as_str(),
+                "putIntVolatile" | "putInt" | "putOrderedInt"
+            )
+            && method.proto.descriptor_is("(Ljava/lang/Object;JI)V")
+        {
+            let invocation = invocation?;
+            self.unsafe_put_int_volatile(invocation)?;
+
+            return Some(DexExecutionResult::Void);
+        }
+
+        // cite: libcore Unsafe.java#compareAndSwapInt
+        if method.matches_builtin_signature(
+            "Lsun/misc/Unsafe;",
+            "compareAndSwapInt",
+            "(Ljava/lang/Object;JII)Z",
+        ) {
+            let invocation = invocation?;
+            let value = self.unsafe_compare_and_swap_int(invocation)?;
+
+            return Some(DexExecutionResult::Int(value));
+        }
+
+        // cite: libcore Unsafe.java#getAndSetInt
+        if method.matches_builtin_signature(
+            "Lsun/misc/Unsafe;",
+            "getAndSetInt",
+            "(Ljava/lang/Object;JI)I",
+        ) {
+            let invocation = invocation?;
+            let value = self.unsafe_get_and_set_int(invocation)?;
+
+            return Some(DexExecutionResult::Int(value));
+        }
+
+        // cite: libcore Unsafe.java#getAndAddInt
+        if method.matches_builtin_signature(
+            "Lsun/misc/Unsafe;",
+            "getAndAddInt",
+            "(Ljava/lang/Object;JI)I",
+        ) {
+            let invocation = invocation?;
+            let value = self.unsafe_get_and_add_int(invocation)?;
+
+            return Some(DexExecutionResult::Int(value));
+        }
+
+        // cite: libcore Unsafe.java#getLongVolatile, getLong
+        if method.class_descriptor == "Lsun/misc/Unsafe;"
+            && matches!(method.name.as_str(), "getLongVolatile" | "getLong")
+            && method.proto.descriptor_is("(Ljava/lang/Object;J)J")
+        {
+            let invocation = invocation?;
+            let value = self.unsafe_get_long_volatile(invocation)?;
+
+            return Some(DexExecutionResult::Value(DexValue::Long(value)));
+        }
+
+        // cite: libcore Unsafe.java#putLongVolatile, putLong, putOrderedLong
+        if method.class_descriptor == "Lsun/misc/Unsafe;"
+            && matches!(
+                method.name.as_str(),
+                "putLongVolatile" | "putLong" | "putOrderedLong"
+            )
+            && method.proto.descriptor_is("(Ljava/lang/Object;JJ)V")
+        {
+            let invocation = invocation?;
+            self.unsafe_put_long_volatile(invocation)?;
+
+            return Some(DexExecutionResult::Void);
+        }
+
+        // cite: libcore Unsafe.java#compareAndSwapLong
+        if method.matches_builtin_signature(
+            "Lsun/misc/Unsafe;",
+            "compareAndSwapLong",
+            "(Ljava/lang/Object;JJJ)Z",
+        ) {
+            let invocation = invocation?;
+            let value = self.unsafe_compare_and_swap_long(invocation)?;
+
+            return Some(DexExecutionResult::Int(value));
+        }
+
+        // cite: libcore Unsafe.java#getAndSetLong
+        if method.matches_builtin_signature(
+            "Lsun/misc/Unsafe;",
+            "getAndSetLong",
+            "(Ljava/lang/Object;JJ)J",
+        ) {
+            let invocation = invocation?;
+            let value = self.unsafe_get_and_set_long(invocation)?;
+
+            return Some(DexExecutionResult::Value(DexValue::Long(value)));
+        }
+
+        // cite: libcore Unsafe.java#getAndAddLong
+        if method.matches_builtin_signature(
+            "Lsun/misc/Unsafe;",
+            "getAndAddLong",
+            "(Ljava/lang/Object;JJ)J",
+        ) {
+            let invocation = invocation?;
+            let value = self.unsafe_get_and_add_long(invocation)?;
+
+            return Some(DexExecutionResult::Value(DexValue::Long(value)));
+        }
+
         if method.matches_builtin_signature("Ljava/lang/ref/ReferenceQueue;", "<init>", "()V") {
             return Some(DexExecutionResult::Void);
         }

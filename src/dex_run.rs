@@ -4793,6 +4793,7 @@ fn aot_cache_dir(apk_path: Option<&Path>, app_data_dir: Option<&Path>) -> Option
 
 #[cfg(all(feature = "jit", not(target_family = "wasm")))]
 struct JitInvokeCache {
+    expected_layout: u32,
     class_descriptor: Rc<str>,
     resolved: Rc<ResolvedMethod>,
     code: Rc<CachedCodeItem>,
@@ -4813,7 +4814,7 @@ struct JitObjectEnv<'a, 'b> {
     handler: &'a mut DexRunInvocationHandler<'b>,
     invokes: &'a [crate::jit::CompiledInvoke],
     invoke_caches: &'a [std::cell::UnsafeCell<JitInvokeCacheSlot>],
-    invoke_targets: &'a [std::cell::UnsafeCell<Option<Box<dyn std::any::Any>>>],
+    invoke_targets: &'a [std::cell::UnsafeCell<[Option<Box<dyn std::any::Any>>; 2]>],
     field_caches: &'a [std::cell::UnsafeCell<JitFieldCacheSlot>],
     outcome: Option<DexExecutionResult>,
     last_result: Option<DexPendingResult>,
@@ -6014,14 +6015,14 @@ fn jit_seed_invoke_cache(
     let Some(target_cell) = env.invoke_targets.get(site_idx) else {
         return;
     };
-    if unsafe { (*target_cell.get()).is_some() } {
-        return;
-    }
     let program = env.handler.program;
     let dex = env.handler.current_dex_file_index;
     let method_key = method_cache_key(dex, invoke.method_index);
     let (resolved, expected_layout) = match invoke.kind {
         DexInvokeKind::Static | DexInvokeKind::Direct => {
+            if unsafe { (*target_cell.get())[0].is_some() } {
+                return;
+            }
             let caches = program.caches.borrow();
             if matches!(caches.null_assert_args.get(&method_key), Some(Some(_))) {
                 return;
@@ -6035,6 +6036,13 @@ fn jit_seed_invoke_cache(
             let (Some(receiver), Some(layout)) = (receiver_descriptor, receiver_layout) else {
                 return;
             };
+            let targets = unsafe { &*target_cell.get() };
+            if targets[0].is_some() && targets[1].is_some() {
+                return;
+            }
+            if unsafe { (*slot_cell.get()).expected_layout == layout } {
+                return;
+            }
             (
                 program
                     .caches
@@ -6090,6 +6098,7 @@ fn jit_seed_invoke_cache(
     };
     let class_descriptor: Rc<str> = Rc::from(resolved.class_descriptor.as_str());
     let boxed = Box::new(JitInvokeCache {
+        expected_layout,
         class_descriptor,
         resolved,
         code,
@@ -6100,17 +6109,22 @@ fn jit_seed_invoke_cache(
     });
     let target_ptr = (&*boxed as *const JitInvokeCache) as *const std::ffi::c_void;
     unsafe {
-        *target_cell.get() = Some(boxed);
-        *slot_cell.get() = JitInvokeCacheSlot {
-            expected_layout,
-            register_count,
-            first_param_reg,
-            direct_safe,
-            entry: compiled.entry_ptr(),
-            callee_field_caches,
-            callee_invoke_caches,
-            target: target_ptr,
-        };
+        let targets = &mut *target_cell.get();
+        if targets[0].is_none() {
+            targets[0] = Some(boxed);
+            *slot_cell.get() = JitInvokeCacheSlot {
+                expected_layout,
+                register_count,
+                first_param_reg,
+                direct_safe,
+                entry: compiled.entry_ptr(),
+                callee_field_caches,
+                callee_invoke_caches,
+                target: target_ptr,
+            };
+        } else if targets[1].is_none() && expected_layout != INVOKE_CACHE_DIRECT {
+            targets[1] = Some(boxed);
+        }
     }
 }
 
@@ -6128,11 +6142,14 @@ extern "C" fn jit_rt_invoke(env: *mut std::ffi::c_void, site: u32, packed_result
     let pc = invoke.pc;
     env.invoked = 1;
 
-    let diagnostic_tracing = method_wall_histogram_enabled()
-        || method_count_histogram_enabled()
-        || cached_env_flag(&DEX_TRACE, "WINEDROID_DEX_TRACE")
-        || method_trace_prefixes().is_some()
-        || jit_cgdiff_enabled();
+    static DIAGNOSTIC_TRACING: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let diagnostic_tracing = *DIAGNOSTIC_TRACING.get_or_init(|| {
+        method_wall_histogram_enabled()
+            || method_count_histogram_enabled()
+            || cached_env_flag(&DEX_TRACE, "WINEDROID_DEX_TRACE")
+            || method_trace_prefixes().is_some()
+            || jit_cgdiff_enabled()
+    });
 
     if !diagnostic_tracing && env.handler.depth + 1 <= MAX_INVOCATION_DEPTH {
         let program = env.handler.program;
@@ -6147,13 +6164,17 @@ extern "C" fn jit_rt_invoke(env: *mut std::ffi::c_void, site: u32, packed_result
             let arg0 = *invoke.argument_registers.first()?;
             let obj_id = env.frame.read_registered_object_id(arg0)? as usize;
             let view = unsafe { &*program.jit_heap_view.get() };
-            if obj_id < view.objects_len
-                && unsafe { (*view.objects_ptr.add(obj_id)).layout == slot.expected_layout }
-            {
-                Some(unsafe { &*(slot.target as *const JitInvokeCache) })
-            } else {
-                None
+            if obj_id >= view.objects_len {
+                return None;
             }
+            let actual_layout = unsafe { (*view.objects_ptr.add(obj_id)).layout };
+            if actual_layout == slot.expected_layout {
+                return Some(unsafe { &*(slot.target as *const JitInvokeCache) });
+            }
+            let target_cell = env.invoke_targets.get(site_idx)?;
+            let second = unsafe { (*target_cell.get())[1].as_ref()? };
+            let second = second.downcast_ref::<JitInvokeCache>()?;
+            (second.expected_layout == actual_layout).then_some(second)
         });
         if let Some(cached) = cached_hit {
             if let Ok(mut callee_frame) = DexFrame::new_zeroed_from_registers(

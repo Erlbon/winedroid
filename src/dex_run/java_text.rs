@@ -3565,6 +3565,7 @@ impl DexProgram {
     }
 }
 
+// cite: libcore Formatter.java#parse
 pub(super) fn format_java_string(format: &str, arguments: &[DexValue]) -> Option<String> {
     let mut result = String::new();
     let mut chars = format.chars().peekable();
@@ -3582,21 +3583,48 @@ pub(super) fn format_java_string(format: &str, arguments: &[DexValue]) -> Option
             continue;
         }
 
-        let mut zero_pad = false;
+        let mut leading_zero = false;
+        let mut first_number = 0usize;
+        let mut saw_first_digits = false;
         if chars.peek() == Some(&'0') {
             chars.next();
-            zero_pad = true;
+            leading_zero = true;
+            saw_first_digits = true;
         }
-
-        let mut width = 0usize;
         while let Some(digit) = chars.peek().and_then(|value| value.to_digit(10)) {
             chars.next();
-            width = width.checked_mul(10)?.checked_add(digit as usize)?;
+            saw_first_digits = true;
+            first_number = first_number.checked_mul(10)?.checked_add(digit as usize)?;
+        }
+
+        let (explicit_index, mut zero_pad, mut width) =
+            if saw_first_digits && !leading_zero && chars.peek() == Some(&'$') {
+                chars.next();
+                (Some(first_number.checked_sub(1)?), false, 0usize)
+            } else {
+                (None, leading_zero, first_number)
+            };
+
+        if explicit_index.is_some() {
+            if chars.peek() == Some(&'0') {
+                chars.next();
+                zero_pad = true;
+            }
+            while let Some(digit) = chars.peek().and_then(|value| value.to_digit(10)) {
+                chars.next();
+                width = width.checked_mul(10)?.checked_add(digit as usize)?;
+            }
         }
 
         let conversion = chars.next()?;
-        let argument = arguments.get(argument_index)?;
-        argument_index += 1;
+        let argument = match explicit_index {
+            Some(index) => arguments.get(index)?,
+            None => {
+                let value = arguments.get(argument_index)?;
+                argument_index += 1;
+                value
+            }
+        };
         let formatted = match conversion {
             's' => format_string_argument(argument)?,
             'd' => format_integer_argument(argument)?.to_string(),

@@ -328,6 +328,8 @@ pub enum WirOp {
     },
     Switch {
         value: u16,
+        cases: Vec<(i32, usize)>,
+        default_target: usize,
     },
 }
 
@@ -605,7 +607,15 @@ impl WirOp {
                 type_index: *type_index,
             },
             WirOp::FillArrayData { array } => WirOp::FillArrayData { array: f(*array) },
-            WirOp::Switch { value } => WirOp::Switch { value: f(*value) },
+            WirOp::Switch {
+                value,
+                cases,
+                default_target,
+            } => WirOp::Switch {
+                value: f(*value),
+                cases: cases.clone(),
+                default_target: *default_target,
+            },
         }
     }
 
@@ -712,7 +722,7 @@ impl WirOp {
                 array, index, src, ..
             } => vec![*array, *index, *src],
             WirOp::NewArray { size, .. } => vec![*size],
-            WirOp::Switch { value } => vec![*value],
+            WirOp::Switch { value, .. } => vec![*value],
         }
     }
 
@@ -758,6 +768,15 @@ impl WirOp {
                 a: *a,
                 cmp: *cmp,
                 target: f(*target),
+            },
+            WirOp::Switch {
+                value,
+                cases,
+                default_target,
+            } => WirOp::Switch {
+                value: *value,
+                cases: cases.iter().map(|(k, t)| (*k, f(*t))).collect(),
+                default_target: f(*default_target),
             },
             other => other.clone(),
         }
@@ -1193,7 +1212,17 @@ pub fn lower_method(
                 lowered.push((pc, WirOp::FilledNewArray { type_index }));
             }
             0x26 => lowered.push((pc, WirOp::FillArrayData { array: a8 })),
-            0x2b | 0x2c => lowered.push((pc, WirOp::Switch { value: a8 })),
+            0x2b | 0x2c => {
+                let cases = decode_switch_cases(instructions, pc)?;
+                lowered.push((
+                    pc,
+                    WirOp::Switch {
+                        value: a8,
+                        cases,
+                        default_target: pc + 3,
+                    },
+                ));
+            }
             0x44..=0x4a => {
                 let unit = *instructions.get(pc + 1)?;
                 lowered.push((
@@ -1480,6 +1509,17 @@ pub fn lower_method(
                     },
                 ));
             }
+            0x2a => {
+                let low = *instructions.get(pc + 1)? as u32;
+                let high = *instructions.get(pc + 2)? as u32;
+                let offset = (low | (high << 16)) as i32;
+                lowered.push((
+                    pc,
+                    WirOp::Goto {
+                        target: branch_target(pc, offset)?,
+                    },
+                ));
+            }
             0x32..=0x37 => {
                 let offset = *instructions.get(pc + 1)? as i16 as i32;
                 lowered.push((
@@ -1506,7 +1546,73 @@ pub fn lower_method(
             _ => return None,
         }
     }
+    let emitted_pcs: Vec<usize> = lowered.iter().map(|(pc, _)| *pc).collect();
+    let resolve_skipped = |target: usize| -> usize {
+        match emitted_pcs.binary_search(&target) {
+            Ok(_) => target,
+            Err(idx) => {
+                let Some(&next_pc) = emitted_pcs.get(idx) else {
+                    return target;
+                };
+                let mut cur = target;
+                while cur < next_pc {
+                    let Some(&word) = instructions.get(cur) else {
+                        return target;
+                    };
+                    let op = (word & 0x00ff) as u8;
+                    if word == 0x0000 || op == 0x1d || op == 0x1e {
+                        cur += 1;
+                    } else {
+                        return target;
+                    }
+                }
+                next_pc
+            }
+        }
+    };
+    for (_, op) in &mut lowered {
+        *op = op.retarget(resolve_skipped);
+    }
     Some(lowered)
+}
+
+// cite: art dex_instruction_list.h#PACKED_SWITCH, SPARSE_SWITCH
+fn decode_switch_cases(instructions: &[u16], pc: usize) -> Option<Vec<(i32, usize)>> {
+    let low = *instructions.get(pc + 1)? as u32;
+    let high = *instructions.get(pc + 2)? as u32;
+    let payload_offset = (low | (high << 16)) as i32;
+    let payload = branch_target(pc, payload_offset)?;
+    let ident = *instructions.get(payload)?;
+    let size = usize::from(*instructions.get(payload + 1)?);
+    let read_i32 = |pos: usize| -> Option<i32> {
+        let lo = *instructions.get(pos)? as u32;
+        let hi = *instructions.get(pos + 1)? as u32;
+        Some((lo | (hi << 16)) as i32)
+    };
+    let mut cases = Vec::with_capacity(size);
+    match ident {
+        0x0100 => {
+            let first_key = read_i32(payload + 2)?;
+            let targets_start = payload + 4;
+            for index in 0..size {
+                let offset = read_i32(targets_start + index * 2)?;
+                let target = branch_target(pc, offset)?;
+                cases.push((first_key.wrapping_add(index as i32), target));
+            }
+        }
+        0x0200 => {
+            let keys_start = payload + 2;
+            let targets_start = keys_start + size * 2;
+            for index in 0..size {
+                let key = read_i32(keys_start + index * 2)?;
+                let offset = read_i32(targets_start + index * 2)?;
+                let target = branch_target(pc, offset)?;
+                cases.push((key, target));
+            }
+        }
+        _ => return None,
+    }
+    Some(cases)
 }
 
 fn branch_target(pc: usize, offset: i32) -> Option<usize> {

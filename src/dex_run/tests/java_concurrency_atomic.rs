@@ -1921,6 +1921,218 @@ fn builtin_unsafe_object_field_offset_drives_compare_and_swap_object() {
     );
 }
 
+// cite: libcore Unsafe.java#getIntVolatile, putIntVolatile, compareAndSwapInt, getLongVolatile, putLongVolatile, compareAndSwapLong
+#[test]
+fn builtin_unsafe_int_and_long_volatile_and_cas_update_instance_fields() {
+    let program = DexProgram::new(Vec::new());
+    let method = |name: &str, shorty: &str, ret: &str, params: &[&str]| DexMethodId {
+        class_descriptor: "Lsun/misc/Unsafe;".to_owned(),
+        name: name.to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: shorty.to_owned(),
+            return_type: ret.to_owned(),
+            parameters: params.iter().map(|s| (*s).to_owned()).collect(),
+        },
+    };
+    let object_field_offset = method(
+        "objectFieldOffset",
+        "JL",
+        "J",
+        &["Ljava/lang/reflect/Field;"],
+    );
+    let get_int_volatile = method("getIntVolatile", "ILJ", "I", &["Ljava/lang/Object;", "J"]);
+    let put_int_volatile = method(
+        "putIntVolatile",
+        "VLJI",
+        "V",
+        &["Ljava/lang/Object;", "J", "I"],
+    );
+    let cas_int = method(
+        "compareAndSwapInt",
+        "ZLJII",
+        "Z",
+        &["Ljava/lang/Object;", "J", "I", "I"],
+    );
+    let get_and_add_int = method(
+        "getAndAddInt",
+        "ILJI",
+        "I",
+        &["Ljava/lang/Object;", "J", "I"],
+    );
+    let get_long_volatile = method("getLongVolatile", "JLJ", "J", &["Ljava/lang/Object;", "J"]);
+    let put_long_volatile = method(
+        "putLongVolatile",
+        "VLJJ",
+        "V",
+        &["Ljava/lang/Object;", "J", "J"],
+    );
+    let cas_long = method(
+        "compareAndSwapLong",
+        "ZLJJJ",
+        "Z",
+        &["Ljava/lang/Object;", "J", "J", "J"],
+    );
+
+    let unsafe_value = DexValue::Reference(std::rc::Rc::from("Lsun/misc/Unsafe;:theUnsafe"));
+    let holder = DexValue::Object(DexObjectRef {
+        id: 2,
+        class_descriptor: std::rc::Rc::from("Lexample/Counter;"),
+    });
+    let int_field_ref = DexValue::Reference(std::rc::Rc::from(
+        "Ljava/lang/reflect/Field;:Lexample/Counter;:count:I:0",
+    ));
+    let long_field_ref = DexValue::Reference(std::rc::Rc::from(
+        "Ljava/lang/reflect/Field;:Lexample/Counter;:stamp:J:0",
+    ));
+
+    let Some(DexExecutionResult::Value(DexValue::Long(int_off))) = program.invoke_builtin_method(
+        &object_field_offset,
+        Some(&test_invocation(vec![unsafe_value.clone(), int_field_ref])),
+    ) else {
+        panic!("expected int field offset");
+    };
+    let Some(DexExecutionResult::Value(DexValue::Long(long_off))) = program.invoke_builtin_method(
+        &object_field_offset,
+        Some(&test_invocation(vec![unsafe_value.clone(), long_field_ref])),
+    ) else {
+        panic!("expected long field offset");
+    };
+
+    assert_eq!(
+        program.invoke_builtin_method(
+            &get_int_volatile,
+            Some(&test_invocation(vec![
+                unsafe_value.clone(),
+                holder.clone(),
+                DexValue::Long(int_off),
+                DexValue::Long(int_off),
+            ])),
+        ),
+        Some(DexExecutionResult::Int(0))
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &cas_int,
+            Some(&test_invocation(vec![
+                unsafe_value.clone(),
+                holder.clone(),
+                DexValue::Long(int_off),
+                DexValue::Long(int_off),
+                DexValue::Int(0),
+                DexValue::Int(5),
+            ])),
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &cas_int,
+            Some(&test_invocation(vec![
+                unsafe_value.clone(),
+                holder.clone(),
+                DexValue::Long(int_off),
+                DexValue::Long(int_off),
+                DexValue::Int(0),
+                DexValue::Int(9),
+            ])),
+        ),
+        Some(DexExecutionResult::Int(0))
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &get_and_add_int,
+            Some(&test_invocation(vec![
+                unsafe_value.clone(),
+                holder.clone(),
+                DexValue::Long(int_off),
+                DexValue::Long(int_off),
+                DexValue::Int(3),
+            ])),
+        ),
+        Some(DexExecutionResult::Int(5))
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &put_int_volatile,
+            Some(&test_invocation(vec![
+                unsafe_value.clone(),
+                holder.clone(),
+                DexValue::Long(int_off),
+                DexValue::Long(int_off),
+                DexValue::Int(42),
+            ])),
+        ),
+        Some(DexExecutionResult::Void)
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &get_int_volatile,
+            Some(&test_invocation(vec![
+                unsafe_value.clone(),
+                holder.clone(),
+                DexValue::Long(int_off),
+                DexValue::Long(int_off),
+            ])),
+        ),
+        Some(DexExecutionResult::Int(42))
+    );
+
+    assert_eq!(
+        program.invoke_builtin_method(
+            &get_long_volatile,
+            Some(&test_invocation(vec![
+                unsafe_value.clone(),
+                holder.clone(),
+                DexValue::Long(long_off),
+                DexValue::Long(long_off),
+            ])),
+        ),
+        Some(DexExecutionResult::Value(DexValue::Long(0)))
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &cas_long,
+            Some(&test_invocation(vec![
+                unsafe_value.clone(),
+                holder.clone(),
+                DexValue::Long(long_off),
+                DexValue::Long(long_off),
+                DexValue::Long(0),
+                DexValue::Long(0),
+                DexValue::Long(1234),
+                DexValue::Long(1234),
+            ])),
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &put_long_volatile,
+            Some(&test_invocation(vec![
+                unsafe_value.clone(),
+                holder.clone(),
+                DexValue::Long(long_off),
+                DexValue::Long(long_off),
+                DexValue::Long(9876),
+                DexValue::Long(9876),
+            ])),
+        ),
+        Some(DexExecutionResult::Void)
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &get_long_volatile,
+            Some(&test_invocation(vec![
+                unsafe_value,
+                holder,
+                DexValue::Long(long_off),
+                DexValue::Long(long_off),
+            ])),
+        ),
+        Some(DexExecutionResult::Value(DexValue::Long(9876)))
+    );
+}
+
 #[test]
 fn builtin_weak_reference_get_returns_lifecycle_owner_reference() {
     let program = DexProgram::new(Vec::new());

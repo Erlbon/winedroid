@@ -598,8 +598,21 @@ pub(crate) fn step_op(
         | WirOp::HandlerFieldSet { .. }
         | WirOp::MoveException { .. }
         | WirOp::FilledNewArray { .. }
-        | WirOp::FillArrayData { .. }
-        | WirOp::Switch { .. } => Step::Finish(ExecOutcome::Deopt),
+        | WirOp::FillArrayData { .. } => Step::Finish(ExecOutcome::Deopt),
+        WirOp::Switch {
+            value,
+            cases,
+            default_target,
+        } => {
+            let ExecValue::Int(key) = *frame.get(*value as usize)? else {
+                return Some(Step::Finish(ExecOutcome::Error));
+            };
+            let target = cases
+                .iter()
+                .find_map(|(k, t)| (*k == key).then_some(*t))
+                .unwrap_or(*default_target);
+            Step::Jump(*index_of_pc.get(&target)?)
+        }
         WirOp::Return { src, .. } => Step::Finish(ExecOutcome::Return(*frame.get(*src as usize)?)),
         WirOp::ReturnVoid => Step::Finish(ExecOutcome::ReturnVoid),
         WirOp::Goto { target } => Step::Jump(*index_of_pc.get(target)?),

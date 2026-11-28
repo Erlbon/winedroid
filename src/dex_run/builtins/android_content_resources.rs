@@ -138,6 +138,31 @@ impl DexProgram {
         }
 
         if method.class_descriptor == "Landroid/content/Context;"
+            && method.name == "getString"
+            && method
+                .proto
+                .descriptor_is("(I[Ljava/lang/Object;)Ljava/lang/String;")
+        {
+            let invocation = invocation?;
+            // cite: frameworks-base Context.java#getString
+            let value = match self.context_formatted_string_resource(invocation) {
+                Ok(Some(value)) => value,
+                Ok(None) => {
+                    return Some(DexExecutionResult::Throw(
+                        self.resource_not_found_for_request(invocation, "string"),
+                    ));
+                }
+                Err(error) => {
+                    return Some(DexExecutionResult::Throw(
+                        self.resource_not_found_exception(error),
+                    ));
+                }
+            };
+
+            return Some(DexExecutionResult::Value(value));
+        }
+
+        if method.class_descriptor == "Landroid/content/Context;"
             && method.name == "getText"
             && method.proto.descriptor_is("(I)Ljava/lang/CharSequence;")
         {
@@ -482,6 +507,31 @@ impl DexProgram {
             let invocation = invocation?;
             // cite: frameworks-base Resources.java#getString
             let value = match self.context_string_resource(invocation) {
+                Ok(Some(value)) => value,
+                Ok(None) => {
+                    return Some(DexExecutionResult::Throw(
+                        self.resource_not_found_for_request(invocation, "string"),
+                    ));
+                }
+                Err(error) => {
+                    return Some(DexExecutionResult::Throw(
+                        self.resource_not_found_exception(error),
+                    ));
+                }
+            };
+
+            return Some(DexExecutionResult::Value(value));
+        }
+
+        if method.class_descriptor == "Landroid/content/res/Resources;"
+            && method.name == "getString"
+            && method
+                .proto
+                .descriptor_is("(I[Ljava/lang/Object;)Ljava/lang/String;")
+        {
+            let invocation = invocation?;
+            // cite: frameworks-base Resources.java#getString
+            let value = match self.context_formatted_string_resource(invocation) {
                 Ok(Some(value)) => value,
                 Ok(None) => {
                     return Some(DexExecutionResult::Throw(
@@ -1221,6 +1271,19 @@ impl DexProgram {
             return Some(DexExecutionResult::Value(value));
         }
 
+        // cite: frameworks-base Context.java#obtainStyledAttributes
+        if method.class_descriptor == "Landroid/content/Context;"
+            && method.name == "obtainStyledAttributes"
+            && method
+                .proto
+                .descriptor_is("(I[I)Landroid/content/res/TypedArray;")
+        {
+            let invocation = invocation?;
+            let value = self.context_obtain_styled_attributes_for_style(invocation)?;
+
+            return Some(DexExecutionResult::Value(value));
+        }
+
         if method.class_descriptor == "Landroid/content/Context;"
             && method.name == "obtainStyledAttributes"
             && method.proto.descriptor()
@@ -1262,6 +1325,19 @@ impl DexProgram {
         {
             let invocation = invocation?;
             let value = self.theme_obtain_styled_attributes(invocation)?;
+
+            return Some(DexExecutionResult::Value(value));
+        }
+
+        // cite: frameworks-base Resources.java#obtainStyledAttributes
+        if method.class_descriptor == "Landroid/content/res/Resources$Theme;"
+            && method.name == "obtainStyledAttributes"
+            && method
+                .proto
+                .descriptor_is("(I[I)Landroid/content/res/TypedArray;")
+        {
+            let invocation = invocation?;
+            let value = self.theme_obtain_styled_attributes_for_style(invocation)?;
 
             return Some(DexExecutionResult::Value(value));
         }

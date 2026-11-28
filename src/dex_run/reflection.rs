@@ -1878,6 +1878,264 @@ impl DexProgram {
         self.write_stored_instance_field(target, &field, next)
             .then_some(current)
     }
+
+    // cite: libcore Unsafe.java#objectFieldOffset
+    fn unsafe_resolve_field<'a>(
+        &self,
+        invocation: &'a DexInvocation,
+        expected_len: usize,
+    ) -> Option<(&'a DexValue, DexFieldId)> {
+        if invocation.arguments.len() != expected_len {
+            return None;
+        }
+        match &invocation.arguments[0] {
+            DexValue::Object(_) | DexValue::Reference(_) => {}
+            DexValue::Uninitialized
+            | DexValue::Null
+            | DexValue::Int(_)
+            | DexValue::Long(_)
+            | DexValue::Float(_)
+            | DexValue::String(_) => return None,
+        }
+        let target = &invocation.arguments[1];
+        let DexValue::Long(offset) = invocation.arguments[2] else {
+            return None;
+        };
+        let DexValue::Long(high_slot_offset) = invocation.arguments[3] else {
+            return None;
+        };
+        if offset != high_slot_offset {
+            return None;
+        }
+        let field = self
+            .runtime
+            .borrow()
+            .unsafe_field_offsets
+            .get(&offset)?
+            .clone();
+        Some((target, field))
+    }
+
+    // cite: libcore Unsafe.java#getIntVolatile, getInt
+    pub(super) fn unsafe_get_int_volatile(&self, invocation: &DexInvocation) -> Option<i32> {
+        let (target, field) = self.unsafe_resolve_field(invocation, 4)?;
+        if !matches!(field.type_descriptor.as_str(), "I" | "Z" | "B" | "C" | "S") {
+            return None;
+        }
+        match self
+            .read_stored_instance_field(target, &field)
+            .or_else(|| self.read_bootstrap_instance_field(target, &field))
+            .or_else(|| default_field_value(&field))?
+        {
+            DexValue::Int(value) => Some(value),
+            _ => None,
+        }
+    }
+
+    // cite: libcore Unsafe.java#putIntVolatile, putInt, putOrderedInt
+    pub(super) fn unsafe_put_int_volatile(&self, invocation: &DexInvocation) -> Option<()> {
+        let (target, field) = self.unsafe_resolve_field(invocation, 5)?;
+        if !matches!(field.type_descriptor.as_str(), "I" | "Z" | "B" | "C" | "S") {
+            return None;
+        }
+        let DexValue::Int(value) = invocation.arguments[4] else {
+            return None;
+        };
+        self.write_stored_instance_field(target, &field, DexValue::Int(value))
+            .then_some(())
+    }
+
+    // cite: libcore Unsafe.java#compareAndSwapInt
+    pub(super) fn unsafe_compare_and_swap_int(&self, invocation: &DexInvocation) -> Option<i32> {
+        let (target, field) = self.unsafe_resolve_field(invocation, 6)?;
+        if !matches!(field.type_descriptor.as_str(), "I" | "Z" | "B" | "C" | "S") {
+            return None;
+        }
+        let DexValue::Int(expected) = invocation.arguments[4] else {
+            return None;
+        };
+        let DexValue::Int(next) = invocation.arguments[5] else {
+            return None;
+        };
+        let DexValue::Int(current) = self
+            .read_stored_instance_field(target, &field)
+            .or_else(|| self.read_bootstrap_instance_field(target, &field))
+            .or_else(|| default_field_value(&field))?
+        else {
+            return None;
+        };
+        if current != expected {
+            return Some(0);
+        }
+        self.write_stored_instance_field(target, &field, DexValue::Int(next))
+            .then_some(1)
+    }
+
+    // cite: libcore Unsafe.java#getAndSetInt
+    pub(super) fn unsafe_get_and_set_int(&self, invocation: &DexInvocation) -> Option<i32> {
+        let (target, field) = self.unsafe_resolve_field(invocation, 5)?;
+        if !matches!(field.type_descriptor.as_str(), "I" | "Z" | "B" | "C" | "S") {
+            return None;
+        }
+        let DexValue::Int(next) = invocation.arguments[4] else {
+            return None;
+        };
+        let DexValue::Int(current) = self
+            .read_stored_instance_field(target, &field)
+            .or_else(|| self.read_bootstrap_instance_field(target, &field))
+            .or_else(|| default_field_value(&field))?
+        else {
+            return None;
+        };
+        self.write_stored_instance_field(target, &field, DexValue::Int(next))
+            .then_some(current)
+    }
+
+    // cite: libcore Unsafe.java#getAndAddInt
+    pub(super) fn unsafe_get_and_add_int(&self, invocation: &DexInvocation) -> Option<i32> {
+        let (target, field) = self.unsafe_resolve_field(invocation, 5)?;
+        if !matches!(field.type_descriptor.as_str(), "I" | "Z" | "B" | "C" | "S") {
+            return None;
+        }
+        let DexValue::Int(delta) = invocation.arguments[4] else {
+            return None;
+        };
+        let DexValue::Int(current) = self
+            .read_stored_instance_field(target, &field)
+            .or_else(|| self.read_bootstrap_instance_field(target, &field))
+            .or_else(|| default_field_value(&field))?
+        else {
+            return None;
+        };
+        self.write_stored_instance_field(target, &field, DexValue::Int(current.wrapping_add(delta)))
+            .then_some(current)
+    }
+
+    // cite: libcore Unsafe.java#getLongVolatile, getLong
+    pub(super) fn unsafe_get_long_volatile(&self, invocation: &DexInvocation) -> Option<i64> {
+        let (target, field) = self.unsafe_resolve_field(invocation, 4)?;
+        if field.type_descriptor != "J" {
+            return None;
+        }
+        match self
+            .read_stored_instance_field(target, &field)
+            .or_else(|| self.read_bootstrap_instance_field(target, &field))
+            .or_else(|| default_field_value(&field))?
+        {
+            DexValue::Long(value) => Some(value),
+            _ => None,
+        }
+    }
+
+    // cite: libcore Unsafe.java#putLongVolatile, putLong, putOrderedLong
+    pub(super) fn unsafe_put_long_volatile(&self, invocation: &DexInvocation) -> Option<()> {
+        let (target, field) = self.unsafe_resolve_field(invocation, 6)?;
+        if field.type_descriptor != "J" {
+            return None;
+        }
+        let DexValue::Long(value) = invocation.arguments[4] else {
+            return None;
+        };
+        let DexValue::Long(high_value) = invocation.arguments[5] else {
+            return None;
+        };
+        if value != high_value {
+            return None;
+        }
+        self.write_stored_instance_field(target, &field, DexValue::Long(value))
+            .then_some(())
+    }
+
+    // cite: libcore Unsafe.java#compareAndSwapLong
+    pub(super) fn unsafe_compare_and_swap_long(&self, invocation: &DexInvocation) -> Option<i32> {
+        let (target, field) = self.unsafe_resolve_field(invocation, 8)?;
+        if field.type_descriptor != "J" {
+            return None;
+        }
+        let DexValue::Long(expected) = invocation.arguments[4] else {
+            return None;
+        };
+        let DexValue::Long(high_expected) = invocation.arguments[5] else {
+            return None;
+        };
+        let DexValue::Long(next) = invocation.arguments[6] else {
+            return None;
+        };
+        let DexValue::Long(high_next) = invocation.arguments[7] else {
+            return None;
+        };
+        if expected != high_expected || next != high_next {
+            return None;
+        }
+        let DexValue::Long(current) = self
+            .read_stored_instance_field(target, &field)
+            .or_else(|| self.read_bootstrap_instance_field(target, &field))
+            .or_else(|| default_field_value(&field))?
+        else {
+            return None;
+        };
+        if current != expected {
+            return Some(0);
+        }
+        self.write_stored_instance_field(target, &field, DexValue::Long(next))
+            .then_some(1)
+    }
+
+    // cite: libcore Unsafe.java#getAndSetLong
+    pub(super) fn unsafe_get_and_set_long(&self, invocation: &DexInvocation) -> Option<i64> {
+        let (target, field) = self.unsafe_resolve_field(invocation, 6)?;
+        if field.type_descriptor != "J" {
+            return None;
+        }
+        let DexValue::Long(next) = invocation.arguments[4] else {
+            return None;
+        };
+        let DexValue::Long(high_next) = invocation.arguments[5] else {
+            return None;
+        };
+        if next != high_next {
+            return None;
+        }
+        let DexValue::Long(current) = self
+            .read_stored_instance_field(target, &field)
+            .or_else(|| self.read_bootstrap_instance_field(target, &field))
+            .or_else(|| default_field_value(&field))?
+        else {
+            return None;
+        };
+        self.write_stored_instance_field(target, &field, DexValue::Long(next))
+            .then_some(current)
+    }
+
+    // cite: libcore Unsafe.java#getAndAddLong
+    pub(super) fn unsafe_get_and_add_long(&self, invocation: &DexInvocation) -> Option<i64> {
+        let (target, field) = self.unsafe_resolve_field(invocation, 6)?;
+        if field.type_descriptor != "J" {
+            return None;
+        }
+        let DexValue::Long(delta) = invocation.arguments[4] else {
+            return None;
+        };
+        let DexValue::Long(high_delta) = invocation.arguments[5] else {
+            return None;
+        };
+        if delta != high_delta {
+            return None;
+        }
+        let DexValue::Long(current) = self
+            .read_stored_instance_field(target, &field)
+            .or_else(|| self.read_bootstrap_instance_field(target, &field))
+            .or_else(|| default_field_value(&field))?
+        else {
+            return None;
+        };
+        self.write_stored_instance_field(
+            target,
+            &field,
+            DexValue::Long(current.wrapping_add(delta)),
+        )
+        .then_some(current)
+    }
 }
 
 pub(super) fn box_reflected_field_value(field: &DexFieldId, value: DexValue) -> Option<DexValue> {

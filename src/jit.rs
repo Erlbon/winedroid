@@ -1280,6 +1280,12 @@ pub enum ObjectOp {
         kind: JitConvKind,
         pc: u32,
     },
+    Switch {
+        reg: u16,
+        cases: Vec<(i32, usize)>,
+        default_target: usize,
+        pc: u32,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1543,6 +1549,7 @@ fn object_int_stable_registers(ops: &[ObjectOp], first_param_reg: u16) -> Vec<bo
                     note(*b);
                 }
                 ObjectOp::IfZero { a, .. } => note(*a),
+                ObjectOp::Switch { reg, .. } => note(*reg),
                 ObjectOp::MoveResult { dst, wide, .. } => {
                     note(*dst);
                     if *wide {
@@ -1631,6 +1638,7 @@ fn object_int_stable_registers(ops: &[ObjectOp], first_param_reg: u16) -> Vec<bo
                 int_use[*b as usize] = true;
             }
             ObjectOp::IfZero { a, .. } => int_use[*a as usize] = true,
+            ObjectOp::Switch { reg, .. } => int_use[*reg as usize] = true,
             ObjectOp::Return { src, .. } => int_use[*src as usize] = true,
             ObjectOp::BinOpLit { dst, src, .. }
             | ObjectOp::IntDivRemLit { dst, src, .. }
@@ -1655,6 +1663,7 @@ fn object_int_stable_registers(ops: &[ObjectOp], first_param_reg: u16) -> Vec<bo
             | ObjectOp::SgetInt { .. }
             | ObjectOp::IfCmp { .. }
             | ObjectOp::IfZero { .. }
+            | ObjectOp::Switch { .. }
             | ObjectOp::Return { .. }
             | ObjectOp::Invoke { .. }
             | ObjectOp::Goto { .. }
@@ -1896,6 +1905,7 @@ fn object_long_stable_registers(
                 note_non_long(&mut has_non_long_touch, *b);
             }
             ObjectOp::IfZero { a, .. } => note_non_long(&mut has_non_long_touch, *a),
+            ObjectOp::Switch { reg, .. } => note_non_long(&mut has_non_long_touch, *reg),
             ObjectOp::MoveResult { dst, wide, .. } => {
                 note_non_long(&mut has_non_long_touch, *dst);
                 if *wide {
@@ -2557,7 +2567,7 @@ impl Drop for BackgroundObjectCompiler {
 }
 
 const AOT_CACHE_MAGIC: &[u8; 4] = b"WJTA";
-const AOT_CACHE_VERSION: u32 = 2;
+const AOT_CACHE_VERSION: u32 = 3;
 
 fn aot_arch_tag() -> u32 {
     if cfg!(target_arch = "x86_64") {
@@ -3205,16 +3215,24 @@ fn build_object_function_ir(
         return None;
     }
     for op in ops {
-        let target = match op {
+        match op {
             ObjectOp::Goto { target }
             | ObjectOp::IfCmp { target, .. }
-            | ObjectOp::IfZero { target, .. } => Some(*target),
-            _ => None,
-        };
-        if let Some(target) = target {
-            if target >= ops.len() {
-                return None;
+            | ObjectOp::IfZero { target, .. } => {
+                if *target >= ops.len() {
+                    return None;
+                }
             }
+            ObjectOp::Switch {
+                cases,
+                default_target,
+                ..
+            } => {
+                if *default_target >= ops.len() || cases.iter().any(|(_, t)| *t >= ops.len()) {
+                    return None;
+                }
+            }
+            _ => {}
         }
     }
 
@@ -3225,6 +3243,17 @@ fn build_object_function_ir(
             ObjectOp::Goto { target } => (Some(*target), true),
             ObjectOp::IfCmp { target, .. } | ObjectOp::IfZero { target, .. } => {
                 (Some(*target), true)
+            }
+            ObjectOp::Switch {
+                cases,
+                default_target,
+                ..
+            } => {
+                is_leader[*default_target] = true;
+                for (_, target) in cases {
+                    is_leader[*target] = true;
+                }
+                (None, true)
             }
             ObjectOp::Return { .. } | ObjectOp::ReturnVoid | ObjectOp::ReturnObject { .. } => {
                 (None, true)
@@ -6196,6 +6225,23 @@ fn build_object_function_ir(
                 }
                 current_terminated = true;
             }
+            ObjectOp::Switch {
+                reg: value_reg,
+                cases,
+                default_target,
+                ..
+            } => {
+                let val = read_reg(&mut fb, *value_reg, pc);
+                let mut switch = cranelift_frontend::Switch::new();
+                let mut seen_keys = std::collections::HashSet::with_capacity(cases.len());
+                for &(key, target) in cases {
+                    if seen_keys.insert(key) {
+                        switch.set_entry(u128::from(key as u32), op_block[&target]);
+                    }
+                }
+                switch.emit(&mut fb, val, op_block[default_target]);
+                current_terminated = true;
+            }
             ObjectOp::Bail { .. } => {
                 emit_bail_jump(&mut fb, pc);
                 current_terminated = true;
@@ -6542,7 +6588,7 @@ pub struct CompiledMeta {
     pub deopt: HashMap<u32, Vec<crate::dex3oat::deopt::ResumePoint>>,
     pub invokes: Vec<CompiledInvoke>,
     pub invoke_caches: Box<[std::cell::UnsafeCell<JitInvokeCacheSlot>]>,
-    pub invoke_targets: Box<[std::cell::UnsafeCell<Option<Box<dyn std::any::Any>>>]>,
+    pub invoke_targets: Box<[std::cell::UnsafeCell<[Option<Box<dyn std::any::Any>>; 2]>]>,
     pub field_caches: Box<[std::cell::UnsafeCell<JitFieldCacheSlot>]>,
     pub register_count: u16,
     pub direct_safe: u8,
@@ -6558,7 +6604,7 @@ impl CompiledMeta {
             .map(|_| std::cell::UnsafeCell::new(JitInvokeCacheSlot::default()))
             .collect();
         let invoke_targets = (0..invokes.len())
-            .map(|_| std::cell::UnsafeCell::new(None))
+            .map(|_| std::cell::UnsafeCell::new([None, None]))
             .collect();
         Self {
             deopt,
@@ -9013,5 +9059,64 @@ mod tests {
         };
         assert_eq!(status, (JIT_STATUS_RETURN_PRIM_TAG << 16) | 1);
         assert_eq!(words[1] as u32 as i32, 42);
+    }
+
+    // cite: art dex_instruction_list.h#PACKED_SWITCH, SPARSE_SWITCH
+    #[test]
+    fn shared_compiler_switch_dispatches_signed_keys_and_default() {
+        let mut compiler = SharedObjectCompiler::new(mock_abi()).expect("shared compiler");
+        let ops = vec![
+            ObjectOp::Switch {
+                reg: 1,
+                cases: vec![(-1, 1), (0, 3), (42, 5)],
+                default_target: 7,
+                pc: 0,
+            },
+            ObjectOp::Const {
+                dst: 0,
+                literal: 100,
+            },
+            ObjectOp::Return { src: 0, pc: 1 },
+            ObjectOp::Const {
+                dst: 0,
+                literal: 200,
+            },
+            ObjectOp::Return { src: 0, pc: 2 },
+            ObjectOp::Const {
+                dst: 0,
+                literal: 300,
+            },
+            ObjectOp::Return { src: 0, pc: 3 },
+            ObjectOp::Const {
+                dst: 0,
+                literal: 999,
+            },
+            ObjectOp::Return { src: 0, pc: 4 },
+        ];
+        let (func, _, _, _) = compiler.compile(&ops, 1, &[]).expect("compile switch");
+        let heap = JitHeapView::default();
+        let mut dummy_env = 0u64;
+        for (input, expected) in [
+            (-1i32, 100u64),
+            (0, 200),
+            (42, 300),
+            (7, 999),
+            (i32::MIN, 999),
+        ] {
+            let mut tags = [0u8, REG_TAG_INT as u8];
+            let mut words = [0u64, u64::from(input as u32)];
+            let status = unsafe {
+                func.call_direct(
+                    &mut dummy_env as *mut u64 as *mut std::ffi::c_void,
+                    tags.as_mut_ptr(),
+                    words.as_mut_ptr(),
+                    &heap,
+                    std::ptr::null(),
+                    std::ptr::null(),
+                )
+            };
+            assert_eq!(status, (JIT_STATUS_RETURN_PRIM_TAG << 16) | 0);
+            assert_eq!(words[0], expected);
+        }
     }
 }
