@@ -1168,6 +1168,9 @@ impl Default for JitFieldCacheSlot {
 
 pub(crate) const INVOKE_CACHE_EMPTY: u32 = u32::MAX - 1;
 pub(crate) const INVOKE_CACHE_DIRECT: u32 = u32::MAX;
+pub(crate) const INVOKE_CACHE_FAST_BUILTIN: u32 = u32::MAX - 2;
+pub(crate) const INVOKE_CACHE_NULL_ASSERT: u32 = u32::MAX - 3;
+pub(crate) const INVOKE_CACHE_NOOP_VOID: u32 = u32::MAX - 4;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
@@ -3817,6 +3820,39 @@ fn parse_object_id_key(key: &str) -> Option<u64> {
 }
 
 impl<V> ObjectMap<V> {
+    #[inline]
+    pub(super) fn get_id(&self, id: u64) -> Option<&V> {
+        self.by_id.get(&id)
+    }
+
+    #[inline]
+    pub(super) fn get_id_mut(&mut self, id: u64) -> Option<&mut V> {
+        self.by_id.get_mut(&id)
+    }
+
+    #[inline]
+    pub(super) fn contains_id(&self, id: u64) -> bool {
+        self.by_id.contains_key(&id)
+    }
+
+    #[inline]
+    pub(super) fn insert_id(&mut self, id: u64, val: V) -> Option<V> {
+        self.by_id.insert(id, val)
+    }
+
+    #[inline]
+    pub(super) fn entry_id_or_default(&mut self, id: u64) -> &mut V
+    where
+        V: Default,
+    {
+        self.by_id.entry(id).or_default()
+    }
+
+    #[inline]
+    pub(super) fn entry_id_or_insert(&mut self, id: u64, default: V) -> &mut V {
+        self.by_id.entry(id).or_insert(default)
+    }
+
     #[inline]
     pub(super) fn get_value(&self, value: &DexValue) -> Option<&V> {
         match value {

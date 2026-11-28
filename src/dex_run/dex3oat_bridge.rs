@@ -46,6 +46,83 @@ fn reg_type_of_descriptor(type_descriptor: &str) -> RegType {
     }
 }
 
+// cite: art dex_instruction.cc#SizeInCodeUnits
+fn dex_instruction_code_units(instructions: &[u16], pc: usize) -> usize {
+    let Some(&word) = instructions.get(pc) else {
+        return 0;
+    };
+    match word {
+        0x0100 => {
+            let Some(&size) = instructions.get(pc + 1) else {
+                return 0;
+            };
+            4 + usize::from(size) * 2
+        }
+        0x0200 => {
+            let Some(&size) = instructions.get(pc + 1) else {
+                return 0;
+            };
+            2 + usize::from(size) * 4
+        }
+        0x0300 => {
+            let (Some(&elem_width), Some(&lo), Some(&hi)) = (
+                instructions.get(pc + 1),
+                instructions.get(pc + 2),
+                instructions.get(pc + 3),
+            ) else {
+                return 0;
+            };
+            let count = (u32::from(hi) << 16) | u32::from(lo);
+            let bytes = u64::from(elem_width).saturating_mul(u64::from(count));
+            4 + usize::try_from((bytes + 1) / 2).unwrap_or(0)
+        }
+        _ => match (word & 0xff) as u8 {
+            0x00
+            | 0x01
+            | 0x04
+            | 0x07
+            | 0x0a..=0x12
+            | 0x1d
+            | 0x1e
+            | 0x21
+            | 0x27
+            | 0x28
+            | 0x7b..=0x8f
+            | 0xb0..=0xcf => 1,
+            0x02
+            | 0x05
+            | 0x08
+            | 0x13
+            | 0x15
+            | 0x16
+            | 0x19
+            | 0x1a
+            | 0x1c
+            | 0x1f
+            | 0x20
+            | 0x22
+            | 0x23
+            | 0x29
+            | 0x2d..=0x3d
+            | 0x44..=0x6d
+            | 0x90..=0xaf
+            | 0xd0..=0xe2 => 2,
+            0x03
+            | 0x06
+            | 0x09
+            | 0x14
+            | 0x17
+            | 0x1b
+            | 0x24..=0x26
+            | 0x2a..=0x2c
+            | 0x6e..=0x72
+            | 0x74..=0x78 => 3,
+            0x18 => 5,
+            _ => 0,
+        },
+    }
+}
+
 pub(super) struct Dex3oatBridge<'a> {
     program: &'a DexProgram,
     dex_file_index: usize,
@@ -142,41 +219,262 @@ impl<'a> Dex3oatBridge<'a> {
         })
     }
 
-    fn float_intrinsic_method_sets(
+    // cite: art intrinsics_list.h#INTRINSICS_LIST
+    fn native_intrinsic_map(
         &self,
         wir: &[(usize, WirOp)],
-    ) -> (
-        std::collections::HashSet<u32>,
-        std::collections::HashSet<u32>,
-    ) {
-        let mut to_bits = std::collections::HashSet::new();
-        let mut from_bits = std::collections::HashSet::new();
+    ) -> std::collections::HashMap<u32, crate::dex3oat::codegen::NativeIntrinsic> {
+        use crate::dex3oat::codegen::NativeIntrinsic;
+        let mut map = std::collections::HashMap::new();
+        let mut seen = std::collections::HashSet::new();
         for (_, op) in wir {
-            if let WirOp::Invoke { method_index, .. } = op {
-                if let Ok(id) = self.program.method_id(self.dex_file_index, *method_index) {
-                    if id.class_descriptor == "Ljava/lang/Float;" {
-                        match id.name.as_str() {
-                            "floatToRawIntBits" | "floatToIntBits" => {
-                                to_bits.insert(*method_index);
-                            }
-                            "intBitsToFloat" => {
-                                from_bits.insert(*method_index);
-                            }
-                            _ => {}
-                        }
-                    }
+            let WirOp::Invoke {
+                dex_kind,
+                method_index,
+                ..
+            } = op
+            else {
+                continue;
+            };
+            if !seen.insert(*method_index) {
+                continue;
+            }
+            let Ok(id) = self.program.method_id(self.dex_file_index, *method_index) else {
+                continue;
+            };
+            let params: &[String] = &id.proto.parameters;
+            let ret = id.proto.return_type.as_str();
+            let found = match (id.class_descriptor.as_str(), id.name.as_str(), ret) {
+                ("Ljava/lang/Object;", "<init>", "V")
+                    if params.is_empty()
+                        && *dex_kind == crate::dex3oat::wir::InvokeKind::Direct =>
+                {
+                    Some(NativeIntrinsic::NoopVoid)
                 }
+                ("Ljava/lang/Float;", "floatToRawIntBits" | "floatToIntBits", "I")
+                    if params.len() == 1 && params[0] == "F" =>
+                {
+                    Some(NativeIntrinsic::FloatToRawIntBits)
+                }
+                ("Ljava/lang/Float;", "intBitsToFloat", "F")
+                    if params.len() == 1 && params[0] == "I" =>
+                {
+                    Some(NativeIntrinsic::FloatIntBitsToFloat)
+                }
+                ("Ljava/lang/Integer;", "rotateLeft", "I")
+                    if params.len() == 2 && params[0] == "I" && params[1] == "I" =>
+                {
+                    Some(NativeIntrinsic::IntRotl)
+                }
+                ("Ljava/lang/Integer;", "rotateRight", "I")
+                    if params.len() == 2 && params[0] == "I" && params[1] == "I" =>
+                {
+                    Some(NativeIntrinsic::IntRotr)
+                }
+                ("Ljava/lang/Integer;", "bitCount", "I")
+                    if params.len() == 1 && params[0] == "I" =>
+                {
+                    Some(NativeIntrinsic::IntBitCount)
+                }
+                ("Ljava/lang/Integer;", "numberOfLeadingZeros", "I")
+                    if params.len() == 1 && params[0] == "I" =>
+                {
+                    Some(NativeIntrinsic::IntClz)
+                }
+                ("Ljava/lang/Integer;", "numberOfTrailingZeros", "I")
+                    if params.len() == 1 && params[0] == "I" =>
+                {
+                    Some(NativeIntrinsic::IntCtz)
+                }
+                ("Ljava/lang/Integer;", "hashCode", "I")
+                    if params.len() == 1 && params[0] == "I" =>
+                {
+                    Some(NativeIntrinsic::IntIdentity)
+                }
+                ("Ljava/lang/Math;", "min", "I")
+                    if params.len() == 2 && params[0] == "I" && params[1] == "I" =>
+                {
+                    Some(NativeIntrinsic::IntMin)
+                }
+                ("Ljava/lang/Math;", "max", "I")
+                    if params.len() == 2 && params[0] == "I" && params[1] == "I" =>
+                {
+                    Some(NativeIntrinsic::IntMax)
+                }
+                ("Ljava/lang/Math;", "abs", "I") if params.len() == 1 && params[0] == "I" => {
+                    Some(NativeIntrinsic::IntAbs)
+                }
+                ("Ljava/lang/Long;", "numberOfTrailingZeros", "I")
+                    if params.len() == 1 && params[0] == "J" =>
+                {
+                    Some(NativeIntrinsic::LongCtz)
+                }
+                ("Ljava/lang/Long;", "numberOfLeadingZeros", "I")
+                    if params.len() == 1 && params[0] == "J" =>
+                {
+                    Some(NativeIntrinsic::LongClz)
+                }
+                ("Ljava/lang/Long;", "bitCount", "I") if params.len() == 1 && params[0] == "J" => {
+                    Some(NativeIntrinsic::LongBitCount)
+                }
+                ("Ljava/lang/Long;", "rotateLeft", "J")
+                    if params.len() == 2 && params[0] == "J" && params[1] == "I" =>
+                {
+                    Some(NativeIntrinsic::LongRotl)
+                }
+                ("Ljava/lang/Long;", "rotateRight", "J")
+                    if params.len() == 2 && params[0] == "J" && params[1] == "I" =>
+                {
+                    Some(NativeIntrinsic::LongRotr)
+                }
+                ("Ljava/lang/Math;", "min", "J")
+                    if params.len() == 2 && params[0] == "J" && params[1] == "J" =>
+                {
+                    Some(NativeIntrinsic::LongMin)
+                }
+                ("Ljava/lang/Math;", "max", "J")
+                    if params.len() == 2 && params[0] == "J" && params[1] == "J" =>
+                {
+                    Some(NativeIntrinsic::LongMax)
+                }
+                ("Ljava/lang/Math;", "abs", "J") if params.len() == 1 && params[0] == "J" => {
+                    Some(NativeIntrinsic::LongAbs)
+                }
+                (_, _, "V")
+                    if *dex_kind == crate::dex3oat::wir::InvokeKind::Static
+                        && !super::bootstrap::is_bootstrap_class_descriptor(
+                            &id.class_descriptor,
+                        ) =>
+                {
+                    self.program
+                        .resolve_exact_method_in_class_hierarchy(&id.class_descriptor, &id)
+                        .ok()
+                        .flatten()
+                        .filter(|resolved| resolved.encoded_method.code_offset != 0)
+                        .and_then(|resolved| {
+                            let callee_code = self.program.code_item(&resolved).ok()?;
+                            let arg = super::detect_null_assert_arg(
+                                self.program,
+                                &resolved,
+                                &callee_code,
+                            )?;
+                            u8::try_from(arg).ok().map(NativeIntrinsic::NullAssert)
+                        })
+                }
+                _ => None,
+            };
+            if let Some(intrinsic) = found {
+                map.insert(*method_index, intrinsic);
             }
         }
-        (to_bits, from_bits)
+        map
+    }
+
+    // cite: art code_generator.cc#GenerateFrameEntry
+    fn entry_param_kinds(parameter_types: &[RegType]) -> Vec<u8> {
+        parameter_types
+            .iter()
+            .map(|ty| {
+                if ty.is_category1_int() {
+                    crate::jit::PARAM_KIND_INT
+                } else if *ty == RegType::LongLo {
+                    crate::jit::PARAM_KIND_LONG
+                } else {
+                    crate::jit::PARAM_KIND_OTHER
+                }
+            })
+            .collect()
+    }
+
+    // cite: art optimizing_compiler.cc#TryCompile
+    fn invoke_can_direct_call(
+        &self,
+        kind: crate::dex_interpreter::DexInvokeKind,
+        method_index: u32,
+    ) -> bool {
+        if matches!(kind, crate::dex_interpreter::DexInvokeKind::Super) {
+            return false;
+        }
+        let Ok(id) = self.program.method_id(self.dex_file_index, method_index) else {
+            return false;
+        };
+        match kind {
+            crate::dex_interpreter::DexInvokeKind::Static
+            | crate::dex_interpreter::DexInvokeKind::Direct => {
+                if super::bootstrap::is_bootstrap_class_descriptor(&id.class_descriptor) {
+                    return false;
+                }
+                let Some(resolved) = self
+                    .program
+                    .resolve_exact_method_in_class_hierarchy(&id.class_descriptor, &id)
+                    .ok()
+                    .flatten()
+                else {
+                    return false;
+                };
+                if resolved.encoded_method.code_offset == 0 {
+                    return false;
+                }
+                let Ok(code) = self.program.code_item(&resolved) else {
+                    return false;
+                };
+                if code.registers_size > crate::jit::DIRECT_CALL_MAX_REGS
+                    || !code.try_blocks.is_empty()
+                {
+                    return false;
+                }
+                let mut pc = 0usize;
+                let mut writes = 0u8;
+                while pc < code.instructions.len() {
+                    let word = code.instructions[pc];
+                    let op = (word & 0xff) as u8;
+                    if matches!(op, 0x1a | 0x1b | 0x1c | 0x22 | 0x23 | 0x61) {
+                        return false;
+                    }
+                    if matches!(op, 0x4b..=0x51 | 0x59..=0x5f) {
+                        writes += 1;
+                        if writes > 1 {
+                            return false;
+                        }
+                    }
+                    let width = dex_instruction_code_units(&code.instructions, pc);
+                    if width == 0 {
+                        return false;
+                    }
+                    pc += width;
+                }
+                true
+            }
+            crate::dex_interpreter::DexInvokeKind::Virtual
+            | crate::dex_interpreter::DexInvokeKind::Interface => !matches!(
+                id.class_descriptor.as_str(),
+                "Ljava/lang/String;"
+                    | "Ljava/lang/StringBuilder;"
+                    | "Ljava/lang/StringBuffer;"
+                    | "Ljava/lang/Integer;"
+                    | "Ljava/lang/Long;"
+                    | "Ljava/lang/Boolean;"
+                    | "Ljava/lang/Float;"
+                    | "Ljava/lang/Double;"
+                    | "Ljava/lang/Byte;"
+                    | "Ljava/lang/Short;"
+                    | "Ljava/lang/Character;"
+                    | "Ljava/lang/Class;"
+                    | "Ljava/lang/Math;"
+                    | "Ljava/lang/System;"
+                    | "Ljava/util/Arrays;"
+                    | "Ljava/util/Collections;"
+            ),
+            crate::dex_interpreter::DexInvokeKind::Super => false,
+        }
     }
 
     // cite: art dex_instruction_list.h#INVOKE_VIRTUAL, INVOKE_SUPER, INVOKE_DIRECT, INVOKE_STATIC, INVOKE_INTERFACE
     fn compiled_invokes(
+        &self,
         wir: &[(usize, WirOp)],
         deopt: &std::collections::HashMap<u32, Vec<crate::dex3oat::deopt::ResumePoint>>,
-        float_to_bits: &std::collections::HashSet<u32>,
-        bits_to_float: &std::collections::HashSet<u32>,
+        intrinsics: &std::collections::HashMap<u32, crate::dex3oat::codegen::NativeIntrinsic>,
     ) -> Vec<crate::jit::CompiledInvoke> {
         let mut invokes = Vec::new();
         for (index, (pc_usize, op)) in wir.iter().enumerate() {
@@ -189,11 +487,9 @@ impl<'a> Dex3oatBridge<'a> {
             else {
                 continue;
             };
-            let bitcast = (float_to_bits.contains(method_index)
-                || bits_to_float.contains(method_index))
-                && args.len() == 1
-                && matches!(wir.get(index + 1), Some((_, WirOp::MoveResult { .. })));
-            if bitcast {
+            let next_op = wir.get(index + 1).map(|(_, o)| o);
+            if crate::dex3oat::codegen::native_intrinsic_consumes(op, next_op, intrinsics).is_some()
+            {
                 continue;
             }
             let Ok(pc) = u32::try_from(*pc_usize) else {
@@ -221,6 +517,7 @@ impl<'a> Dex3oatBridge<'a> {
                 .filter(|stack| stack.len() > 1)
                 .and_then(|stack| stack.last())
                 .and_then(|frame| frame.declaring_class_descriptor.clone());
+            let can_direct_call = self.invoke_can_direct_call(kind, *method_index);
             invokes.push(crate::jit::CompiledInvoke {
                 pc,
                 kind,
@@ -228,6 +525,7 @@ impl<'a> Dex3oatBridge<'a> {
                 method_index: *method_index,
                 argument_registers: args.iter().copied().collect(),
                 declaring_class_descriptor,
+                can_direct_call,
             });
         }
         invokes
@@ -286,13 +584,18 @@ impl<'a> Dex3oatBridge<'a> {
             index += 1;
         }
 
-        let (to_bits, from_bits) = self.float_intrinsic_method_sets(&fused);
-        let ops = crate::dex3oat::codegen::wir_to_object_ops(&fused, &to_bits, &from_bits)?;
         let deopt = std::collections::HashMap::new();
-        let invokes = Self::compiled_invokes(&fused, &deopt, &to_bits, &from_bits);
+        let intrinsics = self.native_intrinsic_map(&fused);
+        let ops = crate::dex3oat::codegen::wir_to_object_ops_with_intrinsics(
+            &fused,
+            &intrinsics,
+            Some((&verified, &deopt, code.registers_size)),
+        )?;
+        let invokes = self.compiled_invokes(&fused, &deopt, &intrinsics);
         Some((
             ops,
-            crate::jit::CompiledMeta::new(deopt, invokes, next_base),
+            crate::jit::CompiledMeta::new(deopt, invokes, next_base)
+                .with_param_kinds(Self::entry_param_kinds(&parameter_types)),
         ))
     }
 
@@ -507,15 +810,20 @@ impl<'a> Dex3oatBridge<'a> {
         crate::dex3oat::graph_opt::dead_code_elimination(&mut graph);
 
         let flat = crate::dex3oat::graph::flatten(&graph);
-        let (to_bits, from_bits) = self.float_intrinsic_method_sets(&flat);
-        let ops = crate::dex3oat::codegen::wir_to_object_ops(&flat, &to_bits, &from_bits)?;
         let deopt: std::collections::HashMap<u32, Vec<crate::dex3oat::deopt::ResumePoint>> =
             crate::dex3oat::graph::deopt_stacks(&graph)
                 .into_iter()
                 .map(|(codegen, stack)| (codegen as u32, stack))
                 .collect();
-        let invokes = Self::compiled_invokes(&flat, &deopt, &to_bits, &from_bits);
-        let meta = crate::jit::CompiledMeta::new(deopt, invokes, graph.register_count);
+        let intrinsics = self.native_intrinsic_map(&flat);
+        let ops = crate::dex3oat::codegen::wir_to_object_ops_with_intrinsics(
+            &flat,
+            &intrinsics,
+            Some((&verified, &deopt, code.registers_size)),
+        )?;
+        let invokes = self.compiled_invokes(&flat, &deopt, &intrinsics);
+        let meta = crate::jit::CompiledMeta::new(deopt, invokes, graph.register_count)
+            .with_param_kinds(Self::entry_param_kinds(&parameter_types));
         Some((ops, meta))
     }
 
@@ -556,22 +864,28 @@ impl<'a> Dex3oatBridge<'a> {
         crate::dex3oat::graph_opt::dead_code_elimination(&mut graph);
 
         let flat = crate::dex3oat::graph::flatten(&graph);
-        let (to_bits, from_bits) = self.float_intrinsic_method_sets(&flat);
-        let ops = crate::dex3oat::codegen::wir_to_object_ops(&flat, &to_bits, &from_bits)
-            .ok_or_else(|| {
-                let reason = crate::dex3oat::codegen::object_codegen_reject_reason(
-                    &flat, &to_bits, &from_bits,
-                )
-                .unwrap_or_else(|| "unknown".to_string());
-                format!("codegen-bail {reason}")
-            })?;
         let deopt: std::collections::HashMap<u32, Vec<crate::dex3oat::deopt::ResumePoint>> =
             crate::dex3oat::graph::deopt_stacks(&graph)
                 .into_iter()
                 .map(|(codegen, stack)| (codegen as u32, stack))
                 .collect();
-        let invokes = Self::compiled_invokes(&flat, &deopt, &to_bits, &from_bits);
-        let meta = crate::jit::CompiledMeta::new(deopt, invokes, graph.register_count);
+        let intrinsics = self.native_intrinsic_map(&flat);
+        let ops = crate::dex3oat::codegen::wir_to_object_ops_with_intrinsics(
+            &flat,
+            &intrinsics,
+            Some((&verified, &deopt, code.registers_size)),
+        )
+        .ok_or_else(|| {
+            let reason = crate::dex3oat::codegen::object_codegen_reject_reason_with_intrinsics(
+                &flat,
+                &intrinsics,
+            )
+            .unwrap_or_else(|| "unknown".to_string());
+            format!("codegen-bail {reason}")
+        })?;
+        let invokes = self.compiled_invokes(&flat, &deopt, &intrinsics);
+        let meta = crate::jit::CompiledMeta::new(deopt, invokes, graph.register_count)
+            .with_param_kinds(Self::entry_param_kinds(&parameter_types));
         Ok((ops, meta))
     }
 

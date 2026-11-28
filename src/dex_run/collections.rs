@@ -5994,7 +5994,7 @@ pub(super) fn is_supported_set_class(class_descriptor: &str) -> bool {
     )
 }
 
-fn is_managed_concrete_list_descriptor(class_descriptor: &str) -> bool {
+pub(super) fn is_managed_concrete_list_descriptor(class_descriptor: &str) -> bool {
     matches!(
         class_descriptor,
         "Ljava/util/ArrayList;"

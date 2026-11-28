@@ -808,6 +808,26 @@ impl DexRunInvocationHandler<'_> {
             return Ok(result);
         }
 
+        match self
+            .program
+            .fast_builtin_for_method(self.current_dex_file_index, invocation.method_index())?
+        {
+            fast_builtins::CachedFastBuiltin::NoopVoid => {
+                return Ok(DexInvocationResult::Void);
+            }
+            fast_builtins::CachedFastBuiltin::Func(func) => {
+                if let Some(result) = func(
+                    self,
+                    invocation.frame(),
+                    invocation.argument_registers(),
+                    invocation.kind(),
+                )? {
+                    return Ok(result);
+                }
+            }
+            fast_builtins::CachedFastBuiltin::None => {}
+        }
+
         self.invoke(invocation.materialize()?)
     }
 }

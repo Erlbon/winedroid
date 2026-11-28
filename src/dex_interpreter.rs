@@ -132,6 +132,16 @@ impl<'a> DexInvocationFrame<'a> {
         self.argument_registers.len()
     }
 
+    #[inline]
+    pub(crate) fn argument_registers(&self) -> &[u16] {
+        &self.argument_registers
+    }
+
+    #[inline]
+    pub(crate) fn frame(&self) -> &'a DexFrame {
+        self.frame
+    }
+
     pub(crate) fn read_int_argument(&self, argument_index: usize) -> Option<i32> {
         let register = self.argument_registers.get(argument_index).copied()?;
         self.frame.read_int(register).ok()
@@ -919,6 +929,61 @@ impl DexPendingResult {
         }
     }
 
+    #[inline]
+    pub(crate) fn from_int(value: i32) -> Self {
+        Self {
+            value: DexRawValue {
+                tag: RegTag::Int,
+                word: u64::from(value as u32),
+                boxed: None,
+            },
+        }
+    }
+
+    #[inline]
+    pub(crate) fn from_long(value: i64) -> Self {
+        Self {
+            value: DexRawValue {
+                tag: RegTag::Long,
+                word: value as u64,
+                boxed: None,
+            },
+        }
+    }
+
+    #[inline]
+    pub(crate) fn from_float(value: f32) -> Self {
+        Self {
+            value: DexRawValue {
+                tag: RegTag::Float,
+                word: u64::from(value.to_bits()),
+                boxed: None,
+            },
+        }
+    }
+
+    #[inline]
+    pub(crate) fn from_null() -> Self {
+        Self {
+            value: DexRawValue {
+                tag: RegTag::Null,
+                word: 0,
+                boxed: None,
+            },
+        }
+    }
+
+    #[inline]
+    pub(crate) fn from_reference(value: DexStr) -> Self {
+        Self {
+            value: DexRawValue {
+                tag: RegTag::Reference,
+                word: 0,
+                boxed: Some(value),
+            },
+        }
+    }
+
     pub(crate) fn into_value(self) -> Result<DexValue> {
         self.value.into_value()
     }
@@ -1573,6 +1638,35 @@ impl DexFrame {
     pub(crate) fn read_long_if_long(&self, register: u16) -> Option<i64> {
         let index = usize::from(register);
         (*self.tags_slice().get(index)? == RegTag::Long).then(|| self.words_slice()[index] as i64)
+    }
+
+    #[inline]
+    pub(crate) fn read_tag_word(&self, register: u16) -> Option<(RegTag, u64)> {
+        let index = usize::from(register);
+        let tag = *self.tags_slice().get(index)?;
+        Some((tag, self.words_slice()[index]))
+    }
+
+    #[inline]
+    pub(crate) fn read_boxed_str(&self, register: u16) -> Option<&str> {
+        let index = usize::from(register);
+        let tag = *self.tags_slice().get(index)?;
+        if matches!(tag, RegTag::String | RegTag::Reference) {
+            self.boxed_slice().get(index)?.as_deref()
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub(crate) fn is_non_null_reference(&self, register: u16) -> bool {
+        let index = usize::from(register);
+        self.tags_slice().get(index).is_some_and(|tag| {
+            matches!(
+                tag,
+                RegTag::Object | RegTag::BoxedObject | RegTag::String | RegTag::Reference
+            )
+        })
     }
 
     #[cfg(all(feature = "jit", not(target_family = "wasm")))]

@@ -1,13 +1,94 @@
 use std::collections::HashMap;
 
+use crate::dex3oat::deopt::ResumePoint;
 use crate::dex3oat::reg_type::RegType;
+use crate::dex3oat::verifier::RegisterLine;
 use crate::dex3oat::wir::{
-    ArrayElem, CmpBias, ConvKind, FloatBinKind, IfCmp, IntBinKind, LongBinKind, ShiftKind, WirOp,
+    ArrayElem, CmpBias, ConvKind, FloatBinKind, IfCmp, IntBinKind, InvokeKind, LongBinKind,
+    ShiftKind, WirOp,
 };
 use crate::jit::{
-    CompiledMethod, JitBinOp, JitCmp, JitConvKind, JitFloatCmpBias, JitFloatOp, JitLitOp,
-    JitLongBinOp, JitOp, JitShiftOp, JitUnOp, ObjectOp,
+    CompiledMethod, JitBinOp, JitCmp, JitConvKind, JitFloatCmpBias, JitFloatOp, JitIntIntrinsic1,
+    JitIntIntrinsic2, JitLitOp, JitLongBinOp, JitLongToIntIntrinsic, JitOp, JitShiftOp, JitUnOp,
+    ObjectOp,
 };
+
+// cite: art intrinsics_list.h#INTRINSICS_LIST
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NativeIntrinsic {
+    NoopVoid,
+    NullAssert(u8),
+    FloatToRawIntBits,
+    FloatIntBitsToFloat,
+    IntRotl,
+    IntRotr,
+    IntBitCount,
+    IntClz,
+    IntCtz,
+    IntIdentity,
+    IntMin,
+    IntMax,
+    IntAbs,
+    LongCtz,
+    LongClz,
+    LongBitCount,
+    LongRotl,
+    LongRotr,
+    LongMin,
+    LongMax,
+    LongAbs,
+}
+
+// cite: art intrinsics_list.h#INTRINSICS_LIST
+pub fn native_intrinsic_consumes(
+    op: &WirOp,
+    next: Option<&WirOp>,
+    intrinsics: &HashMap<u32, NativeIntrinsic>,
+) -> Option<usize> {
+    let WirOp::Invoke {
+        dex_kind,
+        method_index,
+        args,
+        ..
+    } = op
+    else {
+        return None;
+    };
+    let intrinsic = *intrinsics.get(method_index)?;
+    match intrinsic {
+        NativeIntrinsic::NoopVoid => {
+            (*dex_kind == InvokeKind::Direct && args.len() == 1).then_some(1)
+        }
+        NativeIntrinsic::NullAssert(arg_idx) => {
+            (*dex_kind == InvokeKind::Static && usize::from(arg_idx) < args.len()).then_some(1)
+        }
+        NativeIntrinsic::FloatToRawIntBits
+        | NativeIntrinsic::FloatIntBitsToFloat
+        | NativeIntrinsic::IntBitCount
+        | NativeIntrinsic::IntClz
+        | NativeIntrinsic::IntCtz
+        | NativeIntrinsic::IntIdentity
+        | NativeIntrinsic::IntAbs => {
+            (args.len() == 1 && matches!(next, Some(WirOp::MoveResult { .. }))).then_some(2)
+        }
+        NativeIntrinsic::IntRotl
+        | NativeIntrinsic::IntRotr
+        | NativeIntrinsic::IntMin
+        | NativeIntrinsic::IntMax
+        | NativeIntrinsic::LongCtz
+        | NativeIntrinsic::LongClz
+        | NativeIntrinsic::LongBitCount
+        | NativeIntrinsic::LongAbs => {
+            (args.len() == 2 && matches!(next, Some(WirOp::MoveResult { .. }))).then_some(2)
+        }
+        NativeIntrinsic::LongRotl | NativeIntrinsic::LongRotr => {
+            (args.len() == 3 && matches!(next, Some(WirOp::MoveResult { .. }))).then_some(2)
+        }
+        NativeIntrinsic::LongMin | NativeIntrinsic::LongMax => {
+            (args.len() == 4 && matches!(next, Some(WirOp::MoveResult { .. }))).then_some(2)
+        }
+    }
+}
 
 // cite: art dex_instruction_list.h#ADD_INT, SUB_INT, MUL_INT, AND_INT, OR_INT, XOR_INT, SHL_INT, SHR_INT, USHR_INT
 fn bin_kind(kind: IntBinKind) -> Option<JitBinOp> {
@@ -150,6 +231,39 @@ pub fn wir_to_object_ops(
     float_to_bits: &std::collections::HashSet<u32>,
     bits_to_float: &std::collections::HashSet<u32>,
 ) -> Option<Vec<ObjectOp>> {
+    let mut intrinsics = HashMap::with_capacity(float_to_bits.len() + bits_to_float.len());
+    for &idx in float_to_bits {
+        intrinsics.insert(idx, NativeIntrinsic::FloatToRawIntBits);
+    }
+    for &idx in bits_to_float {
+        intrinsics.insert(idx, NativeIntrinsic::FloatIntBitsToFloat);
+    }
+    wir_to_object_ops_with_intrinsics(wir, &intrinsics, None)
+}
+
+// cite: art optimizing_compiler.cc#TryCompile
+// cite: art intrinsics_list.h#INTRINSICS_LIST
+pub fn wir_to_object_ops_with_intrinsics(
+    wir: &[(usize, WirOp)],
+    intrinsics: &HashMap<u32, NativeIntrinsic>,
+    verified: Option<(
+        &[Option<RegisterLine>],
+        &HashMap<u32, Vec<ResumePoint>>,
+        u16,
+    )>,
+) -> Option<Vec<ObjectOp>> {
+    let lookup_verified = |pc: usize, reg: u16| -> Option<RegType> {
+        let (lines, deopt, orig_regs) = verified?;
+        if reg >= orig_regs {
+            return None;
+        }
+        let dex_pc = match deopt.get(&(pc as u32)) {
+            Some(stack) if stack.len() == 1 => stack[0].dex_pc,
+            Some(_) => return None,
+            None => pc,
+        };
+        lines.get(dex_pc)?.as_ref()?.get(reg as usize).copied()
+    };
     let mut op_index_of_pc: HashMap<usize, usize> = HashMap::with_capacity(wir.len());
     let mut pending_targets: Vec<(usize, usize)> = Vec::new();
     let mut pending_switches: Vec<(usize, Vec<(i32, usize)>, usize)> = Vec::new();
@@ -159,29 +273,155 @@ pub fn wir_to_object_ops(
         let (pc_usize, op) = &wir[i];
         let pc = u32::try_from(*pc_usize).ok()?;
         op_index_of_pc.insert(*pc_usize, ops.len());
-        if let WirOp::Invoke {
-            method_index, args, ..
-        } = op
-        {
-            let is_f2b = float_to_bits.contains(method_index);
-            let is_b2f = bits_to_float.contains(method_index);
-            if (is_f2b || is_b2f) && args.len() == 1 {
-                if let Some((_, WirOp::MoveResult { dst, .. })) = wir.get(i + 1) {
-                    ops.push(if is_f2b {
-                        ObjectOp::FloatBits {
-                            dst: *dst,
-                            src: args[0],
+        let next_op = wir.get(i + 1).map(|(_, o)| o);
+        if let Some(consumed) = native_intrinsic_consumes(op, next_op, intrinsics) {
+            if let WirOp::Invoke {
+                method_index, args, ..
+            } = op
+            {
+                let intrinsic = intrinsics[method_index];
+                match intrinsic {
+                    NativeIntrinsic::NoopVoid => {
+                        i += consumed;
+                        continue;
+                    }
+                    NativeIntrinsic::NullAssert(arg_idx) => {
+                        ops.push(ObjectOp::CheckNonNull {
+                            reg: args[usize::from(arg_idx)],
                             pc,
+                        });
+                        i += consumed;
+                        continue;
+                    }
+                    other => {
+                        if let Some(WirOp::MoveResult { dst, .. }) = next_op {
+                            let emitted = match other {
+                                NativeIntrinsic::FloatToRawIntBits => ObjectOp::FloatBits {
+                                    dst: *dst,
+                                    src: args[0],
+                                    pc,
+                                },
+                                NativeIntrinsic::FloatIntBitsToFloat => ObjectOp::BitsToFloat {
+                                    dst: *dst,
+                                    src: args[0],
+                                    pc,
+                                },
+                                NativeIntrinsic::IntRotl => ObjectOp::IntIntrinsic2 {
+                                    dst: *dst,
+                                    a: args[0],
+                                    b: args[1],
+                                    kind: JitIntIntrinsic2::Rotl,
+                                    pc,
+                                },
+                                NativeIntrinsic::IntRotr => ObjectOp::IntIntrinsic2 {
+                                    dst: *dst,
+                                    a: args[0],
+                                    b: args[1],
+                                    kind: JitIntIntrinsic2::Rotr,
+                                    pc,
+                                },
+                                NativeIntrinsic::IntMin => ObjectOp::IntIntrinsic2 {
+                                    dst: *dst,
+                                    a: args[0],
+                                    b: args[1],
+                                    kind: JitIntIntrinsic2::Min,
+                                    pc,
+                                },
+                                NativeIntrinsic::IntMax => ObjectOp::IntIntrinsic2 {
+                                    dst: *dst,
+                                    a: args[0],
+                                    b: args[1],
+                                    kind: JitIntIntrinsic2::Max,
+                                    pc,
+                                },
+                                NativeIntrinsic::IntBitCount => ObjectOp::IntIntrinsic1 {
+                                    dst: *dst,
+                                    src: args[0],
+                                    kind: JitIntIntrinsic1::BitCount,
+                                    pc,
+                                },
+                                NativeIntrinsic::IntClz => ObjectOp::IntIntrinsic1 {
+                                    dst: *dst,
+                                    src: args[0],
+                                    kind: JitIntIntrinsic1::Clz,
+                                    pc,
+                                },
+                                NativeIntrinsic::IntCtz => ObjectOp::IntIntrinsic1 {
+                                    dst: *dst,
+                                    src: args[0],
+                                    kind: JitIntIntrinsic1::Ctz,
+                                    pc,
+                                },
+                                NativeIntrinsic::IntIdentity => ObjectOp::MoveInt {
+                                    dst: *dst,
+                                    src: args[0],
+                                    pc,
+                                },
+                                NativeIntrinsic::IntAbs => ObjectOp::UnOp {
+                                    dst: *dst,
+                                    src: args[0],
+                                    kind: JitUnOp::Abs,
+                                    pc,
+                                },
+                                NativeIntrinsic::LongCtz => ObjectOp::LongToIntIntrinsic {
+                                    dst: *dst,
+                                    src: args[0],
+                                    kind: JitLongToIntIntrinsic::Ctz,
+                                    pc,
+                                },
+                                NativeIntrinsic::LongClz => ObjectOp::LongToIntIntrinsic {
+                                    dst: *dst,
+                                    src: args[0],
+                                    kind: JitLongToIntIntrinsic::Clz,
+                                    pc,
+                                },
+                                NativeIntrinsic::LongBitCount => ObjectOp::LongToIntIntrinsic {
+                                    dst: *dst,
+                                    src: args[0],
+                                    kind: JitLongToIntIntrinsic::BitCount,
+                                    pc,
+                                },
+                                NativeIntrinsic::LongRotl => ObjectOp::LongShift {
+                                    dst: *dst,
+                                    src: args[0],
+                                    amount: args[2],
+                                    kind: JitShiftOp::Rotl,
+                                    pc,
+                                },
+                                NativeIntrinsic::LongRotr => ObjectOp::LongShift {
+                                    dst: *dst,
+                                    src: args[0],
+                                    amount: args[2],
+                                    kind: JitShiftOp::Rotr,
+                                    pc,
+                                },
+                                NativeIntrinsic::LongMin => ObjectOp::LongBinOp {
+                                    dst: *dst,
+                                    a: args[0],
+                                    b: args[2],
+                                    kind: JitLongBinOp::Min,
+                                },
+                                NativeIntrinsic::LongMax => ObjectOp::LongBinOp {
+                                    dst: *dst,
+                                    a: args[0],
+                                    b: args[2],
+                                    kind: JitLongBinOp::Max,
+                                },
+                                NativeIntrinsic::LongAbs => ObjectOp::LongUnOp {
+                                    dst: *dst,
+                                    src: args[0],
+                                    kind: JitUnOp::Abs,
+                                    pc,
+                                },
+                                NativeIntrinsic::NoopVoid | NativeIntrinsic::NullAssert(_) => {
+                                    unreachable!()
+                                }
+                            };
+                            ops.push(emitted);
+                            i += consumed;
+                            continue;
                         }
-                    } else {
-                        ObjectOp::BitsToFloat {
-                            dst: *dst,
-                            src: args[0],
-                            pc,
-                        }
-                    });
-                    i += 2;
-                    continue;
+                    }
                 }
             }
         }
@@ -212,7 +452,12 @@ pub fn wir_to_object_ops(
                     kind: bin_kind(*kind)?,
                 },
             },
-            WirOp::Move { dst, src, ty } if is_int_field(*ty) || ty.is_reference() => {
+            WirOp::Move { dst, src, ty } if ty.is_category1_int() => ObjectOp::MoveInt {
+                dst: *dst,
+                src: *src,
+                pc,
+            },
+            WirOp::Move { dst, src, ty } if *ty == RegType::Float || ty.is_reference() => {
                 ObjectOp::Move {
                     dst: *dst,
                     src: *src,
@@ -234,8 +479,15 @@ pub fn wir_to_object_ops(
                 field_index,
                 ..
             } => {
-                if is_int_field(*ty) {
+                if ty.is_category1_int() {
                     ObjectOp::IgetInt {
+                        dst: *dst,
+                        obj: *obj,
+                        field_index: *field_index,
+                        pc,
+                    }
+                } else if *ty == RegType::Float {
+                    ObjectOp::IgetFloat {
                         dst: *dst,
                         obj: *obj,
                         field_index: *field_index,
@@ -266,7 +518,14 @@ pub fn wir_to_object_ops(
                 field_index,
                 ..
             } => {
-                if is_int_field(*ty)
+                if ty.is_category1_int() {
+                    ObjectOp::IputInt {
+                        val: *src,
+                        obj: *obj,
+                        field_index: *field_index,
+                        pc,
+                    }
+                } else if *ty == RegType::Float
                     || ty.is_reference()
                     || matches!(ty, RegType::LongLo | RegType::DoubleLo)
                 {
@@ -339,8 +598,15 @@ pub fn wir_to_object_ops(
                 field_index,
                 ty,
             } => {
-                if is_int_field(*ty) {
+                if ty.is_category1_int() {
                     ObjectOp::IgetInt {
+                        dst: *dst,
+                        obj: *obj,
+                        field_index: *field_index,
+                        pc,
+                    }
+                } else if *ty == RegType::Float {
+                    ObjectOp::IgetFloat {
                         dst: *dst,
                         obj: *obj,
                         field_index: *field_index,
@@ -370,7 +636,14 @@ pub fn wir_to_object_ops(
                 field_index,
                 ty,
             } => {
-                if is_int_field(*ty)
+                if ty.is_category1_int() {
+                    ObjectOp::IputInt {
+                        val: *src,
+                        obj: *obj,
+                        field_index: *field_index,
+                        pc,
+                    }
+                } else if *ty == RegType::Float
                     || ty.is_reference()
                     || matches!(ty, RegType::LongLo | RegType::DoubleLo)
                 {
@@ -389,8 +662,14 @@ pub fn wir_to_object_ops(
                 field_index,
                 ty,
             } => {
-                if is_int_field(*ty) {
+                if ty.is_category1_int() {
                     ObjectOp::SgetInt {
+                        dst: *dst,
+                        field_index: *field_index,
+                        pc,
+                    }
+                } else if *ty == RegType::Float {
+                    ObjectOp::SgetFloat {
                         dst: *dst,
                         field_index: *field_index,
                         pc,
@@ -437,11 +716,17 @@ pub fn wir_to_object_ops(
                 pc,
             },
             WirOp::Invoke { .. } => ObjectOp::Invoke { pc },
-            WirOp::MoveResult { dst, ty } => ObjectOp::MoveResult {
-                dst: *dst,
-                wide: matches!(ty, RegType::LongLo | RegType::DoubleLo),
-                pc,
-            },
+            WirOp::MoveResult { dst, ty } => {
+                if ty.is_category1_int() {
+                    ObjectOp::MoveResultInt { dst: *dst, pc }
+                } else {
+                    ObjectOp::MoveResult {
+                        dst: *dst,
+                        wide: matches!(ty, RegType::LongLo | RegType::DoubleLo),
+                        pc,
+                    }
+                }
+            }
             WirOp::Goto { target: t } => {
                 pending_targets.push((ops.len(), *t));
                 ObjectOp::Goto { target: 0 }
@@ -453,21 +738,52 @@ pub fn wir_to_object_ops(
                 target: t,
             } => {
                 pending_targets.push((ops.len(), *t));
-                ObjectOp::IfCmp {
-                    a: *a,
-                    b: *b,
-                    cmp: cmp_kind(*cmp),
-                    target: 0,
-                    pc,
+                let known_int = matches!(cmp, IfCmp::Lt | IfCmp::Ge | IfCmp::Gt | IfCmp::Le)
+                    || (lookup_verified(*pc_usize, *a).is_some_and(RegType::is_category1_int)
+                        && lookup_verified(*pc_usize, *b).is_some_and(RegType::is_category1_int));
+                if known_int {
+                    ObjectOp::IfCmpInt {
+                        a: *a,
+                        b: *b,
+                        cmp: cmp_kind(*cmp),
+                        target: 0,
+                        pc,
+                    }
+                } else {
+                    ObjectOp::IfCmp {
+                        a: *a,
+                        b: *b,
+                        cmp: cmp_kind(*cmp),
+                        target: 0,
+                        pc,
+                    }
                 }
             }
             WirOp::IfZero { a, cmp, target: t } => {
                 pending_targets.push((ops.len(), *t));
-                ObjectOp::IfZero {
-                    a: *a,
-                    cmp: cmp_kind(*cmp),
-                    target: 0,
-                    pc,
+                if matches!(cmp, IfCmp::Lt | IfCmp::Ge | IfCmp::Gt | IfCmp::Le)
+                    || lookup_verified(*pc_usize, *a).is_some_and(RegType::is_category1_int)
+                {
+                    ObjectOp::IfZeroInt {
+                        a: *a,
+                        cmp: cmp_kind(*cmp),
+                        target: 0,
+                        pc,
+                    }
+                } else if lookup_verified(*pc_usize, *a).is_some_and(RegType::is_reference) {
+                    ObjectOp::IfZeroRef {
+                        a: *a,
+                        eq: *cmp == IfCmp::Eq,
+                        target: 0,
+                        pc,
+                    }
+                } else {
+                    ObjectOp::IfZero {
+                        a: *a,
+                        cmp: cmp_kind(*cmp),
+                        target: 0,
+                        pc,
+                    }
                 }
             }
             WirOp::Switch {
@@ -624,6 +940,18 @@ pub fn wir_to_object_ops(
                     index: *index,
                     pc,
                 },
+                ArrayElem::Int => ObjectOp::ArrayGetInt {
+                    dst: *dst,
+                    array: *array,
+                    index: *index,
+                    pc,
+                },
+                ArrayElem::Object => ObjectOp::ArrayGetObject {
+                    dst: *dst,
+                    array: *array,
+                    index: *index,
+                    pc,
+                },
                 _ => ObjectOp::ArrayGet {
                     dst: *dst,
                     array: *array,
@@ -632,12 +960,41 @@ pub fn wir_to_object_ops(
                 },
             },
             WirOp::ArraySet {
-                array, index, src, ..
-            } => ObjectOp::ArraySet {
-                array: *array,
-                index: *index,
-                src: *src,
-                pc,
+                array,
+                index,
+                src,
+                elem,
+            } => match elem {
+                ArrayElem::Int
+                    if lookup_verified(*pc_usize, *src).is_some_and(RegType::is_category1_int) =>
+                {
+                    ObjectOp::ArraySetInt {
+                        array: *array,
+                        index: *index,
+                        src: *src,
+                        pc,
+                    }
+                }
+                ArrayElem::Wide if lookup_verified(*pc_usize, *src) == Some(RegType::LongLo) => {
+                    ObjectOp::ArraySetLong {
+                        array: *array,
+                        index: *index,
+                        src: *src,
+                        pc,
+                    }
+                }
+                ArrayElem::Object => ObjectOp::ArraySetObject {
+                    array: *array,
+                    index: *index,
+                    src: *src,
+                    pc,
+                },
+                _ => ObjectOp::ArraySet {
+                    array: *array,
+                    index: *index,
+                    src: *src,
+                    pc,
+                },
             },
             WirOp::NewArray {
                 dst,
@@ -659,7 +1016,10 @@ pub fn wir_to_object_ops(
         match &mut ops[op_index] {
             ObjectOp::Goto { target }
             | ObjectOp::IfCmp { target, .. }
-            | ObjectOp::IfZero { target, .. } => *target = resolved,
+            | ObjectOp::IfCmpInt { target, .. }
+            | ObjectOp::IfZero { target, .. }
+            | ObjectOp::IfZeroInt { target, .. }
+            | ObjectOp::IfZeroRef { target, .. } => *target = resolved,
             _ => return None,
         }
     }
@@ -689,6 +1049,20 @@ pub fn object_codegen_reject_reason(
     float_to_bits: &std::collections::HashSet<u32>,
     bits_to_float: &std::collections::HashSet<u32>,
 ) -> Option<String> {
+    let mut intrinsics = HashMap::with_capacity(float_to_bits.len() + bits_to_float.len());
+    for &idx in float_to_bits {
+        intrinsics.insert(idx, NativeIntrinsic::FloatToRawIntBits);
+    }
+    for &idx in bits_to_float {
+        intrinsics.insert(idx, NativeIntrinsic::FloatIntBitsToFloat);
+    }
+    object_codegen_reject_reason_with_intrinsics(wir, &intrinsics)
+}
+
+pub fn object_codegen_reject_reason_with_intrinsics(
+    wir: &[(usize, WirOp)],
+    intrinsics: &HashMap<u32, NativeIntrinsic>,
+) -> Option<String> {
     let index_of_pc: HashMap<usize, usize> = wir
         .iter()
         .enumerate()
@@ -702,19 +1076,10 @@ pub fn object_codegen_reject_reason(
         if u32::try_from(*pc).is_err() {
             return Some(format!("pc-overflow pc={pc} op={op:?}"));
         }
-        if let WirOp::Invoke {
-            method_index, args, ..
-        } = op
-        {
-            let bitcast =
-                float_to_bits.contains(method_index) || bits_to_float.contains(method_index);
-            if bitcast
-                && args.len() == 1
-                && matches!(wir.get(i + 1), Some((_, WirOp::MoveResult { .. })))
-            {
-                i += 2;
-                continue;
-            }
+        let next_op = wir.get(i + 1).map(|(_, o)| o);
+        if let Some(consumed) = native_intrinsic_consumes(op, next_op, intrinsics) {
+            i += consumed;
+            continue;
         }
         let reason = match op {
             WirOp::ConstInt { .. }
@@ -1107,6 +1472,148 @@ mod tests {
                 ObjectOp::Const { dst: 2, literal: 9 },
                 ObjectOp::Move { dst: 3, src: 1 },
                 ObjectOp::Return { src: 3, pc: 8 },
+            ]
+        );
+    }
+
+    // cite: art intrinsics_list.h#INTRINSICS_LIST
+    // cite: libcore Integer.java#rotateLeft
+    // cite: libcore Long.java#numberOfTrailingZeros
+    #[test]
+    fn object_codegen_lowers_native_intrinsics_and_preserves_targets() {
+        let intrinsics = HashMap::from([
+            (1u32, NativeIntrinsic::NoopVoid),
+            (2u32, NativeIntrinsic::NullAssert(0)),
+            (3u32, NativeIntrinsic::IntRotl),
+            (4u32, NativeIntrinsic::LongCtz),
+        ]);
+        let wir = [
+            (
+                0,
+                WirOp::Invoke {
+                    kind: CallKind::FrameworkBoundary,
+                    dex_kind: InvokeKind::Direct,
+                    method_index: 1,
+                    args: vec![0],
+                },
+            ),
+            (
+                3,
+                WirOp::Invoke {
+                    kind: CallKind::AppDirect,
+                    dex_kind: InvokeKind::Static,
+                    method_index: 2,
+                    args: vec![0, 1],
+                },
+            ),
+            (
+                6,
+                WirOp::Invoke {
+                    kind: CallKind::FrameworkBoundary,
+                    dex_kind: InvokeKind::Static,
+                    method_index: 3,
+                    args: vec![2, 3],
+                },
+            ),
+            (
+                9,
+                WirOp::MoveResult {
+                    dst: 2,
+                    ty: RegType::Int32,
+                },
+            ),
+            (
+                10,
+                WirOp::Invoke {
+                    kind: CallKind::FrameworkBoundary,
+                    dex_kind: InvokeKind::Static,
+                    method_index: 4,
+                    args: vec![4, 5],
+                },
+            ),
+            (
+                13,
+                WirOp::MoveResult {
+                    dst: 3,
+                    ty: RegType::Int32,
+                },
+            ),
+            (14, WirOp::Goto { target: 0 }),
+        ];
+
+        let ops = wir_to_object_ops_with_intrinsics(&wir, &intrinsics, None).expect("ops");
+        assert_eq!(
+            ops,
+            vec![
+                ObjectOp::CheckNonNull { reg: 0, pc: 3 },
+                ObjectOp::IntIntrinsic2 {
+                    dst: 2,
+                    a: 2,
+                    b: 3,
+                    kind: JitIntIntrinsic2::Rotl,
+                    pc: 6,
+                },
+                ObjectOp::LongToIntIntrinsic {
+                    dst: 3,
+                    src: 4,
+                    kind: JitLongToIntIntrinsic::Ctz,
+                    pc: 10,
+                },
+                ObjectOp::Goto { target: 0 },
+            ]
+        );
+    }
+
+    // cite: art method_verifier.cc#CodeFlowVerifyInstruction
+    #[test]
+    fn object_codegen_emits_typed_branches_from_verifier_lines() {
+        let intrinsics = HashMap::new();
+        let deopt = HashMap::new();
+        let lines = vec![
+            Some(vec![RegType::Int32, RegType::Reference]),
+            None,
+            Some(vec![RegType::Int32, RegType::Reference]),
+            None,
+            Some(vec![RegType::Int32, RegType::Reference]),
+        ];
+        let wir = [
+            (
+                0,
+                WirOp::IfZero {
+                    a: 0,
+                    cmp: IfCmp::Eq,
+                    target: 4,
+                },
+            ),
+            (
+                2,
+                WirOp::IfZero {
+                    a: 1,
+                    cmp: IfCmp::Ne,
+                    target: 4,
+                },
+            ),
+            (4, WirOp::ReturnVoid),
+        ];
+
+        let ops = wir_to_object_ops_with_intrinsics(&wir, &intrinsics, Some((&lines, &deopt, 2)))
+            .expect("ops");
+        assert_eq!(
+            ops,
+            vec![
+                ObjectOp::IfZeroInt {
+                    a: 0,
+                    cmp: JitCmp::Eq,
+                    target: 2,
+                    pc: 0,
+                },
+                ObjectOp::IfZeroRef {
+                    a: 1,
+                    eq: false,
+                    target: 2,
+                    pc: 2,
+                },
+                ObjectOp::ReturnVoid,
             ]
         );
     }

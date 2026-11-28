@@ -423,6 +423,13 @@ pub(super) struct DexRuntimeCaches {
     >,
     pub(super) null_assert_args: crate::fxhash::FxHashMap<u64, Option<usize>>,
     pub(super) method_intrinsics: crate::fxhash::FxHashMap<u64, Option<MethodIntrinsic>>,
+    pub(super) fast_builtins: Vec<Vec<Option<super::fast_builtins::CachedFastBuiltin>>>,
+    pub(super) atomic_field_updaters:
+        crate::fxhash::FxHashMap<String, Rc<super::fast_builtins::ParsedAtomicFieldUpdater>>,
+    pub(super) layout_equals_methods: Vec<Option<super::fast_builtins::LayoutEqualsTarget>>,
+    pub(super) layout_hash_code_methods: Vec<Option<Option<Rc<super::ResolvedMethod>>>>,
+    pub(super) layout_class_refs: Vec<Option<Rc<str>>>,
+    pub(super) layout_is_plain_managed_list: Vec<Option<bool>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
