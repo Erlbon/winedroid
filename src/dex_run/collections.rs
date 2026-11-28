@@ -4351,8 +4351,8 @@ impl DexProgram {
 
         let sub_list = self.allocate_object("Ljava/util/ArrayList;".to_owned());
 
-        self.runtime.borrow_mut().list_sub_lists.insert(
-            map_identity_key(&sub_list),
+        self.runtime.borrow_mut().list_sub_lists.insert_value(
+            &sub_list,
             RuntimeSubList {
                 parent_key: list_key,
                 from_index,
@@ -4890,12 +4890,17 @@ impl DexProgram {
         let to_index = usize::try_from(to_index).ok()?;
         let fill_value = invocation.arguments[3].clone();
         let mut runtime = self.runtime.borrow_mut();
-        let len = runtime
+        if let Some(arr) = runtime
             .array_entries
-            .get_by_value(&invocation.arguments[0])?
-            .len();
-
-        if to_index > len {
+            .get_by_value_mut(&invocation.arguments[0])
+        {
+            if to_index > arr.len() {
+                return None;
+            }
+            if arr.fill_object_range(from_index..to_index, fill_value.clone()) {
+                return Some(());
+            }
+        } else {
             return None;
         }
 

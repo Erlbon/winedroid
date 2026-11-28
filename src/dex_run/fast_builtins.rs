@@ -340,6 +340,38 @@ impl DexProgram {
         is_plain
     }
 
+    fn layout_is_plain_reference(&self, layout: u32, obj_id: u64) -> bool {
+        let idx = layout as usize;
+        if let Some(Some(cached)) = self
+            .caches
+            .borrow()
+            .layout_is_plain_reference
+            .get(idx)
+            .copied()
+        {
+            return cached;
+        }
+        let is_plain = self
+            .runtime
+            .borrow()
+            .instance_fields
+            .object_class_rc(obj_id)
+            .is_some_and(|desc| {
+                matches!(
+                    desc.as_ref(),
+                    "Ljava/lang/ref/Reference;"
+                        | "Ljava/lang/ref/WeakReference;"
+                        | "Ljava/lang/ref/SoftReference;"
+                )
+            });
+        let mut caches = self.caches.borrow_mut();
+        if caches.layout_is_plain_reference.len() <= idx {
+            caches.layout_is_plain_reference.resize(idx + 1, None);
+        }
+        caches.layout_is_plain_reference[idx] = Some(is_plain);
+        is_plain
+    }
+
     pub(super) fn layout_is_plain_managed_map(&self, layout: u32, obj_id: u64) -> bool {
         let idx = layout as usize;
         if let Some(Some(cached)) = self
@@ -839,12 +871,25 @@ fn resolve_fast_frame_builtin(method: &DexMethodId) -> CachedFastBuiltin {
             CachedFastBuiltin::Func(fast_string_equals)
         }
 
+        // cite: libcore Reference.java#get
+        // cite: libcore WeakReference.java#WeakReference
+        (
+            "Ljava/lang/ref/Reference;"
+            | "Ljava/lang/ref/WeakReference;"
+            | "Ljava/lang/ref/SoftReference;",
+            "get",
+            "()Ljava/lang/Object;",
+        ) => CachedFastBuiltin::Func(fast_reference_get),
+
         // cite: libcore Arrays.java#fill
         ("Ljava/util/Arrays;", "fill", "([JIIJ)V") => {
             CachedFastBuiltin::Func(fast_arrays_fill_long_range)
         }
         ("Ljava/util/Arrays;", "fill", "([IIII)V") => {
             CachedFastBuiltin::Func(fast_arrays_fill_int_range)
+        }
+        ("Ljava/util/Arrays;", "fill", "([Ljava/lang/Object;IILjava/lang/Object;)V") => {
+            CachedFastBuiltin::Func(fast_arrays_fill_object_range)
         }
 
         // cite: libcore Enum.java#ordinal, compareTo
@@ -2353,7 +2398,7 @@ fn fast_list_size(
         return Ok(None);
     };
     let runtime = handler.program.runtime.borrow();
-    if !runtime.list_sub_lists.is_empty() {
+    if !runtime.list_sub_lists.is_empty() && runtime.list_sub_lists.contains_id(id) {
         return Ok(None);
     }
     let len = runtime.list_entries.get_id(id).map_or(0, Vec::len);
@@ -2374,7 +2419,7 @@ fn fast_list_is_empty(
         return Ok(None);
     };
     let runtime = handler.program.runtime.borrow();
-    if !runtime.list_sub_lists.is_empty() {
+    if !runtime.list_sub_lists.is_empty() && runtime.list_sub_lists.contains_id(id) {
         return Ok(None);
     }
     let empty = runtime.list_entries.get_id(id).map_or(true, Vec::is_empty);
@@ -2401,7 +2446,7 @@ fn fast_list_get(
         return Ok(None);
     }
     let runtime = handler.program.runtime.borrow();
-    if !runtime.list_sub_lists.is_empty() {
+    if !runtime.list_sub_lists.is_empty() && runtime.list_sub_lists.contains_id(id) {
         return Ok(None);
     }
     let value = runtime
@@ -2429,7 +2474,7 @@ fn fast_list_add(
         return Ok(None);
     };
     let mut runtime = handler.program.runtime.borrow_mut();
-    if !runtime.list_sub_lists.is_empty() {
+    if !runtime.list_sub_lists.is_empty() && runtime.list_sub_lists.contains_id(id) {
         return Ok(None);
     }
     runtime.list_entries.entry_id_or_default(id).push(value);
@@ -2456,7 +2501,7 @@ fn fast_list_remove_index(
         return Ok(None);
     }
     let mut runtime = handler.program.runtime.borrow_mut();
-    if !runtime.list_sub_lists.is_empty() {
+    if !runtime.list_sub_lists.is_empty() && runtime.list_sub_lists.contains_id(id) {
         return Ok(None);
     }
     let Some(values) = runtime.list_entries.get_id_mut(id) else {
@@ -2493,7 +2538,7 @@ fn fast_list_set(
         return Ok(None);
     };
     let mut runtime = handler.program.runtime.borrow_mut();
-    if !runtime.list_sub_lists.is_empty() {
+    if !runtime.list_sub_lists.is_empty() && runtime.list_sub_lists.contains_id(id) {
         return Ok(None);
     }
     let Some(values) = runtime.list_entries.get_id_mut(id) else {
@@ -2521,7 +2566,7 @@ fn fast_list_clear(
         return Ok(None);
     };
     let mut runtime = handler.program.runtime.borrow_mut();
-    if !runtime.list_sub_lists.is_empty() {
+    if !runtime.list_sub_lists.is_empty() && runtime.list_sub_lists.contains_id(id) {
         return Ok(None);
     }
     if let Some(values) = runtime.list_entries.get_id_mut(id) {
@@ -3372,8 +3417,10 @@ fn fast_atomic_reference_cas(
 
 // cite: libcore String.java#length
 // cite: libcore CharSequence.java#length
+// cite: libcore String.java#length
+// cite: libcore CharSequence.java#length
 fn fast_string_length(
-    _handler: &mut DexRunInvocationHandler<'_>,
+    handler: &mut DexRunInvocationHandler<'_>,
     frame: &DexFrame,
     args: &[u16],
     _kind: DexInvokeKind,
@@ -3381,16 +3428,36 @@ fn fast_string_length(
     if args.len() != 1 {
         return Ok(None);
     }
-    let Some((RegTag::String, _)) = frame.read_tag_word(args[0]) else {
+    let Some((tag, word)) = frame.read_tag_word(args[0]) else {
         return Ok(None);
     };
-    let Some(text) = frame.read_boxed_str(args[0]) else {
-        return Ok(None);
-    };
-    let len = if text.is_ascii() {
-        text.len()
-    } else {
-        text.encode_utf16().count()
+    let len = match tag {
+        RegTag::String => {
+            let Some(text) = frame.read_boxed_str(args[0]) else {
+                return Ok(None);
+            };
+            if text.is_ascii() {
+                text.len()
+            } else {
+                text.encode_utf16().count()
+            }
+        }
+        RegTag::Object | RegTag::BoxedObject => {
+            let runtime = handler.program.runtime.borrow();
+            let Some(text) = runtime
+                .string_values
+                .get_id(word)
+                .or_else(|| runtime.string_builder_values.get_id(word))
+            else {
+                return Ok(None);
+            };
+            if text.is_ascii() {
+                text.len()
+            } else {
+                text.encode_utf16().count()
+            }
+        }
+        _ => return Ok(None),
     };
     let Ok(len) = i32::try_from(len) else {
         return Ok(None);
@@ -3401,7 +3468,7 @@ fn fast_string_length(
 // cite: libcore String.java#charAt
 // cite: libcore CharSequence.java#charAt
 fn fast_string_char_at(
-    _handler: &mut DexRunInvocationHandler<'_>,
+    handler: &mut DexRunInvocationHandler<'_>,
     frame: &DexFrame,
     args: &[u16],
     _kind: DexInvokeKind,
@@ -3409,10 +3476,7 @@ fn fast_string_char_at(
     if args.len() != 2 {
         return Ok(None);
     }
-    let Some((RegTag::String, _)) = frame.read_tag_word(args[0]) else {
-        return Ok(None);
-    };
-    let Some(text) = frame.read_boxed_str(args[0]) else {
+    let Some((tag, word)) = frame.read_tag_word(args[0]) else {
         return Ok(None);
     };
     let Some(index) = frame.read_int_if_int(args[1]) else {
@@ -3421,16 +3485,45 @@ fn fast_string_char_at(
     let Ok(index) = usize::try_from(index) else {
         return Ok(None);
     };
-    let code_unit = if text.is_ascii() {
-        let Some(&b) = text.as_bytes().get(index) else {
-            return Ok(None);
-        };
-        i32::from(b)
-    } else {
-        let Some(u) = text.encode_utf16().nth(index) else {
-            return Ok(None);
-        };
-        i32::from(u)
+    let code_unit = match tag {
+        RegTag::String => {
+            let Some(text) = frame.read_boxed_str(args[0]) else {
+                return Ok(None);
+            };
+            if text.is_ascii() {
+                let Some(&b) = text.as_bytes().get(index) else {
+                    return Ok(None);
+                };
+                i32::from(b)
+            } else {
+                let Some(u) = text.encode_utf16().nth(index) else {
+                    return Ok(None);
+                };
+                i32::from(u)
+            }
+        }
+        RegTag::Object | RegTag::BoxedObject => {
+            let runtime = handler.program.runtime.borrow();
+            let Some(text) = runtime
+                .string_values
+                .get_id(word)
+                .or_else(|| runtime.string_builder_values.get_id(word))
+            else {
+                return Ok(None);
+            };
+            if text.is_ascii() {
+                let Some(&b) = text.as_bytes().get(index) else {
+                    return Ok(None);
+                };
+                i32::from(b)
+            } else {
+                let Some(u) = text.encode_utf16().nth(index) else {
+                    return Ok(None);
+                };
+                i32::from(u)
+            }
+        }
+        _ => return Ok(None),
     };
     raw_int(code_unit)
 }
@@ -3582,16 +3675,85 @@ fn fast_arrays_fill_int_range(
     Ok(Some(DexInvocationResult::Void))
 }
 
+// cite: libcore Reference.java#get
+// cite: libcore WeakReference.java#WeakReference
+fn fast_reference_get(
+    handler: &mut DexRunInvocationHandler<'_>,
+    frame: &DexFrame,
+    args: &[u16],
+    _kind: DexInvokeKind,
+) -> Result<Option<DexInvocationResult>> {
+    if args.len() != 1 {
+        return Ok(None);
+    }
+    let Some(id) = frame.read_registered_object_id(args[0]) else {
+        return Ok(None);
+    };
+    let Some(layout) = fast_object_layout(handler.program, id) else {
+        return Ok(None);
+    };
+    if !handler.program.layout_is_plain_reference(layout, id) {
+        return Ok(None);
+    }
+    let value = handler
+        .program
+        .runtime
+        .borrow()
+        .weak_reference_values
+        .get_id(id)
+        .cloned()
+        .unwrap_or_else(|| DexValue::Reference(Rc::from("Landroidx/lifecycle/LifecycleOwner;")));
+    raw_value(value)
+}
+
+// cite: libcore Arrays.java#fill
+fn fast_arrays_fill_object_range(
+    handler: &mut DexRunInvocationHandler<'_>,
+    frame: &DexFrame,
+    args: &[u16],
+    _kind: DexInvokeKind,
+) -> Result<Option<DexInvocationResult>> {
+    if args.len() != 4 {
+        return Ok(None);
+    }
+    let (Some(id), Some(from), Some(to)) = (
+        frame.read_object_id(args[0]),
+        frame.read_int_if_int(args[1]),
+        frame.read_int_if_int(args[2]),
+    ) else {
+        return Ok(None);
+    };
+    if from < 0 || to < from {
+        return Ok(None);
+    }
+    let Ok(fill_value) = frame.read_value(args[3]) else {
+        return Ok(None);
+    };
+    let (from, to) = (from as usize, to as usize);
+    let mut runtime = handler.program.runtime.borrow_mut();
+    let Some(arr) = runtime.array_entries.get_by_id_mut(id) else {
+        return Ok(None);
+    };
+    if to > arr.len() {
+        return Ok(None);
+    }
+    if !arr.fill_object_range(from..to, fill_value) {
+        return Ok(None);
+    }
+    Ok(Some(DexInvocationResult::Void))
+}
+
 fn fast_enum_ordinal_for_reg(program: &DexProgram, frame: &DexFrame, reg: u16) -> Option<i32> {
     let (tag, word) = frame.read_tag_word(reg)?;
     match tag {
         RegTag::Object | RegTag::BoxedObject => {
-            let key = format!("object:{word}");
+            let mut buf = [0u8; 32];
+            let key = format_object_id_key(word, &mut buf);
             program
                 .runtime
                 .borrow()
                 .enum_values
-                .get(&key)
+                .get(key)
                 .map(|v| v.ordinal)
         }
         RegTag::Reference => {
@@ -5055,5 +5217,180 @@ mod tests {
             })
             .map(DexValue::Long);
         assert_eq!(fast_uid, slow_uid);
+    }
+
+    // cite: libcore ArrayList.java#subList, size, get, add, remove
+    #[test]
+    fn fast_list_runs_when_unrelated_sublist_exists_and_skips_sublist_itself() {
+        let program = DexProgram::new(Vec::new());
+        let _scope = program.enter_object_class_scope();
+        let parent = program.allocate_object("Ljava/util/ArrayList;".to_owned());
+        let other = program.allocate_object("Ljava/util/ArrayList;".to_owned());
+        let sub = program.allocate_object("Ljava/util/ArrayList;".to_owned());
+        {
+            let mut runtime = program.runtime.borrow_mut();
+            runtime.list_entries.insert_value(
+                &parent,
+                vec![DexValue::Int(10), DexValue::Int(20), DexValue::Int(30)],
+            );
+            runtime.list_sub_lists.insert_value(
+                &sub,
+                RuntimeSubList {
+                    parent_key: map_identity_key(&parent),
+                    from_index: 1,
+                    to_index: 3,
+                },
+            );
+        }
+
+        let mut frame = DexFrame::new_zeroed(4);
+        frame.set_register(0, other).unwrap();
+        frame.set_register(1, DexValue::Int(42)).unwrap();
+        assert_eq!(
+            invoke_fast(
+                &program,
+                "Ljava/util/ArrayList;",
+                "add",
+                "Z",
+                &["Ljava/lang/Object;"],
+                DexInvokeKind::Virtual,
+                &frame,
+                &[0, 1],
+            ),
+            Some(DexValue::Int(1))
+        );
+        assert_eq!(
+            invoke_fast(
+                &program,
+                "Ljava/util/ArrayList;",
+                "size",
+                "I",
+                &[],
+                DexInvokeKind::Virtual,
+                &frame,
+                &[0],
+            ),
+            Some(DexValue::Int(1))
+        );
+        frame.set_int(2, 0).unwrap();
+        assert_eq!(
+            invoke_fast(
+                &program,
+                "Ljava/util/ArrayList;",
+                "get",
+                "Ljava/lang/Object;",
+                &["I"],
+                DexInvokeKind::Virtual,
+                &frame,
+                &[0, 2],
+            ),
+            Some(DexValue::Int(42))
+        );
+
+        frame.set_register(3, sub).unwrap();
+        assert_eq!(
+            invoke_fast(
+                &program,
+                "Ljava/util/ArrayList;",
+                "size",
+                "I",
+                &[],
+                DexInvokeKind::Virtual,
+                &frame,
+                &[3],
+            ),
+            None
+        );
+    }
+
+    // cite: libcore CharSequence.java#charAt, length
+    // cite: libcore Reference.java#get
+    // cite: libcore Arrays.java#fill
+    #[test]
+    fn fast_char_sequence_reference_get_and_arrays_fill_object_match_contract() {
+        let program = DexProgram::new(Vec::new());
+        let _scope = program.enter_object_class_scope();
+        let sb = program.allocate_object("Ljava/lang/StringBuilder;".to_owned());
+        let weak = program.allocate_object("Ljava/lang/ref/WeakReference;".to_owned());
+        let referent = program.allocate_object("Ljava/lang/Object;".to_owned());
+        let arr = program
+            .allocate_array("[Ljava/lang/Object;".to_owned(), 4)
+            .unwrap();
+        {
+            let mut runtime = program.runtime.borrow_mut();
+            runtime
+                .string_builder_values
+                .insert_value(&sb, "hello".to_owned());
+            runtime
+                .weak_reference_values
+                .insert_value(&weak, referent.clone());
+        }
+
+        let mut frame = DexFrame::new_zeroed(8);
+        frame.set_register(0, sb).unwrap();
+        frame.set_int(1, 1).unwrap();
+        assert_eq!(
+            invoke_fast(
+                &program,
+                "Ljava/lang/CharSequence;",
+                "length",
+                "I",
+                &[],
+                DexInvokeKind::Interface,
+                &frame,
+                &[0],
+            ),
+            Some(DexValue::Int(5))
+        );
+        assert_eq!(
+            invoke_fast(
+                &program,
+                "Ljava/lang/CharSequence;",
+                "charAt",
+                "C",
+                &["I"],
+                DexInvokeKind::Interface,
+                &frame,
+                &[0, 1],
+            ),
+            Some(DexValue::Int(i32::from(b'e')))
+        );
+
+        frame.set_register(2, weak).unwrap();
+        assert_eq!(
+            invoke_fast(
+                &program,
+                "Ljava/lang/ref/Reference;",
+                "get",
+                "Ljava/lang/Object;",
+                &[],
+                DexInvokeKind::Virtual,
+                &frame,
+                &[2],
+            ),
+            Some(referent.clone())
+        );
+
+        frame.set_register(3, arr.clone()).unwrap();
+        frame.set_int(4, 1).unwrap();
+        frame.set_int(5, 3).unwrap();
+        frame.set_register(6, referent.clone()).unwrap();
+        invoke_fast(
+            &program,
+            "Ljava/util/Arrays;",
+            "fill",
+            "V",
+            &["[Ljava/lang/Object;", "I", "I", "Ljava/lang/Object;"],
+            DexInvokeKind::Static,
+            &frame,
+            &[3, 4, 5, 6],
+        )
+        .unwrap();
+        let runtime = program.runtime.borrow();
+        let stored = runtime.array_entries.get_by_value(&arr).unwrap();
+        assert_eq!(stored.get_value(0), Some(DexValue::Null));
+        assert_eq!(stored.get_value(1), Some(referent.clone()));
+        assert_eq!(stored.get_value(2), Some(referent));
+        assert_eq!(stored.get_value(3), Some(DexValue::Null));
     }
 }

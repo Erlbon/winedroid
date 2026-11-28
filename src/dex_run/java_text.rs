@@ -2575,12 +2575,42 @@ impl DexProgram {
         self.char_sequence_int_method(sequence, "length", "I", "I", Vec::new(), Vec::new())
     }
 
+    // cite: libcore CharSequence.java#charAt
+    // cite: libcore String.java#charAt
     fn char_sequence_char_at_value(&self, sequence: &DexValue, index: i32) -> Option<i32> {
-        if let Some(value) = self.char_sequence_text(sequence) {
-            let index = usize::try_from(index).ok()?;
-            let unit = value.encode_utf16().nth(index)?;
-
-            return Some(i32::from(unit));
+        let index_usize = usize::try_from(index).ok();
+        match sequence {
+            DexValue::String(value) => {
+                let idx = index_usize?;
+                let unit = if value.is_ascii() {
+                    u16::from(*value.as_bytes().get(idx)?)
+                } else {
+                    value.encode_utf16().nth(idx)?
+                };
+                return Some(i32::from(unit));
+            }
+            DexValue::Null => {
+                let idx = index_usize?;
+                return Some(i32::from(*b"null".get(idx)?));
+            }
+            DexValue::Object(_) | DexValue::Reference(_) => {
+                let runtime = self.runtime.borrow();
+                if let Some(value) = runtime
+                    .string_values
+                    .get_value(sequence)
+                    .or_else(|| runtime.string_builder_values.get_value(sequence))
+                {
+                    let idx = index_usize?;
+                    let unit = if value.is_ascii() {
+                        u16::from(*value.as_bytes().get(idx)?)
+                    } else {
+                        value.encode_utf16().nth(idx)?
+                    };
+                    return Some(i32::from(unit));
+                }
+            }
+            DexValue::Uninitialized | DexValue::Int(_) | DexValue::Long(_) | DexValue::Float(_) => {
+            }
         }
 
         self.char_sequence_int_method(

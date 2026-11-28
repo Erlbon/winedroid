@@ -432,6 +432,7 @@ pub(super) struct DexRuntimeCaches {
     pub(super) layout_is_plain_managed_list: Vec<Option<bool>>,
     pub(super) layout_is_plain_managed_map: Vec<Option<bool>>,
     pub(super) layout_is_identity_map_key: Vec<Option<bool>>,
+    pub(super) layout_is_plain_reference: Vec<Option<bool>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]

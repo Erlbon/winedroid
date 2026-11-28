@@ -43,7 +43,7 @@ pub(super) struct DexRuntimeState {
     pub(super) map_entries: ObjectMap<crate::fxhash::FxHashMap<String, (DexValue, DexValue)>>,
     pub(super) map_entry_objects: HashMap<String, (DexValue, DexValue)>,
     pub(super) list_entries: ObjectMap<Vec<DexValue>>,
-    pub(super) list_sub_lists: HashMap<String, RuntimeSubList>,
+    pub(super) list_sub_lists: ObjectMap<RuntimeSubList>,
     pub(super) tree_set_comparators: HashMap<String, DexValue>,
     pub(super) iterator_entries: HashMap<String, Vec<DexValue>>,
     pub(super) iterator_positions: HashMap<String, usize>,
@@ -319,7 +319,7 @@ impl DexRuntimeState {
             map_entries: ObjectMap::default(),
             map_entry_objects: HashMap::new(),
             list_entries: ObjectMap::default(),
-            list_sub_lists: HashMap::new(),
+            list_sub_lists: ObjectMap::default(),
             tree_set_comparators: HashMap::new(),
             iterator_entries: HashMap::new(),
             iterator_positions: HashMap::new(),
@@ -1760,6 +1760,47 @@ impl RuntimeArray {
                 }
             }
             Self::Int(_) => {}
+        }
+    }
+
+    pub(super) fn fill_object_range(
+        &mut self,
+        range: std::ops::Range<usize>,
+        value: DexValue,
+    ) -> bool {
+        match self {
+            Self::Object {
+                tags,
+                words,
+                boxed,
+                object_classes,
+            } => {
+                if matches!(value, DexValue::Null) {
+                    tags[range.clone()].fill(FIELD_TAG_NULL);
+                    words[range.clone()].fill(0);
+                    if !boxed.is_empty() {
+                        let end = range.end.min(boxed.len());
+                        if range.start < end {
+                            for entry in &mut boxed[range.start..end] {
+                                *entry = None;
+                            }
+                        }
+                    }
+                } else {
+                    for index in range {
+                        encode_array_slot(
+                            tags,
+                            words,
+                            boxed,
+                            *object_classes,
+                            index,
+                            value.clone(),
+                        );
+                    }
+                }
+                true
+            }
+            Self::Int(_) | Self::Long(_) => false,
         }
     }
 

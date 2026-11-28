@@ -6435,9 +6435,6 @@ fn jit_seed_invoke_cache(
     receiver_descriptor: Option<&str>,
     receiver_layout: Option<u32>,
 ) {
-    if invoke.declaring_class_descriptor.is_some() {
-        return;
-    }
     let Some(slot_cell) = env.invoke_caches.get(site_idx) else {
         return;
     };
