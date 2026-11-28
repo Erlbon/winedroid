@@ -2884,12 +2884,10 @@ impl DexProgram {
             Some(value) => self.char_sequence_text(value)?,
             None => String::new(),
         };
-        let builder_key = map_identity_key(builder);
-
         self.runtime
             .borrow_mut()
             .string_builder_values
-            .insert(builder_key, initial_value);
+            .insert_value(builder, initial_value);
 
         Some(())
     }
@@ -2910,12 +2908,10 @@ impl DexProgram {
         builder: DexValue,
         appended: &str,
     ) -> Option<DexValue> {
-        let builder_key = map_identity_key(&builder);
         let mut runtime = self.runtime.borrow_mut();
         let value = runtime
             .string_builder_values
-            .entry(builder_key)
-            .or_default();
+            .entry_or_default_value(&builder);
 
         value.push_str(appended);
 
@@ -2931,13 +2927,11 @@ impl DexProgram {
         }
 
         let builder = invocation.arguments[0].clone();
-        let builder_key = map_identity_key(&builder);
         let appended = self.char_sequence_text(&invocation.arguments[1])?;
         let mut runtime = self.runtime.borrow_mut();
         let value = runtime
             .string_builder_values
-            .entry(builder_key)
-            .or_default();
+            .entry_or_default_value(&builder);
 
         value.push_str(&appended);
 
@@ -2953,7 +2947,6 @@ impl DexProgram {
             return None;
         }
         let builder = invocation.arguments[0].clone();
-        let builder_key = map_identity_key(&builder);
         let appended = self.char_array_string(
             &invocation.arguments[1],
             invocation.arguments[2].clone(),
@@ -2962,8 +2955,7 @@ impl DexProgram {
         self.runtime
             .borrow_mut()
             .string_builder_values
-            .entry(builder_key)
-            .or_default()
+            .entry_or_default_value(&builder)
             .push_str(&appended);
 
         Some(builder)
@@ -2978,7 +2970,6 @@ impl DexProgram {
         }
 
         let builder = invocation.arguments[0].clone();
-        let builder_key = map_identity_key(&builder);
         let text = self.char_sequence_full_text(&invocation.arguments[1])?;
         let DexValue::Int(start) = invocation.arguments[2] else {
             return None;
@@ -2990,8 +2981,7 @@ impl DexProgram {
         let mut runtime = self.runtime.borrow_mut();
         let value = runtime
             .string_builder_values
-            .entry(builder_key)
-            .or_default();
+            .entry_or_default_value(&builder);
 
         value.push_str(&appended);
 
@@ -3007,7 +2997,6 @@ impl DexProgram {
         }
 
         let builder = invocation.arguments[0].clone();
-        let builder_key = map_identity_key(&builder);
         let DexValue::Int(value) = invocation.arguments[1] else {
             return None;
         };
@@ -3015,8 +3004,7 @@ impl DexProgram {
         let mut runtime = self.runtime.borrow_mut();
         let text = runtime
             .string_builder_values
-            .entry(builder_key)
-            .or_default();
+            .entry_or_default_value(&builder);
 
         text.push(character);
 
@@ -3032,7 +3020,6 @@ impl DexProgram {
         }
 
         let builder = invocation.arguments[0].clone();
-        let builder_key = map_identity_key(&builder);
         let DexValue::Int(code_point) = invocation.arguments[1] else {
             return None;
         };
@@ -3044,8 +3031,7 @@ impl DexProgram {
         let mut runtime = self.runtime.borrow_mut();
         let text = runtime
             .string_builder_values
-            .entry(builder_key)
-            .or_default();
+            .entry_or_default_value(&builder);
 
         text.push(character);
 
@@ -3061,15 +3047,13 @@ impl DexProgram {
         }
 
         let builder = invocation.arguments[0].clone();
-        let builder_key = map_identity_key(&builder);
         let DexValue::Int(value) = invocation.arguments[1] else {
             return None;
         };
         let mut runtime = self.runtime.borrow_mut();
         let text = runtime
             .string_builder_values
-            .entry(builder_key)
-            .or_default();
+            .entry_or_default_value(&builder);
 
         if value == 0 {
             text.push_str("false");
@@ -3090,7 +3074,6 @@ impl DexProgram {
         }
 
         let builder = invocation.arguments[0].clone();
-        let builder_key = map_identity_key(&builder);
         let DexValue::Long(value) = invocation.arguments[1] else {
             return None;
         };
@@ -3104,8 +3087,7 @@ impl DexProgram {
         let mut runtime = self.runtime.borrow_mut();
         let text = runtime
             .string_builder_values
-            .entry(builder_key)
-            .or_default();
+            .entry_or_default_value(&builder);
         text.push_str(&value.to_string());
 
         Some(builder)
@@ -3120,13 +3102,11 @@ impl DexProgram {
         }
 
         let builder = invocation.arguments[0].clone();
-        let builder_key = map_identity_key(&builder);
         let value = java_float_to_string(read_float_argument(&invocation.arguments[1])?)?;
         let mut runtime = self.runtime.borrow_mut();
         let text = runtime
             .string_builder_values
-            .entry(builder_key)
-            .or_default();
+            .entry_or_default_value(&builder);
 
         text.push_str(&value);
 
@@ -3142,7 +3122,6 @@ impl DexProgram {
         }
 
         let builder = invocation.arguments[0].clone();
-        let builder_key = map_identity_key(&builder);
         let DexValue::Int(index) = invocation.arguments[1] else {
             return None;
         };
@@ -3154,8 +3133,7 @@ impl DexProgram {
         let mut runtime = self.runtime.borrow_mut();
         let text = runtime
             .string_builder_values
-            .entry(builder_key)
-            .or_default();
+            .entry_or_default_value(&builder);
         let mut units: Vec<u16> = text.encode_utf16().collect();
 
         if index > units.len() {
@@ -3174,9 +3152,8 @@ impl DexProgram {
         }
 
         let builder = invocation.arguments[0].clone();
-        let builder_key = map_identity_key(&builder);
         let mut runtime = self.runtime.borrow_mut();
-        let text = runtime.string_builder_values.get_mut(&builder_key)?;
+        let text = runtime.string_builder_values.get_value_mut(&builder)?;
         let reversed: String = text.chars().rev().collect();
 
         *text = reversed;
@@ -3189,13 +3166,11 @@ impl DexProgram {
             return None;
         }
 
-        let builder_key = map_identity_key(&invocation.arguments[0]);
-
         Some(
             self.runtime
                 .borrow()
                 .string_builder_values
-                .get(&builder_key)
+                .get_value(&invocation.arguments[0])
                 .cloned()
                 .unwrap_or_default(),
         )
@@ -3205,12 +3180,11 @@ impl DexProgram {
         if invocation.arguments.len() != 1 {
             return None;
         }
-        let builder_key = map_identity_key(&invocation.arguments[0]);
         let value = self
             .runtime
             .borrow()
             .string_builder_values
-            .get(&builder_key)?
+            .get_value(&invocation.arguments[0])?
             .encode_utf16()
             .count();
 
@@ -3222,12 +3196,11 @@ impl DexProgram {
             DexValue::String(value) => Some(value.clone().to_string()),
             DexValue::Null => Some("null".to_owned()),
             DexValue::Object(_) | DexValue::Reference(_) => {
-                let key = map_identity_key(value);
                 let runtime = self.runtime.borrow();
                 runtime
                     .string_values
-                    .get(&key)
-                    .or_else(|| runtime.string_builder_values.get(&key))
+                    .get_value(value)
+                    .or_else(|| runtime.string_builder_values.get_value(value))
                     .cloned()
             }
             DexValue::Uninitialized | DexValue::Int(_) | DexValue::Long(_) | DexValue::Float(_) => {

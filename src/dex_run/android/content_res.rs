@@ -177,14 +177,14 @@ impl DexProgram {
     }
 
     fn configuration_field_updates(&self, delta_key: &str) -> Vec<(String, DexValue)> {
-        self.runtime
-            .borrow()
-            .iter_fields()
-            .filter(|((owner_key, field_signature), _value)| {
-                owner_key.matches_key(delta_key)
-                    && configuration_field_name(field_signature).is_some()
-            })
-            .map(|((_owner_key, field_signature), value)| (field_signature.to_owned(), value))
+        let runtime = self.runtime.borrow();
+        let Some(fields) = runtime.fields_of(delta_key) else {
+            return Vec::new();
+        };
+        fields
+            .iter()
+            .filter(|(field_signature, _value)| configuration_field_name(field_signature).is_some())
+            .map(|(field_signature, value)| (field_signature.to_owned(), value))
             .collect()
     }
 
@@ -1883,14 +1883,12 @@ impl DexProgram {
         let runtime = self.runtime.borrow();
         let mut candidate_lists = Vec::new();
 
-        for ((owner_key, _field), value) in runtime.iter_fields() {
-            if !owner_key.matches_key(menu_key) {
-                continue;
-            }
-
-            let list_key = map_identity_key(&value);
-            if let Some(values) = runtime.list_entries.get(&list_key) {
-                candidate_lists.push(values.clone());
+        if let Some(fields) = runtime.fields_of(menu_key) {
+            for (_field, value) in fields.iter() {
+                let list_key = map_identity_key(&value);
+                if let Some(values) = runtime.list_entries.get(&list_key) {
+                    candidate_lists.push(values.clone());
+                }
             }
         }
 

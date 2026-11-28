@@ -195,6 +195,11 @@ impl DexProgram {
         value: DexValue,
     ) -> bool {
         let mut runtime = self.runtime.borrow_mut();
+        if signature == super::runtime::CANVAS_BITMAP_FIELD_SIGNATURE {
+            let bitmap_key = map_identity_key(&value);
+            let owner_key = map_identity_key(object);
+            runtime.bitmap_canvas_owners.insert(bitmap_key, owner_key);
+        }
         match object {
             DexValue::Object(object) => {
                 let mut ic = None;

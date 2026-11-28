@@ -158,17 +158,6 @@ pub(super) unsafe fn read_activity_surface(
     build_activity_surface(context)
 }
 
-pub(super) unsafe fn read_activity_overlays(
-    context: *const c_void,
-) -> Result<Vec<host_window::ActivityOverlay>> {
-    let activity_runtime = activity_runtime_from_context(context);
-    Ok(activity_runtime
-        .activity_overlays()?
-        .into_iter()
-        .map(activity_overlay)
-        .collect())
-}
-
 pub(super) unsafe fn set_activity_frame_interval(
     context: *const c_void,
     frame_interval_nanos: i64,
@@ -193,10 +182,10 @@ pub(super) unsafe fn drive_activity_frame(
     let view_changed = settle_activity_frame(context)?;
     let settle_nanos = settle_start.map(|start| start.elapsed().as_nanos() as i64);
 
-    activity_runtime.finish_driven_frame()?;
-    let wants_more_frames = activity_runtime.wants_frames()?;
-    let main_thread_idle = activity_runtime.main_thread_idle()?;
-    let next_wake_delay_millis = activity_runtime.next_wake_delay_millis()?;
+    let frame_status = activity_runtime.finish_driven_frame_status()?;
+    let wants_more_frames = frame_status.wants_more_frames;
+    let main_thread_idle = frame_status.main_thread_idle;
+    let next_wake_delay_millis = frame_status.next_wake_delay_millis;
 
     let surface_start = jank.then(std::time::Instant::now);
     let surface = if view_changed {
@@ -257,15 +246,17 @@ unsafe fn build_activity_surface(
     let _span = trace::span("render", "refresh activity surface");
     let context = &*(context as *const ActivityHostContext);
     let activity_runtime = &context.activity_runtime;
-    let activity_start = {
+    let surface_snapshot = {
         let _span = trace::span("runtime", "read refreshed activity snapshot");
-        activity_runtime.activity_start()?
+        activity_runtime.surface_snapshot()?
     };
-    let dialog_overlays = activity_runtime.dialog_overlays()?;
-    let dialog_content_layouts = activity_runtime.dialog_content_layouts()?;
-    let activity_view_snapshot = activity_snapshot_without_dialog_layouts(
+    let activity_start = surface_snapshot.activity_start;
+    let dialog_content_layouts = surface_snapshot.dialog_content_layouts;
+    let preference_snapshot = surface_snapshot.preference_snapshot;
+    let dialog_overlays = &activity_start.view_snapshot.dialog_overlays;
+    let activity_view_snapshot = activity_snapshot_without_dialog_layouts_cow(
         &activity_start.view_snapshot,
-        &dialog_overlays,
+        dialog_overlays,
         &dialog_content_layouts,
     );
     let floating_panel = floating_activity_panel(
@@ -304,7 +295,6 @@ unsafe fn build_activity_surface(
         &layout_summary.scrollable_view_ids,
         layout_height,
     );
-    let preference_snapshot = activity_runtime.preference_snapshot()?;
     let activity_theme = layout_render::layout_theme_from_snapshot(&activity_view_snapshot);
     append_preference_text_elements(
         &mut text_elements,
@@ -323,7 +313,7 @@ unsafe fn build_activity_surface(
     let dialogs = activity_dialog_overlays(
         &context.apk_path,
         &activity_start.view_snapshot,
-        &dialog_overlays,
+        dialog_overlays,
         layout_width,
         layout_height,
     )?;
@@ -341,8 +331,13 @@ unsafe fn build_activity_surface(
         inset_elements_below_action_bar(&mut text_elements, host_window::ACTION_BAR_HEIGHT);
     }
 
-    let mut overlays =
-        read_activity_overlays(context as *const ActivityHostContext as *const c_void)?;
+    let mut overlays = activity_start
+        .view_snapshot
+        .activity_overlays
+        .iter()
+        .cloned()
+        .map(activity_overlay)
+        .collect::<Vec<_>>();
     if let Some(overflow) =
         action_bar_overflow_overlay(&activity_view_snapshot, action_bar.as_ref())
     {
@@ -367,9 +362,7 @@ unsafe fn build_activity_surface(
             context.resources.as_deref(),
             &activity_view_snapshot,
         ),
-        resource_id_names: layout_render::cached_resource_id_names(&context.apk_path)?
-            .as_ref()
-            .clone(),
+        resource_id_names: layout_render::cached_resource_id_names(&context.apk_path)?,
     };
     render_metrics::record_surface_read_elapsed(render_metric_start);
     Ok(surface)
@@ -422,6 +415,25 @@ fn offset_overlays_into_panel(
     _panel: host_window::ActivityRect,
 ) {
     let _ = overlays;
+}
+
+fn activity_snapshot_without_dialog_layouts_cow<'a>(
+    snapshot: &'a dex_run::DexViewSnapshot,
+    dialogs: &[dex_run::DexDialogOverlay],
+    dialog_content_layouts: &[i32],
+) -> std::borrow::Cow<'a, dex_run::DexViewSnapshot> {
+    if dialogs
+        .iter()
+        .all(|dialog| dialog.content_layouts.is_empty())
+        && dialog_content_layouts.is_empty()
+    {
+        return std::borrow::Cow::Borrowed(snapshot);
+    }
+    std::borrow::Cow::Owned(activity_snapshot_without_dialog_layouts(
+        snapshot,
+        dialogs,
+        dialog_content_layouts,
+    ))
 }
 
 pub(super) fn activity_snapshot_without_dialog_layouts(

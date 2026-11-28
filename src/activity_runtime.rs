@@ -15,6 +15,18 @@ pub(crate) struct ActivityRuntimeWorker {
     thread: Option<thread::JoinHandle<()>>,
 }
 
+pub(crate) struct DrivenFrameStatus {
+    pub(crate) wants_more_frames: bool,
+    pub(crate) main_thread_idle: bool,
+    pub(crate) next_wake_delay_millis: Option<i64>,
+}
+
+pub(crate) struct ActivitySurfaceSnapshot {
+    pub(crate) activity_start: dex_run::DexActivityStart,
+    pub(crate) dialog_content_layouts: Vec<i32>,
+    pub(crate) preference_snapshot: Vec<dex_run::DexPreferenceSnapshot>,
+}
+
 enum ActivityRuntimeCommand {
     ActivityStart {
         response: mpsc::Sender<Result<dex_run::DexActivityStart>>,
@@ -37,17 +49,11 @@ enum ActivityRuntimeCommand {
         skipped_intervals: i64,
         response: mpsc::Sender<Result<()>>,
     },
-    FinishDrivenFrame {
-        response: mpsc::Sender<Result<()>>,
+    FinishDrivenFrameStatus {
+        response: mpsc::Sender<Result<DrivenFrameStatus>>,
     },
-    WantsFrames {
-        response: mpsc::Sender<Result<bool>>,
-    },
-    MainThreadIdle {
-        response: mpsc::Sender<Result<bool>>,
-    },
-    NextWakeDelay {
-        response: mpsc::Sender<Result<Option<i64>>>,
+    SurfaceSnapshot {
+        response: mpsc::Sender<Result<ActivitySurfaceSnapshot>>,
     },
     ClickViewId {
         view_id: i32,
@@ -115,15 +121,6 @@ enum ActivityRuntimeCommand {
     ViewText {
         view_id: i32,
         response: mpsc::Sender<Result<Option<String>>>,
-    },
-    ActivityOverlays {
-        response: mpsc::Sender<Result<Vec<dex_run::DexActivityOverlay>>>,
-    },
-    DialogOverlays {
-        response: mpsc::Sender<Result<Vec<dex_run::DexDialogOverlay>>>,
-    },
-    DialogContentLayouts {
-        response: mpsc::Sender<Result<Vec<i32>>>,
     },
     PreferenceSnapshot {
         response: mpsc::Sender<Result<Vec<dex_run::DexPreferenceSnapshot>>>,
@@ -246,27 +243,15 @@ impl ActivityRuntimeWorker {
         receive_activity_runtime_response(receiver)
     }
 
-    pub(crate) fn finish_driven_frame(&self) -> Result<()> {
+    pub(crate) fn finish_driven_frame_status(&self) -> Result<DrivenFrameStatus> {
         let (response, receiver) = mpsc::channel();
-        self.send(ActivityRuntimeCommand::FinishDrivenFrame { response })?;
+        self.send(ActivityRuntimeCommand::FinishDrivenFrameStatus { response })?;
         receive_activity_runtime_response(receiver)
     }
 
-    pub(crate) fn wants_frames(&self) -> Result<bool> {
+    pub(crate) fn surface_snapshot(&self) -> Result<ActivitySurfaceSnapshot> {
         let (response, receiver) = mpsc::channel();
-        self.send(ActivityRuntimeCommand::WantsFrames { response })?;
-        receive_activity_runtime_response(receiver)
-    }
-
-    pub(crate) fn main_thread_idle(&self) -> Result<bool> {
-        let (response, receiver) = mpsc::channel();
-        self.send(ActivityRuntimeCommand::MainThreadIdle { response })?;
-        receive_activity_runtime_response(receiver)
-    }
-
-    pub(crate) fn next_wake_delay_millis(&self) -> Result<Option<i64>> {
-        let (response, receiver) = mpsc::channel();
-        self.send(ActivityRuntimeCommand::NextWakeDelay { response })?;
+        self.send(ActivityRuntimeCommand::SurfaceSnapshot { response })?;
         receive_activity_runtime_response(receiver)
     }
 
@@ -403,24 +388,6 @@ impl ActivityRuntimeWorker {
     pub(crate) fn view_text(&self, view_id: i32) -> Result<Option<String>> {
         let (response, receiver) = mpsc::channel();
         self.send(ActivityRuntimeCommand::ViewText { view_id, response })?;
-        receive_activity_runtime_response(receiver)
-    }
-
-    pub(crate) fn activity_overlays(&self) -> Result<Vec<dex_run::DexActivityOverlay>> {
-        let (response, receiver) = mpsc::channel();
-        self.send(ActivityRuntimeCommand::ActivityOverlays { response })?;
-        receive_activity_runtime_response(receiver)
-    }
-
-    pub(crate) fn dialog_overlays(&self) -> Result<Vec<dex_run::DexDialogOverlay>> {
-        let (response, receiver) = mpsc::channel();
-        self.send(ActivityRuntimeCommand::DialogOverlays { response })?;
-        receive_activity_runtime_response(receiver)
-    }
-
-    pub(crate) fn dialog_content_layouts(&self) -> Result<Vec<i32>> {
-        let (response, receiver) = mpsc::channel();
-        self.send(ActivityRuntimeCommand::DialogContentLayouts { response })?;
         receive_activity_runtime_response(receiver)
     }
 
@@ -591,18 +558,22 @@ fn run_activity_runtime_worker(
                 runtime.advance_frame_clock(skipped_intervals);
                 send_activity_runtime_response(response, Ok(()));
             }
-            ActivityRuntimeCommand::FinishDrivenFrame { response } => {
+            ActivityRuntimeCommand::FinishDrivenFrameStatus { response } => {
                 runtime.finish_driven_frame();
-                send_activity_runtime_response(response, Ok(()));
+                let status = DrivenFrameStatus {
+                    wants_more_frames: runtime.wants_frames(),
+                    main_thread_idle: runtime.main_thread_idle(),
+                    next_wake_delay_millis: runtime.next_wake_delay_millis(),
+                };
+                send_activity_runtime_response(response, Ok(status));
             }
-            ActivityRuntimeCommand::WantsFrames { response } => {
-                send_activity_runtime_response(response, Ok(runtime.wants_frames()));
-            }
-            ActivityRuntimeCommand::MainThreadIdle { response } => {
-                send_activity_runtime_response(response, Ok(runtime.main_thread_idle()));
-            }
-            ActivityRuntimeCommand::NextWakeDelay { response } => {
-                send_activity_runtime_response(response, Ok(runtime.next_wake_delay_millis()));
+            ActivityRuntimeCommand::SurfaceSnapshot { response } => {
+                let snapshot = ActivitySurfaceSnapshot {
+                    activity_start: runtime.activity_start(),
+                    dialog_content_layouts: runtime.dialog_content_layouts(),
+                    preference_snapshot: runtime.preference_snapshot(),
+                };
+                send_activity_runtime_response(response, Ok(snapshot));
             }
             ActivityRuntimeCommand::ClickViewId { view_id, response } => {
                 send_activity_runtime_response(response, runtime.click_view_id(view_id));
@@ -701,15 +672,6 @@ fn run_activity_runtime_worker(
             }
             ActivityRuntimeCommand::ViewText { view_id, response } => {
                 send_activity_runtime_response(response, runtime.view_text(view_id));
-            }
-            ActivityRuntimeCommand::ActivityOverlays { response } => {
-                send_activity_runtime_response(response, Ok(runtime.activity_overlays()));
-            }
-            ActivityRuntimeCommand::DialogOverlays { response } => {
-                send_activity_runtime_response(response, Ok(runtime.dialog_overlays()));
-            }
-            ActivityRuntimeCommand::DialogContentLayouts { response } => {
-                send_activity_runtime_response(response, Ok(runtime.dialog_content_layouts()));
             }
             ActivityRuntimeCommand::PreferenceSnapshot { response } => {
                 send_activity_runtime_response(response, Ok(runtime.preference_snapshot()));

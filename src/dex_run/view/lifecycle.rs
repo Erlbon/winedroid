@@ -1628,7 +1628,6 @@ impl DexProgram {
         }
 
         let cache_key = ((width_spec as u32 as u64) << 32) | (height_spec as u32 as u64);
-        let view_key = map_identity_key(view);
         // cite: frameworks-base View.java#measure
         let cached = if force_layout {
             None
@@ -1636,7 +1635,7 @@ impl DexProgram {
             self.runtime
                 .borrow()
                 .view_measure_caches
-                .get(&view_key)
+                .get_value(view)
                 .and_then(|entries| {
                     entries
                         .iter()
@@ -1688,7 +1687,7 @@ impl DexProgram {
             .unwrap_or_else(|| measure_spec_size(height_spec));
         let dims = ((measured_width as u32 as u64) << 32) | (measured_height as u32 as u64);
         let mut runtime = self.runtime.borrow_mut();
-        let entries = runtime.view_measure_caches.entry(view_key).or_default();
+        let entries = runtime.view_measure_caches.entry_or_default_value(view);
         match entries.iter_mut().find(|(key, _)| *key == cache_key) {
             Some(entry) => entry.1 = dims,
             None => entries.push((cache_key, dims)),

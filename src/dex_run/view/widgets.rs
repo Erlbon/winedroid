@@ -953,12 +953,9 @@ impl DexProgram {
     pub(in crate::dex_run) fn menu_key_for_adapter(&self, adapter: &DexValue) -> Option<String> {
         let adapter_key = instance_field_owner_key(adapter)?;
         let runtime = self.runtime.borrow();
+        let fields = runtime.fields_of(&adapter_key)?;
 
-        for ((owner_key, _field), value) in runtime.iter_fields() {
-            if !owner_key.matches_key(&adapter_key) {
-                continue;
-            }
-
+        for (_field, value) in fields.iter() {
             let value_key = map_identity_key(&value);
             if runtime.menus.contains_key(&value_key) {
                 return Some(value_key);

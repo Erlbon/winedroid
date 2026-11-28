@@ -534,6 +534,7 @@ pub(crate) fn step_op(
             dst,
             size,
             component,
+            ..
         } => {
             let length = as_int(*frame.get(*size as usize)?)?;
             match heap.allocate_array(*component, length) {

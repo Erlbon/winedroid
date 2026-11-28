@@ -359,10 +359,10 @@ fn run_installed(
     result
 }
 
-fn apk_resource_id_names(apk_path: &Path) -> Result<std::collections::BTreeMap<i32, String>> {
-    Ok(layout_render::cached_resource_id_names(apk_path)?
-        .as_ref()
-        .clone())
+fn apk_resource_id_names(
+    apk_path: &Path,
+) -> Result<std::sync::Arc<std::collections::BTreeMap<i32, String>>> {
+    layout_render::cached_resource_id_names(apk_path)
 }
 
 fn configured_frame_interval_nanos(config: &WinedroidConfig) -> Option<i64> {

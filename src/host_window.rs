@@ -26,7 +26,7 @@ pub struct ActivityWindowRequest {
     pub frame_interval_nanos: Option<i64>,
     pub screenshots_dir: Option<crate::external_storage::ScreenshotDirectory>,
     pub window_background: Option<u32>,
-    pub resource_id_names: std::collections::BTreeMap<i32, String>,
+    pub resource_id_names: std::sync::Arc<std::collections::BTreeMap<i32, String>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -39,7 +39,7 @@ pub struct ActivitySurfaceState {
     pub action_bar: Option<ActivityActionBar>,
     pub floating_panel: Option<ActivityRect>,
     pub window_background: Option<u32>,
-    pub resource_id_names: std::collections::BTreeMap<i32, String>,
+    pub resource_id_names: std::sync::Arc<std::collections::BTreeMap<i32, String>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -650,13 +650,13 @@ impl ActivityWindowRequest {
             frame_interval_nanos: None,
             screenshots_dir: None,
             window_background: None,
-            resource_id_names: std::collections::BTreeMap::new(),
+            resource_id_names: std::sync::Arc::new(std::collections::BTreeMap::new()),
         }
     }
 
     pub fn with_resource_id_names(
         mut self,
-        resource_id_names: std::collections::BTreeMap<i32, String>,
+        resource_id_names: std::sync::Arc<std::collections::BTreeMap<i32, String>>,
     ) -> Self {
         self.resource_id_names = resource_id_names;
         self
@@ -1591,10 +1591,10 @@ mod tests {
             action_bar: None,
             floating_panel: None,
             window_background: None,
-            resource_id_names: std::collections::BTreeMap::from([(
+            resource_id_names: std::sync::Arc::new(std::collections::BTreeMap::from([(
                 0x7f0901e9,
                 "com.darkempire78.opencalculator:id/sevenButton".to_owned(),
-            )]),
+            )])),
         };
 
         let dump = activity_surface_ui_dump(420, 760, "com.darkempire78.opencalculator", &surface);
@@ -1822,7 +1822,7 @@ mod tests {
             action_bar: None,
             floating_panel: None,
             window_background: None,
-            resource_id_names: std::collections::BTreeMap::new(),
+            resource_id_names: std::sync::Arc::new(std::collections::BTreeMap::new()),
         };
 
         assert_eq!(surface.message, "active Activity");
@@ -2222,7 +2222,7 @@ mod tests {
             action_bar: None,
             floating_panel: None,
             window_background: None,
-            resource_id_names: std::collections::BTreeMap::new(),
+            resource_id_names: std::sync::Arc::new(std::collections::BTreeMap::new()),
         };
 
         let lines = activity_surface_bound_lines("after-click", 200, 240, &surface);

@@ -43,8 +43,9 @@ impl DexProgram {
             .runtime
             .borrow()
             .view_group_children
-            .iter()
-            .map(|(key, children)| (key.clone(), children.clone()))
+            .iter_other()
+            .filter(|(_, children)| !children.is_empty())
+            .map(|(key, children)| (key.to_owned(), children.clone()))
             .collect();
 
         let mut result = Vec::new();

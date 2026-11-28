@@ -317,6 +317,7 @@ pub enum WirOp {
     NewArray {
         dst: u16,
         size: u16,
+        type_index: u32,
         component: RegType,
     },
     FilledNewArray {
@@ -592,10 +593,12 @@ impl WirOp {
             WirOp::NewArray {
                 dst,
                 size,
+                type_index,
                 component,
             } => WirOp::NewArray {
                 dst: f(*dst),
                 size: f(*size),
+                type_index: *type_index,
                 component: *component,
             },
             WirOp::FilledNewArray { type_index } => WirOp::FilledNewArray {
@@ -1180,6 +1183,7 @@ pub fn lower_method(
                     WirOp::NewArray {
                         dst: a4,
                         size: b4,
+                        type_index,
                         component,
                     },
                 ));

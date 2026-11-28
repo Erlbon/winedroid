@@ -7,12 +7,11 @@ impl DexProgram {
         initial_value: i32,
     ) -> Option<()> {
         let object = invocation.arguments.first()?;
-        let object_key = map_identity_key(object);
 
         self.runtime
             .borrow_mut()
             .atomic_boolean_values
-            .insert(object_key, normalize_atomic_boolean(initial_value));
+            .insert_value(object, normalize_atomic_boolean(initial_value));
 
         Some(())
     }
@@ -22,13 +21,11 @@ impl DexProgram {
             return None;
         }
 
-        let object_key = map_identity_key(&invocation.arguments[0]);
-
         Some(
             self.runtime
                 .borrow()
                 .atomic_boolean_values
-                .get(&object_key)
+                .get_value(&invocation.arguments[0])
                 .copied()
                 .unwrap_or(0),
         )
@@ -39,7 +36,6 @@ impl DexProgram {
             return None;
         }
 
-        let object_key = map_identity_key(&invocation.arguments[0]);
         let DexValue::Int(value) = invocation.arguments[1] else {
             return None;
         };
@@ -47,7 +43,7 @@ impl DexProgram {
         self.runtime
             .borrow_mut()
             .atomic_boolean_values
-            .insert(object_key, normalize_atomic_boolean(value));
+            .insert_value(&invocation.arguments[0], normalize_atomic_boolean(value));
 
         Some(())
     }
@@ -60,14 +56,13 @@ impl DexProgram {
             return None;
         }
 
-        let object_key = map_identity_key(&invocation.arguments[0]);
         let DexValue::Int(update) = invocation.arguments[1] else {
             return None;
         };
         let mut runtime = self.runtime.borrow_mut();
         let previous = runtime
             .atomic_boolean_values
-            .insert(object_key, normalize_atomic_boolean(update))
+            .insert_value(&invocation.arguments[0], normalize_atomic_boolean(update))
             .unwrap_or(0);
 
         Some(previous)
@@ -81,7 +76,6 @@ impl DexProgram {
             return None;
         }
 
-        let object_key = map_identity_key(&invocation.arguments[0]);
         let DexValue::Int(expected) = invocation.arguments[1] else {
             return None;
         };
@@ -93,7 +87,7 @@ impl DexProgram {
         let mut runtime = self.runtime.borrow_mut();
         let current = runtime
             .atomic_boolean_values
-            .get(&object_key)
+            .get_value(&invocation.arguments[0])
             .copied()
             .unwrap_or(0);
 
@@ -101,7 +95,9 @@ impl DexProgram {
             return Some(0);
         }
 
-        runtime.atomic_boolean_values.insert(object_key, update);
+        runtime
+            .atomic_boolean_values
+            .insert_value(&invocation.arguments[0], update);
         Some(1)
     }
 
@@ -111,12 +107,11 @@ impl DexProgram {
         initial_value: i32,
     ) -> Option<()> {
         let object = invocation.arguments.first()?;
-        let object_key = map_identity_key(object);
 
         self.runtime
             .borrow_mut()
             .atomic_integer_values
-            .insert(object_key, initial_value);
+            .insert_value(object, initial_value);
 
         Some(())
     }
@@ -126,13 +121,11 @@ impl DexProgram {
             return None;
         }
 
-        let object_key = map_identity_key(&invocation.arguments[0]);
-
         Some(
             self.runtime
                 .borrow()
                 .atomic_integer_values
-                .get(&object_key)
+                .get_value(&invocation.arguments[0])
                 .copied()
                 .unwrap_or(0),
         )
@@ -143,7 +136,6 @@ impl DexProgram {
             return None;
         }
 
-        let object_key = map_identity_key(&invocation.arguments[0]);
         let DexValue::Int(value) = invocation.arguments[1] else {
             return None;
         };
@@ -151,7 +143,7 @@ impl DexProgram {
         self.runtime
             .borrow_mut()
             .atomic_integer_values
-            .insert(object_key, value);
+            .insert_value(&invocation.arguments[0], value);
 
         Some(())
     }
@@ -164,12 +156,13 @@ impl DexProgram {
             return None;
         }
 
-        let object_key = map_identity_key(&invocation.arguments[0]);
         let DexValue::Int(delta) = invocation.arguments[1] else {
             return None;
         };
         let mut runtime = self.runtime.borrow_mut();
-        let value = runtime.atomic_integer_values.entry(object_key).or_insert(0);
+        let value = runtime
+            .atomic_integer_values
+            .entry_or_insert_value(&invocation.arguments[0], 0);
         let previous = *value;
 
         *value = (*value).checked_add(delta)?;
@@ -185,7 +178,6 @@ impl DexProgram {
             return None;
         }
 
-        let object_key = map_identity_key(&invocation.arguments[0]);
         let DexValue::Int(expected) = invocation.arguments[1] else {
             return None;
         };
@@ -193,7 +185,9 @@ impl DexProgram {
             return None;
         };
         let mut runtime = self.runtime.borrow_mut();
-        let value = runtime.atomic_integer_values.entry(object_key).or_insert(0);
+        let value = runtime
+            .atomic_integer_values
+            .entry_or_insert_value(&invocation.arguments[0], 0);
 
         if *value != expected {
             return Some(0);
@@ -208,9 +202,10 @@ impl DexProgram {
         invocation: &DexInvocation,
     ) -> Option<i32> {
         let object = invocation.arguments.first()?;
-        let object_key = map_identity_key(object);
         let mut runtime = self.runtime.borrow_mut();
-        let value = runtime.atomic_integer_values.entry(object_key).or_insert(0);
+        let value = runtime
+            .atomic_integer_values
+            .entry_or_insert_value(object, 0);
 
         *value = (*value).checked_add(1)?;
 
@@ -222,9 +217,10 @@ impl DexProgram {
         invocation: &DexInvocation,
     ) -> Option<i32> {
         let object = invocation.arguments.first()?;
-        let object_key = map_identity_key(object);
         let mut runtime = self.runtime.borrow_mut();
-        let value = runtime.atomic_integer_values.entry(object_key).or_insert(0);
+        let value = runtime
+            .atomic_integer_values
+            .entry_or_insert_value(object, 0);
         let previous = *value;
 
         *value = (*value).checked_add(1)?;
@@ -237,9 +233,10 @@ impl DexProgram {
         invocation: &DexInvocation,
     ) -> Option<i32> {
         let object = invocation.arguments.first()?;
-        let object_key = map_identity_key(object);
         let mut runtime = self.runtime.borrow_mut();
-        let value = runtime.atomic_integer_values.entry(object_key).or_insert(0);
+        let value = runtime
+            .atomic_integer_values
+            .entry_or_insert_value(object, 0);
 
         *value = (*value).checked_sub(1)?;
 
@@ -1049,13 +1046,12 @@ impl DexProgram {
             return None;
         }
 
-        let object_key = map_identity_key(&invocation.arguments[0]);
         let value = invocation.arguments[1].clone();
 
         self.runtime
             .borrow_mut()
             .weak_reference_values
-            .insert(object_key, value);
+            .insert_value(&invocation.arguments[0], value);
 
         Some(())
     }
@@ -1095,11 +1091,10 @@ impl DexProgram {
             return None;
         }
 
-        let object_key = map_identity_key(&invocation.arguments[0]);
         self.runtime
             .borrow_mut()
             .weak_reference_values
-            .insert(object_key, DexValue::Null);
+            .insert_value(&invocation.arguments[0], DexValue::Null);
 
         Some(())
     }
@@ -1118,13 +1113,11 @@ impl DexProgram {
             return None;
         }
 
-        let object_key = map_identity_key(&invocation.arguments[0]);
-
         Some(
             self.runtime
                 .borrow()
                 .weak_reference_values
-                .get(&object_key)
+                .get_value(&invocation.arguments[0])
                 .cloned()
                 .unwrap_or(DexValue::Reference(std::rc::Rc::from(
                     "Landroidx/lifecycle/LifecycleOwner;",

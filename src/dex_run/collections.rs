@@ -8,15 +8,15 @@ impl DexProgram {
             return None;
         }
 
-        let map_key = map_identity_key(&invocation.arguments[0]);
         let entry_key = self.map_storage_entry_key(&invocation.arguments[1]);
 
         Some(
             self.runtime
                 .borrow()
                 .map_entries
-                .get(&(map_key, entry_key))
-                .cloned()
+                .get_value(&invocation.arguments[0])
+                .and_then(|entries| entries.get(&entry_key))
+                .map(|(_, value)| value.clone())
                 .unwrap_or(DexValue::Null),
         )
     }
@@ -26,20 +26,19 @@ impl DexProgram {
             return None;
         }
 
-        let map_key = map_identity_key(&invocation.arguments[0]);
         let entry_key = self.map_storage_entry_key(&invocation.arguments[1]);
+        let key = invocation.arguments[1].clone();
         let value = invocation.arguments[2].clone();
 
         let mut runtime = self.runtime.borrow_mut();
-        runtime.map_entry_keys.insert(
-            (map_key.clone(), entry_key.clone()),
-            invocation.arguments[1].clone(),
-        );
+        let entries = runtime
+            .map_entries
+            .entry_or_default_value(&invocation.arguments[0]);
 
         Some(
-            runtime
-                .map_entries
-                .insert((map_key, entry_key), value)
+            entries
+                .insert(entry_key, (key, value))
+                .map(|(_, previous)| previous)
                 .unwrap_or(DexValue::Null),
         )
     }
@@ -49,19 +48,16 @@ impl DexProgram {
             return None;
         }
 
-        let map_key = map_identity_key(&invocation.arguments[0]);
         let entry_key = self.map_storage_entry_key(&invocation.arguments[1]);
         let mut runtime = self.runtime.borrow_mut();
-        runtime
-            .map_entry_keys
-            .remove(&(map_key.clone(), entry_key.clone()));
+        let removed = runtime
+            .map_entries
+            .get_value_mut(&invocation.arguments[0])
+            .and_then(|entries| entries.remove(&entry_key))
+            .map(|(_, value)| value)
+            .unwrap_or(DexValue::Null);
 
-        Some(
-            runtime
-                .map_entries
-                .remove(&(map_key, entry_key))
-                .unwrap_or(DexValue::Null),
-        )
+        Some(removed)
     }
 
     pub(super) fn java_read_hash_map_value(
@@ -103,16 +99,17 @@ impl DexProgram {
         let map = &invocation.arguments[0];
         let key = invocation.arguments[1].clone();
         let value = invocation.arguments[2].clone();
-        let map_key = map_identity_key(map);
 
-        if let Some((entry_key, _stored_key, _stored_value)) =
+        if let Some((entry_key, stored_key, _stored_value)) =
             self.java_hash_map_find_entry(map, &key, depth + 1)?
         {
             let previous = self
                 .runtime
                 .borrow_mut()
                 .map_entries
-                .insert((map_key, entry_key), value)
+                .entry_or_default_value(map)
+                .insert(entry_key, (stored_key, value))
+                .map(|(_, previous)| previous)
                 .unwrap_or(DexValue::Null);
 
             return Ok(previous);
@@ -120,12 +117,11 @@ impl DexProgram {
 
         let entry_key = self.map_storage_entry_key(&key);
         let mut runtime = self.runtime.borrow_mut();
-        runtime
-            .map_entry_keys
-            .insert((map_key.clone(), entry_key.clone()), key);
         let previous = runtime
             .map_entries
-            .insert((map_key, entry_key), value)
+            .entry_or_default_value(map)
+            .insert(entry_key, (key, value))
+            .map(|(_, previous)| previous)
             .unwrap_or(DexValue::Null);
 
         Ok(previous)
@@ -145,7 +141,6 @@ impl DexProgram {
 
         let map = &invocation.arguments[0];
         let key = &invocation.arguments[1];
-        let map_key = map_identity_key(map);
         let Some((entry_key, _stored_key, _stored_value)) =
             self.java_hash_map_find_entry(map, key, depth + 1)?
         else {
@@ -153,12 +148,11 @@ impl DexProgram {
         };
 
         let mut runtime = self.runtime.borrow_mut();
-        runtime
-            .map_entry_keys
-            .remove(&(map_key.clone(), entry_key.clone()));
         let removed = runtime
             .map_entries
-            .remove(&(map_key, entry_key))
+            .get_value_mut(map)
+            .and_then(|entries| entries.remove(&entry_key))
+            .map(|(_, value)| value)
             .unwrap_or(DexValue::Null);
 
         Ok(removed)
@@ -169,14 +163,10 @@ impl DexProgram {
             return None;
         }
 
-        let map_key = map_identity_key(&invocation.arguments[0]);
         let mut runtime = self.runtime.borrow_mut();
-        runtime
-            .map_entries
-            .retain(|(entry_map_key, _), _| entry_map_key != &map_key);
-        runtime
-            .map_entry_keys
-            .retain(|(entry_map_key, _), _| entry_map_key != &map_key);
+        if let Some(entries) = runtime.map_entries.get_value_mut(&invocation.arguments[0]) {
+            entries.clear();
+        }
 
         Some(())
     }
@@ -186,13 +176,13 @@ impl DexProgram {
             return None;
         }
 
-        let map_key = map_identity_key(&invocation.arguments[0]);
         let entry_key = self.map_storage_entry_key(&invocation.arguments[1]);
         let contains_key = self
             .runtime
             .borrow()
             .map_entries
-            .contains_key(&(map_key, entry_key));
+            .get_value(&invocation.arguments[0])
+            .is_some_and(|entries| entries.contains_key(&entry_key));
 
         Some(i32::from(contains_key))
     }
@@ -226,57 +216,29 @@ impl DexProgram {
         needle: &DexValue,
         depth: usize,
     ) -> Result<Option<(String, DexValue, DexValue)>> {
-        let map_key = map_identity_key(map);
         let direct_entry_key = self.map_storage_entry_key(needle);
 
-        {
+        let entries = {
             let runtime = self.runtime.borrow();
-            if let Some(value) = runtime
-                .map_entries
-                .get(&(map_key.clone(), direct_entry_key.clone()))
-            {
-                let stored_key = runtime
-                    .map_entry_keys
-                    .get(&(map_key.clone(), direct_entry_key.clone()))
-                    .cloned()
-                    .unwrap_or_else(|| needle.clone());
-
-                return Ok(Some((direct_entry_key, stored_key, value.clone())));
+            let Some(map_table) = runtime.map_entries.get_value(map) else {
+                return Ok(None);
+            };
+            if let Some((stored_key, value)) = map_table.get(&direct_entry_key) {
+                return Ok(Some((direct_entry_key, stored_key.clone(), value.clone())));
             }
-        }
+            map_table
+                .iter()
+                .map(|(entry_key, (key, value))| (entry_key.clone(), key.clone(), value.clone()))
+                .collect::<Vec<_>>()
+        };
 
-        for (entry_key, stored_key, value) in self.runtime_map_entries_with_storage_key(map) {
+        for (entry_key, stored_key, value) in entries {
             if self.runtime_values_equal(needle, &stored_key, depth + 1, true)? {
                 return Ok(Some((entry_key, stored_key, value)));
             }
         }
 
         Ok(None)
-    }
-
-    fn runtime_map_entries_with_storage_key(
-        &self,
-        map: &DexValue,
-    ) -> Vec<(String, DexValue, DexValue)> {
-        let map_key = map_identity_key(map);
-        let runtime = self.runtime.borrow();
-        let mut entries = Vec::new();
-
-        for ((entry_map_key, entry_key), value) in &runtime.map_entries {
-            if entry_map_key != &map_key {
-                continue;
-            }
-            let Some(key) = runtime
-                .map_entry_keys
-                .get(&(entry_map_key.clone(), entry_key.clone()))
-            else {
-                continue;
-            };
-
-            entries.push((entry_key.clone(), key.clone(), value.clone()));
-        }
-
-        entries
     }
 
     fn map_storage_entry_key(&self, value: &DexValue) -> String {
@@ -293,40 +255,53 @@ impl DexProgram {
 
     fn class_backed_storage_key(&self, value: &DexValue) -> Option<String> {
         let descriptor = value_class_descriptor(value)?;
-        let class_field = DexFieldId {
-            class_descriptor: descriptor.to_owned(),
-            type_descriptor: "Ljava/lang/Class;".to_owned(),
-            name: "a".to_owned(),
+        let runtime = self.runtime.borrow();
+        let fields = match value {
+            DexValue::Object(obj) => runtime.instance_fields.fields_of_object(obj.id)?,
+            DexValue::Reference(reference) => {
+                runtime.reference_fields.fields_of_reference(reference)?
+            }
+            _ => return None,
         };
-        let DexValue::Reference(class_reference) =
-            self.read_stored_instance_field(value, &class_field)?
-        else {
-            return None;
-        };
-
-        if !class_reference.starts_with("Ljava/lang/Class;:") {
-            return None;
+        for (field, field_value) in fields.iter() {
+            let Some(rest) = field.strip_prefix(descriptor) else {
+                continue;
+            };
+            if rest == ".a:Ljava/lang/Class;" {
+                if let DexValue::Reference(class_reference) = field_value {
+                    if class_reference.starts_with("Ljava/lang/Class;:") {
+                        return Some(format!("{descriptor}:class-backed:{class_reference}"));
+                    }
+                }
+                return None;
+            }
         }
-
-        Some(format!("{descriptor}:class-backed:{class_reference}"))
+        None
     }
 
     fn class_and_value_storage_key(&self, value: &DexValue) -> Option<String> {
         let descriptor = value_class_descriptor(value)?;
-        let owner_key = instance_field_owner_key(value)?;
-        let class_prefix = format!("{descriptor}.a:");
-        let value_prefix = format!("{descriptor}.b:");
         let mut class_part = None;
         let mut value_part = None;
 
         {
             let runtime = self.runtime.borrow();
-            if let Some(fields) = runtime.fields_of(&owner_key) {
+            let fields = match value {
+                DexValue::Object(obj) => runtime.instance_fields.fields_of_object(obj.id),
+                DexValue::Reference(reference) => {
+                    runtime.reference_fields.fields_of_reference(reference)
+                }
+                _ => None,
+            };
+            if let Some(fields) = fields {
                 for (field, field_value) in fields.iter() {
-                    if field.starts_with(&class_prefix) {
-                        class_part = Some(field_value.clone());
-                    } else if field.starts_with(&value_prefix) {
-                        value_part = Some(field_value.clone());
+                    let Some(rest) = field.strip_prefix(descriptor) else {
+                        continue;
+                    };
+                    if rest.starts_with(".a:") {
+                        class_part = Some(field_value);
+                    } else if rest.starts_with(".b:") {
+                        value_part = Some(field_value);
                     }
                 }
             }
@@ -345,33 +320,28 @@ impl DexProgram {
             return None;
         }
 
-        let destination_key = map_identity_key(&invocation.arguments[0]);
-        let source_key = map_identity_key(&invocation.arguments[1]);
-        let mut copied_entries = Vec::new();
-
-        {
+        let copied_entries = {
             let runtime = self.runtime.borrow();
-            for ((map_key, entry_key), value) in &runtime.map_entries {
-                if map_key != &source_key {
-                    continue;
-                }
-
-                let key = runtime
-                    .map_entry_keys
-                    .get(&(map_key.clone(), entry_key.clone()))?
-                    .clone();
-                copied_entries.push((entry_key.clone(), key, value.clone()));
-            }
-        }
-
-        let mut runtime = self.runtime.borrow_mut();
-        for (entry_key, key, value) in copied_entries {
-            runtime
-                .map_entry_keys
-                .insert((destination_key.clone(), entry_key.clone()), key);
             runtime
                 .map_entries
-                .insert((destination_key.clone(), entry_key), value);
+                .get_value(&invocation.arguments[1])
+                .map(|entries| {
+                    entries
+                        .iter()
+                        .map(|(entry_key, (key, value))| {
+                            (entry_key.clone(), (key.clone(), value.clone()))
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        };
+
+        let mut runtime = self.runtime.borrow_mut();
+        let destination = runtime
+            .map_entries
+            .entry_or_default_value(&invocation.arguments[0]);
+        for (entry_key, pair) in copied_entries {
+            destination.insert(entry_key, pair);
         }
 
         Some(())
@@ -382,14 +352,12 @@ impl DexProgram {
             return None;
         }
 
-        let map_key = map_identity_key(&invocation.arguments[0]);
         let size = self
             .runtime
             .borrow()
             .map_entries
-            .keys()
-            .filter(|(entry_map_key, _)| entry_map_key == &map_key)
-            .count();
+            .get_value(&invocation.arguments[0])
+            .map_or(0, |entries| entries.len());
 
         i32::try_from(size).ok()
     }
@@ -416,21 +384,24 @@ impl DexProgram {
             return None;
         }
 
-        let map_key = map_identity_key(&invocation.arguments[0]);
         let values = self
             .runtime
             .borrow()
             .map_entries
-            .iter()
-            .filter(|((entry_map_key, _), _)| entry_map_key == &map_key)
-            .map(|(_, value)| value.clone())
-            .collect::<Vec<_>>();
+            .get_value(&invocation.arguments[0])
+            .map(|entries| {
+                entries
+                    .values()
+                    .map(|(_, value)| value.clone())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
         let collection = self.allocate_object("Ljava/util/Collection;".to_owned());
 
         self.runtime
             .borrow_mut()
             .list_entries
-            .insert(map_identity_key(&collection), values);
+            .insert_value(&collection, values);
 
         Some(collection)
     }
@@ -440,32 +411,24 @@ impl DexProgram {
             return None;
         }
 
-        let map_key = map_identity_key(&invocation.arguments[0]);
-        let keys = {
-            let runtime = self.runtime.borrow();
-            let mut keys = Vec::new();
-
-            for (entry_map_key, entry_key) in runtime.map_entries.keys() {
-                if entry_map_key != &map_key {
-                    continue;
-                }
-
-                if let Some(key) = runtime
-                    .map_entry_keys
-                    .get(&(entry_map_key.clone(), entry_key.clone()))
-                {
-                    keys.push(key.clone());
-                }
-            }
-
-            keys
-        };
+        let keys = self
+            .runtime
+            .borrow()
+            .map_entries
+            .get_value(&invocation.arguments[0])
+            .map(|entries| {
+                entries
+                    .values()
+                    .map(|(key, _)| key.clone())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
         let set = self.allocate_object("Ljava/util/Set;".to_owned());
 
         self.runtime
             .borrow_mut()
             .list_entries
-            .insert(map_identity_key(&set), keys);
+            .insert_value(&set, keys);
 
         Some(set)
     }
@@ -565,25 +528,17 @@ impl DexProgram {
     }
 
     fn runtime_map_entries(&self, map: &DexValue) -> Vec<(DexValue, DexValue)> {
-        let map_key = map_identity_key(map);
-        let runtime = self.runtime.borrow();
-        let mut entries = Vec::new();
-
-        for ((entry_map_key, entry_key), value) in &runtime.map_entries {
-            if entry_map_key != &map_key {
-                continue;
-            }
-            let Some(key) = runtime
-                .map_entry_keys
-                .get(&(entry_map_key.clone(), entry_key.clone()))
-            else {
-                continue;
-            };
-
-            entries.push((key.clone(), value.clone()));
-        }
-
-        entries
+        self.runtime
+            .borrow()
+            .map_entries
+            .get_value(map)
+            .map(|entries| {
+                entries
+                    .values()
+                    .map(|(key, value)| (key.clone(), value.clone()))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     fn runtime_map_size(&self, map: &DexValue, depth: usize) -> Result<usize> {
@@ -687,21 +642,21 @@ impl DexProgram {
     }
 
     fn runtime_map_get_direct(&self, map: &DexValue, key: &DexValue) -> Option<Option<DexValue>> {
-        let map_key = map_identity_key(map);
         let entry_key = self.map_storage_entry_key(key);
         let runtime = self.runtime.borrow();
-        if let Some(value) = runtime.map_entries.get(&(map_key.clone(), entry_key)) {
-            return Some(Some(value.clone()));
+        if let Some(entries) = runtime.map_entries.get_value(map) {
+            if let Some((_, value)) = entries.get(&entry_key) {
+                return Some(Some(value.clone()));
+            }
+            if !entries.is_empty() {
+                return Some(None);
+            }
         }
 
-        if runtime
-            .map_entries
-            .keys()
-            .any(|(entry_map_key, _)| entry_map_key == &map_key)
-            || self
-                .runtime_map_descriptor(map)
-                .map(|descriptor| is_supported_map_class(&descriptor))
-                .unwrap_or(false)
+        if self
+            .runtime_map_descriptor(map)
+            .map(|descriptor| is_supported_map_class(&descriptor))
+            .unwrap_or(false)
         {
             return Some(None);
         }
@@ -885,13 +840,12 @@ impl DexProgram {
     }
 
     fn runtime_map_is_directly_known(&self, value: &DexValue) -> bool {
-        let map_key = map_identity_key(value);
         if self
             .runtime
             .borrow()
             .map_entries
-            .keys()
-            .any(|(entry_map_key, _)| entry_map_key == &map_key)
+            .get_value(value)
+            .is_some_and(|entries| !entries.is_empty())
         {
             return true;
         }
@@ -1651,9 +1605,8 @@ impl DexProgram {
                     .runtime
                     .borrow()
                     .map_entries
-                    .keys()
-                    .filter(|(entry_map_key, _)| entry_map_key == map_key)
-                    .count();
+                    .get(map_key)
+                    .map_or(0, |entries| entries.len());
 
                 return i32::try_from(size).ok();
             }
@@ -1751,11 +1704,16 @@ impl DexProgram {
         value: &DexValue,
         object_without_entries_is_empty: bool,
     ) -> Option<usize> {
-        let list_key = map_identity_key(value);
         {
             let runtime = self.runtime.borrow();
-            if let Some(size) = runtime_list_len(&runtime, &list_key) {
-                return Some(size);
+            if let Some(values) = runtime.list_entries.get_value(value) {
+                return Some(values.len());
+            }
+            if !runtime.list_sub_lists.is_empty() {
+                let list_key = map_identity_key(value);
+                if let Some(size) = runtime_list_len(&runtime, &list_key) {
+                    return Some(size);
+                }
             }
         }
 
@@ -1782,14 +1740,12 @@ impl DexProgram {
             return None;
         }
 
-        let collection_key = map_identity_key(&invocation.arguments[0]);
         let value = invocation.arguments[1].clone();
 
         self.runtime
             .borrow_mut()
             .list_entries
-            .entry(collection_key)
-            .or_default()
+            .entry_or_default_value(&invocation.arguments[0])
             .push(value);
 
         Some(())
@@ -2696,22 +2652,21 @@ impl DexProgram {
     }
 
     pub(super) fn create_map_entry_iterator(&self, source_map_key: &str) -> Option<DexValue> {
-        let mut entries = Vec::new();
-
-        {
+        let mut entries = {
             let runtime = self.runtime.borrow();
-            for ((map_key, entry_key), value) in &runtime.map_entries {
-                if map_key != source_map_key {
-                    continue;
-                }
-
-                let key = runtime
-                    .map_entry_keys
-                    .get(&(map_key.clone(), entry_key.clone()))?
-                    .clone();
-                entries.push((entry_key.clone(), key, value.clone()));
-            }
-        }
+            runtime
+                .map_entries
+                .get(source_map_key)
+                .map(|map_table| {
+                    map_table
+                        .iter()
+                        .map(|(entry_key, (key, value))| {
+                            (entry_key.clone(), key.clone(), value.clone())
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        };
 
         entries.sort_by(|left, right| left.0.cmp(&right.0));
 
@@ -3545,7 +3500,6 @@ impl DexProgram {
             return None;
         }
 
-        let array_key = map_identity_key(&invocation.arguments[0]);
         let DexValue::Int(entry_key) = &invocation.arguments[1] else {
             return None;
         };
@@ -3554,7 +3508,7 @@ impl DexProgram {
             .runtime
             .borrow()
             .sparse_array_entries
-            .get(&array_key)
+            .get_value(&invocation.arguments[0])
             .and_then(|entries| {
                 entries
                     .iter()
@@ -3571,13 +3525,14 @@ impl DexProgram {
             return None;
         }
 
-        let array_key = map_identity_key(&invocation.arguments[0]);
         let DexValue::Int(entry_key) = &invocation.arguments[1] else {
             return None;
         };
         let entry_key = *entry_key;
         let mut runtime = self.runtime.borrow_mut();
-        let entries = runtime.sparse_array_entries.entry(array_key).or_default();
+        let entries = runtime
+            .sparse_array_entries
+            .entry_or_default_value(&invocation.arguments[0]);
 
         entries.retain(|(key, _)| *key != entry_key);
 
@@ -3589,7 +3544,6 @@ impl DexProgram {
             return None;
         }
 
-        let array_key = map_identity_key(&invocation.arguments[0]);
         let DexValue::Int(index) = &invocation.arguments[1] else {
             return None;
         };
@@ -3599,7 +3553,9 @@ impl DexProgram {
         }
 
         let mut runtime = self.runtime.borrow_mut();
-        let entries = runtime.sparse_array_entries.entry(array_key).or_default();
+        let entries = runtime
+            .sparse_array_entries
+            .entry_or_default_value(&invocation.arguments[0]);
         let index = usize::try_from(index).ok()?;
         if index < entries.len() {
             entries.remove(index);
@@ -3613,12 +3569,10 @@ impl DexProgram {
             return None;
         }
 
-        let array_key = map_identity_key(&invocation.arguments[0]);
         self.runtime
             .borrow_mut()
             .sparse_array_entries
-            .entry(array_key)
-            .or_default()
+            .entry_or_default_value(&invocation.arguments[0])
             .clear();
 
         Some(())
@@ -3629,7 +3583,6 @@ impl DexProgram {
             return None;
         }
 
-        let array_key = map_identity_key(&invocation.arguments[0]);
         let DexValue::Int(index) = &invocation.arguments[1] else {
             return None;
         };
@@ -3643,7 +3596,7 @@ impl DexProgram {
             .runtime
             .borrow()
             .sparse_array_entries
-            .get(&array_key)
+            .get_value(&invocation.arguments[0])
             .and_then(|entries| entries.get(index))
             .map(|(_, value)| value.clone())
             .unwrap_or(DexValue::Null);
@@ -5364,16 +5317,15 @@ impl DexProgram {
         }
 
         let map = self.allocate_object("Ljava/util/LinkedHashMap;".to_owned());
-        let map_key = map_identity_key(&map);
         let entry_key = self.map_storage_entry_key(&invocation.arguments[0]);
         let mut runtime = self.runtime.borrow_mut();
-        runtime.map_entry_keys.insert(
-            (map_key.clone(), entry_key.clone()),
-            invocation.arguments[0].clone(),
+        runtime.map_entries.entry_or_default_value(&map).insert(
+            entry_key,
+            (
+                invocation.arguments[0].clone(),
+                invocation.arguments[1].clone(),
+            ),
         );
-        runtime
-            .map_entries
-            .insert((map_key, entry_key), invocation.arguments[1].clone());
 
         Some(map)
     }

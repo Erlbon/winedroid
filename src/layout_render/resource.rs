@@ -24,20 +24,20 @@ thread_local! {
     static ID_NAME_CACHE: std::cell::RefCell<
         std::collections::HashMap<
             std::path::PathBuf,
-            std::rc::Rc<std::collections::BTreeMap<i32, String>>,
+            std::sync::Arc<std::collections::BTreeMap<i32, String>>,
         >,
     > = std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
 pub fn cached_resource_id_names(
     apk_path: &Path,
-) -> Result<std::rc::Rc<std::collections::BTreeMap<i32, String>>> {
+) -> Result<std::sync::Arc<std::collections::BTreeMap<i32, String>>> {
     if let Some(names) = ID_NAME_CACHE.with(|c| c.borrow().get(apk_path).cloned()) {
         return Ok(names);
     }
     let mut apk = ApkArchive::open(apk_path)?;
     let resources = cached_arsc(apk_path, &mut apk)?;
-    let names = std::rc::Rc::new(
+    let names = std::sync::Arc::new(
         crate::resource_table::resource_id_name_index(&resources)?
             .into_iter()
             .map(|(resource_id, name)| (resource_id as i32, name))

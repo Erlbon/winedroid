@@ -332,8 +332,8 @@ fn java_hash_map_keys_use_object_equals() {
         .runtime
         .borrow()
         .map_entries
-        .keys()
-        .all(|(map_key, _)| map_key != &map_identity_key(&map)));
+        .get_value(&map)
+        .is_none_or(|entries| entries.is_empty()));
 }
 
 #[test]

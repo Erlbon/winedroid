@@ -2402,10 +2402,10 @@ fn dialog_reachable_object_keys(runtime: &DexRuntimeState, start_key: &str) -> B
             continue;
         }
 
-        for ((field_owner_key, field), value) in runtime.iter_fields() {
-            if !field_owner_key.matches_key(&owner_key) {
-                continue;
-            }
+        let Some(fields) = runtime.fields_of(&owner_key) else {
+            continue;
+        };
+        for (field, value) in fields.iter() {
             // cite: frameworks-base Dialog.java#mContext, mOwnerActivity
             // cite: frameworks-base ContextWrapper.java#mBase
             if dialog_graph_context_edge(field) {
@@ -2468,13 +2468,14 @@ fn dialog_state_object_keys(
 ) -> BTreeSet<String> {
     let mut state_keys = BTreeSet::new();
 
-    for ((owner_key, field), value) in runtime.iter_fields() {
-        if !object_keys.contains(&owner_key.to_string()) {
+    for owner_key in object_keys {
+        let Some(fields) = runtime.fields_of(owner_key) else {
             continue;
-        }
-
-        if dialog_text_field(field) || layout_id_from_value(&value).is_some() {
-            state_keys.insert(owner_key.to_string());
+        };
+        if fields.iter().any(|(field, value)| {
+            dialog_text_field(field) || layout_id_from_value(&value).is_some()
+        }) {
+            state_keys.insert(owner_key.clone());
         }
     }
 
@@ -2497,26 +2498,28 @@ fn dialog_reachable_object_key(value: &DexValue) -> Option<String> {
 fn dialog_text_values(runtime: &DexRuntimeState, object_keys: &BTreeSet<String>) -> Vec<String> {
     let mut values = Vec::new();
 
-    for ((owner_key, field), value) in runtime.iter_fields() {
-        if !object_keys.contains(&owner_key.to_string()) {
-            continue;
-        }
-        if !dialog_text_field(field) {
-            continue;
-        }
-
-        let Some(text) = runtime_char_sequence_text(runtime, &value) else {
+    for owner_key in object_keys {
+        let Some(fields) = runtime.fields_of(owner_key) else {
             continue;
         };
-        let text = text.trim();
-        if text.is_empty()
-            || !dialog_text_is_meaningful(text)
-            || values.iter().any(|existing| existing == text)
-        {
-            continue;
-        }
+        for (field, value) in fields.iter() {
+            if !dialog_text_field(field) {
+                continue;
+            }
 
-        values.push(text.to_owned());
+            let Some(text) = runtime_char_sequence_text(runtime, &value) else {
+                continue;
+            };
+            let text = text.trim();
+            if text.is_empty()
+                || !dialog_text_is_meaningful(text)
+                || values.iter().any(|existing| existing == text)
+            {
+                continue;
+            }
+
+            values.push(text.to_owned());
+        }
     }
 
     values.sort();
@@ -2568,12 +2571,14 @@ fn dialog_content_layouts(runtime: &DexRuntimeState, object_keys: &BTreeSet<Stri
         }
     }
 
-    for ((owner_key, _field), value) in runtime.iter_fields() {
-        if !object_keys.contains(&owner_key.to_string()) {
+    for owner_key in object_keys {
+        let Some(fields) = runtime.fields_of(owner_key) else {
             continue;
-        }
-        if let Some(layout_id) = layout_id_from_value(&value) {
-            layout_ids.insert(layout_id);
+        };
+        for (_field, value) in fields.iter() {
+            if let Some(layout_id) = layout_id_from_value(&value) {
+                layout_ids.insert(layout_id);
+            }
         }
     }
 
@@ -2672,7 +2677,7 @@ fn preference_group_children(
     ];
     let mut groups = HashMap::new();
 
-    for (owner_key, object_fields) in runtime.iter_field_owners() {
+    for (owner_key, object_fields) in runtime.iter_preference_group_owners() {
         let Some(value) = children_fields
             .iter()
             .find_map(|children_field| object_fields.get(*children_field))
@@ -3234,10 +3239,9 @@ fn runtime_canvas_op_snapshot(
             paint,
         } => runtime_canvas_bitmap_op_snapshot(runtime, bitmap, source, destination, paint, depth),
         CanvasDrawOp::RenderNode { render_node } => {
-            let render_node_key = map_identity_key(render_node);
             let ops = runtime
                 .render_node_draw_ops
-                .get(&render_node_key)
+                .get_value(render_node)
                 .map(|ops| runtime_canvas_ops_from_slice(runtime, ops, depth + 1))
                 .unwrap_or_default();
 
@@ -3394,11 +3398,9 @@ fn runtime_canvas_clip_op_snapshot(op: &DexValue) -> DexRuntimeCanvasClipOp {
 }
 
 fn runtime_matrix_values(runtime: &DexRuntimeState, matrix: &DexValue) -> [f32; 9] {
-    let matrix_key = map_identity_key(matrix);
-
     runtime
         .matrix_values
-        .get(&matrix_key)
+        .get_value(matrix)
         .cloned()
         .unwrap_or_else(AndroidMatrixState::identity)
         .values
@@ -3565,37 +3567,13 @@ fn runtime_bitmap_canvas_ops_snapshot(
 fn runtime_bitmap_canvas_key(runtime: &DexRuntimeState, bitmap: &DexValue) -> Option<String> {
     let bitmap_key = map_identity_key(bitmap);
     let canvas_bitmap_signature = canvas_bitmap_field().display_signature();
-
-    thread_local! {
-        static BITMAP_OWNER_MEMO: std::cell::RefCell<HashMap<String, String>> =
-            std::cell::RefCell::new(HashMap::new());
-    }
-    if let Some(owner) = BITMAP_OWNER_MEMO.with(|m| m.borrow().get(&bitmap_key).cloned()) {
-        let still_bound = runtime
-            .field(&owner, &canvas_bitmap_signature)
-            .as_ref()
-            .map(map_identity_key)
-            == Some(bitmap_key.clone());
-        if still_bound {
-            return Some(owner);
-        }
-        BITMAP_OWNER_MEMO.with(|m| {
-            m.borrow_mut().remove(&bitmap_key);
-        });
-    }
-
-    let found = runtime
-        .iter_field_owners()
-        .find_map(|(owner_key, object_fields)| {
-            let value = object_fields.get(&canvas_bitmap_signature)?;
-            (map_identity_key(&value) == bitmap_key).then(|| owner_key.to_string())
-        });
-    if let Some(owner) = &found {
-        BITMAP_OWNER_MEMO.with(|m| {
-            m.borrow_mut().insert(bitmap_key.clone(), owner.clone());
-        });
-    }
-    found
+    let owner = runtime.bitmap_canvas_owners.get(&bitmap_key)?;
+    let still_bound = runtime
+        .field(owner, &canvas_bitmap_signature)
+        .as_ref()
+        .map(map_identity_key)
+        == Some(bitmap_key);
+    still_bound.then(|| owner.clone())
 }
 
 fn runtime_paint_color(runtime: &DexRuntimeState, paint: &DexValue) -> u32 {
@@ -3732,14 +3710,11 @@ fn runtime_instance_field(
 fn runtime_char_sequence_text(runtime: &DexRuntimeState, value: &DexValue) -> Option<String> {
     match value {
         DexValue::String(text) => Some(text.clone().to_string()),
-        DexValue::Object(_) | DexValue::Reference(_) => {
-            let key = map_identity_key(value);
-            runtime
-                .string_values
-                .get(&key)
-                .or_else(|| runtime.string_builder_values.get(&key))
-                .cloned()
-        }
+        DexValue::Object(_) | DexValue::Reference(_) => runtime
+            .string_values
+            .get_value(value)
+            .or_else(|| runtime.string_builder_values.get_value(value))
+            .cloned(),
         DexValue::Uninitialized
         | DexValue::Null
         | DexValue::Int(_)

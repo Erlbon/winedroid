@@ -75,7 +75,14 @@ pub fn devirtualizable_receivers(graph: &Graph) -> Vec<(BlockId, usize, u32)> {
     for block in &graph.blocks {
         let mut facts = entry[block.id].clone();
         for (index, instr) in block.instructions.iter().enumerate() {
-            if let WirOp::Invoke { args, .. } = &instr.op {
+            if let WirOp::Invoke {
+                dex_kind:
+                    crate::dex3oat::wir::InvokeKind::Virtual
+                    | crate::dex3oat::wir::InvokeKind::Interface,
+                args,
+                ..
+            } = &instr.op
+            {
                 if let Some(receiver) = args.first() {
                     if let Some(ty) = facts.get(receiver).copied() {
                         candidates.push((block.id, index, ty));
@@ -228,5 +235,40 @@ mod tests {
         ];
         let g = build(&wir, 2).expect("builds");
         assert_eq!(devirtualizable_receivers(&g), vec![(3, 0, 10)]);
+    }
+
+    #[test]
+    fn direct_and_static_invokes_are_not_devirtualized() {
+        // cite: art reference_type_propagation.cc#VisitInvoke
+        let wir = vec![
+            (
+                0,
+                WirOp::NewInstance {
+                    dst: 0,
+                    type_index: 42,
+                },
+            ),
+            (
+                1,
+                WirOp::Invoke {
+                    kind: CallKind::FrameworkBoundary,
+                    dex_kind: crate::dex3oat::wir::InvokeKind::Direct,
+                    method_index: 7,
+                    args: vec![0],
+                },
+            ),
+            (
+                2,
+                WirOp::Invoke {
+                    kind: CallKind::FrameworkBoundary,
+                    dex_kind: crate::dex3oat::wir::InvokeKind::Static,
+                    method_index: 8,
+                    args: vec![0],
+                },
+            ),
+            (3, WirOp::ReturnVoid),
+        ];
+        let g = build(&wir, 1).expect("builds");
+        assert!(devirtualizable_receivers(&g).is_empty());
     }
 }

@@ -82,6 +82,8 @@ use vm::*;
 
 const MAX_INVOCATION_DEPTH: usize = 512;
 const DEX_ACC_STATIC: u32 = 0x0008;
+// cite: art modifiers.h#kAccFinal
+const DEX_ACC_FINAL: u32 = 0x0010;
 const DEX_ACC_VOLATILE: u32 = 0x0040;
 const JAVA_ACC_PUBLIC: u32 = 0x0001;
 const JAVA_ACC_PRIVATE: u32 = 0x0002;
@@ -316,10 +318,12 @@ impl DexActivityRuntime {
         self.program.view_text(view_id)
     }
 
+    #[cfg_attr(not(target_os = "emscripten"), allow(dead_code))]
     pub fn activity_overlays(&self) -> Vec<DexActivityOverlay> {
         self.program.activity_overlays()
     }
 
+    #[cfg_attr(not(target_os = "emscripten"), allow(dead_code))]
     pub fn dialog_overlays(&self) -> Vec<DexDialogOverlay> {
         self.program.dialog_overlays()
     }
@@ -2133,6 +2137,7 @@ impl DexProgram {
             return_void: jit_rt_return_void,
             return_object: jit_rt_return_object,
             new_instance: jit_rt_new_instance,
+            new_array: jit_rt_new_array,
             const_string: jit_rt_const_string,
             const_class: jit_rt_const_class,
             instance_of: jit_rt_instance_of,
@@ -4916,12 +4921,15 @@ fn jit_seed_field_inline_cache(
 #[cfg(all(feature = "jit", not(target_family = "wasm")))]
 #[inline]
 fn jit_update_field_cache(env: &JitObjectEnv, site: u32, layout: u32, slot: u16) {
+    jit_update_field_cache_u32(env, site, layout, u32::from(slot));
+}
+
+#[cfg(all(feature = "jit", not(target_family = "wasm")))]
+#[inline]
+fn jit_update_field_cache_u32(env: &JitObjectEnv, site: u32, layout: u32, slot: u32) {
     if let Some(cell) = env.field_caches.get(site as usize) {
         unsafe {
-            *cell.get() = JitFieldCacheSlot {
-                layout,
-                slot: u32::from(slot),
-            };
+            *cell.get() = JitFieldCacheSlot { layout, slot };
         }
     }
 }
@@ -5400,12 +5408,38 @@ fn jit_static_field_class_initialized(
         .contains(&field.class_descriptor)
 }
 
+// cite: art nterp.cc#NterpGetStaticField
+#[cfg(all(feature = "jit", not(target_family = "wasm")))]
+fn jit_seed_static_final_cache(env: &JitObjectEnv, site: u32, field_index: u32, value: &DexValue) {
+    let dex = env.handler.current_dex_file_index;
+    let Ok(Some(resolved)) = env.handler.program.resolved_static_field(dex, field_index) else {
+        return;
+    };
+    if resolved.access_flags & DEX_ACC_FINAL == 0 {
+        return;
+    }
+    match value {
+        DexValue::Null => jit_update_field_cache_u32(env, site, u32::from(FIELD_TAG_NULL), 0),
+        DexValue::Int(v) => {
+            jit_update_field_cache_u32(env, site, u32::from(FIELD_TAG_INT), *v as u32)
+        }
+        DexValue::Float(v) => {
+            jit_update_field_cache_u32(env, site, u32::from(FIELD_TAG_FLOAT), v.to_bits())
+        }
+        DexValue::Object(obj) if obj.id <= u64::from(u32::MAX) => {
+            jit_update_field_cache_u32(env, site, u32::from(FIELD_TAG_OBJECT), obj.id as u32)
+        }
+        _ => {}
+    }
+}
+
 #[cfg(all(feature = "jit", not(target_family = "wasm")))]
 extern "C" fn jit_rt_sget_int(
     env: *mut std::ffi::c_void,
     dst: u32,
     field_index: u32,
     pc: u32,
+    site: u32,
 ) -> i32 {
     let env = unsafe { &mut *(env as *mut JitObjectEnv) };
     if !jit_static_field_class_initialized(
@@ -5421,11 +5455,9 @@ extern "C" fn jit_rt_sget_int(
         destination_register: dst as u16,
     };
     match env.handler.read_static_field(access) {
-        Ok(DexStaticFieldReadResult::Value(DexValue::Int(value))) => {
-            jit_store_value(env, dst, DexValue::Int(value), pc)
-        }
-        Ok(DexStaticFieldReadResult::Value(DexValue::Float(value))) => {
-            jit_store_value(env, dst, DexValue::Float(value), pc)
+        Ok(DexStaticFieldReadResult::Value(value @ (DexValue::Int(_) | DexValue::Float(_)))) => {
+            jit_seed_static_final_cache(env, site, field_index, &value);
+            jit_store_value(env, dst, value, pc)
         }
         _ => {
             env.resume_pc = Some(pc);
@@ -5440,6 +5472,7 @@ extern "C" fn jit_rt_sget_object(
     dst: u32,
     field_index: u32,
     pc: u32,
+    site: u32,
 ) -> i32 {
     let env = unsafe { &mut *(env as *mut JitObjectEnv) };
     if !jit_static_field_class_initialized(
@@ -5455,7 +5488,10 @@ extern "C" fn jit_rt_sget_object(
         destination_register: dst as u16,
     };
     match env.handler.read_static_field(access) {
-        Ok(DexStaticFieldReadResult::Value(value)) => jit_store_value(env, dst, value, pc),
+        Ok(DexStaticFieldReadResult::Value(value)) => {
+            jit_seed_static_final_cache(env, site, field_index, &value);
+            jit_store_value(env, dst, value, pc)
+        }
         Ok(DexStaticFieldReadResult::Throw(_))
         | Ok(DexStaticFieldReadResult::Parked(_))
         | Err(_) => {
@@ -6435,6 +6471,34 @@ extern "C" fn jit_rt_new_instance(
         }
     };
     status
+}
+
+// cite: art interpreter_switch_impl-inl.h#NEW_ARRAY
+#[cfg(all(feature = "jit", not(target_family = "wasm")))]
+extern "C" fn jit_rt_new_array(
+    env: *mut std::ffi::c_void,
+    dst: u32,
+    size: u32,
+    type_index: u32,
+    pc: u32,
+) -> i32 {
+    let env = unsafe { &mut *(env as *mut JitObjectEnv) };
+    let Some(length) = jit_frame_int(env, size, pc) else {
+        return 1;
+    };
+    env.invoked = 1;
+    match env.handler.allocate_array(dex_interpreter::DexNewArray {
+        type_index,
+        destination_register: dst as u16,
+        size_register: size as u16,
+        size: length,
+    }) {
+        Ok(value) => jit_store_or_bail(env, dst, value, pc),
+        Err(_) => {
+            env.resume_pc = Some(pc);
+            1
+        }
+    }
 }
 
 #[cfg(all(feature = "jit", not(target_family = "wasm")))]

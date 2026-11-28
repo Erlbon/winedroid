@@ -1291,13 +1291,11 @@ impl DexProgram {
         if !dex_value_is_object_like(&canvas) {
             return None;
         }
-        let canvas_key = map_identity_key(&canvas);
-        let render_node_key = map_identity_key(&invocation.arguments[0]);
         let draw_ops = self
             .runtime
             .borrow()
             .canvas_draw_ops
-            .get(&canvas_key)
+            .get_value(&canvas)
             .cloned()
             .unwrap_or_default();
 
@@ -1305,11 +1303,10 @@ impl DexProgram {
             let mut runtime = self.runtime.borrow_mut();
             runtime
                 .render_node_draw_ops
-                .insert(render_node_key.clone(), draw_ops);
+                .insert_value(&invocation.arguments[0], draw_ops);
             *runtime
                 .render_node_generations
-                .entry(render_node_key)
-                .or_insert(0) += 1;
+                .entry_or_insert_value(&invocation.arguments[0], 0) += 1;
         }
         self.write_stored_instance_field(
             &invocation.arguments[0],
@@ -1332,15 +1329,13 @@ impl DexProgram {
             return None;
         }
 
-        let render_node_key = map_identity_key(&invocation.arguments[0]);
-        self.runtime
-            .borrow_mut()
+        let mut runtime = self.runtime.borrow_mut();
+        runtime
             .render_node_draw_ops
-            .remove(&render_node_key);
-        self.runtime
-            .borrow_mut()
+            .remove_value(&invocation.arguments[0]);
+        runtime
             .render_node_generations
-            .remove(&render_node_key);
+            .remove_value(&invocation.arguments[0]);
 
         Some(())
     }
@@ -1358,12 +1353,11 @@ impl DexProgram {
             return None;
         }
 
-        let render_node_key = map_identity_key(&invocation.arguments[0]);
         Some(i32::from(
             self.runtime
                 .borrow()
                 .render_node_draw_ops
-                .contains_key(&render_node_key),
+                .contains_value(&invocation.arguments[0]),
         ))
     }
 
@@ -2721,11 +2715,10 @@ impl DexProgram {
         let op = self.snapshot_canvas_draw_op_paint(op);
         let canvas_key = map_identity_key(canvas);
         let mut runtime = self.runtime.borrow_mut();
-        runtime.active_canvas_key = Some(canvas_key.clone());
+        runtime.active_canvas_key = Some(canvas_key);
         runtime
             .canvas_draw_ops
-            .entry(canvas_key)
-            .or_default()
+            .entry_or_default_value(canvas)
             .push(op);
     }
 

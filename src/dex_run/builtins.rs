@@ -73,23 +73,27 @@ impl DexProgram {
         invocation: &DexInvocation,
     ) -> Result<Option<DexExecutionResult>> {
         let mut current = Some(class_descriptor.to_owned());
-        let mut visited = HashSet::new();
+        let mut visited = smallvec::SmallVec::<[String; 8]>::new();
+        let mut candidate: Option<DexMethodId> = None;
 
         while let Some(class_descriptor) = current {
-            if !visited.insert(class_descriptor.clone()) {
+            if visited.iter().any(|seen| seen == &class_descriptor) {
                 return Err(WinedroidError::new(format!(
                     "builtin method receiver hierarchy contains a cycle\nclass: {class_descriptor}\nmethod: {}",
                     method.display_signature()
                 )));
             }
+            visited.push(class_descriptor.clone());
 
             if is_bootstrap_class_descriptor(&class_descriptor) {
-                let candidate = DexMethodId {
-                    class_descriptor: class_descriptor.clone(),
+                let target = candidate.get_or_insert_with(|| DexMethodId {
+                    class_descriptor: String::new(),
                     name: method.name.clone(),
                     proto: method.proto.clone(),
-                };
-                if let Some(result) = self.invoke_builtin_method(&candidate, Some(invocation)) {
+                });
+                target.class_descriptor.clear();
+                target.class_descriptor.push_str(&class_descriptor);
+                if let Some(result) = self.invoke_builtin_method(target, Some(invocation)) {
                     return Ok(Some(result));
                 }
             }
@@ -105,13 +109,16 @@ impl DexProgram {
         invocation: &DexInvocation,
     ) -> Option<DexExecutionResult> {
         let mut current = self.superclass_descriptor(&method.class_descriptor);
+        let mut candidate: Option<DexMethodId> = None;
         while let Some(class_descriptor) = current {
-            let candidate = DexMethodId {
-                class_descriptor: class_descriptor.clone(),
+            let target = candidate.get_or_insert_with(|| DexMethodId {
+                class_descriptor: String::new(),
                 name: method.name.clone(),
                 proto: method.proto.clone(),
-            };
-            if let Some(result) = self.invoke_builtin_method(&candidate, Some(invocation)) {
+            });
+            target.class_descriptor.clear();
+            target.class_descriptor.push_str(&class_descriptor);
+            if let Some(result) = self.invoke_builtin_method(target, Some(invocation)) {
                 return Some(result);
             }
             current = self.superclass_descriptor(&class_descriptor);

@@ -172,6 +172,27 @@ impl ActivityRuntimeWorker {
     pub(crate) fn preference_snapshot(&self) -> Result<Vec<dex_run::DexPreferenceSnapshot>> {
         Ok(self.runtime.preference_snapshot())
     }
+
+    pub(crate) fn finish_driven_frame_status(
+        &self,
+    ) -> Result<crate::activity_runtime::DrivenFrameStatus> {
+        self.runtime.finish_driven_frame();
+        Ok(crate::activity_runtime::DrivenFrameStatus {
+            wants_more_frames: self.runtime.wants_frames(),
+            main_thread_idle: self.runtime.main_thread_idle(),
+            next_wake_delay_millis: self.runtime.next_wake_delay_millis(),
+        })
+    }
+
+    pub(crate) fn surface_snapshot(
+        &self,
+    ) -> Result<crate::activity_runtime::ActivitySurfaceSnapshot> {
+        Ok(crate::activity_runtime::ActivitySurfaceSnapshot {
+            activity_start: self.runtime.activity_start(),
+            dialog_content_layouts: self.runtime.dialog_content_layouts(),
+            preference_snapshot: self.runtime.preference_snapshot(),
+        })
+    }
 }
 
 pub(crate) fn settle_runtime_view_frames(

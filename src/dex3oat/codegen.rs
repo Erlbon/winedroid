@@ -625,6 +625,17 @@ pub fn wir_to_object_ops(
                 src: *src,
                 pc,
             },
+            WirOp::NewArray {
+                dst,
+                size,
+                type_index,
+                ..
+            } => ObjectOp::NewArray {
+                dst: *dst,
+                size: *size,
+                type_index: *type_index,
+                pc,
+            },
             _ => return None,
         });
         i += 1;

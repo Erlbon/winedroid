@@ -157,26 +157,43 @@ fn block_successors(
 // cite: art block_builder.cc#ConnectBasicBlocks
 pub fn renumber(graph: &mut Graph) {
     let mut pc = 0usize;
-    let mut first_pc: Vec<usize> = vec![0; graph.blocks.len()];
+    let mut first_pc: Vec<Option<usize>> = vec![None; graph.blocks.len()];
     for (index, block) in graph.blocks.iter_mut().enumerate() {
-        first_pc[index] = pc;
+        if !block.instructions.is_empty() {
+            first_pc[index] = Some(pc);
+        }
         for instr in &mut block.instructions {
             instr.pc = pc;
             pc += 1;
         }
     }
+    let resolve_pc = |start: BlockId, blocks: &[BasicBlock]| -> Option<usize> {
+        let mut cursor = start;
+        for _ in 0..blocks.len() {
+            if let Some(target_pc) = first_pc.get(cursor).copied().flatten() {
+                return Some(target_pc);
+            }
+            cursor = *blocks.get(cursor)?.successors.first()?;
+        }
+        None
+    };
+    let resolved_targets: Vec<Option<usize>> = (0..graph.blocks.len())
+        .map(|id| resolve_pc(id, &graph.blocks))
+        .collect();
     for block in &mut graph.blocks {
         let successors = block.successors.clone();
         let Some(last) = block.instructions.last_mut() else {
             continue;
         };
         let retargeted = match &last.op {
-            WirOp::Goto { .. } => successors.first().map(|s| WirOp::Goto {
-                target: first_pc[*s],
-            }),
+            WirOp::Goto { .. } => successors
+                .first()
+                .and_then(|s| resolved_targets[*s])
+                .map(|target| WirOp::Goto { target }),
             WirOp::IfCmp { .. } | WirOp::IfZero { .. } => successors
                 .get(1)
-                .map(|s| last.op.retarget(|_| first_pc[*s])),
+                .and_then(|s| resolved_targets[*s])
+                .map(|target| last.op.retarget(|_| target)),
             _ => None,
         };
         if let Some(op) = retargeted {
@@ -479,5 +496,38 @@ mod tests {
             ),
         ];
         assert_same(&wir, &[ExecValue::Int(0), ExecValue::Int(0)]);
+    }
+
+    #[test]
+    fn renumber_retargets_through_empty_blocks() {
+        // cite: art block_builder.cc#ConnectBasicBlocks
+        let wir = vec![
+            (
+                0,
+                WirOp::IfZero {
+                    a: 0,
+                    cmp: IfCmp::Eq,
+                    target: 3,
+                },
+            ),
+            (1, WirOp::ConstInt { dst: 1, value: 10 }),
+            (2, WirOp::Goto { target: 4 }),
+            (3, WirOp::ConstInt { dst: 1, value: 20 }),
+            (
+                4,
+                WirOp::Return {
+                    src: 1,
+                    ty: crate::dex3oat::reg_type::RegType::Int32,
+                },
+            ),
+        ];
+        let mut g = build(&wir, 2).expect("builds");
+        g.blocks[2].instructions.clear();
+        renumber(&mut g);
+        let ret_pc = g.blocks[3].instructions[0].pc;
+        let WirOp::IfZero { target, .. } = g.blocks[0].instructions[0].op else {
+            panic!("expected IfZero in entry block");
+        };
+        assert_eq!(target, ret_pc);
     }
 }

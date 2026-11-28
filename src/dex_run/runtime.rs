@@ -35,15 +35,14 @@ pub(super) struct DexRuntimeState {
     pub(super) instance_fields: InstanceFieldStore,
     pub(super) reference_fields: ReferenceFieldStore,
     // cite: frameworks-base View.java#measure, requestLayout, mMeasureCache
-    pub(super) view_measure_caches: crate::fxhash::FxHashMap<String, Vec<(u64, u64)>>,
+    pub(super) view_measure_caches: ObjectMap<Vec<(u64, u64)>>,
     pub(super) static_fields: StaticFieldStore,
     pub(super) initialized_classes: HashSet<String>,
     pub(super) initializing_classes: HashMap<String, String>,
     pub(super) class_initialization_waiters: HashMap<String, Vec<ClassInitializationWaiter>>,
-    pub(super) map_entries: HashMap<(String, String), DexValue>,
-    pub(super) map_entry_keys: HashMap<(String, String), DexValue>,
+    pub(super) map_entries: ObjectMap<crate::fxhash::FxHashMap<String, (DexValue, DexValue)>>,
     pub(super) map_entry_objects: HashMap<String, (DexValue, DexValue)>,
-    pub(super) list_entries: HashMap<String, Vec<DexValue>>,
+    pub(super) list_entries: ObjectMap<Vec<DexValue>>,
     pub(super) list_sub_lists: HashMap<String, RuntimeSubList>,
     pub(super) tree_set_comparators: HashMap<String, DexValue>,
     pub(super) iterator_entries: HashMap<String, Vec<DexValue>>,
@@ -54,7 +53,7 @@ pub(super) struct DexRuntimeState {
     pub(super) json_entries: HashMap<(String, String), DexValue>,
     pub(super) content_values_entries: HashMap<(String, String), DexValue>,
     pub(super) bundle_entries: HashMap<(String, String), DexValue>,
-    pub(super) sparse_array_entries: HashMap<String, Vec<(i32, DexValue)>>,
+    pub(super) sparse_array_entries: ObjectMap<Vec<(i32, DexValue)>>,
     pub(super) sqlite_database_paths: HashMap<String, PathBuf>,
     pub(super) sqlite_cursors: HashMap<String, SqliteCursorState>,
     // cite: frameworks-base SQLiteProgram.java#bindString, bindLong
@@ -72,18 +71,18 @@ pub(super) struct DexRuntimeState {
     pub(super) intent_extras: HashMap<(String, String), DexValue>,
     pub(super) adapter_item_click_listeners: HashMap<(String, i32), DexValue>,
     pub(super) shared_preferences_editors: HashMap<String, SharedPreferencesEditorState>,
-    pub(super) string_values: HashMap<String, String>,
-    pub(super) string_builder_values: HashMap<String, String>,
+    pub(super) string_values: ObjectMap<String>,
+    pub(super) string_builder_values: ObjectMap<String>,
     pub(super) string_writer_values: HashMap<String, String>,
     pub(super) number_format_values: HashMap<String, NumberFormatState>,
     pub(super) input_stream_values: HashMap<String, InputStreamState>,
     pub(super) sax_attributes: HashMap<String, Vec<(String, String)>>,
     pub(super) spannable_spans: HashMap<String, Vec<SpannableSpanState>>,
     pub(super) enum_values: HashMap<String, EnumRuntimeValue>,
-    pub(super) atomic_boolean_values: HashMap<String, i32>,
-    pub(super) atomic_integer_values: HashMap<String, i32>,
-    pub(super) atomic_reference_values: HashMap<String, DexValue>,
-    pub(super) weak_reference_values: HashMap<String, DexValue>,
+    pub(super) atomic_boolean_values: ObjectMap<i32>,
+    pub(super) atomic_integer_values: ObjectMap<i32>,
+    pub(super) atomic_reference_values: ObjectMap<DexValue>,
+    pub(super) weak_reference_values: ObjectMap<DexValue>,
     pub(super) handler_loopers: HashMap<String, DexValue>,
     pub(super) current_guest_thread: DexValue,
     pub(super) boot_wall_clock_millis: i64,
@@ -114,7 +113,7 @@ pub(super) struct DexRuntimeState {
     pub(super) accessibility_state_change_listeners: HashMap<String, Vec<DexValue>>,
     pub(super) accessibility_touch_exploration_state_change_listeners:
         HashMap<String, Vec<DexValue>>,
-    pub(super) matrix_values: HashMap<String, AndroidMatrixState>,
+    pub(super) matrix_values: ObjectMap<AndroidMatrixState>,
     pub(super) big_decimal_values: HashMap<String, String>,
     pub(super) big_integer_values: HashMap<String, String>,
     pub(super) math_context_values: HashMap<String, MathContextRuntimeValue>,
@@ -134,10 +133,11 @@ pub(super) struct DexRuntimeState {
     pub(super) view_tree_window_focus_change_listeners: HashMap<String, Vec<DexValue>>,
     pub(super) view_tree_touch_mode_change_listeners: HashMap<String, Vec<DexValue>>,
     pub(super) bitmap_encoded_images: HashMap<String, Vec<u8>>,
-    pub(super) canvas_draw_ops: HashMap<String, Vec<CanvasDrawOp>>,
+    pub(super) bitmap_canvas_owners: crate::fxhash::FxHashMap<String, String>,
+    pub(super) canvas_draw_ops: ObjectMap<Vec<CanvasDrawOp>>,
     pub(super) active_canvas_key: Option<String>,
-    pub(super) render_node_draw_ops: HashMap<String, Vec<CanvasDrawOp>>,
-    pub(super) render_node_generations: HashMap<String, u64>,
+    pub(super) render_node_draw_ops: ObjectMap<Vec<CanvasDrawOp>>,
+    pub(super) render_node_generations: ObjectMap<u64>,
     pub(super) view_render_nodes: HashMap<String, DexValue>,
     pub(super) view_render_node_dirty: HashSet<String>,
     pub(super) view_render_node_generations: HashMap<String, u64>,
@@ -145,10 +145,10 @@ pub(super) struct DexRuntimeState {
     pub(super) root_render_node_generations: HashMap<String, u64>,
     pub(super) runtime_canvas_frames: Vec<RuntimeCanvasFrame>,
     pub(super) window_visible_frame: Option<(i32, i32)>,
-    pub(super) path_ops: HashMap<String, Vec<PathOp>>,
+    pub(super) path_ops: ObjectMap<Vec<PathOp>>,
     pub(super) view_declared_on_click_handlers: HashMap<String, String>,
-    pub(super) view_group_children: HashMap<String, Vec<DexValue>>,
-    pub(super) view_parents: HashMap<String, DexValue>,
+    pub(super) view_group_children: ObjectMap<Vec<DexValue>>,
+    pub(super) view_parents: ObjectMap<DexValue>,
     pub(super) adapter_bound_view: HashMap<String, DexValue>,
     pub(super) adapter_rows: HashMap<i32, DexAdapterRows>,
     pub(super) adapter_item_clicks: HashMap<i32, AdapterItemClick>,
@@ -240,6 +240,11 @@ impl DexRuntimeState {
     }
 
     pub(super) fn set_field(&mut self, owner_key: &str, field_signature: &str, value: DexValue) {
+        if field_signature == CANVAS_BITMAP_FIELD_SIGNATURE {
+            let bitmap_key = map_identity_key(&value);
+            self.bitmap_canvas_owners
+                .insert(bitmap_key, owner_key.to_owned());
+        }
         match parse_owner(owner_key) {
             Some(Ok(id)) => {
                 let mut ic = None;
@@ -287,18 +292,12 @@ impl DexRuntimeState {
         }
     }
 
-    pub(super) fn iter_fields(&self) -> impl Iterator<Item = ((OwnerRef<'_>, &str), DexValue)> {
-        self.iter_field_owners().flat_map(|(owner, fields)| {
-            fields
-                .iter()
-                .map(move |(signature, value)| ((owner, signature), value))
-        })
-    }
-
-    pub(super) fn iter_field_owners(&self) -> impl Iterator<Item = (OwnerRef<'_>, FieldsView<'_>)> {
-        self.instance_fields.iter_objects().chain(
+    pub(super) fn iter_preference_group_owners(
+        &self,
+    ) -> impl Iterator<Item = (OwnerRef<'_>, FieldsView<'_>)> {
+        self.instance_fields.iter_preference_group_objects().chain(
             self.reference_fields
-                .iter_references()
+                .iter_preference_group_references()
                 .map(|(reference, fields)| (OwnerRef::Reference(reference), fields)),
         )
     }
@@ -312,15 +311,14 @@ impl DexRuntimeState {
             next_object_id: 1,
             instance_fields: InstanceFieldStore::default(),
             reference_fields: ReferenceFieldStore::default(),
-            view_measure_caches: crate::fxhash::FxHashMap::default(),
+            view_measure_caches: ObjectMap::default(),
             static_fields: StaticFieldStore::default(),
             initialized_classes: HashSet::new(),
             initializing_classes: HashMap::new(),
             class_initialization_waiters: HashMap::new(),
-            map_entries: HashMap::new(),
-            map_entry_keys: HashMap::new(),
+            map_entries: ObjectMap::default(),
             map_entry_objects: HashMap::new(),
-            list_entries: HashMap::new(),
+            list_entries: ObjectMap::default(),
             list_sub_lists: HashMap::new(),
             tree_set_comparators: HashMap::new(),
             iterator_entries: HashMap::new(),
@@ -331,7 +329,7 @@ impl DexRuntimeState {
             json_entries: HashMap::new(),
             content_values_entries: HashMap::new(),
             bundle_entries: HashMap::new(),
-            sparse_array_entries: HashMap::new(),
+            sparse_array_entries: ObjectMap::default(),
             sqlite_database_paths: HashMap::new(),
             sqlite_cursors: HashMap::new(),
             sqlite_bind_values: HashMap::new(),
@@ -344,18 +342,18 @@ impl DexRuntimeState {
             intent_extras: HashMap::new(),
             adapter_item_click_listeners: HashMap::new(),
             shared_preferences_editors: HashMap::new(),
-            string_values: HashMap::new(),
-            string_builder_values: HashMap::new(),
+            string_values: ObjectMap::default(),
+            string_builder_values: ObjectMap::default(),
             string_writer_values: HashMap::new(),
             number_format_values: HashMap::new(),
             input_stream_values: HashMap::new(),
             sax_attributes: HashMap::new(),
             spannable_spans: HashMap::new(),
             enum_values: HashMap::new(),
-            atomic_boolean_values: HashMap::new(),
-            atomic_integer_values: HashMap::new(),
-            atomic_reference_values: HashMap::new(),
-            weak_reference_values: HashMap::new(),
+            atomic_boolean_values: ObjectMap::default(),
+            atomic_integer_values: ObjectMap::default(),
+            atomic_reference_values: ObjectMap::default(),
+            weak_reference_values: ObjectMap::default(),
             handler_loopers: HashMap::new(),
             current_guest_thread: DexValue::Reference(std::rc::Rc::from("Ljava/lang/Thread;:main")),
             boot_wall_clock_millis: current_wall_clock_millis(),
@@ -385,7 +383,7 @@ impl DexRuntimeState {
             unsafe_field_offsets: HashMap::new(),
             accessibility_state_change_listeners: HashMap::new(),
             accessibility_touch_exploration_state_change_listeners: HashMap::new(),
-            matrix_values: HashMap::new(),
+            matrix_values: ObjectMap::default(),
             big_decimal_values: HashMap::new(),
             big_integer_values: HashMap::new(),
             math_context_values: HashMap::new(),
@@ -405,10 +403,11 @@ impl DexRuntimeState {
             view_tree_window_focus_change_listeners: HashMap::new(),
             view_tree_touch_mode_change_listeners: HashMap::new(),
             bitmap_encoded_images: HashMap::new(),
-            canvas_draw_ops: HashMap::new(),
+            bitmap_canvas_owners: crate::fxhash::FxHashMap::default(),
+            canvas_draw_ops: ObjectMap::default(),
             active_canvas_key: None,
-            render_node_draw_ops: HashMap::new(),
-            render_node_generations: HashMap::new(),
+            render_node_draw_ops: ObjectMap::default(),
+            render_node_generations: ObjectMap::default(),
             view_render_nodes: HashMap::new(),
             view_render_node_dirty: HashSet::new(),
             view_render_node_generations: HashMap::new(),
@@ -416,10 +415,10 @@ impl DexRuntimeState {
             root_render_node_generations: HashMap::new(),
             runtime_canvas_frames: Vec::new(),
             window_visible_frame: None,
-            path_ops: HashMap::new(),
+            path_ops: ObjectMap::default(),
             view_declared_on_click_handlers: HashMap::new(),
-            view_group_children: HashMap::new(),
-            view_parents: HashMap::new(),
+            view_group_children: ObjectMap::default(),
+            view_parents: ObjectMap::default(),
             adapter_bound_view: HashMap::new(),
             adapter_rows: HashMap::new(),
             adapter_item_clicks: HashMap::new(),
@@ -2067,6 +2066,17 @@ impl ArrayStore {
     }
 }
 
+pub(super) const CANVAS_BITMAP_FIELD_SIGNATURE: &str =
+    "Landroid/graphics/Canvas;.bitmap:Landroid/graphics/Bitmap;";
+
+fn is_preference_group_children_field(field_signature: &str) -> bool {
+    matches!(
+        field_signature,
+        "Landroidx/preference/PreferenceGroup;.mPreferences:Ljava/util/List;"
+            | "Landroidx/preference/PreferenceGroup;.N:Ljava/util/ArrayList;"
+    )
+}
+
 #[derive(Debug)]
 pub(super) struct InstanceFieldStore {
     objects: Vec<Option<ObjectData>>,
@@ -2076,6 +2086,8 @@ pub(super) struct InstanceFieldStore {
     class_indices: crate::fxhash::FxHashMap<String, u32>,
     defined_class_layouts: crate::fxhash::FxHashSet<String>,
     layouts: Vec<FieldLayout>,
+    preference_group_owners: Vec<u64>,
+    preference_group_owner_set: crate::fxhash::FxHashSet<u64>,
     #[cfg(all(feature = "jit", not(target_family = "wasm")))]
     jit_heap_view: *mut JitHeapView,
 }
@@ -2090,6 +2102,8 @@ impl Default for InstanceFieldStore {
             class_indices: crate::fxhash::FxHashMap::default(),
             defined_class_layouts: crate::fxhash::FxHashSet::default(),
             layouts: Vec::new(),
+            preference_group_owners: Vec::new(),
+            preference_group_owner_set: crate::fxhash::FxHashSet::default(),
             #[cfg(all(feature = "jit", not(target_family = "wasm")))]
             jit_heap_view: std::ptr::null_mut(),
         }
@@ -2099,6 +2113,7 @@ impl Default for InstanceFieldStore {
 #[derive(Debug, Default)]
 pub(super) struct ReferenceFieldStore {
     fields: crate::fxhash::FxHashMap<String, crate::fxhash::FxHashMap<String, DexValue>>,
+    preference_group_references: crate::fxhash::FxHashSet<String>,
 }
 
 #[derive(Debug)]
@@ -2106,6 +2121,7 @@ pub(super) struct FieldLayout {
     class_descriptor: Rc<str>,
     slots: crate::fxhash::FxHashMap<String, u16>,
     signatures: Vec<String>,
+    has_preference_group_children: bool,
 }
 
 impl FieldLayout {
@@ -2114,6 +2130,7 @@ impl FieldLayout {
             class_descriptor: Rc::from(class_descriptor),
             slots: crate::fxhash::FxHashMap::default(),
             signatures: Vec::new(),
+            has_preference_group_children: false,
         }
     }
 }
@@ -2293,6 +2310,7 @@ impl std::fmt::Display for OwnerRef<'_> {
 }
 
 impl OwnerRef<'_> {
+    #[cfg(test)]
     pub(super) fn matches_key(&self, key: &str) -> bool {
         match self {
             OwnerRef::Object(id) => key
@@ -2507,6 +2525,10 @@ impl ReferenceFieldStore {
         field_signature: &str,
         value: DexValue,
     ) {
+        if is_preference_group_children_field(field_signature) {
+            self.preference_group_references
+                .insert(reference.to_owned());
+        }
         self.fields
             .entry(reference.to_owned())
             .or_default()
@@ -2530,9 +2552,26 @@ impl ReferenceFieldStore {
             .iter()
             .map(|(reference, fields)| (reference.as_str(), FieldsView::map(fields)))
     }
+
+    pub(super) fn iter_preference_group_references(
+        &self,
+    ) -> impl Iterator<Item = (&str, FieldsView<'_>)> {
+        self.preference_group_references
+            .iter()
+            .filter_map(|reference| {
+                let fields = self.fields.get(reference)?;
+                Some((reference.as_str(), FieldsView::map(fields)))
+            })
+    }
 }
 
 impl InstanceFieldStore {
+    fn record_preference_group_owner(&mut self, id: u64) {
+        if self.preference_group_owner_set.insert(id) {
+            self.preference_group_owners.push(id);
+        }
+    }
+
     fn layout_index(&mut self, class_descriptor: &str) -> u32 {
         if let Some(index) = self.class_indices.get(class_descriptor) {
             return *index;
@@ -2544,14 +2583,33 @@ impl InstanceFieldStore {
         index
     }
 
-    fn slot_for(&mut self, layout: u32, field_signature: &str) -> u16 {
-        let layout = &mut self.layouts[layout as usize];
+    fn slot_for(&mut self, layout_id: u32, field_signature: &str) -> u16 {
+        let layout = &mut self.layouts[layout_id as usize];
         if let Some(slot) = layout.slots.get(field_signature) {
             return *slot;
         }
         let slot = layout.signatures.len() as u16;
         layout.signatures.push(field_signature.to_owned());
         layout.slots.insert(field_signature.to_owned(), slot);
+        if is_preference_group_children_field(field_signature)
+            && !layout.has_preference_group_children
+        {
+            layout.has_preference_group_children = true;
+            for (id, entry) in self.objects.iter().enumerate() {
+                if matches!(
+                    entry,
+                    Some(ObjectData {
+                        storage: FieldStorage::Slots { layout, .. },
+                        ..
+                    }) if *layout == layout_id
+                ) {
+                    let owner_id = id as u64;
+                    if self.preference_group_owner_set.insert(owner_id) {
+                        self.preference_group_owners.push(owner_id);
+                    }
+                }
+            }
+        }
         slot
     }
 
@@ -2633,6 +2691,8 @@ impl InstanceFieldStore {
 
     pub(super) fn register_object_id(&mut self, id: u64, class_descriptor: &str) -> Rc<str> {
         let layout = self.layout_index(class_descriptor);
+        let has_preference_group_children =
+            self.layouts[layout as usize].has_preference_group_children;
         let class_rc = Rc::clone(&self.layouts[layout as usize].class_descriptor);
         let index = id as usize;
         let mut grew = false;
@@ -2656,6 +2716,9 @@ impl InstanceFieldStore {
                     },
                 });
             }
+        }
+        if has_preference_group_children {
+            self.record_preference_group_owner(id);
         }
         if grew {
             self.sync_object_class_view();
@@ -2867,6 +2930,9 @@ impl InstanceFieldStore {
         ic: &mut Option<(u32, u16)>,
     ) {
         let index = id as usize;
+        if is_preference_group_children_field(field_signature) {
+            self.record_preference_group_owner(id);
+        }
         let mut grew = false;
         if self.objects.len() <= index {
             self.objects.resize_with(index + 1, || None);
@@ -3022,6 +3088,7 @@ impl InstanceFieldStore {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn iter_objects(&self) -> impl Iterator<Item = (OwnerRef<'_>, FieldsView<'_>)> {
         let layouts = self.layouts.as_slice();
         let object_classes = self.object_classes.as_slice();
@@ -3032,6 +3099,24 @@ impl InstanceFieldStore {
                 let data = entry.as_ref()?;
                 Some((
                     OwnerRef::Object(id as u64),
+                    FieldsView::object(data, layouts, object_classes),
+                ))
+            })
+    }
+
+    pub(super) fn iter_preference_group_objects(
+        &self,
+    ) -> impl Iterator<Item = (OwnerRef<'_>, FieldsView<'_>)> {
+        let layouts = self.layouts.as_slice();
+        let object_classes = self.object_classes.as_slice();
+        let objects = self.objects.as_slice();
+        self.preference_group_owners
+            .iter()
+            .copied()
+            .filter_map(move |id| {
+                let data = objects.get(id as usize)?.as_ref()?;
+                Some((
+                    OwnerRef::Object(id),
                     FieldsView::object(data, layouts, object_classes),
                 ))
             })
@@ -3678,4 +3763,220 @@ pub(super) struct EnumRuntimeValue {
 pub(super) struct MathContextRuntimeValue {
     pub(super) precision: i32,
     pub(super) rounding_mode: String,
+}
+
+#[derive(Debug)]
+pub(super) struct ObjectMap<V> {
+    by_id: crate::fxhash::FxHashMap<u64, V>,
+    by_other: crate::fxhash::FxHashMap<String, V>,
+}
+
+impl<V> Default for ObjectMap<V> {
+    fn default() -> Self {
+        Self {
+            by_id: crate::fxhash::FxHashMap::default(),
+            by_other: crate::fxhash::FxHashMap::default(),
+        }
+    }
+}
+
+pub(super) enum ObjectMapEntry<'a, V> {
+    Id(std::collections::hash_map::Entry<'a, u64, V>),
+    Other(std::collections::hash_map::Entry<'a, String, V>),
+}
+
+impl<'a, V> ObjectMapEntry<'a, V> {
+    pub(super) fn or_default(self) -> &'a mut V
+    where
+        V: Default,
+    {
+        match self {
+            Self::Id(entry) => entry.or_default(),
+            Self::Other(entry) => entry.or_default(),
+        }
+    }
+
+    pub(super) fn or_insert(self, default: V) -> &'a mut V {
+        match self {
+            Self::Id(entry) => entry.or_insert(default),
+            Self::Other(entry) => entry.or_insert(default),
+        }
+    }
+
+    pub(super) fn or_insert_with<F: FnOnce() -> V>(self, default: F) -> &'a mut V {
+        match self {
+            Self::Id(entry) => entry.or_insert_with(default),
+            Self::Other(entry) => entry.or_insert_with(default),
+        }
+    }
+}
+
+#[inline]
+fn parse_object_id_key(key: &str) -> Option<u64> {
+    key.strip_prefix("object:")?.parse::<u64>().ok()
+}
+
+impl<V> ObjectMap<V> {
+    #[inline]
+    pub(super) fn get_value(&self, value: &DexValue) -> Option<&V> {
+        match value {
+            DexValue::Object(obj) => self.by_id.get(&obj.id),
+            other => self.by_other.get(&map_identity_key(other)),
+        }
+    }
+
+    #[inline]
+    pub(super) fn get_value_mut(&mut self, value: &DexValue) -> Option<&mut V> {
+        match value {
+            DexValue::Object(obj) => self.by_id.get_mut(&obj.id),
+            other => self.by_other.get_mut(&map_identity_key(other)),
+        }
+    }
+
+    #[inline]
+    pub(super) fn insert_value(&mut self, value: &DexValue, val: V) -> Option<V> {
+        match value {
+            DexValue::Object(obj) => self.by_id.insert(obj.id, val),
+            other => self.by_other.insert(map_identity_key(other), val),
+        }
+    }
+
+    #[inline]
+    pub(super) fn remove_value(&mut self, value: &DexValue) -> Option<V> {
+        match value {
+            DexValue::Object(obj) => self.by_id.remove(&obj.id),
+            other => self.by_other.remove(&map_identity_key(other)),
+        }
+    }
+
+    #[inline]
+    pub(super) fn contains_value(&self, value: &DexValue) -> bool {
+        match value {
+            DexValue::Object(obj) => self.by_id.contains_key(&obj.id),
+            other => self.by_other.contains_key(&map_identity_key(other)),
+        }
+    }
+
+    #[inline]
+    pub(super) fn entry_or_default_value(&mut self, value: &DexValue) -> &mut V
+    where
+        V: Default,
+    {
+        match value {
+            DexValue::Object(obj) => self.by_id.entry(obj.id).or_default(),
+            other => self.by_other.entry(map_identity_key(other)).or_default(),
+        }
+    }
+
+    #[inline]
+    pub(super) fn entry_or_insert_value(&mut self, value: &DexValue, default: V) -> &mut V {
+        match value {
+            DexValue::Object(obj) => self.by_id.entry(obj.id).or_insert(default),
+            other => self
+                .by_other
+                .entry(map_identity_key(other))
+                .or_insert(default),
+        }
+    }
+
+    #[inline]
+    pub(super) fn get(&self, key: &str) -> Option<&V> {
+        if let Some(id) = parse_object_id_key(key) {
+            return self.by_id.get(&id);
+        }
+        self.by_other.get(key)
+    }
+
+    #[inline]
+    pub(super) fn get_mut(&mut self, key: &str) -> Option<&mut V> {
+        if let Some(id) = parse_object_id_key(key) {
+            return self.by_id.get_mut(&id);
+        }
+        self.by_other.get_mut(key)
+    }
+
+    #[inline]
+    pub(super) fn insert(&mut self, key: String, val: V) -> Option<V> {
+        if let Some(id) = parse_object_id_key(&key) {
+            return self.by_id.insert(id, val);
+        }
+        self.by_other.insert(key, val)
+    }
+
+    #[inline]
+    pub(super) fn remove(&mut self, key: &str) -> Option<V> {
+        if let Some(id) = parse_object_id_key(key) {
+            return self.by_id.remove(&id);
+        }
+        self.by_other.remove(key)
+    }
+
+    #[inline]
+    pub(super) fn contains_key(&self, key: &str) -> bool {
+        if let Some(id) = parse_object_id_key(key) {
+            return self.by_id.contains_key(&id);
+        }
+        self.by_other.contains_key(key)
+    }
+
+    #[inline]
+    pub(super) fn entry(&mut self, key: String) -> ObjectMapEntry<'_, V> {
+        if let Some(id) = parse_object_id_key(&key) {
+            return ObjectMapEntry::Id(self.by_id.entry(id));
+        }
+        ObjectMapEntry::Other(self.by_other.entry(key))
+    }
+
+    #[allow(dead_code)]
+    pub(super) fn is_empty(&self) -> bool {
+        self.by_id.is_empty() && self.by_other.is_empty()
+    }
+
+    pub(super) fn iter_other(&self) -> impl Iterator<Item = (&str, &V)> {
+        self.by_other
+            .iter()
+            .map(|(key, value)| (key.as_str(), value))
+    }
+}
+
+impl<V> std::ops::Index<&str> for ObjectMap<V> {
+    type Output = V;
+
+    fn index(&self, key: &str) -> &Self::Output {
+        self.get(key).expect("ObjectMap key not found")
+    }
+}
+
+impl<V> std::ops::Index<&String> for ObjectMap<V> {
+    type Output = V;
+
+    fn index(&self, key: &String) -> &Self::Output {
+        self.get(key.as_str()).expect("ObjectMap key not found")
+    }
+}
+
+#[cfg(test)]
+mod object_map_tests {
+    use super::*;
+
+    #[test]
+    fn object_map_routes_objects_and_string_keys_to_same_slot() {
+        let mut map = ObjectMap::<i32>::default();
+        let obj = DexValue::Object(DexObjectRef {
+            id: 42,
+            class_descriptor: Rc::from("Ljava/lang/Object;"),
+        });
+        assert_eq!(map.insert_value(&obj, 7), None);
+        assert_eq!(map.get_value(&obj), Some(&7));
+        assert_eq!(map.get("object:42"), Some(&7));
+        *map.entry("object:42".to_owned()).or_insert(0) += 3;
+        assert_eq!(map.get_value(&obj), Some(&10));
+        assert_eq!(map.remove("object:42"), Some(10));
+        assert_eq!(map.get_value(&obj), None);
+
+        let reference = DexValue::Reference(Rc::from("Landroid/view/View;:1"));
+        assert_eq!(map.insert_value(&reference, 99), None);
+        assert_eq!(map.get_value(&reference), Some(&99));
+        assert_eq!(map.get("reference:Landroid/view/View;:1"), Some(&99));
+    }
 }

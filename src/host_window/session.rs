@@ -3616,7 +3616,7 @@ mod scheduled_surface_tests {
             action_bar: None,
             floating_panel: None,
             window_background: None,
-            resource_id_names: std::collections::BTreeMap::new(),
+            resource_id_names: std::sync::Arc::new(std::collections::BTreeMap::new()),
         }
     }
 }
@@ -3668,7 +3668,7 @@ mod render_scroll_tests {
                 action_bar: None,
                 floating_panel: None,
                 window_background: None,
-                resource_id_names: std::collections::BTreeMap::new(),
+                resource_id_names: std::sync::Arc::new(std::collections::BTreeMap::new()),
             });
         });
 
@@ -3710,7 +3710,7 @@ mod render_scroll_tests {
                 action_bar: None,
                 floating_panel: None,
                 window_background: None,
-                resource_id_names: std::collections::BTreeMap::new(),
+                resource_id_names: std::sync::Arc::new(std::collections::BTreeMap::new()),
             });
         });
 
@@ -3743,7 +3743,7 @@ mod render_scroll_tests {
                 action_bar: None,
                 floating_panel: None,
                 window_background: None,
-                resource_id_names: std::collections::BTreeMap::new(),
+                resource_id_names: std::sync::Arc::new(std::collections::BTreeMap::new()),
             });
         });
 
@@ -3820,7 +3820,7 @@ mod render_scroll_tests {
                 action_bar: None,
                 floating_panel: None,
                 window_background: None,
-                resource_id_names: std::collections::BTreeMap::new(),
+                resource_id_names: std::sync::Arc::new(std::collections::BTreeMap::new()),
             });
         });
 
@@ -3871,7 +3871,7 @@ mod render_scroll_tests {
                 action_bar: None,
                 floating_panel: None,
                 window_background: None,
-                resource_id_names: std::collections::BTreeMap::new(),
+                resource_id_names: std::sync::Arc::new(std::collections::BTreeMap::new()),
             });
         });
 
@@ -3926,7 +3926,7 @@ mod render_scroll_tests {
                 action_bar: None,
                 floating_panel: None,
                 window_background: None,
-                resource_id_names: std::collections::BTreeMap::new(),
+                resource_id_names: std::sync::Arc::new(std::collections::BTreeMap::new()),
             });
         });
 
@@ -3951,7 +3951,7 @@ mod render_scroll_tests {
                 action_bar: None,
                 floating_panel: None,
                 window_background: None,
-                resource_id_names: std::collections::BTreeMap::new(),
+                resource_id_names: std::sync::Arc::new(std::collections::BTreeMap::new()),
             });
         });
         let target = rendered_click_target_at((50.0, 165.0), 100, 200);
@@ -3986,7 +3986,7 @@ mod render_scroll_tests {
                 action_bar: None,
                 floating_panel: None,
                 window_background: None,
-                resource_id_names: std::collections::BTreeMap::new(),
+                resource_id_names: std::sync::Arc::new(std::collections::BTreeMap::new()),
             });
         });
 
@@ -4073,7 +4073,7 @@ mod render_scroll_tests {
                 action_bar: None,
                 floating_panel: None,
                 window_background: None,
-                resource_id_names: std::collections::BTreeMap::new(),
+                resource_id_names: std::sync::Arc::new(std::collections::BTreeMap::new()),
             });
         });
 
@@ -4129,7 +4129,7 @@ mod render_scroll_tests {
                 action_bar: None,
                 floating_panel: None,
                 window_background: None,
-                resource_id_names: std::collections::BTreeMap::new(),
+                resource_id_names: std::sync::Arc::new(std::collections::BTreeMap::new()),
             });
         });
         let initial = RenderedClickTarget::View(1);
@@ -4207,7 +4207,7 @@ mod render_scroll_tests {
             action_bar: None,
             floating_panel: None,
             window_background: None,
-            resource_id_names: std::collections::BTreeMap::new(),
+            resource_id_names: std::sync::Arc::new(std::collections::BTreeMap::new()),
         };
         ACTIVE_RENDER_SURFACE.with(|active_surface| {
             *active_surface.borrow_mut() = Some(surface.clone());
@@ -4249,7 +4249,7 @@ mod render_scroll_tests {
                 action_bar: None,
                 floating_panel: None,
                 window_background: None,
-                resource_id_names: std::collections::BTreeMap::new(),
+                resource_id_names: std::sync::Arc::new(std::collections::BTreeMap::new()),
             });
         });
 
@@ -4276,7 +4276,7 @@ mod render_scroll_tests {
             action_bar: None,
             floating_panel: None,
             window_background: None,
-            resource_id_names: std::collections::BTreeMap::new(),
+            resource_id_names: std::sync::Arc::new(std::collections::BTreeMap::new()),
         }
     }
 
@@ -4398,7 +4398,7 @@ mod surface_text_tests {
                 action_bar: None,
                 floating_panel: None,
                 window_background: None,
-                resource_id_names: std::collections::BTreeMap::new(),
+                resource_id_names: std::sync::Arc::new(std::collections::BTreeMap::new()),
             });
         });
 
