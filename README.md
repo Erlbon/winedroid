@@ -1,8 +1,10 @@
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://winedroid.soham.sh/assets/logo-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="https://winedroid.soham.sh/assets/logo-light.png">
-  <img src="https://winedroid.soham.sh/assets/logo-light.png" alt="WineDroid" width="240">
+  <source media="(prefers-color-scheme: dark)" srcset="/assets/logo-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="/assets/logo-light.png">
+  <img src="/assets/logo-light.png" alt="WineDroid" width="240">
 </picture>
+
+\\
 
 An experimental Android compatibility layer for macOS, Linux, and the browser.
 Inspired by Wine: run Android APKs without booting an Android OS.
@@ -68,6 +70,9 @@ libraries or the Cranelift JIT.
 
 ## Contributing
 
+> [!NOTE]
+> Contributions are paused for now as the project is undergoing a refactor.
+
 Development is intermittent. Contributions and reproducible bug reports are
 welcome. Include the app version, host OS, steps to reproduce, and error output.
 
@@ -80,45 +85,3 @@ primitives that benefit other apps too. The validation gate is
 
 [GPLv3 only](LICENSE). Third-party components retain their respective licenses;
 see [third-party notices](THIRD_PARTY_NOTICES.md).
-
-### Missing support during development
-
-Execution is best-effort by default. When a guest method call reaches explicitly
-reported missing support, winedroid prints `FIXME` with the primitive identity,
-then substitutes void, numeric zero (including false),
-or null according to the return type. Existing side effects are not rolled back.
-This helps discover multiple missing primitives in one run; output after a
-substitution is not evidence of Android compatibility. Guest exceptions and
-unrelated runtime failures still propagate, and missing objects can cause later
-app failures.
-
-An interrupted caller is reported as `CONTEXT: abandoned ...; caused by: ...`
-and grouped under the underlying primitive in the report, rather than counted
-as a separate missing API. This relationship comes from the error being handled.
-Substituted values are not tracked through later execution, so subsequent null
-errors are not automatically attributed to an earlier missing call.
-
-Use `WINEDROID_STRICT=1 cargo run -- /path/to/app.apk` to stop on missing support.
-`scripts/validate.sh` forces strict mode. For direct conformance runs, use
-`WINEDROID_STRICT=1 cargo test --offline`.
-
-Set `WINEDROID_MISSING_PRIMITIVE_LOG=/path/to/missing.txt` to keep a report of
-primitive identities, hit counts and first context. It is updated as discoveries
-occur, so a later abnormal exit does not lose earlier reports. `FIXME` output is
-emitted on first discovery, with an incomplete-execution summary at normal exit.
-
-### Console output
-
-Normal launches print a short header with runtime and app versions, host,
-execution mode and start time. After that, missing support is reported once per
-primitive as `FIXME: not implemented: ...`; errors remain visible. Installed
-artifacts created before version metadata was recorded show an unknown app
-version until the APK is installed again.
-
-Use `--trace launch,runtime,ui,click` before the APK or command for startup,
-activity, layout and interaction details. Add `automation` for successful
-script-step timing and `missing` for full missing-call context and substitutions.
-`--verbose` enables all trace categories. `WINEDROID_TRACE` accepts the same
-comma-separated categories. Explicit inspection commands and requested dumps
-still print their results. Missing-primitive report files retain full context
-regardless of console verbosity.
