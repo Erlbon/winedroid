@@ -553,9 +553,9 @@ fn resolve_fast_frame_builtin(method: &DexMethodId) -> CachedFastBuiltin {
     let proto = proto.as_str();
 
     match (class, name, proto) {
-        // cite: libcore Object.java#<init>
-        // cite: libcore HashMap.java#<init>
-        // cite: frameworks-base Canvas.java#<init>
+        // cite: libcore Object.java#Object
+        // cite: libcore HashMap.java#HashMap
+        // cite: frameworks-base Canvas.java#Canvas
         ("Ljava/lang/Object;", "<init>", "()V")
         | ("Ljava/util/HashMap;", "<init>", "()V")
         | ("Ljava/util/AbstractMap;", "<init>", "()V")
@@ -898,7 +898,7 @@ fn resolve_fast_frame_builtin(method: &DexMethodId) -> CachedFastBuiltin {
             CachedFastBuiltin::Func(fast_enum_compare_to)
         }
 
-        // cite: libcore StringBuilder.java#<init>, append, length, toString
+        // cite: libcore StringBuilder.java#StringBuilder, append, length, toString
         // cite: libcore AbstractStringBuilder.java#append, length
         ("Ljava/lang/StringBuilder;", "<init>", "()V") => {
             CachedFastBuiltin::Func(fast_string_builder_init_empty)
@@ -1021,7 +1021,7 @@ fn resolve_fast_frame_builtin(method: &DexMethodId) -> CachedFastBuiltin {
             "(Ljava/lang/Object;)Ljava/lang/Object;",
         ) => CachedFastBuiltin::Func(fast_map_remove),
 
-        // cite: frameworks-base Matrix.java#<init>, reset, setTranslate, preTranslate, postTranslate, setValues, getValues
+        // cite: frameworks-base Matrix.java#Matrix, reset, setTranslate, preTranslate, postTranslate, setValues, getValues
         ("Landroid/graphics/Matrix;", "<init>" | "reset", "()V") => {
             CachedFastBuiltin::Func(fast_matrix_reset)
         }
@@ -3417,8 +3417,6 @@ fn fast_atomic_reference_cas(
 
 // cite: libcore String.java#length
 // cite: libcore CharSequence.java#length
-// cite: libcore String.java#length
-// cite: libcore CharSequence.java#length
 fn fast_string_length(
     handler: &mut DexRunInvocationHandler<'_>,
     frame: &DexFrame,
@@ -3810,7 +3808,7 @@ fn fast_string_builder_return(frame: &DexFrame, reg: u16) -> Result<Option<DexIn
     raw_value(val)
 }
 
-// cite: libcore StringBuilder.java#<init>
+// cite: libcore StringBuilder.java#StringBuilder
 fn fast_string_builder_init_empty(
     handler: &mut DexRunInvocationHandler<'_>,
     frame: &DexFrame,
@@ -3832,7 +3830,7 @@ fn fast_string_builder_init_empty(
     Ok(Some(DexInvocationResult::Void))
 }
 
-// cite: libcore StringBuilder.java#<init>
+// cite: libcore StringBuilder.java#StringBuilder
 fn fast_string_builder_init_capacity(
     handler: &mut DexRunInvocationHandler<'_>,
     frame: &DexFrame,
@@ -3860,7 +3858,7 @@ fn fast_string_builder_init_capacity(
     Ok(Some(DexInvocationResult::Void))
 }
 
-// cite: libcore StringBuilder.java#<init>
+// cite: libcore StringBuilder.java#StringBuilder
 fn fast_string_builder_init_string(
     handler: &mut DexRunInvocationHandler<'_>,
     frame: &DexFrame,
@@ -4467,7 +4465,7 @@ fn fast_map_remove(
     }
 }
 
-// cite: frameworks-base Matrix.java#<init>, reset
+// cite: frameworks-base Matrix.java#Matrix, reset
 fn fast_matrix_reset(
     handler: &mut DexRunInvocationHandler<'_>,
     frame: &DexFrame,
@@ -4960,7 +4958,7 @@ mod tests {
 
     #[test]
     fn fast_builtin_string_builder_hash_map_and_graphics_match_spec() {
-        // cite: libcore StringBuilder.java#<init>, append, length, toString
+        // cite: libcore StringBuilder.java#StringBuilder, append, length, toString
         // cite: libcore HashMap.java#get, put, containsKey, remove, size, isEmpty, clear
         // cite: frameworks-base Matrix.java#setTranslate, preTranslate
         // cite: frameworks-base RenderNode.java#hasDisplayList, getUniqueId

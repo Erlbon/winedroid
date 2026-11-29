@@ -1074,7 +1074,8 @@ pub(super) struct RuntimeTypedArray {
     pub(super) values: HashMap<i32, ResourcePrimitive>,
 }
 
-// cite: art array.h#Array, PrimitiveArray, ObjectArray
+// cite: art array.h#Array, PrimitiveArray
+// cite: art object_array.h#ObjectArray
 pub(crate) const ARRAY_KIND_NONE: u8 = 0;
 pub(crate) const ARRAY_KIND_INT: u8 = 1;
 pub(crate) const ARRAY_KIND_LONG: u8 = 2;

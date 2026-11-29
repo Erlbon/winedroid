@@ -26,7 +26,7 @@ impl DexProgram {
                 .map(DexExecutionResult::Value);
         }
 
-        // cite: androidx LifecycleRegistry.jvm.kt#handleLifecycleEvent
+        // cite: androidx LifecycleRegistry.kt#handleLifecycleEvent
         if method.class_descriptor == "Landroidx/lifecycle/LifecycleRegistry;"
             && method.name == "handleLifecycleEvent"
             && method

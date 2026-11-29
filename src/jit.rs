@@ -3416,7 +3416,7 @@ fn serialize_aot_cache(
     out
 }
 
-// cite: art oat_file.cc#OatFile::Setup
+// cite: art oat_file.cc#OatFileBase::Setup
 fn deserialize_aot_cache(
     bytes: &[u8],
     expected_dex_checksum: u64,
@@ -8071,7 +8071,7 @@ impl JitCache {
         self.record_aot = true;
     }
 
-    // cite: art oat_file.cc#OatFile::Setup
+    // cite: art oat_file.cc#OatFileBase::Setup
     pub fn load_aot_cache(
         &mut self,
         path: &std::path::Path,
@@ -9682,7 +9682,7 @@ mod tests {
     }
 
     // cite: art interpreter_switch_impl-inl.h#ARRAY_LENGTH, AGET, AGET_WIDE, APUT
-    // cite: art nterp.cc#NterpGetInstanceField, NterpPutInstanceField
+    // cite: art nterp.cc#NterpGetInstanceFieldOffset
     #[test]
     fn shared_compiler_inline_heap_reads_and_writes_arrays_and_fields() {
         let mut compiler = SharedObjectCompiler::new(mock_abi()).expect("shared compiler");
@@ -10296,7 +10296,7 @@ mod tests {
     }
 
     // cite: art oat_writer.cc#OatWriter::WriteOatDexFiles
-    // cite: art oat_file.cc#OatFile::Setup
+    // cite: art oat_file.cc#OatFileBase::Setup
     #[test]
     fn aot_native_cache_roundtrip_loads_and_executes() {
         let dir =

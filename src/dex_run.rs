@@ -6009,7 +6009,7 @@ extern "C" fn jit_rt_bail(env: *mut std::ffi::c_void, pc: u32) -> i32 {
     1
 }
 
-// cite: art nterp.cc#NterpGetInstanceField
+// cite: art nterp.cc#NterpGetInstanceFieldOffset
 #[cfg(all(feature = "jit", not(target_family = "wasm")))]
 extern "C" fn jit_rt_iget_long(
     env: *mut std::ffi::c_void,
@@ -6321,7 +6321,7 @@ extern "C" fn jit_rt_check_cast(
 }
 
 // cite: art quick_trampoline_entrypoints.cc#artQuickResolutionTrampoline
-// cite: art inline_cache.h#InlineCache
+// cite: art profiling_info.h#InlineCache
 #[cfg(all(feature = "jit", not(target_family = "wasm")))]
 fn jit_apply_invoke_result(
     env: &mut JitObjectEnv,
@@ -6675,7 +6675,7 @@ fn jit_seed_invoke_cache(
 }
 
 // cite: art quick_trampoline_entrypoints.cc#artQuickResolutionTrampoline
-// cite: art inline_cache.h#InlineCache
+// cite: art profiling_info.h#InlineCache
 #[cfg(all(feature = "jit", not(target_family = "wasm")))]
 extern "C" fn jit_rt_invoke(env: *mut std::ffi::c_void, site: u32, packed_result: u32) -> i32 {
     with_jit_env(env, |env| {
