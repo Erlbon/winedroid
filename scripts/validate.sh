@@ -7,6 +7,7 @@ if [ "$(uname -s)" = "Linux" ]; then
 fi
 
 cd "$(dirname "$0")/.."
+ROOT_DIR="$(pwd)"
 
 WEATHER_APK="${WINEDROID_WEATHER_APK:-$HOME/apks/app.weatheroverview_1.apk}"
 OPENCALC_APK="${WINEDROID_OPENCALC_APK:-$HOME/apks/com.darkempire78.opencalculator_53.apk}"
@@ -14,6 +15,7 @@ CANDLE_APK="${WINEDROID_CANDLE_APK:-$HOME/apks/com.elasticrock.candle_14.apk}"
 MEDTIMER_APK="${WINEDROID_MEDTIMER_APK:-$HOME/apks/com.exner.tools.meditationtimer_11.apk}"
 CURRENCY_APK="${WINEDROID_CURRENCY_APK:-$HOME/apks/org.billthefarmer.currency_158.apk}"
 SMOKE_DEADLINE_SECONDS=120
+RUN_CGDIFF="${WINEDROID_VALIDATE_CGDIFF:-1}"
 
 WINEDROID_ENV_RESET=(
   -u WINEDROID_TRACE
@@ -33,6 +35,7 @@ WINEDROID_ENV_RESET=(
   -u WINEDROID_RENDER_SCROLL_Y
   -u WINEDROID_UI_DUMP
   -u WINEDROID_MISSING_PRIMITIVE_LOG
+  -u WD_CGDIFF
 )
 
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/winedroid-validate.XXXXXX")"
@@ -72,7 +75,7 @@ python3 scripts/test_diff_ui_dump.py >/dev/null || fail "scripts/diff_ui_dump.py
 echo "validate: release build"
 cargo build --release --offline || fail "release build failed"
 
-BIN="$(pwd)/target/release/winedroid"
+BIN="$ROOT_DIR/target/release/winedroid"
 
 run_with_deadline() {
   local deadline="$1"
@@ -92,93 +95,51 @@ run_with_deadline() {
   wait "$pid"
 }
 
-run_smoke_impl() {
+run_journey_impl() {
   local strict_mode="$1"
-  local name="$2"
-  local smoke_apk="$3"
-  local script_body="$4"
-  local prefix="${5:-$WORK_DIR/prefix-$name}"
-  local script="$WORK_DIR/$name.auto"
-  printf '%s\n' "$script_body" >"$script"
+  local cgdiff_mode="$2"
+  local name="$3"
+  local smoke_apk="$4"
+  local journey_path="$ROOT_DIR/$5"
+  local prefix="${6:-$WORK_DIR/prefix-$name}"
+  local run_dir="$WORK_DIR/run-$name"
+  mkdir -p "$prefix" "$run_dir"
+  [ -f "$journey_path" ] || fail "journey file not found: $journey_path"
+
+  local extra_env=()
+  if [ "$strict_mode" = "best-effort" ]; then
+    extra_env+=(-u WINEDROID_STRICT)
+  fi
+  if [ "$cgdiff_mode" = "cgdiff" ]; then
+    extra_env+=(WD_CGDIFF=1)
+  fi
 
   local status=0
-  if [ "$strict_mode" = "best-effort" ]; then
+  (
+    cd "$run_dir"
     run_with_deadline "$SMOKE_DEADLINE_SECONDS" \
       env "${WINEDROID_ENV_RESET[@]}" \
-      -u WINEDROID_STRICT \
+      ${extra_env[@]+"${extra_env[@]}"} \
       WINEDROID_HEADLESS=1 \
       WINEDROID_PREFIX="$prefix" \
-      WINEDROID_AUTOMATION_SCRIPT="$script" \
-      WINEDROID_WINDOW_AUTOCLOSE_MS=25000 \
-      "$BIN" "$smoke_apk" >"$WORK_DIR/$name.log" 2>&1 || status=$?
-  else
-    run_with_deadline "$SMOKE_DEADLINE_SECONDS" \
-      env "${WINEDROID_ENV_RESET[@]}" \
-      WINEDROID_HEADLESS=1 \
-      WINEDROID_PREFIX="$prefix" \
-      WINEDROID_AUTOMATION_SCRIPT="$script" \
-      WINEDROID_WINDOW_AUTOCLOSE_MS=25000 \
-      "$BIN" "$smoke_apk" >"$WORK_DIR/$name.log" 2>&1 || status=$?
-  fi
+      WINEDROID_AUTOMATION_SCRIPT="$journey_path" \
+      WINEDROID_WINDOW_AUTOCLOSE_MS=0 \
+      "$BIN" "$smoke_apk" >"$WORK_DIR/$name.log" 2>&1
+  ) || status=$?
 
   if [ "$status" -ne 0 ]; then
     cat "$WORK_DIR/$name.log" >&2
     if [ "$status" -eq 124 ]; then
-      fail "$name smoke hung past ${SMOKE_DEADLINE_SECONDS}s and was killed"
+      fail "$name journey hung past ${SMOKE_DEADLINE_SECONDS}s and was killed"
     fi
-    fail "$name smoke exited nonzero"
+    fail "$name journey exited nonzero"
   fi
 }
 
-run_smoke() {
-  run_smoke_impl strict "$@"
-}
-
-run_smoke_best_effort() {
-  run_smoke_impl best-effort "$@"
-}
-
-echo "validate: Weather Overview smoke (switch to Fahrenheit and persist across restart)"
-WEATHER_PREFIX="$WORK_DIR/prefix-weather"
-run_smoke_best_effort weather-set-fahrenheit "$WEATHER_APK" '0    waitidle 8000
-300  tap id action_settings
-500  waittext "Measure units" 5000
-300  tap 210:253
-500  waittext "Fahrenheit" 4000
-300  tap text "Fahrenheit"
-500  waitidle 2000' "$WEATHER_PREFIX"
-run_smoke_best_effort weather-reopen-fahrenheit "$WEATHER_APK" '0    waitidle 8000
-0    assert text "℉"
-0    assert notext "℃"
-300  tap id action_settings
-500  waittext "Measure units" 5000
-0    assert text "Fahrenheit"
-0    assert notext "Celsius"' "$WEATHER_PREFIX"
-
-echo "validate: Meditation Timer smoke (open entry, start timer, stop after 3s)"
-run_smoke_best_effort med "$MEDTIMER_APK" '0    waittext "Basic 1 - Arriving" 10000
-300  tap 150:155
-500  waittext "Start" 5000
-300  tap 350:725
-500  waittext "Stop" 5000
-0    assert text "00:"
-3000 tap 350:725
-500  waittext "Start" 5000
-500  waitidle 3000
-0    assert notext "Stop"'
-
-echo "validate: Candle smoke (open color settings, drag sliders, verify color changes)"
-CANDLE_BEFORE="$WORK_DIR/candle-before.png"
-CANDLE_AFTER="$WORK_DIR/candle-after.png"
-run_smoke_best_effort candle "$CANDLE_APK" "0    waitidle 8000
-0    screenshot $CANDLE_BEFORE
-300  tap 210:725
-500  waittext \"Settings\" 5000
-300  swipe 70:554 220:554 300 10
-400  swipe 390:610 200:610 300 10
-500  waitidle 3000
-0    screenshot $CANDLE_AFTER"
-python3 - "$CANDLE_BEFORE" "$CANDLE_AFTER" <<'PY' || fail "Candle color did not change after adjusting sliders"
+verify_candle_pngs() {
+  local before_png="$1"
+  local after_png="$2"
+  python3 - "$before_png" "$after_png" <<'PY' || fail "Candle color did not change after adjusting sliders"
 import struct, sys, zlib
 
 def read_rgb(path, x, y):
@@ -235,66 +196,64 @@ if min(before) < 245:
 if max(after) - min(after) < 50:
     raise SystemExit(f"expected Candle background to change to a chromatic color, got before={before} after={after}")
 PY
+}
 
-echo "validate: Open Calculator smoke (no title, menu, 7+8=15, 6x7=42, About and back)"
-run_smoke calc-math "$OPENCALC_APK" '0    waittext "AC" 8000
-0    assert notext "Calculator"
-0    assert notext "com.darkempire78"
-300  tap 390:30
-300  waittext "Settings" 4000
-0    assert text "About"
-0    assert text "Clear History"
-300  tap 58:507
-300  assert notext "Settings"
-300  tap 58:406
-300  tap 361:608
-300  tap 159:406
-300  tap 361:709
-0    waitidle 3000
-0    assert text "15"
-300  tap text "AC"
-300  tap text "6"
-300  tap text "×"
-300  tap text "7"
-300  tap text "="
-0    waitidle 3000
-0    assert text "42"
-300  tap id menuButton
-300  waittext "About" 4000
-300  tap text "About"
-500  waittext "GitHub" 5000
-0    assert text "Version 3.2.0 (53)"
-0    assert notext "AC"
-300  tap id about_back_button
-500  waittext "AC" 5000
-0    assert notext "GitHub"'
+run_suite() {
+  local mode="$1"
+  local tag="$2"
 
-echo "validate: Open Calculator smoke (settings view opens)"
-run_smoke calc-settings "$OPENCALC_APK" '0    waittext "AC" 8000
-300  tap 390:30
-300  waittext "Settings" 4000
-300  tap 302:176
-500  waittext "GENERAL" 5000'
+  echo "validate [$tag]: Weather Overview journey (switch to Fahrenheit and persist across restart)"
+  local weather_prefix="$WORK_DIR/prefix-weather-$tag"
+  run_journey_impl best-effort "$mode" "weather-set-$tag" "$WEATHER_APK" \
+    "tests/journeys/app.weatheroverview/fahrenheit-set.auto" "$weather_prefix"
+  run_journey_impl best-effort "$mode" "weather-reopen-$tag" "$WEATHER_APK" \
+    "tests/journeys/app.weatheroverview/fahrenheit-reopen.auto" "$weather_prefix"
 
-echo "validate: Currency smoke (menu -> Help -> back -> add BRL -> select BRL)"
-CURRENCY_UI="$WORK_DIR/currency-final.xml"
-run_smoke currency "$CURRENCY_APK" "0    waittext \"EUR\" 8000
-300  tap id android:id/home
-300  waittext \"Help\" 4000
-300  tap text \"Help\"
-500  waittext \"Simple currency conversion.\" 4000
-300  tap id android:id/home
-500  waittext \"EUR\" 4000
-300  tap id action_add
-500  waittext \"BRL\" 4000
-300  tap 200:242
-500  waittext \"Brasilian real\" 4000
-300  tap 200:506
-500  waitidle 3000
-0    assert text \"BRL\"
-0    assert text \"R\$\"
-0    dump ui $CURRENCY_UI"
-grep -q 'text="BRL" resource-id="org.billthefarmer.currency:id/name"' "$CURRENCY_UI" \
-  || fail "Currency did not switch active base currency to BRL"
+  echo "validate [$tag]: Meditation Timer journey (start/stop timer + create and relaunch)"
+  local med_prefix="$WORK_DIR/prefix-med-$tag"
+  run_journey_impl best-effort "$mode" "med-timer-$tag" "$MEDTIMER_APK" \
+    "tests/journeys/com.exner.tools.meditationtimer/timer-start-stop.auto" "$med_prefix"
+  run_journey_impl best-effort "$mode" "med-create-$tag" "$MEDTIMER_APK" \
+    "tests/journeys/com.exner.tools.meditationtimer/create-step1.auto" "$med_prefix"
+  run_journey_impl best-effort "$mode" "med-relaunch-$tag" "$MEDTIMER_APK" \
+    "tests/journeys/com.exner.tools.meditationtimer/create-relaunch.auto" "$med_prefix"
+
+  echo "validate [$tag]: Candle journey (color sliders + relaunch)"
+  local candle_prefix="$WORK_DIR/prefix-candle-$tag"
+  run_journey_impl best-effort "$mode" "candle-sliders-$tag" "$CANDLE_APK" \
+    "tests/journeys/com.elasticrock.candle/color-sliders.auto" "$candle_prefix"
+  verify_candle_pngs \
+    "$WORK_DIR/run-candle-sliders-$tag/candle-before.png" \
+    "$WORK_DIR/run-candle-sliders-$tag/candle-after.png"
+  run_journey_impl best-effort "$mode" "candle-relaunch-$tag" "$CANDLE_APK" \
+    "tests/journeys/com.elasticrock.candle/relaunch.auto" "$candle_prefix"
+
+  echo "validate [$tag]: Open Calculator journeys (math, menu, About, Settings, relaunch)"
+  local calc_prefix="$WORK_DIR/prefix-calc-$tag"
+  run_journey_impl strict "$mode" "calc-math-$tag" "$OPENCALC_APK" \
+    "tests/journeys/com.darkempire78.opencalculator/smoke-math-about.auto" "$calc_prefix"
+  run_journey_impl strict "$mode" "calc-settings-$tag" "$OPENCALC_APK" \
+    "tests/journeys/com.darkempire78.opencalculator/smoke-settings.auto" "$calc_prefix"
+  run_journey_impl strict "$mode" "calc-relaunch-$tag" "$OPENCALC_APK" \
+    "tests/journeys/com.darkempire78.opencalculator/relaunch-math.auto" "$calc_prefix"
+
+  echo "validate [$tag]: Currency journey (Help -> back -> add/select BRL -> relaunch persists BRL)"
+  local currency_prefix="$WORK_DIR/prefix-currency-$tag"
+  run_journey_impl strict "$mode" "currency-brl-$tag" "$CURRENCY_APK" \
+    "tests/journeys/org.billthefarmer.currency/help-and-brl.auto" "$currency_prefix"
+  grep -q 'text="BRL" resource-id="org.billthefarmer.currency:id/name"' \
+    "$WORK_DIR/run-currency-brl-$tag/currency-final.xml" \
+    || fail "Currency [$tag] did not switch active base currency to BRL"
+  run_journey_impl strict "$mode" "currency-relaunch-$tag" "$CURRENCY_APK" \
+    "tests/journeys/org.billthefarmer.currency/relaunch-brl.auto" "$currency_prefix"
+  grep -q 'text="BRL" resource-id="org.billthefarmer.currency:id/name"' \
+    "$WORK_DIR/run-currency-relaunch-$tag/currency-relaunch.xml" \
+    || fail "Currency [$tag] did not persist active base currency BRL across relaunch"
+}
+
+run_suite default jit
+if [ "$RUN_CGDIFF" = "1" ]; then
+  run_suite cgdiff cgdiff
+fi
 
 echo "validate: OK"

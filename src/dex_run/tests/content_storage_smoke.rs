@@ -235,6 +235,8 @@ fn builtin_bundle_stores_keys_and_values() {
         program
             .runtime
             .borrow()
+            .framework
+            .collections
             .list_entries
             .get(&map_identity_key(&set)),
         Some(&vec![key.clone()])
@@ -298,6 +300,8 @@ fn builtin_bundle_put_all_copies_source_entries() {
     program
         .runtime
         .borrow_mut()
+        .framework
+        .collections
         .bundle_entries
         .insert((map_identity_key(&source), key.clone()), parcelable.clone());
 
@@ -369,6 +373,8 @@ fn builtin_bundle_put_bundle_stores_nested_bundle_value() {
         program
             .runtime
             .borrow()
+            .framework
+            .collections
             .bundle_entries
             .get(&(map_identity_key(&bundle), "nested".to_owned())),
         Some(&nested)
@@ -391,6 +397,8 @@ fn builtin_bundle_put_bundle_stores_nested_bundle_value() {
         program
             .runtime
             .borrow()
+            .framework
+            .collections
             .bundle_entries
             .get(&(map_identity_key(&bundle), "nested".to_owned())),
         Some(&DexValue::Null)
@@ -1545,7 +1553,7 @@ fn aosp_sqlite_thread_ownership_reports_unimplemented_connection_wait_explicitly
         )))
     );
     assert_eq!(
-        program.runtime.borrow().current_guest_thread,
+        program.runtime.borrow().vm.current_guest_thread,
         DexValue::Reference(std::rc::Rc::from("Ljava/lang/Thread;:main"))
     );
     assert_eq!(sqlite_in_transaction(&program, &methods, &database), 1);
@@ -1586,7 +1594,7 @@ fn aosp_activity_thread_main_loop_uses_main_guest_thread_and_restores_worker() {
         program
             .dispatch_pending_main_loop(420, 760, 0)
             .expect("nested main loop should dispatch probe");
-        assert_eq!(program.runtime.borrow().current_guest_thread, worker);
+        assert_eq!(program.runtime.borrow().vm.current_guest_thread, worker);
     });
 
     assert_eq!(
@@ -1596,7 +1604,7 @@ fn aosp_activity_thread_main_loop_uses_main_guest_thread_and_restores_worker() {
         )))
     );
     assert_eq!(
-        program.runtime.borrow().current_guest_thread,
+        program.runtime.borrow().vm.current_guest_thread,
         DexValue::Reference(std::rc::Rc::from("Ljava/lang/Thread;:main"))
     );
 }
@@ -1841,6 +1849,8 @@ fn builtin_sqlite_pragma_table_info_uses_executed_schema() {
     let cursor_key = map_identity_key(&cursor);
     let runtime = program.runtime.borrow();
     let cursor_state = runtime
+        .framework
+        .storage
         .sqlite_cursors
         .get(&cursor_key)
         .expect("PRAGMA query should create cursor state");
@@ -1931,6 +1941,8 @@ fn builtin_sqlite_master_query_returns_recorded_views() {
     let cursor_key = map_identity_key(&cursor);
     let runtime = program.runtime.borrow();
     let cursor_state = runtime
+        .framework
+        .storage
         .sqlite_cursors
         .get(&cursor_key)
         .expect("sqlite_master query should create cursor state");
@@ -2032,6 +2044,8 @@ fn builtin_sqlite_temp_table_persists_for_database_object() {
     let cursor_key = map_identity_key(&cursor);
     let runtime = program.runtime.borrow();
     let cursor_state = runtime
+        .framework
+        .storage
         .sqlite_cursors
         .get(&cursor_key)
         .expect("temp table query should create cursor state");

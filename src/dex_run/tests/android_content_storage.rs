@@ -292,6 +292,7 @@ fn context_impl_get_external_files_dirs_returns_single_primary_volume_entry() {
         program
             .runtime
             .borrow()
+            .heap
             .array_entries
             .get_values(&map_identity_key(&array)),
         Some(vec![DexValue::Reference(std::rc::Rc::from(
@@ -999,6 +1000,8 @@ fn builtin_context_component_callbacks_are_tracked_by_context() {
         program
             .runtime
             .borrow()
+            .framework
+            .app
             .component_callbacks
             .get("reference:context"),
         Some(&vec![callback.clone()])
@@ -1013,6 +1016,8 @@ fn builtin_context_component_callbacks_are_tracked_by_context() {
     assert!(program
         .runtime
         .borrow()
+        .framework
+        .app
         .component_callbacks
         .get("reference:context")
         .is_none());
@@ -1225,6 +1230,8 @@ fn builtin_content_values_put_string_stores_value() {
         program
             .runtime
             .borrow()
+            .framework
+            .collections
             .content_values_entries
             .get(&("reference:content-values".to_owned(), "name".to_owned())),
         Some(&DexValue::String(std::rc::Rc::from("calculator")))
@@ -1233,6 +1240,8 @@ fn builtin_content_values_put_string_stores_value() {
         program
             .runtime
             .borrow()
+            .framework
+            .collections
             .content_values_entries
             .get(&("reference:content-values".to_owned(), "missing".to_owned())),
         Some(&DexValue::Null)
@@ -1275,16 +1284,24 @@ fn builtin_content_values_put_long_stores_value() {
         Some(DexExecutionResult::Void)
     );
     assert_eq!(
-        program.runtime.borrow().content_values_entries.get(&(
-            "reference:content-values".to_owned(),
-            "timestamp".to_owned()
-        )),
+        program
+            .runtime
+            .borrow()
+            .framework
+            .collections
+            .content_values_entries
+            .get(&(
+                "reference:content-values".to_owned(),
+                "timestamp".to_owned()
+            )),
         Some(&DexValue::Long(42))
     );
     assert_eq!(
         program
             .runtime
             .borrow()
+            .framework
+            .collections
             .content_values_entries
             .get(&("reference:content-values".to_owned(), "optional".to_owned())),
         Some(&DexValue::Null)

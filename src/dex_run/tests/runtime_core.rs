@@ -1567,6 +1567,7 @@ fn measured_cubic_cut_intrinsic_allocates_recorded_graphics_shapes_objects() {
         program
             .runtime
             .borrow()
+            .heap
             .array_entries
             .get_values(&key)
             .expect("array entries")
@@ -1666,6 +1667,8 @@ fn feature_distance_squared_intrinsic_matches_androidx_feature_mapping() {
         program
             .runtime
             .borrow_mut()
+            .framework
+            .collections
             .list_entries
             .insert(map_identity_key(&list), cubics);
         assert!(program.write_stored_instance_field(&feature, &cubics_field, list));
@@ -1814,6 +1817,7 @@ fn object_array_gap_insert_intrinsic_grows_and_shifts_entries() {
         program
             .runtime
             .borrow()
+            .heap
             .array_entries
             .get_values(&stored_key),
         Some(vec![first, second.clone(), second])
@@ -1901,6 +1905,7 @@ fn object_array_append_intrinsic_grows_writes_size_and_mod_count() {
         program
             .runtime
             .borrow()
+            .heap
             .array_entries
             .get_values(&stored_key),
         Some(vec![first, second])
@@ -2042,10 +2047,12 @@ fn slot_object_gap_ensure_intrinsic_moves_grows_and_updates_anchor_fields() {
     let group_key = map_identity_key(&stored_group_array);
     let runtime = program.runtime.borrow();
     let object_values = runtime
+        .heap
         .array_entries
         .get_values(&object_key)
         .expect("object array values");
     let group_values = runtime
+        .heap
         .array_entries
         .get_values(&group_key)
         .expect("group array values");
@@ -2177,6 +2184,7 @@ fn slot_object_update_intrinsic_replaces_current_slot_and_returns_previous_value
         program
             .runtime
             .borrow()
+            .heap
             .array_entries
             .get_values(&object_key),
         Some(vec![first, new, third])
@@ -2309,6 +2317,7 @@ fn slot_object_update_intrinsic_inserts_grows_gap_and_writes_new_slot() {
     let object_key = map_identity_key(&stored_object_array);
     let runtime = program.runtime.borrow();
     let object_values = runtime
+        .heap
         .array_entries
         .get_values(&object_key)
         .expect("object array values");
@@ -3298,6 +3307,7 @@ fn stores_filled_array_values_by_allocated_array_identity() {
         program
             .runtime
             .borrow()
+            .heap
             .array_entries
             .get_values(&array_key),
         Some(vec![
@@ -3330,6 +3340,7 @@ fn stores_new_array_length_by_allocated_array_identity() {
         program
             .runtime
             .borrow()
+            .heap
             .array_entries
             .get_values(&array_key),
         Some(vec![DexValue::Null, DexValue::Null, DexValue::Null])
@@ -3353,6 +3364,7 @@ fn stores_new_primitive_array_with_zero_values() {
         program
             .runtime
             .borrow()
+            .heap
             .array_entries
             .get_values(&array_key),
         Some(vec![DexValue::Int(0), DexValue::Int(0)])
@@ -3361,6 +3373,7 @@ fn stores_new_primitive_array_with_zero_values() {
         program
             .runtime
             .borrow()
+            .heap
             .array_entries
             .get_values(&float_array_key),
         Some(vec![DexValue::Int(0), DexValue::Int(0)])
@@ -3514,6 +3527,7 @@ fn art_object_inl_reference_fields_stay_out_of_allocated_object_store() {
     let runtime = program.runtime.borrow();
     assert_eq!(
         runtime
+            .heap
             .reference_fields
             .reference_field("Lexample/Object;.bootstrap", &signature),
         Some(&DexValue::Int(1))
@@ -3523,10 +3537,14 @@ fn art_object_inl_reference_fields_stay_out_of_allocated_object_store() {
         Some(DexValue::Int(1))
     );
     assert_eq!(
-        runtime.instance_fields.get_field(&owner_key, &signature),
+        runtime
+            .heap
+            .instance_fields
+            .get_field(&owner_key, &signature),
         None
     );
     assert!(runtime
+        .heap
         .instance_fields
         .iter_objects()
         .all(|(owner, _)| !owner.matches_key(&owner_key)));
@@ -3652,6 +3670,7 @@ fn art_inherited_field_iteration_skips_unset_shadow_slot_without_hiding_later_fi
     };
     let runtime = program.runtime.borrow();
     let fields = runtime
+        .heap
         .instance_fields
         .fields_of_object(object.id)
         .expect("allocated child should have fields");

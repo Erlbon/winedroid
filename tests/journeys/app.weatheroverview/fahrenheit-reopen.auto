@@ -1,0 +1,7 @@
+0    waitidle 8000
+0    assert text "℉"
+0    assert notext "℃"
+300  tap id action_settings
+500  waittext "Measure units" 5000
+0    assert text "Fahrenheit"
+0    assert notext "Celsius"

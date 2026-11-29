@@ -814,6 +814,7 @@ impl DexProgram {
             let value = self.annotation_element_dex_value(&element.value)?;
             self.runtime
                 .borrow_mut()
+                .heap
                 .annotation_elements
                 .insert((object_key.clone(), element.name.clone()), value);
         }
@@ -861,6 +862,7 @@ impl DexProgram {
         let receiver_key = map_identity_key(&invocation.arguments[0]);
         self.runtime
             .borrow()
+            .heap
             .annotation_elements
             .get(&(receiver_key, method.name.clone()))
             .cloned()
@@ -1024,6 +1026,7 @@ impl DexProgram {
             DexValue::Object(_) | DexValue::Reference(_) => self
                 .runtime
                 .borrow()
+                .heap
                 .array_entries
                 .get_by_value(value)
                 .map(RuntimeArray::to_dex_values),
@@ -1185,6 +1188,7 @@ impl DexProgram {
         )?;
         self.runtime
             .borrow_mut()
+            .heap
             .array_entries
             .insert(map_identity_key(&array), constructors);
 
@@ -1219,6 +1223,7 @@ impl DexProgram {
         )?;
         self.runtime
             .borrow_mut()
+            .heap
             .array_entries
             .insert(map_identity_key(&array), classes);
 
@@ -1236,6 +1241,7 @@ impl DexProgram {
         let parameters = self
             .runtime
             .borrow()
+            .heap
             .array_entries
             .get(parameter_key)?
             .to_dex_values();
@@ -1690,6 +1696,7 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .heap
             .unsafe_field_offsets
             .insert(offset, field);
 
@@ -1725,6 +1732,7 @@ impl DexProgram {
         let field = self
             .runtime
             .borrow()
+            .heap
             .unsafe_field_offsets
             .get(&offset)?
             .clone();
@@ -1776,6 +1784,7 @@ impl DexProgram {
         let field = self
             .runtime
             .borrow()
+            .heap
             .unsafe_field_offsets
             .get(&offset)?
             .clone();
@@ -1821,6 +1830,7 @@ impl DexProgram {
         let field = self
             .runtime
             .borrow()
+            .heap
             .unsafe_field_offsets
             .get(&offset)?
             .clone();
@@ -1863,6 +1873,7 @@ impl DexProgram {
         let field = self
             .runtime
             .borrow()
+            .heap
             .unsafe_field_offsets
             .get(&offset)?
             .clone();
@@ -1910,6 +1921,7 @@ impl DexProgram {
         let field = self
             .runtime
             .borrow()
+            .heap
             .unsafe_field_offsets
             .get(&offset)?
             .clone();

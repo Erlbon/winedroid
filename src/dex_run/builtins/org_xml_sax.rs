@@ -12,7 +12,14 @@ impl DexProgram {
 
         let invocation = invocation?;
         let key = map_identity_key(invocation.arguments.first()?);
-        let attributes = self.runtime.borrow().sax_attributes.get(&key).cloned()?;
+        let attributes = self
+            .runtime
+            .borrow()
+            .framework
+            .io_net
+            .sax_attributes
+            .get(&key)
+            .cloned()?;
 
         match (method.name.as_str(), method.proto.descriptor().as_str()) {
             ("getLength", "()I") => Some(DexExecutionResult::Int(attributes.len() as i32)),

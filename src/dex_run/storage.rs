@@ -27,7 +27,12 @@ impl DexProgram {
         instance_field_owner_key(&callback)?;
 
         let mut runtime = self.runtime.borrow_mut();
-        let callbacks = runtime.component_callbacks.entry(context_key).or_default();
+        let callbacks = runtime
+            .framework
+            .app
+            .component_callbacks
+            .entry(context_key)
+            .or_default();
 
         if !callbacks
             .iter()
@@ -48,7 +53,12 @@ impl DexProgram {
         let callback_key = instance_field_owner_key(&invocation.arguments[1])?;
 
         let mut runtime = self.runtime.borrow_mut();
-        let Some(callbacks) = runtime.component_callbacks.get_mut(&context_key) else {
+        let Some(callbacks) = runtime
+            .framework
+            .app
+            .component_callbacks
+            .get_mut(&context_key)
+        else {
             return Some(());
         };
         callbacks.retain(|callback| {
@@ -56,7 +66,11 @@ impl DexProgram {
         });
 
         if callbacks.is_empty() {
-            runtime.component_callbacks.remove(&context_key);
+            runtime
+                .framework
+                .app
+                .component_callbacks
+                .remove(&context_key);
         }
 
         Some(())
@@ -116,6 +130,8 @@ impl DexProgram {
         )));
         self.runtime
             .borrow_mut()
+            .framework
+            .storage
             .shared_preferences_storage_kinds
             .insert(map_identity_key(&preferences), storage);
 
@@ -133,6 +149,8 @@ impl DexProgram {
         let key = (map_identity_key(&intent), name.to_string());
         self.runtime
             .borrow_mut()
+            .framework
+            .app
             .intent_extras
             .insert(key, invocation.arguments[2].clone());
 
@@ -151,6 +169,8 @@ impl DexProgram {
         Some(
             self.runtime
                 .borrow()
+                .framework
+                .app
                 .intent_extras
                 .get(&key)
                 .cloned()
@@ -227,8 +247,8 @@ impl DexProgram {
         }
 
         let mut runtime = self.runtime.borrow_mut();
-        runtime.shared_preferences_entries = entries;
-        runtime.shared_preferences_storage_kinds = storage_kinds;
+        runtime.framework.storage.shared_preferences_entries = entries;
+        runtime.framework.storage.shared_preferences_storage_kinds = storage_kinds;
 
         Ok(())
     }
@@ -244,6 +264,8 @@ impl DexProgram {
         Some(i32::from(
             self.runtime
                 .borrow()
+                .framework
+                .storage
                 .shared_preferences_entries
                 .contains_key(&key),
         ))
@@ -264,6 +286,8 @@ impl DexProgram {
         if !self
             .runtime
             .borrow()
+            .framework
+            .storage
             .shared_preferences_storage_kinds
             .contains_key(&preferences_key)
         {
@@ -271,22 +295,27 @@ impl DexProgram {
         }
         let editor = {
             let mut runtime = self.runtime.borrow_mut();
-            let id = runtime.next_object_id;
-            runtime.next_object_id += 1;
+            let id = runtime.heap.next_object_id;
+            runtime.heap.next_object_id += 1;
             DexValue::Reference(std::rc::Rc::from(format!(
                 "Landroid/content/SharedPreferences$Editor;:{id}"
             )))
         };
         let editor_key = map_identity_key(&editor);
 
-        self.runtime.borrow_mut().shared_preferences_editors.insert(
-            editor_key,
-            SharedPreferencesEditorState {
-                preferences_key,
-                clear_first: false,
-                changes: Vec::new(),
-            },
-        );
+        self.runtime
+            .borrow_mut()
+            .framework
+            .storage
+            .shared_preferences_editors
+            .insert(
+                editor_key,
+                SharedPreferencesEditorState {
+                    preferences_key,
+                    clear_first: false,
+                    changes: Vec::new(),
+                },
+            );
 
         Some(editor)
     }
@@ -295,8 +324,13 @@ impl DexProgram {
         let key =
             self.shared_preferences_entry_key(&invocation.arguments[0], &invocation.arguments[1])?;
 
-        if let Some(DexValue::Int(value)) =
-            self.runtime.borrow().shared_preferences_entries.get(&key)
+        if let Some(DexValue::Int(value)) = self
+            .runtime
+            .borrow()
+            .framework
+            .storage
+            .shared_preferences_entries
+            .get(&key)
         {
             return Some(*value);
         }
@@ -311,7 +345,14 @@ impl DexProgram {
         let key =
             self.shared_preferences_entry_key(&invocation.arguments[0], &invocation.arguments[1])?;
 
-        if let Some(value) = self.runtime.borrow().shared_preferences_entries.get(&key) {
+        if let Some(value) = self
+            .runtime
+            .borrow()
+            .framework
+            .storage
+            .shared_preferences_entries
+            .get(&key)
+        {
             return match value {
                 DexValue::String(value) => Some(DexValue::String(value.clone())),
                 DexValue::Null => Some(DexValue::Null),
@@ -331,8 +372,13 @@ impl DexProgram {
         let key =
             self.shared_preferences_entry_key(&invocation.arguments[0], &invocation.arguments[1])?;
 
-        if let Some(DexValue::Int(value)) =
-            self.runtime.borrow().shared_preferences_entries.get(&key)
+        if let Some(DexValue::Int(value)) = self
+            .runtime
+            .borrow()
+            .framework
+            .storage
+            .shared_preferences_entries
+            .get(&key)
         {
             return Some(*value);
         }
@@ -344,8 +390,13 @@ impl DexProgram {
         let key =
             self.shared_preferences_entry_key(&invocation.arguments[0], &invocation.arguments[1])?;
 
-        if let Some(DexValue::Long(value)) =
-            self.runtime.borrow().shared_preferences_entries.get(&key)
+        if let Some(DexValue::Long(value)) = self
+            .runtime
+            .borrow()
+            .framework
+            .storage
+            .shared_preferences_entries
+            .get(&key)
         {
             return Some(*value);
         }
@@ -438,6 +489,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .storage
             .shared_preferences_editors
             .get_mut(&editor_key)?
             .changes
@@ -460,6 +513,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .storage
             .shared_preferences_editors
             .get_mut(&editor_key)?
             .changes
@@ -481,6 +536,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .storage
             .shared_preferences_editors
             .get_mut(&editor_key)?
             .clear_first = true;
@@ -512,29 +569,31 @@ impl DexProgram {
             let mut runtime = self.runtime.borrow_mut();
 
             if state.clear_first {
-                runtime
-                    .shared_preferences_entries
-                    .retain(|(preferences_key, _key), _value| {
-                        preferences_key != &state.preferences_key
-                    });
+                runtime.framework.storage.shared_preferences_entries.retain(
+                    |(preferences_key, _key), _value| preferences_key != &state.preferences_key,
+                );
             }
 
             for change in state.changes {
                 match change {
                     SharedPreferencesEditorChange::Put { key, value } => {
                         runtime
+                            .framework
+                            .storage
                             .shared_preferences_entries
                             .insert((state.preferences_key.clone(), key), value);
                     }
                     SharedPreferencesEditorChange::Remove { key } => {
                         runtime
+                            .framework
+                            .storage
                             .shared_preferences_entries
                             .remove(&(state.preferences_key.clone(), key));
                     }
                 }
             }
 
-            runtime.shared_preferences_entries.clone()
+            runtime.framework.storage.shared_preferences_entries.clone()
         };
 
         Some(self.persist_shared_preferences_entries(&entries))
@@ -545,7 +604,11 @@ impl DexProgram {
         editor_key: &str,
     ) -> Option<SharedPreferencesEditorState> {
         let mut runtime = self.runtime.borrow_mut();
-        let state = runtime.shared_preferences_editors.get_mut(editor_key)?;
+        let state = runtime
+            .framework
+            .storage
+            .shared_preferences_editors
+            .get_mut(editor_key)?;
         let applied = state.clone();
 
         state.clear_first = false;
@@ -561,6 +624,8 @@ impl DexProgram {
         let storage_kinds = self
             .runtime
             .borrow()
+            .framework
+            .storage
             .shared_preferences_storage_kinds
             .clone();
         if entries
@@ -730,6 +795,8 @@ impl DexProgram {
         if !self
             .runtime
             .borrow()
+            .framework
+            .storage
             .shared_preferences_storage_kinds
             .contains_key(&preferences_key)
         {

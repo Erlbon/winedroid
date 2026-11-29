@@ -28,6 +28,8 @@ fn libcore_array_deque_offer_appends_tail_entry_and_returns_true() {
         program
             .runtime
             .borrow()
+            .framework
+            .collections
             .list_entries
             .get(&map_identity_key(&deque))
             .cloned(),
@@ -90,6 +92,8 @@ fn builtin_list_iterator_at_supports_previous_and_next() {
     program
         .runtime
         .borrow_mut()
+        .framework
+        .collections
         .list_entries
         .insert(map_identity_key(&list), vec![first.clone(), second.clone()]);
 
@@ -165,6 +169,8 @@ fn builtin_iterator_remove_updates_backing_list() {
     program
         .runtime
         .borrow_mut()
+        .framework
+        .collections
         .list_entries
         .insert(list_key.clone(), vec![first.clone(), second.clone()]);
 
@@ -184,7 +190,13 @@ fn builtin_iterator_remove_updates_backing_list() {
         Some(DexExecutionResult::Void)
     );
     assert_eq!(
-        program.runtime.borrow().list_entries.get(&list_key),
+        program
+            .runtime
+            .borrow()
+            .framework
+            .collections
+            .list_entries
+            .get(&list_key),
         Some(&vec![second])
     );
 }
@@ -216,6 +228,8 @@ fn builtin_abstract_list_iterator_uses_list_entries() {
     program
         .runtime
         .borrow_mut()
+        .framework
+        .collections
         .list_entries
         .insert(map_identity_key(&list), vec![first.clone()]);
 
@@ -512,6 +526,8 @@ fn builtin_array_list_constructor_returns_void() {
         program
             .runtime
             .borrow()
+            .framework
+            .collections
             .list_entries
             .get(&map_identity_key(&empty_list)),
         Some(&Vec::<DexValue>::new())
@@ -530,6 +546,8 @@ fn builtin_array_list_constructor_returns_void() {
         program
             .runtime
             .borrow()
+            .framework
+            .collections
             .list_entries
             .get(&map_identity_key(&capacity_list)),
         Some(&Vec::<DexValue>::new())
@@ -549,6 +567,8 @@ fn builtin_array_list_constructor_returns_void() {
         program
             .runtime
             .borrow()
+            .framework
+            .collections
             .list_entries
             .get(&map_identity_key(&copy_on_write_list)),
         Some(&Vec::<DexValue>::new())
@@ -936,6 +956,7 @@ fn builtin_arrays_fill_long_range_updates_array_entries() {
         program
             .runtime
             .borrow()
+            .heap
             .array_entries
             .get_values(&map_identity_key(&array)),
         Some(vec![
@@ -980,6 +1001,8 @@ fn builtin_priority_queue_constructor_initializes_managed_collection() {
         program
             .runtime
             .borrow()
+            .framework
+            .collections
             .list_entries
             .get(&map_identity_key(&queue)),
         Some(&Vec::new())
@@ -1002,10 +1025,16 @@ fn builtin_priority_queue_size_reads_managed_collection_entries() {
         id: 44,
         class_descriptor: std::rc::Rc::from("Ljava/util/PriorityQueue;"),
     });
-    program.runtime.borrow_mut().list_entries.insert(
-        map_identity_key(&queue),
-        vec![DexValue::Int(1), DexValue::Int(2)],
-    );
+    program
+        .runtime
+        .borrow_mut()
+        .framework
+        .collections
+        .list_entries
+        .insert(
+            map_identity_key(&queue),
+            vec![DexValue::Int(1), DexValue::Int(2)],
+        );
 
     assert_eq!(
         program.invoke_builtin_method(&method, Some(&test_invocation(vec![queue]))),
@@ -1042,6 +1071,8 @@ fn builtin_priority_queue_add_stores_non_null_object_value() {
         program
             .runtime
             .borrow()
+            .framework
+            .collections
             .list_entries
             .get(&map_identity_key(&queue)),
         Some(&vec![value])
@@ -1084,10 +1115,16 @@ fn builtin_priority_queue_iterator_reads_managed_collection_entries() {
     });
     let first = DexValue::String(std::rc::Rc::from("first"));
     let second = DexValue::String(std::rc::Rc::from("second"));
-    program.runtime.borrow_mut().list_entries.insert(
-        map_identity_key(&queue),
-        vec![first.clone(), second.clone()],
-    );
+    program
+        .runtime
+        .borrow_mut()
+        .framework
+        .collections
+        .list_entries
+        .insert(
+            map_identity_key(&queue),
+            vec![first.clone(), second.clone()],
+        );
 
     let Some(DexExecutionResult::Value(iterator)) =
         program.invoke_builtin_method(&iterator_method, Some(&test_invocation(vec![queue])))
@@ -1150,6 +1187,7 @@ fn builtin_arrays_fill_int_range_updates_array_entries() {
         program
             .runtime
             .borrow()
+            .heap
             .array_entries
             .get_values(&map_identity_key(&array)),
         Some(vec![
@@ -1198,6 +1236,7 @@ fn builtin_arrays_sort_int_range_updates_array_entries() {
         program
             .runtime
             .borrow()
+            .heap
             .array_entries
             .get_values(&map_identity_key(&array)),
         Some(vec![
@@ -1253,6 +1292,7 @@ fn builtin_arrays_fill_object_range_updates_array_entries() {
         program
             .runtime
             .borrow()
+            .heap
             .array_entries
             .get_values(&map_identity_key(&array)),
         Some(vec![
@@ -1359,6 +1399,7 @@ fn builtin_arrays_copy_of_object_resizes_array_entries() {
         program
             .runtime
             .borrow()
+            .heap
             .array_entries
             .get_values(&map_identity_key(&grown)),
         Some(vec![left.clone(), right, DexValue::Null])
@@ -1367,6 +1408,7 @@ fn builtin_arrays_copy_of_object_resizes_array_entries() {
         program
             .runtime
             .borrow()
+            .heap
             .array_entries
             .get_values(&map_identity_key(&truncated)),
         Some(vec![left])
@@ -1405,6 +1447,7 @@ fn builtin_arrays_copy_of_int_resizes_array_entries() {
         program
             .runtime
             .borrow()
+            .heap
             .array_entries
             .get_values(&map_identity_key(&grown)),
         Some(vec![
@@ -1418,6 +1461,7 @@ fn builtin_arrays_copy_of_int_resizes_array_entries() {
         program
             .runtime
             .borrow()
+            .heap
             .array_entries
             .get_values(&map_identity_key(&truncated)),
         Some(vec![DexValue::Int(4)])
@@ -1456,6 +1500,7 @@ fn builtin_arrays_copy_of_long_resizes_array_entries() {
         program
             .runtime
             .borrow()
+            .heap
             .array_entries
             .get_values(&map_identity_key(&grown)),
         Some(vec![
@@ -1469,6 +1514,7 @@ fn builtin_arrays_copy_of_long_resizes_array_entries() {
         program
             .runtime
             .borrow()
+            .heap
             .array_entries
             .get_values(&map_identity_key(&truncated)),
         Some(vec![DexValue::Long(4)])
@@ -1667,10 +1713,16 @@ fn builtin_abstract_collection_to_array_uses_collection_storage() {
         .allocate_array("[Ljava/lang/Object;".to_owned(), 0)
         .expect("target array should allocate");
 
-    program.runtime.borrow_mut().list_entries.insert(
-        map_identity_key(&collection),
-        vec![first.clone(), second.clone()],
-    );
+    program
+        .runtime
+        .borrow_mut()
+        .framework
+        .collections
+        .list_entries
+        .insert(
+            map_identity_key(&collection),
+            vec![first.clone(), second.clone()],
+        );
 
     let Some(DexExecutionResult::Value(result)) =
         program.invoke_builtin_method(&to_array, Some(&test_invocation(vec![collection, target])))
@@ -1756,20 +1808,32 @@ fn java_array_list_add_all_at_inserts_projected_collection_values() {
     let target_key = map_identity_key(&target);
     let source_key = map_identity_key(&source);
 
-    program.runtime.borrow_mut().list_entries.insert(
-        target_key.clone(),
-        vec![
-            DexValue::String(std::rc::Rc::from("first")),
-            DexValue::String(std::rc::Rc::from("last")),
-        ],
-    );
-    program.runtime.borrow_mut().list_entries.insert(
-        source_key,
-        vec![
-            DexValue::String(std::rc::Rc::from("middle-a")),
-            DexValue::String(std::rc::Rc::from("middle-b")),
-        ],
-    );
+    program
+        .runtime
+        .borrow_mut()
+        .framework
+        .collections
+        .list_entries
+        .insert(
+            target_key.clone(),
+            vec![
+                DexValue::String(std::rc::Rc::from("first")),
+                DexValue::String(std::rc::Rc::from("last")),
+            ],
+        );
+    program
+        .runtime
+        .borrow_mut()
+        .framework
+        .collections
+        .list_entries
+        .insert(
+            source_key,
+            vec![
+                DexValue::String(std::rc::Rc::from("middle-a")),
+                DexValue::String(std::rc::Rc::from("middle-b")),
+            ],
+        );
 
     assert_eq!(
         program
@@ -1782,7 +1846,13 @@ fn java_array_list_add_all_at_inserts_projected_collection_values() {
         Some(DexExecutionResult::Int(1))
     );
     assert_eq!(
-        program.runtime.borrow().list_entries.get(&target_key),
+        program
+            .runtime
+            .borrow()
+            .framework
+            .collections
+            .list_entries
+            .get(&target_key),
         Some(&vec![
             DexValue::String(std::rc::Rc::from("first")),
             DexValue::String(std::rc::Rc::from("middle-a")),
@@ -1834,14 +1904,20 @@ fn builtin_array_list_sub_list_clear_removes_parent_range() {
     let list = program.allocate_object("Ljava/util/ArrayList;".to_owned());
     let list_key = map_identity_key(&list);
 
-    program.runtime.borrow_mut().list_entries.insert(
-        list_key.clone(),
-        vec![
-            DexValue::String(std::rc::Rc::from("first")),
-            DexValue::String(std::rc::Rc::from("middle")),
-            DexValue::String(std::rc::Rc::from("last")),
-        ],
-    );
+    program
+        .runtime
+        .borrow_mut()
+        .framework
+        .collections
+        .list_entries
+        .insert(
+            list_key.clone(),
+            vec![
+                DexValue::String(std::rc::Rc::from("first")),
+                DexValue::String(std::rc::Rc::from("middle")),
+                DexValue::String(std::rc::Rc::from("last")),
+            ],
+        );
 
     let Some(DexExecutionResult::Value(slice)) = program.invoke_builtin_method(
         &sub_list,
@@ -1876,7 +1952,13 @@ fn builtin_array_list_sub_list_clear_removes_parent_range() {
         Some(DexExecutionResult::Int(0))
     );
     assert_eq!(
-        program.runtime.borrow().list_entries.get(&list_key),
+        program
+            .runtime
+            .borrow()
+            .framework
+            .collections
+            .list_entries
+            .get(&list_key),
         Some(&vec![DexValue::String(std::rc::Rc::from("first"))])
     );
 }
@@ -2069,6 +2151,8 @@ fn java_array_list_collection_constructor_accepts_collections_empty_list() {
         program
             .runtime
             .borrow()
+            .framework
+            .collections
             .list_entries
             .get(&map_identity_key(&target)),
         Some(&Vec::<DexValue>::new())
@@ -2153,6 +2237,8 @@ fn builtin_list_remove_removes_managed_array_list_value() {
     program
         .runtime
         .borrow_mut()
+        .framework
+        .collections
         .list_entries
         .insert(map_identity_key(&list), vec![first.clone(), second.clone()]);
 
@@ -2271,6 +2357,8 @@ fn builtin_collections_binary_search_uses_preference_order_field() {
     program
         .runtime
         .borrow_mut()
+        .framework
+        .collections
         .list_entries
         .insert(map_identity_key(&list), vec![first, last]);
 
@@ -2307,21 +2395,21 @@ fn builtin_collections_sort_orders_strings_and_preferences() {
     assert!(program.write_stored_instance_field(&last, &order_field, DexValue::Int(30)));
     {
         let mut runtime = program.runtime.borrow_mut();
-        runtime.list_entries.insert(
+        runtime.framework.collections.list_entries.insert(
             map_identity_key(&string_list),
             vec![
                 DexValue::String(std::rc::Rc::from("beta")),
                 DexValue::String(std::rc::Rc::from("alpha")),
             ],
         );
-        runtime.list_entries.insert(
+        runtime.framework.collections.list_entries.insert(
             map_identity_key(&nullable_comparator_list),
             vec![
                 DexValue::String(std::rc::Rc::from("gamma")),
                 DexValue::String(std::rc::Rc::from("alpha")),
             ],
         );
-        runtime.list_entries.insert(
+        runtime.framework.collections.list_entries.insert(
             map_identity_key(&preference_list),
             vec![last.clone(), first.clone()],
         );
@@ -2341,7 +2429,11 @@ fn builtin_collections_sort_orders_strings_and_preferences() {
 
     let runtime = program.runtime.borrow();
     assert_eq!(
-        runtime.list_entries.get(&map_identity_key(&string_list)),
+        runtime
+            .framework
+            .collections
+            .list_entries
+            .get(&map_identity_key(&string_list)),
         Some(&vec![
             DexValue::String(std::rc::Rc::from("alpha")),
             DexValue::String(std::rc::Rc::from("beta")),
@@ -2349,6 +2441,8 @@ fn builtin_collections_sort_orders_strings_and_preferences() {
     );
     assert_eq!(
         runtime
+            .framework
+            .collections
             .list_entries
             .get(&map_identity_key(&preference_list)),
         Some(&vec![first, last])
@@ -2365,6 +2459,8 @@ fn builtin_collections_sort_orders_strings_and_preferences() {
         program
             .runtime
             .borrow()
+            .framework
+            .collections
             .list_entries
             .get(&map_identity_key(&nullable_comparator_list)),
         Some(&vec![
@@ -2441,12 +2537,20 @@ fn snapshots_androidx_preference_tree_in_order() {
     program
         .runtime
         .borrow_mut()
+        .framework
+        .collections
         .list_entries
         .insert(map_identity_key(&root_children), vec![category.clone()]);
-    program.runtime.borrow_mut().list_entries.insert(
-        map_identity_key(&category_children),
-        vec![preference.clone()],
-    );
+    program
+        .runtime
+        .borrow_mut()
+        .framework
+        .collections
+        .list_entries
+        .insert(
+            map_identity_key(&category_children),
+            vec![preference.clone()],
+        );
 
     assert_eq!(
         program.preference_snapshot(),
@@ -2519,6 +2623,8 @@ fn snapshots_two_state_preference_checked_state() {
     program
         .runtime
         .borrow_mut()
+        .framework
+        .collections
         .list_entries
         .insert(map_identity_key(&root_children), vec![toggle.clone()]);
 
@@ -2599,6 +2705,8 @@ fn snapshots_list_preference_entries_and_values() {
     program
         .runtime
         .borrow_mut()
+        .framework
+        .collections
         .list_entries
         .insert(map_identity_key(&root_children), vec![preference.clone()]);
 
@@ -2626,10 +2734,16 @@ fn snapshots_list_preference_entries_and_values() {
 fn collections_reverse_reverses_list_entries_in_place() {
     let program = DexProgram::new(Vec::new());
     let list = program.allocate_object("Ljava/util/ArrayList;".to_owned());
-    program.runtime.borrow_mut().list_entries.insert(
-        map_identity_key(&list),
-        vec![DexValue::Int(1), DexValue::Int(2), DexValue::Int(3)],
-    );
+    program
+        .runtime
+        .borrow_mut()
+        .framework
+        .collections
+        .list_entries
+        .insert(
+            map_identity_key(&list),
+            vec![DexValue::Int(1), DexValue::Int(2), DexValue::Int(3)],
+        );
     let method = DexMethodId {
         class_descriptor: "Ljava/util/Collections;".to_owned(),
         name: "reverse".to_owned(),
@@ -2648,6 +2762,8 @@ fn collections_reverse_reverses_list_entries_in_place() {
         program
             .runtime
             .borrow()
+            .framework
+            .collections
             .list_entries
             .get(&map_identity_key(&list)),
         Some(&vec![DexValue::Int(3), DexValue::Int(2), DexValue::Int(1)])

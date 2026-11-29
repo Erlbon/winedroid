@@ -1,0 +1,5 @@
+0    waittext "Basic 1 - Arriving" 10000
+300  tap 388:725
+500  waittext "Create" 5000
+300  tap 350:724
+500  waitidle 3000

@@ -926,15 +926,21 @@ fn popup_window_available_height_uses_custom_display_visible_frame_and_anchor_ge
     program
         .runtime
         .borrow_mut()
+        .framework
+        .view
         .view_parents
         .insert(map_identity_key(&anchor), parent.clone());
     {
         let mut runtime = program.runtime.borrow_mut();
-        runtime.runtime_view_roots.push(DexRuntimeViewRoot {
-            view_key: map_identity_key(&parent),
-            class_descriptor: "Landroid/view/ViewGroup;".to_owned(),
-        });
-        runtime.window_visible_frame = Some((360, 700));
+        runtime
+            .framework
+            .view
+            .runtime_view_roots
+            .push(DexRuntimeViewRoot {
+                view_key: map_identity_key(&parent),
+                class_descriptor: "Landroid/view/ViewGroup;".to_owned(),
+            });
+        runtime.framework.view.window_visible_frame = Some((360, 700));
     }
 
     let invocation = |ignore_bottom_decorations| {

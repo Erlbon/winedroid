@@ -1,0 +1,193 @@
+use std::rc::Rc;
+
+use crate::dex_interpreter::{DexExecutionResult, DexValue};
+use crate::error::Result;
+use crate::framework::{FrameworkCall, FrameworkClassSpec, MethodSpec, ACC_ABSTRACT, ACC_PUBLIC};
+
+// cite: frameworks-base Uri.java#Uri, parse, getScheme, getQuery, getFragment, getHost, getAuthority, getPath, getLastPathSegment, getPathSegments, getQueryParameterNames, getQueryParameters, getQueryParameter, toString
+pub(crate) const CLASSES: &[FrameworkClassSpec] = &[FrameworkClassSpec {
+    descriptor: "Landroid/net/Uri;",
+    superclass: Some("Ljava/lang/Object;"),
+    interfaces: &["Landroid/os/Parcelable;", "Ljava/lang/Comparable;"],
+    modifiers: ACC_PUBLIC | ACC_ABSTRACT,
+    new_instance: None,
+    enum_constants: &[],
+    static_fields: &[],
+    instance_fields: &[],
+    methods: &[
+        MethodSpec {
+            name: "parse",
+            proto: "(Ljava/lang/String;)Landroid/net/Uri;",
+            handler: parse,
+        },
+        MethodSpec {
+            name: "getScheme",
+            proto: "()Ljava/lang/String;",
+            handler: get_component,
+        },
+        MethodSpec {
+            name: "getQuery",
+            proto: "()Ljava/lang/String;",
+            handler: get_component,
+        },
+        MethodSpec {
+            name: "getFragment",
+            proto: "()Ljava/lang/String;",
+            handler: get_component,
+        },
+        MethodSpec {
+            name: "getHost",
+            proto: "()Ljava/lang/String;",
+            handler: get_component,
+        },
+        MethodSpec {
+            name: "getAuthority",
+            proto: "()Ljava/lang/String;",
+            handler: get_component,
+        },
+        MethodSpec {
+            name: "getPath",
+            proto: "()Ljava/lang/String;",
+            handler: get_component,
+        },
+        MethodSpec {
+            name: "getLastPathSegment",
+            proto: "()Ljava/lang/String;",
+            handler: get_component,
+        },
+        MethodSpec {
+            name: "getPathSegments",
+            proto: "()Ljava/util/List;",
+            handler: get_path_segments,
+        },
+        MethodSpec {
+            name: "getQueryParameterNames",
+            proto: "()Ljava/util/Set;",
+            handler: get_query_parameter_names,
+        },
+        MethodSpec {
+            name: "getQueryParameters",
+            proto: "(Ljava/lang/String;)Ljava/util/List;",
+            handler: get_query_parameters,
+        },
+        MethodSpec {
+            name: "getQueryParameter",
+            proto: "(Ljava/lang/String;)Ljava/lang/String;",
+            handler: get_query_parameter,
+        },
+        MethodSpec {
+            name: "toString",
+            proto: "()Ljava/lang/String;",
+            handler: to_string,
+        },
+    ],
+}];
+
+fn parse(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .fw_parse_uri(invocation)
+        .map(DexExecutionResult::Value))
+}
+
+fn get_component(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    let component = match call.method().name.as_str() {
+        "getScheme" => "scheme",
+        "getQuery" => "query",
+        "getFragment" => "fragment",
+        "getHost" => "host",
+        "getAuthority" => "authority",
+        "getPath" => "path",
+        "getLastPathSegment" => "lastPathSegment",
+        _ => return Ok(None),
+    };
+    Ok(call
+        .program()
+        .fw_uri_component(invocation, component)
+        .map(DexExecutionResult::Value))
+}
+
+fn get_path_segments(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .fw_uri_path_segments(invocation)
+        .map(DexExecutionResult::Value))
+}
+
+fn get_query_parameter_names(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    let Some(pairs) = call.program().fw_uri_query_pairs(invocation) else {
+        return Ok(None);
+    };
+    let mut names = Vec::new();
+    for (name, _) in pairs {
+        let value = DexValue::String(Rc::from(name));
+        if !names.contains(&value) {
+            names.push(value);
+        }
+    }
+    let set = call.alloc_object("Ljava/util/LinkedHashSet;");
+    let key = call.value_identity_key(&set);
+    call.collections_mut().list_entries.insert(key, names);
+    Ok(Some(DexExecutionResult::Value(set)))
+}
+
+fn get_query_parameters(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    let Some(DexValue::String(wanted)) = invocation.arguments.get(1) else {
+        return Ok(None);
+    };
+    let Some(pairs) = call.program().fw_uri_query_pairs(invocation) else {
+        return Ok(None);
+    };
+    let values: Vec<DexValue> = pairs
+        .into_iter()
+        .filter(|(name, _)| name.as_str() == wanted.as_ref())
+        .map(|(_, value)| DexValue::String(Rc::from(value)))
+        .collect();
+    let list = call.alloc_object("Ljava/util/ArrayList;");
+    let key = call.value_identity_key(&list);
+    call.collections_mut().list_entries.insert(key, values);
+    Ok(Some(DexExecutionResult::Value(list)))
+}
+
+fn get_query_parameter(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    let Some(DexValue::String(wanted)) = invocation.arguments.get(1) else {
+        return Ok(None);
+    };
+    let Some(pairs) = call.program().fw_uri_query_pairs(invocation) else {
+        return Ok(None);
+    };
+    let value = pairs
+        .into_iter()
+        .find(|(name, _)| name.as_str() == wanted.as_ref())
+        .map(|(_, value)| DexValue::String(Rc::from(value)))
+        .unwrap_or(DexValue::Null);
+    Ok(Some(DexExecutionResult::Value(value)))
+}
+
+fn to_string(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .fw_uri_to_string(invocation)
+        .map(DexExecutionResult::Value))
+}

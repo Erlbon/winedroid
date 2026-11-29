@@ -335,6 +335,8 @@ impl DexProgram {
         let database = self
             .runtime
             .borrow()
+            .framework
+            .storage
             .sqlite_statement_database
             .get(&map_identity_key(statement_ref))
             .cloned()?;
@@ -359,6 +361,8 @@ impl DexProgram {
         let database = self
             .runtime
             .borrow()
+            .framework
+            .storage
             .sqlite_statement_database
             .get(&map_identity_key(statement_ref))
             .cloned()?;
@@ -414,7 +418,9 @@ impl DexProgram {
         let mut entries = Vec::new();
         {
             let runtime = self.runtime.borrow();
-            for ((content_values_key, entry_key), value) in &runtime.content_values_entries {
+            for ((content_values_key, entry_key), value) in
+                &runtime.framework.collections.content_values_entries
+            {
                 if content_values_key != &values_key {
                     continue;
                 }
@@ -512,7 +518,11 @@ impl DexProgram {
             DexValue::Null | DexValue::Int(0) => Some(Vec::new()),
             DexValue::Object(_) | DexValue::Reference(_) => {
                 let runtime = self.runtime.borrow();
-                let values = runtime.array_entries.get_by_value(value)?.to_dex_values();
+                let values = runtime
+                    .heap
+                    .array_entries
+                    .get_by_value(value)?
+                    .to_dex_values();
 
                 values.iter().map(dex_value_to_sqlite_value).collect()
             }
@@ -527,6 +537,8 @@ impl DexProgram {
     pub(super) fn sqlite_statement_sql(&self, statement: &DexValue) -> Option<String> {
         self.runtime
             .borrow()
+            .framework
+            .storage
             .sqlite_statement_sql
             .get(&map_identity_key(statement))
             .cloned()
@@ -790,7 +802,7 @@ impl DexProgram {
         // cite: frameworks-base SQLiteDatabase.java#mThreadSession, getThreadSession
         SqliteSessionKey {
             database: map_identity_key(database),
-            thread: map_identity_key(&self.runtime.borrow().current_guest_thread),
+            thread: map_identity_key(&self.runtime.borrow().vm.current_guest_thread),
         }
     }
 
@@ -929,6 +941,8 @@ impl DexProgram {
         if let Some(path) = self
             .runtime
             .borrow()
+            .framework
+            .storage
             .sqlite_database_paths
             .get(&key)
             .cloned()
@@ -1044,11 +1058,15 @@ impl DexProgram {
         let old_path = self
             .runtime
             .borrow()
+            .framework
+            .storage
             .sqlite_database_paths
             .get(&key)
             .cloned();
         self.runtime
             .borrow_mut()
+            .framework
+            .storage
             .sqlite_database_paths
             .insert(key.clone(), path.to_path_buf());
         let was_guest = self
@@ -1074,11 +1092,15 @@ impl DexProgram {
         let old_path = self
             .runtime
             .borrow()
+            .framework
+            .storage
             .sqlite_database_paths
             .get(&key)
             .cloned();
         self.runtime
             .borrow_mut()
+            .framework
+            .storage
             .sqlite_database_paths
             .insert(key.clone(), display_path.to_path_buf());
         let was_guest = self
@@ -1103,7 +1125,8 @@ impl DexProgram {
         let owner_key = instance_field_owner_key(statement_ref)?;
         let runtime = self.runtime.borrow();
 
-        for ((bind_owner_key, index), value) in runtime.sqlite_bind_values.iter() {
+        for ((bind_owner_key, index), value) in runtime.framework.storage.sqlite_bind_values.iter()
+        {
             if bind_owner_key != &owner_key {
                 continue;
             }

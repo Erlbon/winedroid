@@ -41,7 +41,14 @@ macro_rules! rt_float_field {
 
 impl DexProgram {
     pub(in crate::dex_run) fn view_snapshot(&self) -> DexViewSnapshot {
-        let active_activity = self.runtime.borrow().activity_stack.last().cloned();
+        let active_activity = self
+            .runtime
+            .borrow()
+            .framework
+            .app
+            .activity_stack
+            .last()
+            .cloned();
         let content_layout_start = active_activity
             .as_ref()
             .map(|activity| activity.content_layout_start)
@@ -59,9 +66,15 @@ impl DexProgram {
             .map(|activity| self.context_theme_style_snapshot(&activity.receiver))
             .unwrap_or_default();
         let runtime = self.runtime.borrow();
-        let focused_view_key = runtime.focused_view.as_ref().map(map_identity_key);
+        let focused_view_key = runtime
+            .framework
+            .view
+            .focused_view
+            .as_ref()
+            .map(map_identity_key);
 
-        let content_layouts = runtime.content_layouts[content_layout_start..].to_vec();
+        let content_layouts =
+            runtime.framework.app.content_layouts[content_layout_start..].to_vec();
         drop(runtime);
         let inflated_layouts = self.attached_inflated_layout_ids();
         let dynamic_children = self.dynamic_container_children_snapshot();
@@ -78,29 +91,33 @@ impl DexProgram {
             resource_ui_mode: self.config.android_configuration_ui_mode(),
             resource_display_width: display_size.width() as u16,
             resource_display_height: display_size.height() as u16,
-            runtime_view_roots: runtime.runtime_view_roots[runtime_view_root_start..].to_vec(),
+            runtime_view_roots: runtime.framework.view.runtime_view_roots
+                [runtime_view_root_start..]
+                .to_vec(),
             runtime_canvas_frames: runtime_canvas_frame_snapshot(&runtime),
-            view_lookup_ids: runtime.view_lookup_ids[view_lookup_start..].to_vec(),
+            view_lookup_ids: runtime.framework.view.view_lookup_ids[view_lookup_start..].to_vec(),
             view_texts: view_field_snapshot.texts,
             view_text_cursors: view_field_snapshot.cursors,
             view_images: view_field_snapshot.images,
             view_visibilities: view_field_snapshot.visibilities,
-            click_listeners: click_listener_snapshot(&runtime.view_click_listeners),
+            click_listeners: click_listener_snapshot(&runtime.framework.view.view_click_listeners),
             declared_on_click_handlers: declared_on_click_snapshot(
-                &runtime.view_declared_on_click_handlers,
+                &runtime.framework.view.view_declared_on_click_handlers,
             ),
-            adapter_rows: adapter_rows_snapshot(&runtime.adapter_rows),
+            adapter_rows: adapter_rows_snapshot(&runtime.framework.view.adapter_rows),
             dynamic_children,
             activity_overlays: activity_overlays_snapshot(&runtime),
             dialog_overlays: dialog_overlays_snapshot(&runtime),
-            action_bar_title: runtime.action_bar_title.clone(),
+            action_bar_title: runtime.framework.app.action_bar_title.clone(),
             action_bar_nav_icon: runtime
+                .framework
+                .app
                 .action_bar_nav_icon
                 .and_then(|id| u32::try_from(id).ok()),
-            action_bar_overflow_open: runtime.action_bar_overflow_open,
-            action_bar_present: runtime.action_bar_present,
-            action_bar_home_as_up: runtime.action_bar_home_as_up,
-            options_menu: options_menu_snapshot(&runtime.options_menu),
+            action_bar_overflow_open: runtime.framework.app.action_bar_overflow_open,
+            action_bar_present: runtime.framework.app.action_bar_present,
+            action_bar_home_as_up: runtime.framework.app.action_bar_home_as_up,
+            options_menu: options_menu_snapshot(&runtime.framework.app.options_menu),
         }
     }
 
@@ -115,12 +132,14 @@ impl DexProgram {
     pub(in crate::dex_run) fn dialog_content_layouts(&self) -> Vec<i32> {
         let runtime = self.runtime.borrow();
         let dialog_content_layout_start = runtime
+            .framework
+            .app
             .activity_stack
             .last()
             .map(|activity| activity.dialog_content_layout_start)
             .unwrap_or(0);
 
-        runtime.dialog_content_layouts[dialog_content_layout_start..].to_vec()
+        runtime.framework.app.dialog_content_layouts[dialog_content_layout_start..].to_vec()
     }
 
     pub(in crate::dex_run) fn preference_snapshot(&self) -> Vec<DexPreferenceSnapshot> {
@@ -131,6 +150,8 @@ impl DexProgram {
 
         let runtime = self.runtime.borrow();
         let min_object_id = runtime
+            .framework
+            .app
             .activity_stack
             .last()
             .map(|activity| activity.object_start)
@@ -175,7 +196,13 @@ impl DexProgram {
                 "Preference click method was not found\nclass: {class_descriptor}\nnext missing primitive: AndroidX Preference click dispatch"
             )));
         };
-        let dialog_count = self.runtime.borrow().active_dialog_overlays.len();
+        let dialog_count = self
+            .runtime
+            .borrow()
+            .framework
+            .app
+            .active_dialog_overlays
+            .len();
         let result = self.execute_method(None, &resolved, Some(&[preference]), depth + 1)?;
 
         match result {
@@ -210,6 +237,8 @@ impl DexProgram {
     fn preference_value(&self, preference_key: &str) -> Option<DexValue> {
         let runtime = self.runtime.borrow();
         let min_object_id = runtime
+            .framework
+            .app
             .activity_stack
             .last()
             .map(|activity| activity.object_start)
@@ -236,7 +265,15 @@ impl DexProgram {
         if !self.descriptor_matches_type(class_descriptor, "Landroidx/preference/ListPreference;") {
             return Ok(());
         }
-        if self.runtime.borrow().active_dialog_overlays.len() != dialog_count_before_click {
+        if self
+            .runtime
+            .borrow()
+            .framework
+            .app
+            .active_dialog_overlays
+            .len()
+            != dialog_count_before_click
+        {
             return Ok(());
         }
 
@@ -308,16 +345,22 @@ impl DexProgram {
         let mut runtime = self.runtime.borrow_mut();
         let dialog_key = format!("androidx-preference-list-dialog:{preference_key}");
         runtime
+            .framework
+            .app
             .active_dialog_overlays
             .retain(|dialog| dialog.dialog_key != dialog_key);
-        runtime.active_dialog_overlays.push(RuntimeDialogOverlay {
-            dialog_key,
-            title,
-            content_layouts: Vec::new(),
-            items,
-            buttons: Vec::new(),
-            input_value: None,
-        });
+        runtime
+            .framework
+            .app
+            .active_dialog_overlays
+            .push(RuntimeDialogOverlay {
+                dialog_key,
+                title,
+                content_layouts: Vec::new(),
+                items,
+                buttons: Vec::new(),
+                input_value: None,
+            });
 
         Ok(())
     }
@@ -333,7 +376,15 @@ impl DexProgram {
         {
             return Ok(());
         }
-        if self.runtime.borrow().active_dialog_overlays.len() != dialog_count_before_click {
+        if self
+            .runtime
+            .borrow()
+            .framework
+            .app
+            .active_dialog_overlays
+            .len()
+            != dialog_count_before_click
+        {
             return Ok(());
         }
 
@@ -359,29 +410,35 @@ impl DexProgram {
         let mut runtime = self.runtime.borrow_mut();
         let dialog_key = format!("androidx-preference-edit-dialog:{preference_key}");
         runtime
+            .framework
+            .app
             .active_dialog_overlays
             .retain(|dialog| dialog.dialog_key != dialog_key);
-        runtime.active_dialog_overlays.push(RuntimeDialogOverlay {
-            dialog_key,
-            title,
-            content_layouts: Vec::new(),
-            items: Vec::new(),
-            buttons: vec![
-                RuntimeDialogButton {
-                    text: "Cancel".to_owned(),
-                    enabled: true,
-                    action: RuntimeDialogButtonAction::Dismiss,
-                },
-                RuntimeDialogButton {
-                    text: "OK".to_owned(),
-                    enabled: true,
-                    action: RuntimeDialogButtonAction::CommitEditTextPreference {
-                        preference_key: preference_key.to_owned(),
+        runtime
+            .framework
+            .app
+            .active_dialog_overlays
+            .push(RuntimeDialogOverlay {
+                dialog_key,
+                title,
+                content_layouts: Vec::new(),
+                items: Vec::new(),
+                buttons: vec![
+                    RuntimeDialogButton {
+                        text: "Cancel".to_owned(),
+                        enabled: true,
+                        action: RuntimeDialogButtonAction::Dismiss,
                     },
-                },
-            ],
-            input_value: Some(current_value.unwrap_or_default()),
-        });
+                    RuntimeDialogButton {
+                        text: "OK".to_owned(),
+                        enabled: true,
+                        action: RuntimeDialogButtonAction::CommitEditTextPreference {
+                            preference_key: preference_key.to_owned(),
+                        },
+                    },
+                ],
+                input_value: Some(current_value.unwrap_or_default()),
+            });
 
         Ok(())
     }
@@ -393,6 +450,8 @@ impl DexProgram {
     ) -> i32 {
         let mut runtime = self.runtime.borrow_mut();
         let Some(dialog) = runtime
+            .framework
+            .app
             .active_dialog_overlays
             .iter_mut()
             .rev()
@@ -552,6 +611,8 @@ impl DexProgram {
     pub(in crate::dex_run) fn active_activity_start(&self) -> Option<RuntimeActivityStart> {
         self.runtime
             .borrow()
+            .framework
+            .app
             .activity_stack
             .last()
             .map(|activity| RuntimeActivityStart {
@@ -589,19 +650,23 @@ impl DexProgram {
         {
             let mut runtime = self.runtime.borrow_mut();
             let chrome = crate::dex_run::runtime::SavedActivityChrome {
-                action_bar_title: runtime.action_bar_title.take(),
-                action_bar_nav_icon: runtime.action_bar_nav_icon.take(),
-                action_bar_nav_click: runtime.action_bar_nav_click.take(),
-                action_bar_present: std::mem::take(&mut runtime.action_bar_present),
-                action_bar_home_as_up: std::mem::take(&mut runtime.action_bar_home_as_up),
-                options_menu: std::mem::take(&mut runtime.options_menu),
-                inflated_preferences: std::mem::take(&mut runtime.inflated_preferences),
+                action_bar_title: runtime.framework.app.action_bar_title.take(),
+                action_bar_nav_icon: runtime.framework.app.action_bar_nav_icon.take(),
+                action_bar_nav_click: runtime.framework.app.action_bar_nav_click.take(),
+                action_bar_present: std::mem::take(&mut runtime.framework.app.action_bar_present),
+                action_bar_home_as_up: std::mem::take(
+                    &mut runtime.framework.app.action_bar_home_as_up,
+                ),
+                options_menu: std::mem::take(&mut runtime.framework.app.options_menu),
+                inflated_preferences: std::mem::take(
+                    &mut runtime.framework.app.inflated_preferences,
+                ),
             };
-            if let Some(active) = runtime.activity_stack.last_mut() {
+            if let Some(active) = runtime.framework.app.activity_stack.last_mut() {
                 active.saved_chrome = Some(chrome);
             }
-            runtime.action_bar_overflow_open = false;
-            runtime.pending_fragment = None;
+            runtime.framework.app.action_bar_overflow_open = false;
+            runtime.framework.app.pending_fragment = None;
         }
         {
             let _span = trace::span("runtime", "ensure Application initialized");
@@ -797,6 +862,8 @@ impl DexProgram {
         let callback = invocation.arguments[1].clone();
         let mut runtime = self.runtime.borrow_mut();
         let callbacks = runtime
+            .framework
+            .app
             .activity_lifecycle_callbacks
             .entry(activity_key)
             .or_default();
@@ -818,6 +885,8 @@ impl DexProgram {
         let callbacks = self
             .runtime
             .borrow()
+            .framework
+            .app
             .activity_lifecycle_callbacks
             .get(&activity_key)
             .cloned()
@@ -906,19 +975,19 @@ impl DexProgram {
         self.reset_window_decor_tree();
 
         let mut runtime = self.runtime.borrow_mut();
-        let object_start = runtime.next_object_id;
-        let content_layout_start = runtime.content_layouts.len();
-        let inflated_layout_start = runtime.inflated_layouts.len();
-        let dialog_content_layout_start = runtime.dialog_content_layouts.len();
-        let runtime_view_root_start = runtime.runtime_view_roots.len();
-        let view_lookup_start = runtime.view_lookup_ids.len();
-        let adapter_rows_snapshot = runtime.adapter_rows.clone();
-        let adapter_item_clicks_snapshot = runtime.adapter_item_clicks.clone();
+        let object_start = runtime.heap.next_object_id;
+        let content_layout_start = runtime.framework.app.content_layouts.len();
+        let inflated_layout_start = runtime.framework.app.inflated_layouts.len();
+        let dialog_content_layout_start = runtime.framework.app.dialog_content_layouts.len();
+        let runtime_view_root_start = runtime.framework.view.runtime_view_roots.len();
+        let view_lookup_start = runtime.framework.view.view_lookup_ids.len();
+        let adapter_rows_snapshot = runtime.framework.view.adapter_rows.clone();
+        let adapter_item_clicks_snapshot = runtime.framework.view.adapter_item_clicks.clone();
 
-        runtime.activity_receiver = Some(receiver.clone());
-        runtime.active_menu_overlays.clear();
-        runtime.active_dialog_overlays.clear();
-        runtime.activity_stack.push(RuntimeActivity {
+        runtime.framework.app.activity_receiver = Some(receiver.clone());
+        runtime.framework.app.active_menu_overlays.clear();
+        runtime.framework.app.active_dialog_overlays.clear();
+        runtime.framework.app.activity_stack.push(RuntimeActivity {
             class_descriptor,
             receiver,
             method_signature,
@@ -948,7 +1017,14 @@ impl DexProgram {
         let launcher = self.active_activity_receiver();
         self.start_activity_from_intent(invocation, depth)?;
         if let Some(launcher) = launcher {
-            if let Some(active) = self.runtime.borrow_mut().activity_stack.last_mut() {
+            if let Some(active) = self
+                .runtime
+                .borrow_mut()
+                .framework
+                .app
+                .activity_stack
+                .last_mut()
+            {
                 active.result_target = Some((launcher, request_code));
             }
         }
@@ -960,7 +1036,14 @@ impl DexProgram {
         result_code: i32,
         result_intent: Option<DexValue>,
     ) {
-        if let Some(active) = self.runtime.borrow_mut().activity_stack.last_mut() {
+        if let Some(active) = self
+            .runtime
+            .borrow_mut()
+            .framework
+            .app
+            .activity_stack
+            .last_mut()
+        {
             active.result_code = result_code;
             if let Some(intent) = result_intent {
                 active.result_intent = Some(intent);
@@ -1025,9 +1108,9 @@ impl DexProgram {
 
     pub(in crate::dex_run) fn finish_active_activity(&self, result: String) {
         let mut runtime = self.runtime.borrow_mut();
-        let initial_inflated_layout_end = runtime.inflated_layouts.len();
+        let initial_inflated_layout_end = runtime.framework.app.inflated_layouts.len();
 
-        if let Some(activity) = runtime.activity_stack.last_mut() {
+        if let Some(activity) = runtime.framework.app.activity_stack.last_mut() {
             activity.result = result;
             activity.initial_inflated_layout_end = initial_inflated_layout_end;
         }
@@ -1054,7 +1137,7 @@ impl DexProgram {
 
         let receiver_key = map_identity_key(receiver);
         let mut runtime = self.runtime.borrow_mut();
-        let Some(active_activity) = runtime.activity_stack.last() else {
+        let Some(active_activity) = runtime.framework.app.activity_stack.last() else {
             return Err(WinedroidError::new(
                 "Activity.finish has no active Activity on the runtime stack",
             ));
@@ -1066,6 +1149,8 @@ impl DexProgram {
         }
 
         let finished = runtime
+            .framework
+            .app
             .activity_stack
             .pop()
             .expect("active Activity was checked before pop");
@@ -1074,48 +1159,64 @@ impl DexProgram {
             .clone()
             .map(|target| (target, finished.result_code, finished.result_intent.clone()));
         runtime
+            .framework
+            .app
             .activity_lifecycle_callbacks
             .remove(&map_identity_key(&finished.receiver));
         runtime
+            .framework
+            .app
             .content_layouts
             .truncate(finished.content_layout_start);
         runtime
+            .framework
+            .app
             .inflated_layouts
             .truncate(finished.inflated_layout_start);
         runtime
+            .framework
+            .app
             .dialog_content_layouts
             .truncate(finished.dialog_content_layout_start);
-        runtime.view_lookup_ids.truncate(finished.view_lookup_start);
-        runtime.adapter_rows = finished.adapter_rows_snapshot;
-        runtime.adapter_item_clicks = finished.adapter_item_clicks_snapshot;
-        runtime.active_menu_overlays.clear();
-        runtime.active_dialog_overlays.clear();
-        runtime.action_bar_overflow_open = false;
-        runtime.inflated_preferences.clear();
-        runtime.pending_fragment = None;
+        runtime
+            .framework
+            .view
+            .view_lookup_ids
+            .truncate(finished.view_lookup_start);
+        runtime.framework.view.adapter_rows = finished.adapter_rows_snapshot;
+        runtime.framework.view.adapter_item_clicks = finished.adapter_item_clicks_snapshot;
+        runtime.framework.app.active_menu_overlays.clear();
+        runtime.framework.app.active_dialog_overlays.clear();
+        runtime.framework.app.action_bar_overflow_open = false;
+        runtime.framework.app.inflated_preferences.clear();
+        runtime.framework.app.pending_fragment = None;
 
         let resumed_chrome = runtime
+            .framework
+            .app
             .activity_stack
             .last_mut()
             .and_then(|activity| activity.saved_chrome.take());
         if let Some(chrome) = resumed_chrome {
-            runtime.action_bar_title = chrome.action_bar_title;
-            runtime.action_bar_nav_icon = chrome.action_bar_nav_icon;
-            runtime.action_bar_nav_click = chrome.action_bar_nav_click;
-            runtime.action_bar_present = chrome.action_bar_present;
-            runtime.action_bar_home_as_up = chrome.action_bar_home_as_up;
-            runtime.options_menu = chrome.options_menu;
-            runtime.inflated_preferences = chrome.inflated_preferences;
+            runtime.framework.app.action_bar_title = chrome.action_bar_title;
+            runtime.framework.app.action_bar_nav_icon = chrome.action_bar_nav_icon;
+            runtime.framework.app.action_bar_nav_click = chrome.action_bar_nav_click;
+            runtime.framework.app.action_bar_present = chrome.action_bar_present;
+            runtime.framework.app.action_bar_home_as_up = chrome.action_bar_home_as_up;
+            runtime.framework.app.options_menu = chrome.options_menu;
+            runtime.framework.app.inflated_preferences = chrome.inflated_preferences;
         } else {
-            runtime.action_bar_title = None;
-            runtime.action_bar_nav_icon = None;
-            runtime.action_bar_nav_click = None;
-            runtime.action_bar_present = false;
-            runtime.action_bar_home_as_up = false;
-            runtime.options_menu.clear();
+            runtime.framework.app.action_bar_title = None;
+            runtime.framework.app.action_bar_nav_icon = None;
+            runtime.framework.app.action_bar_nav_click = None;
+            runtime.framework.app.action_bar_present = false;
+            runtime.framework.app.action_bar_home_as_up = false;
+            runtime.framework.app.options_menu.clear();
         }
 
-        runtime.activity_receiver = runtime
+        runtime.framework.app.activity_receiver = runtime
+            .framework
+            .app
             .activity_stack
             .last()
             .map(|activity| activity.receiver.clone());
@@ -1136,10 +1237,12 @@ impl DexProgram {
     pub(in crate::dex_run) fn install_support_toolbar_action_bar(&self) -> Result<()> {
         let title = {
             let runtime = self.runtime.borrow();
-            if runtime.action_bar_title.is_some() {
+            if runtime.framework.app.action_bar_title.is_some() {
                 None
             } else {
                 runtime
+                    .framework
+                    .app
                     .activity_stack
                     .last()
                     .map(|activity| activity.class_descriptor.clone())
@@ -1160,11 +1263,11 @@ impl DexProgram {
                             "toolbar title string resource 0x{label_resource_id:08x} was not found"
                         ))
                     })?;
-                self.runtime.borrow_mut().action_bar_title = Some(label);
+                self.runtime.borrow_mut().framework.app.action_bar_title = Some(label);
             }
         }
 
-        self.runtime.borrow_mut().action_bar_present = true;
+        self.runtime.borrow_mut().framework.app.action_bar_present = true;
         Ok(())
     }
 
@@ -1181,7 +1284,7 @@ impl DexProgram {
         let activity = invocation.arguments[0].clone();
         let activity_key = map_identity_key(&activity);
         let mut runtime = self.runtime.borrow_mut();
-        let already_posted = runtime.main_thread_tasks.iter().any(|task| {
+        let already_posted = runtime.vm.main_thread_tasks.iter().any(|task| {
             matches!(
                 task,
                 MainThreadTask::InvalidateOptionsMenu { activity: pending }
@@ -1201,7 +1304,7 @@ impl DexProgram {
         activity_receiver: &DexValue,
         depth: usize,
     ) -> Result<()> {
-        self.runtime.borrow_mut().options_menu.clear();
+        self.runtime.borrow_mut().framework.app.options_menu.clear();
 
         let method = DexMethodId {
             class_descriptor: class_descriptor.to_owned(),
@@ -1246,11 +1349,13 @@ impl DexProgram {
         let items = self
             .runtime
             .borrow()
+            .framework
+            .app
             .menus
             .get(&menu_key)
             .map(|menu| menu.items.clone())
             .unwrap_or_default();
-        self.runtime.borrow_mut().options_menu = items;
+        self.runtime.borrow_mut().framework.app.options_menu = items;
 
         Ok(())
     }
@@ -1335,10 +1440,12 @@ impl DexProgram {
         let runtime = self.runtime.borrow();
 
         runtime
+            .framework
+            .app
             .activity_stack
             .last()
             .map(|activity| activity.receiver.clone())
-            .or_else(|| runtime.activity_receiver.clone())
+            .or_else(|| runtime.framework.app.activity_receiver.clone())
     }
 
     pub(in crate::dex_run) fn dialog_init(&self, invocation: &DexInvocation) -> Option<()> {
@@ -1430,14 +1537,20 @@ impl DexProgram {
 
         let mut runtime = self.runtime.borrow_mut();
         if !runtime
+            .framework
+            .view
             .runtime_view_roots
             .iter()
             .any(|root| root.view_key == view_key)
         {
-            runtime.runtime_view_roots.push(DexRuntimeViewRoot {
-                view_key,
-                class_descriptor: class_descriptor.to_owned(),
-            });
+            runtime
+                .framework
+                .view
+                .runtime_view_roots
+                .push(DexRuntimeViewRoot {
+                    view_key,
+                    class_descriptor: class_descriptor.to_owned(),
+                });
         }
         runtime.request_layout_traversal();
     }
@@ -1465,10 +1578,15 @@ impl DexProgram {
         }
 
         // cite: frameworks-base Window.java#setContentView
-        self.runtime.borrow_mut().view_parents.insert(
-            map_identity_key(&invocation.arguments[1]),
-            decor_view_reference(),
-        );
+        self.runtime
+            .borrow_mut()
+            .framework
+            .view
+            .view_parents
+            .insert(
+                map_identity_key(&invocation.arguments[1]),
+                decor_view_reference(),
+            );
 
         Some(())
     }
@@ -1637,19 +1755,29 @@ impl DexProgram {
 
         let mut runtime = self.runtime.borrow_mut();
         runtime
+            .framework
+            .app
             .active_dialog_overlays
             .retain(|active| active.dialog_key != overlay.dialog_key);
         let dialog_content_layout_start = runtime
+            .framework
+            .app
             .activity_stack
             .last()
             .map(|activity| activity.dialog_content_layout_start)
             .unwrap_or(0);
         for layout_id in &overlay.content_layouts {
-            if !runtime.dialog_content_layouts[dialog_content_layout_start..].contains(layout_id) {
-                runtime.dialog_content_layouts.push(*layout_id);
+            if !runtime.framework.app.dialog_content_layouts[dialog_content_layout_start..]
+                .contains(layout_id)
+            {
+                runtime
+                    .framework
+                    .app
+                    .dialog_content_layouts
+                    .push(*layout_id);
             }
         }
-        runtime.active_dialog_overlays.push(overlay);
+        runtime.framework.app.active_dialog_overlays.push(overlay);
 
         Some(())
     }
@@ -1677,18 +1805,24 @@ impl DexProgram {
         let dialog_key = map_identity_key(&invocation.arguments[0]);
         let mut runtime = self.runtime.borrow_mut();
         runtime
+            .framework
+            .app
             .active_dialog_overlays
             .retain(|active| active.dialog_key != dialog_key);
 
         if let Some(content_view) = content_view {
             let view_key = map_identity_key(content_view);
             runtime
+                .framework
+                .view
                 .runtime_view_roots
                 .retain(|root| root.view_key != view_key);
             runtime
+                .framework
+                .graphics
                 .runtime_canvas_frames
                 .retain(|frame| frame.root_view_key != view_key);
-            runtime.view_parents.remove(&view_key);
+            runtime.framework.view.view_parents.remove(&view_key);
         }
         runtime.request_layout_traversal();
 
@@ -1724,7 +1858,12 @@ impl DexProgram {
         button_index: usize,
     ) -> Result<i32> {
         let mut runtime = self.runtime.borrow_mut();
-        let Some(dialog) = runtime.active_dialog_overlays.get(dialog_index) else {
+        let Some(dialog) = runtime
+            .framework
+            .app
+            .active_dialog_overlays
+            .get(dialog_index)
+        else {
             return Err(WinedroidError::new(format!(
                 "dialog button click referenced missing dialog\ndialog index: {dialog_index}"
             )));
@@ -1741,7 +1880,11 @@ impl DexProgram {
         let action = button.action.clone();
         let input_value = dialog.input_value.clone();
         let dialog_key = dialog.dialog_key.clone();
-        runtime.active_dialog_overlays.remove(dialog_index);
+        runtime
+            .framework
+            .app
+            .active_dialog_overlays
+            .remove(dialog_index);
         runtime.insert_field(
             (dialog_key, dialog_showing_field().display_signature()),
             DexValue::Int(0),
@@ -1767,7 +1910,12 @@ impl DexProgram {
     ) -> Result<i32> {
         let (dialog_key, action) = {
             let runtime = self.runtime.borrow();
-            let Some(dialog) = runtime.active_dialog_overlays.get(dialog_index) else {
+            let Some(dialog) = runtime
+                .framework
+                .app
+                .active_dialog_overlays
+                .get(dialog_index)
+            else {
                 return Err(WinedroidError::new(format!(
                     "dialog item click referenced missing dialog\ndialog index: {dialog_index}"
                 )));
@@ -1798,6 +1946,8 @@ impl DexProgram {
 
         let mut runtime = self.runtime.borrow_mut();
         runtime
+            .framework
+            .app
             .active_dialog_overlays
             .retain(|dialog| dialog.dialog_key != dialog_key);
         runtime.insert_field(
@@ -1917,18 +2067,20 @@ impl DexProgram {
     pub(in crate::dex_run) fn active_content_layout_ids(&self) -> Vec<i32> {
         let runtime = self.runtime.borrow();
         let start = runtime
+            .framework
+            .app
             .activity_stack
             .last()
             .map(|activity| activity.content_layout_start)
             .unwrap_or(0);
-        runtime.content_layouts[start..].to_vec()
+        runtime.framework.app.content_layouts[start..].to_vec()
     }
 
     // cite: frameworks-base ViewGroup.java#addView
     pub(in crate::dex_run) fn attached_inflated_layout_ids(&self) -> Vec<i32> {
         let (content_layouts, inflated_layouts, adapter_item_layout_ids) = {
             let runtime = self.runtime.borrow();
-            let active_activity = runtime.activity_stack.last();
+            let active_activity = runtime.framework.app.activity_stack.last();
             let content_layout_start = active_activity
                 .map(|activity| activity.content_layout_start)
                 .unwrap_or(0);
@@ -1937,9 +2089,11 @@ impl DexProgram {
                 .unwrap_or(0);
 
             (
-                runtime.content_layouts[content_layout_start..].to_vec(),
-                runtime.inflated_layouts[inflated_layout_start..].to_vec(),
+                runtime.framework.app.content_layouts[content_layout_start..].to_vec(),
+                runtime.framework.app.inflated_layouts[inflated_layout_start..].to_vec(),
                 runtime
+                    .framework
+                    .view
                     .adapter_rows
                     .values()
                     .map(|rows| rows.item_layout_id)
@@ -1972,7 +2126,7 @@ impl DexProgram {
             if !visited.insert(key.clone()) {
                 continue;
             }
-            if let Some(children) = runtime.view_group_children.get(&key) {
+            if let Some(children) = runtime.framework.view.view_group_children.get(&key) {
                 for child in children {
                     stack.push(map_identity_key(child));
                 }
@@ -1990,6 +2144,8 @@ impl DexProgram {
 
         self.runtime
             .borrow()
+            .framework
+            .view
             .inflated_view_children
             .get(&(receiver_key, view_id))
             .cloned()
@@ -2005,6 +2161,8 @@ impl DexProgram {
             let root_key = map_identity_key(&root);
             self.runtime
                 .borrow()
+                .framework
+                .view
                 .inflated_view_children
                 .get(&(root_key, view_id))
                 .cloned()
@@ -2018,6 +2176,8 @@ impl DexProgram {
         let content_layouts = {
             let runtime = self.runtime.borrow();
             runtime
+                .framework
+                .app
                 .active_dialog_overlays
                 .iter()
                 .rev()
@@ -2030,6 +2190,8 @@ impl DexProgram {
             let root_key = map_identity_key(&root);
             self.runtime
                 .borrow()
+                .framework
+                .view
                 .inflated_view_children
                 .get(&(root_key, view_id))
                 .cloned()
@@ -2123,7 +2285,7 @@ impl DexProgram {
     ) -> i32 {
         let mut runtime = self.runtime.borrow_mut();
         let click_id = runtime.allocate_adapter_item_click_id();
-        runtime.adapter_item_clicks.insert(
+        runtime.framework.view.adapter_item_clicks.insert(
             click_id,
             AdapterItemClick {
                 list_view: list_view.clone(),
@@ -2137,6 +2299,8 @@ impl DexProgram {
     pub(in crate::dex_run) fn clear_adapter_item_clicks(&self, adapter_view_id: i32) {
         self.runtime
             .borrow_mut()
+            .framework
+            .view
             .adapter_item_clicks
             .retain(|_, item| item.adapter_view_id != adapter_view_id);
     }
@@ -2144,6 +2308,8 @@ impl DexProgram {
     pub(in crate::dex_run) fn adapter_item_click(&self, view_id: i32) -> Option<(DexValue, i32)> {
         self.runtime
             .borrow()
+            .framework
+            .view
             .adapter_item_clicks
             .get(&view_id)
             .map(|item| (item.list_view.clone(), item.position))
@@ -2152,6 +2318,8 @@ impl DexProgram {
     pub(in crate::dex_run) fn store_adapter_rows(&self, rows: DexAdapterRows) {
         self.runtime
             .borrow_mut()
+            .framework
+            .view
             .adapter_rows
             .insert(rows.adapter_view_id, rows);
     }
@@ -2159,13 +2327,15 @@ impl DexProgram {
     pub(in crate::dex_run) fn clear_adapter_rows(&self, adapter_view_id: i32) {
         self.runtime
             .borrow_mut()
+            .framework
+            .view
             .adapter_rows
             .remove(&adapter_view_id);
     }
 
     #[cfg(test)]
     pub(in crate::dex_run) fn write_activity_receiver(&self, receiver: DexValue) {
-        self.runtime.borrow_mut().activity_receiver = Some(receiver);
+        self.runtime.borrow_mut().framework.app.activity_receiver = Some(receiver);
     }
 
     pub(in crate::dex_run) fn write_declared_on_click_handler(
@@ -2188,6 +2358,8 @@ impl DexProgram {
         let view_key = map_identity_key(&self.canonical_view_for_id(view_id));
         self.runtime
             .borrow_mut()
+            .framework
+            .view
             .view_declared_on_click_handlers
             .insert(view_key, method_name.to_owned());
 
@@ -2425,7 +2597,7 @@ fn dialog_reachable_object_keys(runtime: &DexRuntimeState, start_key: &str) -> B
 
     // cite: frameworks-base Dialog.java#setContentView
     // cite: frameworks-base ViewGroup.java#addView
-    if let Some(content_view) = runtime.instance_fields.get(&(
+    if let Some(content_view) = runtime.heap.instance_fields.get(&(
         start_key.to_owned(),
         dialog_content_view_field().display_signature(),
     )) {
@@ -2435,7 +2607,8 @@ fn dialog_reachable_object_keys(runtime: &DexRuntimeState, start_key: &str) -> B
             }
 
             while let Some((owner_key, _)) = pending.pop_front() {
-                let Some(children) = runtime.view_group_children.get(&owner_key) else {
+                let Some(children) = runtime.framework.view.view_group_children.get(&owner_key)
+                else {
                     continue;
                 };
 
@@ -2590,11 +2763,12 @@ fn dialog_content_layouts(runtime: &DexRuntimeState, object_keys: &BTreeSet<Stri
 }
 
 fn active_activity_initial_inflated_layouts(runtime: &DexRuntimeState) -> BTreeSet<i32> {
-    let Some(activity) = runtime.activity_stack.last() else {
+    let Some(activity) = runtime.framework.app.activity_stack.last() else {
         return BTreeSet::new();
     };
 
-    runtime.inflated_layouts[activity.inflated_layout_start..activity.initial_inflated_layout_end]
+    runtime.framework.app.inflated_layouts
+        [activity.inflated_layout_start..activity.initial_inflated_layout_end]
         .iter()
         .copied()
         .collect()
@@ -2677,7 +2851,7 @@ fn preference_group_children(
     ];
     let mut groups = HashMap::new();
 
-    for (owner_key, object_fields) in runtime.iter_preference_group_owners() {
+    for (owner_key, object_fields) in runtime.iter_owners_with_any_field(&children_fields) {
         let Some(value) = children_fields
             .iter()
             .find_map(|children_field| object_fields.get(*children_field))
@@ -2689,7 +2863,7 @@ fn preference_group_children(
         }
 
         let list_key = map_identity_key(&value);
-        let Some(children) = runtime.list_entries.get(&list_key) else {
+        let Some(children) = runtime.framework.collections.list_entries.get(&list_key) else {
             continue;
         };
 
@@ -2920,6 +3094,7 @@ fn preference_field_value(
 ) -> Option<DexValue> {
     field_signatures.iter().find_map(|field_signature| {
         runtime
+            .heap
             .instance_fields
             .get(&(owner_key.to_owned(), (*field_signature).to_owned()))
     })
@@ -2933,7 +3108,7 @@ fn preference_string_array_field(
     let Some(value) = preference_field_value(runtime, owner_key, field_signatures) else {
         return Vec::new();
     };
-    let Some(values) = runtime.array_entries.get_by_value(&value) else {
+    let Some(values) = runtime.heap.array_entries.get_by_value(&value) else {
         return Vec::new();
     };
 
@@ -2999,6 +3174,8 @@ fn preference_field_string(
 
 fn runtime_canvas_frame_snapshot(runtime: &DexRuntimeState) -> Vec<DexRuntimeCanvasFrame> {
     runtime
+        .framework
+        .graphics
         .runtime_canvas_frames
         .iter()
         .map(|frame| DexRuntimeCanvasFrame {
@@ -3017,7 +3194,7 @@ fn runtime_canvas_ops_snapshot(
     runtime: &DexRuntimeState,
     canvas_key: &str,
 ) -> Vec<DexRuntimeCanvasOp> {
-    let Some(ops) = runtime.canvas_draw_ops.get(canvas_key) else {
+    let Some(ops) = runtime.framework.graphics.canvas_draw_ops.get(canvas_key) else {
         return Vec::new();
     };
 
@@ -3240,6 +3417,8 @@ fn runtime_canvas_op_snapshot(
         } => runtime_canvas_bitmap_op_snapshot(runtime, bitmap, source, destination, paint, depth),
         CanvasDrawOp::RenderNode { render_node } => {
             let ops = runtime
+                .framework
+                .graphics
                 .render_node_draw_ops
                 .get_value(render_node)
                 .map(|ops| runtime_canvas_ops_from_slice(runtime, ops, depth + 1))
@@ -3399,6 +3578,8 @@ fn runtime_canvas_clip_op_snapshot(op: &DexValue) -> DexRuntimeCanvasClipOp {
 
 fn runtime_matrix_values(runtime: &DexRuntimeState, matrix: &DexValue) -> [f32; 9] {
     runtime
+        .framework
+        .graphics
         .matrix_values
         .get_value(matrix)
         .cloned()
@@ -3428,6 +3609,8 @@ fn runtime_canvas_bitmap_op_snapshot(
     let source = runtime_canvas_source_rect(runtime, source, bitmap_width, bitmap_height)?;
     let ops = runtime_bitmap_canvas_ops_snapshot(runtime, bitmap, depth + 1);
     let encoded_image = runtime
+        .framework
+        .graphics
         .bitmap_encoded_images
         .get(&map_identity_key(bitmap))
         .cloned();
@@ -3557,7 +3740,7 @@ fn runtime_bitmap_canvas_ops_snapshot(
     let Some(canvas_key) = runtime_bitmap_canvas_key(runtime, bitmap) else {
         return Vec::new();
     };
-    let Some(ops) = runtime.canvas_draw_ops.get(&canvas_key) else {
+    let Some(ops) = runtime.framework.graphics.canvas_draw_ops.get(&canvas_key) else {
         return Vec::new();
     };
 
@@ -3567,7 +3750,11 @@ fn runtime_bitmap_canvas_ops_snapshot(
 fn runtime_bitmap_canvas_key(runtime: &DexRuntimeState, bitmap: &DexValue) -> Option<String> {
     let bitmap_key = map_identity_key(bitmap);
     let canvas_bitmap_signature = canvas_bitmap_field().display_signature();
-    let owner = runtime.bitmap_canvas_owners.get(&bitmap_key)?;
+    let owner = runtime
+        .framework
+        .graphics
+        .bitmap_canvas_owners
+        .get(&bitmap_key)?;
     let still_bound = runtime
         .field(owner, &canvas_bitmap_signature)
         .as_ref()
@@ -3711,9 +3898,17 @@ fn runtime_char_sequence_text(runtime: &DexRuntimeState, value: &DexValue) -> Op
     match value {
         DexValue::String(text) => Some(text.clone().to_string()),
         DexValue::Object(_) | DexValue::Reference(_) => runtime
+            .framework
+            .text
             .string_values
             .get_value(value)
-            .or_else(|| runtime.string_builder_values.get_value(value))
+            .or_else(|| {
+                runtime
+                    .framework
+                    .text
+                    .string_builder_values
+                    .get_value(value)
+            })
             .cloned(),
         DexValue::Uninitialized
         | DexValue::Null
@@ -3903,6 +4098,7 @@ fn drawable_resource_id_from_snapshot_field(
         DexValue::Object(object) => {
             let signature = bitmap_drawable_resource_id_field().display_signature();
             match runtime
+                .heap
                 .instance_fields
                 .object_field(object.id, &signature)?
             {
@@ -3931,6 +4127,8 @@ fn options_menu_snapshot(items: &[RuntimeMenuItem]) -> Vec<DexMenuItem> {
 
 fn activity_overlays_snapshot(runtime: &DexRuntimeState) -> Vec<DexActivityOverlay> {
     runtime
+        .framework
+        .app
         .active_menu_overlays
         .iter()
         .map(|overlay| DexActivityOverlay {
@@ -3950,6 +4148,8 @@ fn activity_overlays_snapshot(runtime: &DexRuntimeState) -> Vec<DexActivityOverl
 
 fn dialog_overlays_snapshot(runtime: &DexRuntimeState) -> Vec<DexDialogOverlay> {
     runtime
+        .framework
+        .app
         .active_dialog_overlays
         .iter()
         .map(|overlay| DexDialogOverlay {

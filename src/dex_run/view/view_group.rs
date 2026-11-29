@@ -21,16 +21,26 @@ impl DexProgram {
         trace::event("ui", format!("view manager addView view={view_key}"));
         let mut runtime = self.runtime.borrow_mut();
         if !runtime
+            .framework
+            .view
             .runtime_view_roots
             .iter()
             .any(|root| root.view_key == view_key)
         {
-            runtime.runtime_view_roots.push(DexRuntimeViewRoot {
-                view_key: view_key.clone(),
-                class_descriptor: class_descriptor.to_owned(),
-            });
+            runtime
+                .framework
+                .view
+                .runtime_view_roots
+                .push(DexRuntimeViewRoot {
+                    view_key: view_key.clone(),
+                    class_descriptor: class_descriptor.to_owned(),
+                });
         }
-        runtime.view_render_node_dirty.insert(view_key);
+        runtime
+            .framework
+            .graphics
+            .view_render_node_dirty
+            .insert(view_key);
         runtime.request_layout_traversal();
 
         Some(())
@@ -57,15 +67,24 @@ impl DexProgram {
         trace::event("ui", format!("view manager removeView view={view_key}"));
         let mut runtime = self.runtime.borrow_mut();
         runtime
+            .framework
+            .view
             .runtime_view_roots
             .retain(|root| root.view_key != view_key);
         runtime
+            .framework
+            .graphics
             .runtime_canvas_frames
             .retain(|frame| frame.root_view_key != view_key);
-        if let Some(children) = runtime.view_group_children.get_mut(&manager_key) {
+        if let Some(children) = runtime
+            .framework
+            .view
+            .view_group_children
+            .get_mut(&manager_key)
+        {
             children.retain(|child| map_identity_key(child) != view_key);
         }
-        runtime.view_parents.remove(&view_key);
+        runtime.framework.view.view_parents.remove(&view_key);
         runtime.request_layout_traversal();
         drop(runtime);
         self.discard_view_render_node_subtree(view);
@@ -165,18 +184,29 @@ impl DexProgram {
         let group_key = map_identity_key(&invocation.arguments[0]);
         let child_key = map_identity_key(&invocation.arguments[1]);
         let mut runtime = self.runtime.borrow_mut();
-        if let Some(previous_parent) = runtime.view_parents.get(&child_key).cloned() {
+        if let Some(previous_parent) = runtime.framework.view.view_parents.get(&child_key).cloned()
+        {
             let previous_parent_key = map_identity_key(&previous_parent);
-            if let Some(previous_siblings) =
-                runtime.view_group_children.get_mut(&previous_parent_key)
+            if let Some(previous_siblings) = runtime
+                .framework
+                .view
+                .view_group_children
+                .get_mut(&previous_parent_key)
             {
                 previous_siblings.retain(|child| map_identity_key(child) != child_key);
             }
         }
         runtime
+            .framework
+            .view
             .view_parents
             .insert(child_key, invocation.arguments[0].clone());
-        let siblings = runtime.view_group_children.entry(group_key).or_default();
+        let siblings = runtime
+            .framework
+            .view
+            .view_group_children
+            .entry(group_key)
+            .or_default();
         let insert_index = if index < 0 {
             siblings.len()
         } else {
@@ -325,9 +355,18 @@ impl DexProgram {
     pub(in crate::dex_run) fn clear_view_group_children(&self, parent: &DexValue) {
         let parent_key = map_identity_key(parent);
         let mut runtime = self.runtime.borrow_mut();
-        if let Some(children) = runtime.view_group_children.remove(&parent_key) {
+        if let Some(children) = runtime
+            .framework
+            .view
+            .view_group_children
+            .remove(&parent_key)
+        {
             for child in children {
-                runtime.view_parents.remove(&map_identity_key(&child));
+                runtime
+                    .framework
+                    .view
+                    .view_parents
+                    .remove(&map_identity_key(&child));
             }
         }
     }
@@ -336,16 +375,26 @@ impl DexProgram {
         let parent_key = map_identity_key(parent);
         let child_key = map_identity_key(child);
         let mut runtime = self.runtime.borrow_mut();
-        if let Some(previous_parent) = runtime.view_parents.get(&child_key).cloned() {
+        if let Some(previous_parent) = runtime.framework.view.view_parents.get(&child_key).cloned()
+        {
             let previous_parent_key = map_identity_key(&previous_parent);
-            if let Some(previous_siblings) =
-                runtime.view_group_children.get_mut(&previous_parent_key)
+            if let Some(previous_siblings) = runtime
+                .framework
+                .view
+                .view_group_children
+                .get_mut(&previous_parent_key)
             {
                 previous_siblings.retain(|sibling| map_identity_key(sibling) != child_key);
             }
         }
-        runtime.view_parents.insert(child_key, parent.clone());
         runtime
+            .framework
+            .view
+            .view_parents
+            .insert(child_key, parent.clone());
+        runtime
+            .framework
+            .view
             .view_group_children
             .entry(parent_key)
             .or_default()
@@ -368,6 +417,8 @@ impl DexProgram {
         let count = self
             .runtime
             .borrow()
+            .framework
+            .view
             .view_group_children
             .get(&group_key)
             .map(|children| children.len())
@@ -399,6 +450,8 @@ impl DexProgram {
         Some(
             self.runtime
                 .borrow()
+                .framework
+                .view
                 .view_group_children
                 .get(&group_key)
                 .and_then(|children| children.get(usize::try_from(index).ok()?))
@@ -843,6 +896,8 @@ impl DexProgram {
 
         self.runtime
             .borrow()
+            .framework
+            .view
             .view_group_children
             .get(&view_key)
             .cloned()
@@ -904,6 +959,7 @@ impl DexProgram {
         };
         let mut runtime = self.runtime.borrow_mut();
         let values = runtime
+            .heap
             .array_entries
             .get_by_value_mut(&invocation.arguments[1])?;
 
@@ -954,7 +1010,14 @@ impl DexProgram {
             let top = self.read_view_bound(&value, "top");
             x = x.wrapping_add(left);
             y = y.wrapping_add(top);
-            let parent = self.runtime.borrow().view_parents.get(&key).cloned();
+            let parent = self
+                .runtime
+                .borrow()
+                .framework
+                .view
+                .view_parents
+                .get(&key)
+                .cloned();
             if let Some(parent) = &parent {
                 let parent_scroll_x = match self
                     .read_stored_instance_field(parent, &horizontal_scroll_view_scroll_x_field())
@@ -982,6 +1045,8 @@ impl DexProgram {
         let render_node = self
             .runtime
             .borrow()
+            .framework
+            .graphics
             .view_render_nodes
             .get(view_key)
             .cloned();
@@ -1019,21 +1084,22 @@ impl DexProgram {
             return None;
         }
 
-        let (visible_width, visible_height) = match self.runtime.borrow().window_visible_frame {
-            Some((width, height)) => (width.max(0), height.max(0)),
-            None => {
-                let root = self.read_view_root_value(&invocation.arguments[0])?;
-                let root_width = self
-                    .read_view_bound(&root, "right")
-                    .saturating_sub(self.read_view_bound(&root, "left"))
-                    .max(0);
-                let root_height = self
-                    .read_view_bound(&root, "bottom")
-                    .saturating_sub(self.read_view_bound(&root, "top"))
-                    .max(0);
-                (root_width, root_height)
-            }
-        };
+        let (visible_width, visible_height) =
+            match self.runtime.borrow().framework.view.window_visible_frame {
+                Some((width, height)) => (width.max(0), height.max(0)),
+                None => {
+                    let root = self.read_view_root_value(&invocation.arguments[0])?;
+                    let root_width = self
+                        .read_view_bound(&root, "right")
+                        .saturating_sub(self.read_view_bound(&root, "left"))
+                        .max(0);
+                    let root_height = self
+                        .read_view_bound(&root, "bottom")
+                        .saturating_sub(self.read_view_bound(&root, "top"))
+                        .max(0);
+                    (root_width, root_height)
+                }
+            };
 
         for (name, value) in [
             ("left", 0),

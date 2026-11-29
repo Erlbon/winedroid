@@ -1048,3 +1048,46 @@ fn bootstraps_reached_enum_static_fields() {
         )))
     );
 }
+
+// cite: frameworks-base BoringLayout.java#BoringLayout
+// cite: frameworks-base Layout.java#Layout
+// cite: frameworks-base Activity.java#Activity
+// cite: libcore ArrayList.java#ArrayList
+#[test]
+fn bootstrap_hierarchy_and_reflection_contracts_remain_consistent() {
+    let program = DexProgram::new(Vec::new());
+
+    assert!(is_bootstrap_class_descriptor("Ljava/lang/Object;"));
+    assert!(is_bootstrap_class_descriptor("Landroid/app/Activity;"));
+    assert!(is_bootstrap_class_descriptor("Landroid/text/BoringLayout;"));
+    assert!(is_bootstrap_class_descriptor("Ljava/util/ArrayList;"));
+    assert!(!is_bootstrap_class_descriptor(
+        "Lcom/example/UnknownAppClass;"
+    ));
+
+    assert_eq!(
+        bootstrap_superclass_descriptor("Landroid/text/BoringLayout;"),
+        Some("Landroid/text/Layout;")
+    );
+    assert_eq!(
+        bootstrap_superclass_descriptor("Landroid/app/Activity;"),
+        Some("Landroid/view/ContextThemeWrapper;")
+    );
+    assert!(
+        bootstrap_direct_interface_descriptors("Ljava/util/ArrayList;")
+            .contains(&"Ljava/util/List;")
+    );
+    assert!(is_bootstrap_interface_descriptor(
+        "Ljava/lang/CharSequence;"
+    ));
+
+    let boring = program.allocate_object("Landroid/text/BoringLayout;".to_owned());
+    assert!(program.value_matches_type(&boring, "Landroid/text/Layout;"));
+    assert!(program.value_matches_type(&boring, "Ljava/lang/Object;"));
+
+    let list = program.allocate_object("Ljava/util/ArrayList;".to_owned());
+    assert!(program.value_matches_type(&list, "Ljava/util/AbstractList;"));
+    assert!(program.value_matches_type(&list, "Ljava/util/List;"));
+    assert!(program.value_matches_type(&list, "Ljava/util/Collection;"));
+    assert!(program.value_matches_type(&list, "Ljava/lang/Iterable;"));
+}

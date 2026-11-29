@@ -26,38 +26,6 @@ impl DexProgram {
         )
     }
 
-    pub(in crate::dex_run) fn write_text_view_text(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
-        if invocation.arguments.len() != 2 {
-            return None;
-        }
-
-        let value = text_view_text_value(&invocation.arguments[1])?;
-        let selection = match &value {
-            DexValue::String(value) => i32::try_from(value.encode_utf16().count()).ok(),
-            DexValue::Null
-            | DexValue::Object(_)
-            | DexValue::Reference(_)
-            | DexValue::Uninitialized
-            | DexValue::Int(_)
-            | DexValue::Long(_)
-            | DexValue::Float(_) => None,
-        };
-        let receiver = &invocation.arguments[0];
-
-        if !self.write_stored_instance_field(receiver, &text_view_text_field(), value) {
-            return None;
-        }
-
-        if let Some(selection) = selection {
-            self.write_text_view_selection(receiver, selection, selection)?;
-        }
-
-        Some(())
-    }
-
     pub(in crate::dex_run) fn set_text_view_text_and_dispatch(
         &self,
         invocation: &DexInvocation,
@@ -220,6 +188,8 @@ impl DexProgram {
         let view_key = map_identity_key(&invocation.arguments[0]);
         self.runtime
             .borrow_mut()
+            .framework
+            .view
             .view_text_watchers
             .entry(view_key)
             .or_default()
@@ -233,6 +203,8 @@ impl DexProgram {
 
         self.runtime
             .borrow()
+            .framework
+            .view
             .view_text_watchers
             .get(&view_key)
             .cloned()

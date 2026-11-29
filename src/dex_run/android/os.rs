@@ -10,6 +10,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .collections
             .atomic_boolean_values
             .insert_value(object, normalize_atomic_boolean(initial_value));
 
@@ -24,6 +26,8 @@ impl DexProgram {
         Some(
             self.runtime
                 .borrow()
+                .framework
+                .collections
                 .atomic_boolean_values
                 .get_value(&invocation.arguments[0])
                 .copied()
@@ -42,6 +46,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .collections
             .atomic_boolean_values
             .insert_value(&invocation.arguments[0], normalize_atomic_boolean(value));
 
@@ -61,6 +67,8 @@ impl DexProgram {
         };
         let mut runtime = self.runtime.borrow_mut();
         let previous = runtime
+            .framework
+            .collections
             .atomic_boolean_values
             .insert_value(&invocation.arguments[0], normalize_atomic_boolean(update))
             .unwrap_or(0);
@@ -86,6 +94,8 @@ impl DexProgram {
         let update = normalize_atomic_boolean(update);
         let mut runtime = self.runtime.borrow_mut();
         let current = runtime
+            .framework
+            .collections
             .atomic_boolean_values
             .get_value(&invocation.arguments[0])
             .copied()
@@ -96,6 +106,8 @@ impl DexProgram {
         }
 
         runtime
+            .framework
+            .collections
             .atomic_boolean_values
             .insert_value(&invocation.arguments[0], update);
         Some(1)
@@ -110,6 +122,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .collections
             .atomic_integer_values
             .insert_value(object, initial_value);
 
@@ -124,6 +138,8 @@ impl DexProgram {
         Some(
             self.runtime
                 .borrow()
+                .framework
+                .collections
                 .atomic_integer_values
                 .get_value(&invocation.arguments[0])
                 .copied()
@@ -142,6 +158,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .collections
             .atomic_integer_values
             .insert_value(&invocation.arguments[0], value);
 
@@ -161,6 +179,8 @@ impl DexProgram {
         };
         let mut runtime = self.runtime.borrow_mut();
         let value = runtime
+            .framework
+            .collections
             .atomic_integer_values
             .entry_or_insert_value(&invocation.arguments[0], 0);
         let previous = *value;
@@ -186,6 +206,8 @@ impl DexProgram {
         };
         let mut runtime = self.runtime.borrow_mut();
         let value = runtime
+            .framework
+            .collections
             .atomic_integer_values
             .entry_or_insert_value(&invocation.arguments[0], 0);
 
@@ -204,6 +226,8 @@ impl DexProgram {
         let object = invocation.arguments.first()?;
         let mut runtime = self.runtime.borrow_mut();
         let value = runtime
+            .framework
+            .collections
             .atomic_integer_values
             .entry_or_insert_value(object, 0);
 
@@ -219,6 +243,8 @@ impl DexProgram {
         let object = invocation.arguments.first()?;
         let mut runtime = self.runtime.borrow_mut();
         let value = runtime
+            .framework
+            .collections
             .atomic_integer_values
             .entry_or_insert_value(object, 0);
         let previous = *value;
@@ -235,6 +261,8 @@ impl DexProgram {
         let object = invocation.arguments.first()?;
         let mut runtime = self.runtime.borrow_mut();
         let value = runtime
+            .framework
+            .collections
             .atomic_integer_values
             .entry_or_insert_value(object, 0);
 
@@ -256,6 +284,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .collections
             .atomic_reference_values
             .insert(object_key, value);
 
@@ -274,6 +304,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .collections
             .atomic_reference_values
             .insert(object_key, DexValue::Null);
 
@@ -293,6 +325,8 @@ impl DexProgram {
         Some(
             self.runtime
                 .borrow()
+                .framework
+                .collections
                 .atomic_reference_values
                 .get(&object_key)
                 .cloned()
@@ -314,6 +348,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .collections
             .atomic_reference_values
             .insert(object_key, value);
 
@@ -332,6 +368,8 @@ impl DexProgram {
         let update = atomic_reference_value(&invocation.arguments[1])?;
         let mut runtime = self.runtime.borrow_mut();
         let previous = runtime
+            .framework
+            .collections
             .atomic_reference_values
             .insert(object_key, update)
             .unwrap_or(DexValue::Null);
@@ -352,6 +390,8 @@ impl DexProgram {
         let update = atomic_reference_value(&invocation.arguments[2])?;
         let mut runtime = self.runtime.borrow_mut();
         let current = runtime
+            .framework
+            .collections
             .atomic_reference_values
             .get(&object_key)
             .cloned()
@@ -361,7 +401,11 @@ impl DexProgram {
             return Some(0);
         }
 
-        runtime.atomic_reference_values.insert(object_key, update);
+        runtime
+            .framework
+            .collections
+            .atomic_reference_values
+            .insert(object_key, update);
         Some(1)
     }
 
@@ -378,6 +422,7 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .heap
             .array_entries
             .insert(array_key, vec![DexValue::Null; size]);
 
@@ -434,10 +479,12 @@ impl DexProgram {
         let value = atomic_reference_value(&invocation.arguments[2])?;
         let mut runtime = self.runtime.borrow_mut();
         let previous = runtime
+            .heap
             .array_entries
             .get_by_value(&invocation.arguments[0])?
             .get_value(index)?;
         if !runtime
+            .heap
             .array_entries
             .set_value_for_array(&invocation.arguments[0], index, value)
         {
@@ -460,6 +507,7 @@ impl DexProgram {
         let update = atomic_reference_value(&invocation.arguments[3])?;
         let mut runtime = self.runtime.borrow_mut();
         let current = runtime
+            .heap
             .array_entries
             .get_by_value(&invocation.arguments[0])?
             .get_value(index)?;
@@ -469,6 +517,7 @@ impl DexProgram {
         }
 
         if !runtime
+            .heap
             .array_entries
             .set_value_for_array(&invocation.arguments[0], index, update)
         {
@@ -1050,6 +1099,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .collections
             .weak_reference_values
             .insert_value(&invocation.arguments[0], value);
 
@@ -1093,6 +1144,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .collections
             .weak_reference_values
             .insert_value(&invocation.arguments[0], DexValue::Null);
 
@@ -1116,6 +1169,8 @@ impl DexProgram {
         Some(
             self.runtime
                 .borrow()
+                .framework
+                .collections
                 .weak_reference_values
                 .get_value(&invocation.arguments[0])
                 .cloned()
@@ -1137,6 +1192,7 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .vm
             .handler_loopers
             .insert(handler_key, looper);
 
@@ -1170,6 +1226,7 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .vm
             .handler_loopers
             .insert(handler_key, looper);
 
@@ -1189,6 +1246,7 @@ impl DexProgram {
         Some(
             self.runtime
                 .borrow()
+                .vm
                 .handler_loopers
                 .get(&handler_key)
                 .cloned()
@@ -1445,7 +1503,7 @@ impl DexProgram {
         };
 
         let runnable_key = map_identity_key(&runnable);
-        self.runtime.borrow_mut().handler_posts.retain(|post| {
+        self.runtime.borrow_mut().vm.handler_posts.retain(|post| {
             post.handler_key != handler_key || map_identity_key(&post.runnable) != runnable_key
         });
 

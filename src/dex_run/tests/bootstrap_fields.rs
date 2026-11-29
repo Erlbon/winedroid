@@ -100,14 +100,26 @@ fn bootstrap_resources_not_found_exception_extends_runtime_exception() {
     );
 }
 
+// cite: frameworks-base RecordingCanvas.java#RecordingCanvas
+// cite: frameworks-base BaseRecordingCanvas.java#BaseRecordingCanvas
+// cite: frameworks-base Canvas.java#Canvas
+// cite: frameworks-base BaseCanvas.java#BaseCanvas
 #[test]
 fn bootstraps_recording_canvas_as_canvas() {
     assert_eq!(
         bootstrap_superclass_descriptor("Landroid/graphics/RecordingCanvas;"),
+        Some("Landroid/graphics/BaseRecordingCanvas;")
+    );
+    assert_eq!(
+        bootstrap_superclass_descriptor("Landroid/graphics/BaseRecordingCanvas;"),
         Some("Landroid/graphics/Canvas;")
     );
     assert_eq!(
         bootstrap_superclass_descriptor("Landroid/graphics/Canvas;"),
+        Some("Landroid/graphics/BaseCanvas;")
+    );
+    assert_eq!(
+        bootstrap_superclass_descriptor("Landroid/graphics/BaseCanvas;"),
         Some("Ljava/lang/Object;")
     );
 }

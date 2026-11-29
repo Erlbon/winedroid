@@ -491,6 +491,8 @@ fn builtin_accessibility_manager_tracks_state_listeners() {
         program
             .runtime
             .borrow()
+            .framework
+            .view
             .accessibility_state_change_listeners
             .get(&map_identity_key(&manager))
             .cloned(),
@@ -504,6 +506,8 @@ fn builtin_accessibility_manager_tracks_state_listeners() {
         program
             .runtime
             .borrow()
+            .framework
+            .view
             .accessibility_touch_exploration_state_change_listeners
             .get(&map_identity_key(&manager))
             .cloned(),

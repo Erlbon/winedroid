@@ -1,0 +1,7 @@
+0    waittext "AC" 8000
+300  tap text "9"
+300  tap text "+"
+300  tap text "4"
+300  tap text "="
+0    waitidle 3000
+0    assert text "13"

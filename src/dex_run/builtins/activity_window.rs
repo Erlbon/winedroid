@@ -93,8 +93,15 @@ impl DexProgram {
                 "()Landroid/app/ActionBar;" | "()Landroidx/appcompat/app/ActionBar;"
             )
         {
-            self.runtime.borrow_mut().action_bar_present = true;
-            if self.runtime.borrow().action_bar_title.is_none() {
+            self.runtime.borrow_mut().framework.app.action_bar_present = true;
+            if self
+                .runtime
+                .borrow()
+                .framework
+                .app
+                .action_bar_title
+                .is_none()
+            {
                 if let Some(class_descriptor) = invocation
                     .and_then(|invocation| invocation.arguments.first())
                     .and_then(value_class_descriptor)
@@ -102,7 +109,7 @@ impl DexProgram {
                 {
                     match self.resolve_activity_title(&class_descriptor) {
                         Ok(Some(title)) => {
-                            self.runtime.borrow_mut().action_bar_title = Some(title);
+                            self.runtime.borrow_mut().framework.app.action_bar_title = Some(title);
                         }
                         Ok(None) => {}
                         Err(error) => {
@@ -127,7 +134,11 @@ impl DexProgram {
                     invocation.and_then(|invocation| invocation.arguments.get(1)),
                     Some(DexValue::Int(value)) if *value != 0
                 );
-                self.runtime.borrow_mut().action_bar_home_as_up = enabled;
+                self.runtime
+                    .borrow_mut()
+                    .framework
+                    .app
+                    .action_bar_home_as_up = enabled;
                 return Some(DexExecutionResult::Void);
             }
 
@@ -141,7 +152,7 @@ impl DexProgram {
                     | "hide"
             ) && matches!(method.proto.descriptor().as_str(), "(Z)V" | "()V")
             {
-                self.runtime.borrow_mut().action_bar_present = true;
+                self.runtime.borrow_mut().framework.app.action_bar_present = true;
                 return Some(DexExecutionResult::Void);
             }
 
@@ -165,8 +176,8 @@ impl DexProgram {
                 };
                 if let Some(title) = title {
                     let mut runtime = self.runtime.borrow_mut();
-                    runtime.action_bar_present = true;
-                    runtime.action_bar_title = Some(title);
+                    runtime.framework.app.action_bar_present = true;
+                    runtime.framework.app.action_bar_title = Some(title);
                 }
                 return Some(DexExecutionResult::Void);
             }
@@ -990,25 +1001,6 @@ impl DexProgram {
             && method.proto.descriptor_is("()F")
         {
             return Some(DexExecutionResult::Value(DexValue::Float(60.0)));
-        }
-
-        if method.class_descriptor == "Landroid/graphics/Point;"
-            && method.name == "<init>"
-            && method.proto.descriptor_is("()V")
-        {
-            return Some(DexExecutionResult::Void);
-        }
-
-        if method.class_descriptor == "Landroid/graphics/Insets;"
-            && method.name == "of"
-            && method
-                .proto
-                .descriptor_is("(IIII)Landroid/graphics/Insets;")
-        {
-            let invocation = invocation?;
-            let value = self.android_graphics_insets_of(invocation)?;
-
-            return Some(DexExecutionResult::Value(value));
         }
 
         None

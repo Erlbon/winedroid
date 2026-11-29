@@ -1,0 +1,7 @@
+0    waitidle 8000
+300  tap id action_settings
+500  waittext "Measure units" 5000
+300  tap 210:253
+500  waittext "Fahrenheit" 4000
+300  tap text "Fahrenheit"
+500  waitidle 2000

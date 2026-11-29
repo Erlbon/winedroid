@@ -116,6 +116,7 @@ impl DexProgram {
         let Some(boundary) = self
             .runtime
             .borrow()
+            .heap
             .array_entries
             .get_by_value(&boundary_array)?
             .get_int(next_index as usize)
@@ -251,6 +252,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .text
             .regex_patterns
             .insert(pattern_key, effective_pattern);
 
@@ -314,6 +317,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .text
             .regex_patterns
             .insert(pattern_key, effective_pattern);
 
@@ -329,6 +334,8 @@ impl DexProgram {
         let pattern = self
             .runtime
             .borrow()
+            .framework
+            .text
             .regex_patterns
             .get(&pattern_key)?
             .clone();
@@ -336,15 +343,20 @@ impl DexProgram {
         let matcher = self.allocate_object("Ljava/util/regex/Matcher;".to_owned());
         let matcher_key = map_identity_key(&matcher);
 
-        self.runtime.borrow_mut().regex_matchers.insert(
-            matcher_key,
-            RegexMatcherState {
-                pattern,
-                input,
-                search_start: 0,
-                last_groups: Vec::new(),
-            },
-        );
+        self.runtime
+            .borrow_mut()
+            .framework
+            .text
+            .regex_matchers
+            .insert(
+                matcher_key,
+                RegexMatcherState {
+                    pattern,
+                    input,
+                    search_start: 0,
+                    last_groups: Vec::new(),
+                },
+            );
 
         Some(matcher)
     }
@@ -379,6 +391,8 @@ impl DexProgram {
         let pattern = self
             .runtime
             .borrow()
+            .framework
+            .text
             .regex_matchers
             .get(&matcher_key)?
             .pattern
@@ -388,6 +402,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .text
             .regex_patterns
             .insert(pattern_key, pattern);
 
@@ -439,7 +455,7 @@ impl DexProgram {
     pub(super) fn regex_matcher_group(&self, invocation: &DexInvocation) -> Option<DexValue> {
         let (matcher_key, group_index) = regex_matcher_group_key(invocation)?;
         let runtime = self.runtime.borrow();
-        let state = runtime.regex_matchers.get(&matcher_key)?;
+        let state = runtime.framework.text.regex_matchers.get(&matcher_key)?;
         let range = state.last_groups.get(group_index)?.as_ref()?;
         let value = state.input.get(range.start..range.end)?;
 
@@ -449,7 +465,7 @@ impl DexProgram {
     pub(super) fn regex_matcher_start(&self, invocation: &DexInvocation) -> Option<i32> {
         let (matcher_key, group_index) = regex_matcher_group_key(invocation)?;
         let runtime = self.runtime.borrow();
-        let state = runtime.regex_matchers.get(&matcher_key)?;
+        let state = runtime.framework.text.regex_matchers.get(&matcher_key)?;
         let range = state.last_groups.get(group_index)?.as_ref()?;
 
         utf16_units_before_byte(&state.input, range.start)
@@ -458,7 +474,7 @@ impl DexProgram {
     pub(super) fn regex_matcher_end(&self, invocation: &DexInvocation) -> Option<i32> {
         let (matcher_key, group_index) = regex_matcher_group_key(invocation)?;
         let runtime = self.runtime.borrow();
-        let state = runtime.regex_matchers.get(&matcher_key)?;
+        let state = runtime.framework.text.regex_matchers.get(&matcher_key)?;
         let range = state.last_groups.get(group_index)?.as_ref()?;
 
         utf16_units_before_byte(&state.input, range.end)
@@ -474,7 +490,7 @@ impl DexProgram {
             return None;
         };
         let runtime = self.runtime.borrow();
-        let state = runtime.regex_matchers.get(&matcher_key)?;
+        let state = runtime.framework.text.regex_matchers.get(&matcher_key)?;
         let regex = cached_regex(&state.pattern)?;
 
         Some(
@@ -489,7 +505,7 @@ impl DexProgram {
         matcher_key: &str,
     ) -> Option<(String, String, usize)> {
         let runtime = self.runtime.borrow();
-        let state = runtime.regex_matchers.get(matcher_key)?;
+        let state = runtime.framework.text.regex_matchers.get(matcher_key)?;
 
         Some((
             state.pattern.clone(),
@@ -504,7 +520,7 @@ impl DexProgram {
         search_start: usize,
     ) -> Option<()> {
         let mut runtime = self.runtime.borrow_mut();
-        let state = runtime.regex_matchers.get_mut(matcher_key)?;
+        let state = runtime.framework.text.regex_matchers.get_mut(matcher_key)?;
 
         state.search_start = search_start;
         state.last_groups.clear();
@@ -519,7 +535,7 @@ impl DexProgram {
         groups: Vec<Option<RegexMatchRange>>,
     ) -> Option<()> {
         let mut runtime = self.runtime.borrow_mut();
-        let state = runtime.regex_matchers.get_mut(matcher_key)?;
+        let state = runtime.framework.text.regex_matchers.get_mut(matcher_key)?;
 
         state.search_start = search_start;
         state.last_groups = groups;
@@ -531,6 +547,7 @@ impl DexProgram {
         let length = self
             .runtime
             .borrow()
+            .heap
             .array_entries
             .get_by_value(array)?
             .len();
@@ -545,6 +562,7 @@ impl DexProgram {
 
         self.runtime
             .borrow()
+            .heap
             .array_entries
             .get_by_value(array)?
             .get_value(index as usize)
@@ -564,6 +582,7 @@ impl DexProgram {
         let value = normalize_array_value_for_descriptor(class_descriptor, value)?;
         let mut runtime = self.runtime.borrow_mut();
         runtime
+            .heap
             .array_entries
             .set_value_for_array(array, index as usize, value)
             .then_some(())
@@ -595,7 +614,7 @@ impl DexProgram {
 
         if source == target {
             let mut runtime = self.runtime.borrow_mut();
-            let values = runtime.array_entries.get_by_value_mut(target)?;
+            let values = runtime.heap.array_entries.get_by_value_mut(target)?;
             if source_end > values.len() || target_end > values.len() {
                 return None;
             }
@@ -630,7 +649,7 @@ impl DexProgram {
 
         let copied = {
             let runtime = self.runtime.borrow();
-            let source_values = runtime.array_entries.get_by_value(source)?;
+            let source_values = runtime.heap.array_entries.get_by_value(source)?;
             if source_end > source_values.len() {
                 return None;
             }
@@ -644,11 +663,11 @@ impl DexProgram {
         };
 
         let mut runtime = self.runtime.borrow_mut();
-        let target_len = runtime.array_entries.get_by_value(target)?.len();
+        let target_len = runtime.heap.array_entries.get_by_value(target)?.len();
         if target_end > target_len {
             return None;
         }
-        match (copied, runtime.array_entries.get_by_value_mut(target)?) {
+        match (copied, runtime.heap.array_entries.get_by_value_mut(target)?) {
             (CopiedSlice::Int(src), RuntimeArray::Int(dst)) => {
                 dst[target_position..target_end].copy_from_slice(&src);
                 Some(())
@@ -663,7 +682,7 @@ impl DexProgram {
                         target_descriptor,
                         DexValue::Int(value),
                     )?;
-                    if !runtime.array_entries.set_value_for_array(
+                    if !runtime.heap.array_entries.set_value_for_array(
                         target,
                         target_position + index,
                         value,
@@ -679,7 +698,7 @@ impl DexProgram {
                         target_descriptor,
                         DexValue::Long(value),
                     )?;
-                    if !runtime.array_entries.set_value_for_array(
+                    if !runtime.heap.array_entries.set_value_for_array(
                         target,
                         target_position + index,
                         value,
@@ -692,7 +711,7 @@ impl DexProgram {
             (CopiedSlice::Object(src), _) => {
                 for (index, value) in src.into_iter().enumerate() {
                     let value = normalize_array_value_for_descriptor(target_descriptor, value)?;
-                    if !runtime.array_entries.set_value_for_array(
+                    if !runtime.heap.array_entries.set_value_for_array(
                         target,
                         target_position + index,
                         value,
@@ -735,7 +754,12 @@ impl DexProgram {
         )?;
         let key = map_identity_key(&invocation.arguments[0]);
 
-        self.runtime.borrow_mut().string_values.insert(key, text);
+        self.runtime
+            .borrow_mut()
+            .framework
+            .text
+            .string_values
+            .insert(key, text);
 
         Some(())
     }
@@ -766,6 +790,7 @@ impl DexProgram {
         let count = self
             .runtime
             .borrow()
+            .heap
             .array_entries
             .get_by_value(&invocation.arguments[1])?
             .len();
@@ -777,211 +802,14 @@ impl DexProgram {
         )?;
         let key = map_identity_key(&invocation.arguments[0]);
 
-        self.runtime.borrow_mut().string_values.insert(key, text);
-
-        Some(())
-    }
-
-    pub(super) fn initialize_spannable_string(&self, invocation: &DexInvocation) -> Option<()> {
-        if invocation.arguments.len() != 2 {
-            return None;
-        }
-
-        match &invocation.arguments[0] {
-            DexValue::Object(object)
-                if object.class_descriptor
-                    == std::rc::Rc::from("Landroid/text/SpannableString;") => {}
-            DexValue::Reference(reference)
-                if reference_descriptor(reference) == Some("Landroid/text/SpannableString;") => {}
-            DexValue::Uninitialized
-            | DexValue::Null
-            | DexValue::Int(_)
-            | DexValue::Long(_)
-            | DexValue::Float(_)
-            | DexValue::String(_)
-            | DexValue::Object(_)
-            | DexValue::Reference(_) => return None,
-        }
-
-        let text = self.char_sequence_text(&invocation.arguments[1])?;
-        let key = map_identity_key(&invocation.arguments[0]);
-
-        self.runtime.borrow_mut().string_values.insert(key, text);
-
-        Some(())
-    }
-
-    pub(super) fn spannable_set_span(&self, invocation: &DexInvocation) -> Option<()> {
-        if invocation.arguments.len() != 5 {
-            return None;
-        }
-
-        if !dex_value_is_object_like(&invocation.arguments[0])
-            || !dex_value_is_object_like(&invocation.arguments[1])
-        {
-            return None;
-        }
-
-        let DexValue::Int(start) = invocation.arguments[2] else {
-            return None;
-        };
-        let DexValue::Int(end) = invocation.arguments[3] else {
-            return None;
-        };
-        let DexValue::Int(flags) = invocation.arguments[4] else {
-            return None;
-        };
-        let length = i32::try_from(
-            self.char_sequence_text(&invocation.arguments[0])?
-                .encode_utf16()
-                .count(),
-        )
-        .ok()?;
-        if start < 0 || end < start || end > length {
-            return None;
-        }
-
-        let key = map_identity_key(&invocation.arguments[0]);
         self.runtime
             .borrow_mut()
-            .spannable_spans
-            .entry(key)
-            .or_default()
-            .push(SpannableSpanState {
-                value: invocation.arguments[1].clone(),
-                start,
-                end,
-                flags,
-            });
+            .framework
+            .text
+            .string_values
+            .insert(key, text);
 
         Some(())
-    }
-
-    pub(super) fn initialize_foreground_color_span(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
-        if invocation.arguments.len() != 2 || !dex_value_is_object_like(&invocation.arguments[0]) {
-            return None;
-        }
-        let DexValue::Int(color) = invocation.arguments[1] else {
-            return None;
-        };
-
-        self.write_stored_instance_field(
-            &invocation.arguments[0],
-            &foreground_color_span_color_field(),
-            DexValue::Int(color),
-        )
-        .then_some(())
-    }
-
-    pub(super) fn foreground_color_span_color(&self, invocation: &DexInvocation) -> Option<i32> {
-        if invocation.arguments.len() != 1 || !dex_value_is_object_like(&invocation.arguments[0]) {
-            return None;
-        }
-
-        match self.read_stored_instance_field(
-            &invocation.arguments[0],
-            &foreground_color_span_color_field(),
-        )? {
-            DexValue::Int(color) => Some(color),
-            _ => None,
-        }
-    }
-
-    pub(super) fn foreground_color_span_update_draw_state(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
-        if invocation.arguments.len() != 2
-            || !dex_value_is_object_like(&invocation.arguments[0])
-            || !dex_value_is_object_like(&invocation.arguments[1])
-        {
-            return None;
-        }
-        let color = match self.read_stored_instance_field(
-            &invocation.arguments[0],
-            &foreground_color_span_color_field(),
-        )? {
-            DexValue::Int(color) => color,
-            _ => return None,
-        };
-
-        self.write_stored_instance_field(
-            &invocation.arguments[1],
-            &paint_color_field(),
-            DexValue::Int(color),
-        )
-        .then_some(())?;
-        self.write_stored_instance_field(
-            &invocation.arguments[1],
-            &paint_alpha_field(),
-            DexValue::Int(((color as u32) >> 24) as i32),
-        )
-        .then_some(())?;
-        self.remove_stored_instance_field(&invocation.arguments[1], &paint_color_long_field());
-
-        Some(())
-    }
-
-    pub(super) fn initialize_background_color_span(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
-        if invocation.arguments.len() != 2 || !dex_value_is_object_like(&invocation.arguments[0]) {
-            return None;
-        }
-        let DexValue::Int(color) = invocation.arguments[1] else {
-            return None;
-        };
-
-        self.write_stored_instance_field(
-            &invocation.arguments[0],
-            &background_color_span_color_field(),
-            DexValue::Int(color),
-        )
-        .then_some(())
-    }
-
-    pub(super) fn background_color_span_color(&self, invocation: &DexInvocation) -> Option<i32> {
-        if invocation.arguments.len() != 1 || !dex_value_is_object_like(&invocation.arguments[0]) {
-            return None;
-        }
-
-        match self.read_stored_instance_field(
-            &invocation.arguments[0],
-            &background_color_span_color_field(),
-        )? {
-            DexValue::Int(color) => Some(color),
-            _ => None,
-        }
-    }
-
-    pub(super) fn background_color_span_update_draw_state(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
-        if invocation.arguments.len() != 2
-            || !dex_value_is_object_like(&invocation.arguments[0])
-            || !dex_value_is_object_like(&invocation.arguments[1])
-        {
-            return None;
-        }
-        let color = match self.read_stored_instance_field(
-            &invocation.arguments[0],
-            &background_color_span_color_field(),
-        )? {
-            DexValue::Int(color) => color,
-            _ => return None,
-        };
-
-        self.write_stored_instance_field(
-            &invocation.arguments[1],
-            &text_paint_background_color_field(),
-            DexValue::Int(color),
-        )
-        .then_some(())
     }
 
     pub(super) fn boring_layout_is_boring(&self, invocation: &DexInvocation) -> Option<DexValue> {
@@ -2179,6 +2007,8 @@ impl DexProgram {
         let canvas_key = self.text_layout_canvas_key(&invocation.arguments[1]);
         self.runtime
             .borrow_mut()
+            .framework
+            .graphics
             .canvas_draw_ops
             .entry(canvas_key)
             .or_default()
@@ -2195,7 +2025,12 @@ impl DexProgram {
         let canvas_key = map_identity_key(canvas);
         let runtime = self.runtime.borrow();
 
-        if runtime.canvas_draw_ops.contains_key(&canvas_key) {
+        if runtime
+            .framework
+            .graphics
+            .canvas_draw_ops
+            .contains_key(&canvas_key)
+        {
             return canvas_key;
         }
 
@@ -2204,7 +2039,7 @@ impl DexProgram {
             Some("Landroid/graphics/Canvas;" | "Landroid/graphics/RecordingCanvas;")
         );
         if !is_platform_canvas {
-            if let Some(active_canvas_key) = &runtime.active_canvas_key {
+            if let Some(active_canvas_key) = &runtime.framework.graphics.active_canvas_key {
                 return active_canvas_key.clone();
             }
         }
@@ -2316,7 +2151,7 @@ impl DexProgram {
         let count = usize::try_from(count).ok()?;
         let end = offset.checked_add(count)?;
         let runtime = self.runtime.borrow();
-        let array_values = runtime.array_entries.get_by_value(array)?;
+        let array_values = runtime.heap.array_entries.get_by_value(array)?;
 
         if end > array_values.len() {
             return None;
@@ -2336,7 +2171,13 @@ impl DexProgram {
             DexValue::String(value) => Some(value.clone().to_string()),
             DexValue::Object(_) | DexValue::Reference(_) => {
                 let key = map_identity_key(value);
-                self.runtime.borrow().string_values.get(&key).cloned()
+                self.runtime
+                    .borrow()
+                    .framework
+                    .text
+                    .string_values
+                    .get(&key)
+                    .cloned()
             }
             DexValue::Uninitialized
             | DexValue::Null
@@ -2454,7 +2295,7 @@ impl DexProgram {
 
         let array_arg = &invocation.arguments[3];
         let mut runtime = self.runtime.borrow_mut();
-        let dst = runtime.array_entries.get_by_value_mut(array_arg)?;
+        let dst = runtime.heap.array_entries.get_by_value_mut(array_arg)?;
         if dst_begin + (src_end - src_begin) > dst.len() {
             return None;
         }
@@ -2596,9 +2437,17 @@ impl DexProgram {
             DexValue::Object(_) | DexValue::Reference(_) => {
                 let runtime = self.runtime.borrow();
                 if let Some(value) = runtime
+                    .framework
+                    .text
                     .string_values
                     .get_value(sequence)
-                    .or_else(|| runtime.string_builder_values.get_value(sequence))
+                    .or_else(|| {
+                        runtime
+                            .framework
+                            .text
+                            .string_builder_values
+                            .get_value(sequence)
+                    })
                 {
                     let idx = index_usize?;
                     let unit = if value.is_ascii() {
@@ -2900,6 +2749,7 @@ impl DexProgram {
         let values = self
             .runtime
             .borrow()
+            .heap
             .array_entries
             .get_by_value(argument_array)?
             .to_dex_values();
@@ -2916,6 +2766,8 @@ impl DexProgram {
         };
         self.runtime
             .borrow_mut()
+            .framework
+            .text
             .string_builder_values
             .insert_value(builder, initial_value);
 
@@ -2940,6 +2792,8 @@ impl DexProgram {
     ) -> Option<DexValue> {
         let mut runtime = self.runtime.borrow_mut();
         let value = runtime
+            .framework
+            .text
             .string_builder_values
             .entry_or_default_value(&builder);
 
@@ -2960,6 +2814,8 @@ impl DexProgram {
         let appended = self.char_sequence_text(&invocation.arguments[1])?;
         let mut runtime = self.runtime.borrow_mut();
         let value = runtime
+            .framework
+            .text
             .string_builder_values
             .entry_or_default_value(&builder);
 
@@ -2984,6 +2840,8 @@ impl DexProgram {
         )?;
         self.runtime
             .borrow_mut()
+            .framework
+            .text
             .string_builder_values
             .entry_or_default_value(&builder)
             .push_str(&appended);
@@ -3010,6 +2868,8 @@ impl DexProgram {
         let appended = utf16_string_slice(&text, start, end)?;
         let mut runtime = self.runtime.borrow_mut();
         let value = runtime
+            .framework
+            .text
             .string_builder_values
             .entry_or_default_value(&builder);
 
@@ -3033,6 +2893,8 @@ impl DexProgram {
         let character = char::from_u32(value as u32)?;
         let mut runtime = self.runtime.borrow_mut();
         let text = runtime
+            .framework
+            .text
             .string_builder_values
             .entry_or_default_value(&builder);
 
@@ -3060,6 +2922,8 @@ impl DexProgram {
         let character = char::from_u32(code_point)?;
         let mut runtime = self.runtime.borrow_mut();
         let text = runtime
+            .framework
+            .text
             .string_builder_values
             .entry_or_default_value(&builder);
 
@@ -3082,6 +2946,8 @@ impl DexProgram {
         };
         let mut runtime = self.runtime.borrow_mut();
         let text = runtime
+            .framework
+            .text
             .string_builder_values
             .entry_or_default_value(&builder);
 
@@ -3116,6 +2982,8 @@ impl DexProgram {
 
         let mut runtime = self.runtime.borrow_mut();
         let text = runtime
+            .framework
+            .text
             .string_builder_values
             .entry_or_default_value(&builder);
         text.push_str(&value.to_string());
@@ -3135,6 +3003,8 @@ impl DexProgram {
         let value = java_float_to_string(read_float_argument(&invocation.arguments[1])?)?;
         let mut runtime = self.runtime.borrow_mut();
         let text = runtime
+            .framework
+            .text
             .string_builder_values
             .entry_or_default_value(&builder);
 
@@ -3162,6 +3032,8 @@ impl DexProgram {
         let code_unit = u16::try_from(value).ok()?;
         let mut runtime = self.runtime.borrow_mut();
         let text = runtime
+            .framework
+            .text
             .string_builder_values
             .entry_or_default_value(&builder);
         let mut units: Vec<u16> = text.encode_utf16().collect();
@@ -3183,7 +3055,11 @@ impl DexProgram {
 
         let builder = invocation.arguments[0].clone();
         let mut runtime = self.runtime.borrow_mut();
-        let text = runtime.string_builder_values.get_value_mut(&builder)?;
+        let text = runtime
+            .framework
+            .text
+            .string_builder_values
+            .get_value_mut(&builder)?;
         let reversed: String = text.chars().rev().collect();
 
         *text = reversed;
@@ -3199,6 +3075,8 @@ impl DexProgram {
         Some(
             self.runtime
                 .borrow()
+                .framework
+                .text
                 .string_builder_values
                 .get_value(&invocation.arguments[0])
                 .cloned()
@@ -3213,6 +3091,8 @@ impl DexProgram {
         let value = self
             .runtime
             .borrow()
+            .framework
+            .text
             .string_builder_values
             .get_value(&invocation.arguments[0])?
             .encode_utf16()
@@ -3228,9 +3108,17 @@ impl DexProgram {
             DexValue::Object(_) | DexValue::Reference(_) => {
                 let runtime = self.runtime.borrow();
                 runtime
+                    .framework
+                    .text
                     .string_values
                     .get_value(value)
-                    .or_else(|| runtime.string_builder_values.get_value(value))
+                    .or_else(|| {
+                        runtime
+                            .framework
+                            .text
+                            .string_builder_values
+                            .get_value(value)
+                    })
                     .cloned()
             }
             DexValue::Uninitialized | DexValue::Int(_) | DexValue::Long(_) | DexValue::Float(_) => {
@@ -3278,7 +3166,14 @@ impl DexProgram {
             descriptor,
             "Ljava/lang/StringBuilder;" | "Ljava/lang/StringBuffer;"
         ) {
-            if let Some(value) = self.runtime.borrow().string_builder_values.get(&key) {
+            if let Some(value) = self
+                .runtime
+                .borrow()
+                .framework
+                .text
+                .string_builder_values
+                .get(&key)
+            {
                 return Some(value.clone());
             }
         }
@@ -3332,6 +3227,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .text
             .string_reader_values
             .insert(reader_key, state);
 
@@ -3345,7 +3242,11 @@ impl DexProgram {
 
         let reader_key = map_identity_key(&invocation.arguments[0]);
         let mut runtime = self.runtime.borrow_mut();
-        let state = runtime.string_reader_values.get_mut(&reader_key)?;
+        let state = runtime
+            .framework
+            .text
+            .string_reader_values
+            .get_mut(&reader_key)?;
 
         if state.closed {
             return None;
@@ -3376,7 +3277,7 @@ impl DexProgram {
         let length = usize::try_from(length).ok()?;
 
         let mut runtime = self.runtime.borrow_mut();
-        let array_len = runtime.array_entries.get_by_value(array_arg)?.len();
+        let array_len = runtime.heap.array_entries.get_by_value(array_arg)?.len();
         if offset > array_len {
             return None;
         }
@@ -3384,7 +3285,11 @@ impl DexProgram {
             return None;
         }
 
-        let state = runtime.string_reader_values.get(&reader_key)?;
+        let state = runtime
+            .framework
+            .text
+            .string_reader_values
+            .get(&reader_key)?;
         if state.closed {
             return None;
         }
@@ -3393,7 +3298,11 @@ impl DexProgram {
         }
 
         let (units, read_count) = {
-            let state = runtime.string_reader_values.get_mut(&reader_key)?;
+            let state = runtime
+                .framework
+                .text
+                .string_reader_values
+                .get_mut(&reader_key)?;
             if state.closed {
                 return None;
             }
@@ -3410,7 +3319,7 @@ impl DexProgram {
             (units, read_count)
         };
 
-        let array = runtime.array_entries.get_by_value_mut(array_arg)?;
+        let array = runtime.heap.array_entries.get_by_value_mut(array_arg)?;
         for (index, unit) in units.into_iter().enumerate() {
             if !array.set_int(offset + index, i32::from(unit)) {
                 return None;
@@ -3427,7 +3336,11 @@ impl DexProgram {
 
         let reader_key = map_identity_key(&invocation.arguments[0]);
         let mut runtime = self.runtime.borrow_mut();
-        let state = runtime.string_reader_values.get_mut(&reader_key)?;
+        let state = runtime
+            .framework
+            .text
+            .string_reader_values
+            .get_mut(&reader_key)?;
         state.closed = true;
 
         Some(())
@@ -3440,6 +3353,8 @@ impl DexProgram {
         if self
             .runtime
             .borrow()
+            .framework
+            .text
             .string_reader_values
             .contains_key(&reader_key)
         {
@@ -3455,6 +3370,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .text
             .string_writer_values
             .insert(writer_key, String::new());
 
@@ -3566,6 +3483,8 @@ impl DexProgram {
         Some(
             self.runtime
                 .borrow()
+                .framework
+                .text
                 .string_writer_values
                 .get(&writer_key)
                 .cloned()
@@ -3587,7 +3506,12 @@ impl DexProgram {
     pub(super) fn push_string_writer_text(&self, writer: &DexValue, text: &str) -> Option<()> {
         let writer_key = map_identity_key(writer);
         let mut runtime = self.runtime.borrow_mut();
-        let value = runtime.string_writer_values.entry(writer_key).or_default();
+        let value = runtime
+            .framework
+            .text
+            .string_writer_values
+            .entry(writer_key)
+            .or_default();
 
         value.push_str(text);
 
@@ -3744,58 +3668,6 @@ pub(super) fn boxed_float_reference_value(reference: &str) -> Option<f32> {
     let bits = u32::from_str_radix(value, 16).ok()?;
 
     Some(f32::from_bits(bits))
-}
-
-pub(super) fn text_utils_is_empty(invocation: &DexInvocation) -> Option<i32> {
-    if invocation.arguments.len() != 1 {
-        return None;
-    }
-
-    match &invocation.arguments[0] {
-        DexValue::Null => Some(1),
-        DexValue::Int(0) => Some(1),
-        DexValue::String(value) => Some(i32::from(value.is_empty())),
-        DexValue::Object(_) | DexValue::Reference(_) => Some(0),
-        DexValue::Uninitialized | DexValue::Int(_) | DexValue::Long(_) | DexValue::Float(_) => None,
-    }
-}
-
-pub(super) fn text_utils_equals(invocation: &DexInvocation) -> Option<i32> {
-    if invocation.arguments.len() != 2 {
-        return None;
-    }
-
-    let left = &invocation.arguments[0];
-    let right = &invocation.arguments[1];
-    let left_null = is_android_null_value(left);
-    let right_null = is_android_null_value(right);
-
-    if left_null || right_null {
-        return Some(i32::from(left_null && right_null));
-    }
-
-    match (left, right) {
-        (DexValue::String(left), DexValue::String(right)) => Some(i32::from(left == right)),
-        (DexValue::Object(_), DexValue::Object(_))
-        | (DexValue::Object(_), DexValue::Reference(_))
-        | (DexValue::Reference(_), DexValue::Object(_))
-        | (DexValue::Reference(_), DexValue::Reference(_)) => Some(i32::from(left == right)),
-        (DexValue::Uninitialized, _)
-        | (DexValue::Int(_), _)
-        | (DexValue::Long(_), _)
-        | (DexValue::Float(_), _)
-        | (DexValue::String(_), _)
-        | (_, DexValue::Uninitialized)
-        | (_, DexValue::Int(_))
-        | (_, DexValue::Long(_))
-        | (_, DexValue::Float(_))
-        | (_, DexValue::String(_)) => Some(0),
-        (DexValue::Null, _) | (_, DexValue::Null) => Some(0),
-    }
-}
-
-pub(super) fn is_android_null_value(value: &DexValue) -> bool {
-    matches!(value, DexValue::Null | DexValue::Int(0))
 }
 
 pub(super) fn regex_matcher_key(invocation: &DexInvocation) -> Option<String> {
@@ -4027,22 +3899,7 @@ pub(super) fn runtime_available_processors() -> i32 {
         .unwrap_or(1)
 }
 
-pub(super) fn foreground_color_span_color_field() -> DexFieldId {
-    DexFieldId {
-        class_descriptor: "Landroid/text/style/ForegroundColorSpan;".to_owned(),
-        type_descriptor: "I".to_owned(),
-        name: "mColor".to_owned(),
-    }
-}
-
-pub(super) fn background_color_span_color_field() -> DexFieldId {
-    DexFieldId {
-        class_descriptor: "Landroid/text/style/BackgroundColorSpan;".to_owned(),
-        type_descriptor: "I".to_owned(),
-        name: "mColor".to_owned(),
-    }
-}
-
+#[cfg(test)]
 pub(super) fn text_paint_background_color_field() -> DexFieldId {
     DexFieldId {
         class_descriptor: "Landroid/text/TextPaint;".to_owned(),

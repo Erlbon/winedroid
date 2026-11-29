@@ -33,7 +33,8 @@ impl DexProgram {
             let invocation = invocation?;
             if let Some(fragment) = invocation.arguments.get(2) {
                 if matches!(fragment, DexValue::Object(_) | DexValue::Reference(_)) {
-                    self.runtime.borrow_mut().pending_fragment = Some(fragment.clone());
+                    self.runtime.borrow_mut().framework.app.pending_fragment =
+                        Some(fragment.clone());
                 }
             }
             return Some(DexExecutionResult::Value(invocation.arguments[0].clone()));

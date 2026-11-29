@@ -18,10 +18,6 @@ impl DexProgram {
             return Some(result);
         }
 
-        if let Some(result) = self.invoke_android_text_image_builtin(method, invocation) {
-            return Some(result);
-        }
-
         None
     }
 }

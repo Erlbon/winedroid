@@ -488,6 +488,7 @@ fn builtin_reflect_array_new_instance_allocates_array_from_class_reference() {
         program
             .runtime
             .borrow()
+            .heap
             .array_entries
             .get_values(&map_identity_key(&object_array)),
         Some(vec![DexValue::Null, DexValue::Null])
@@ -513,6 +514,7 @@ fn builtin_reflect_array_new_instance_allocates_array_from_class_reference() {
         program
             .runtime
             .borrow()
+            .heap
             .array_entries
             .get_values(&map_identity_key(&int_array)),
         Some(vec![DexValue::Int(0)])
@@ -784,6 +786,7 @@ fn builtin_class_get_declared_fields_returns_dex_fields_and_reads_values() {
     let fields = program
         .runtime
         .borrow()
+        .heap
         .array_entries
         .get_values(&map_identity_key(&field_array))
         .expect("field array entries should exist");
@@ -1150,6 +1153,7 @@ fn builtin_reflect_method_invoke_dispatches_handler_create_async() {
         program
             .runtime
             .borrow()
+            .vm
             .handler_loopers
             .get(&map_identity_key(&handler)),
         Some(&looper)
@@ -2200,6 +2204,7 @@ fn builtin_accessible_object_accessibility_methods_are_bootstrapped() {
         program
             .runtime
             .borrow()
+            .heap
             .array_entries
             .get(&map_identity_key(&annotations))
             .map(RuntimeArray::len),

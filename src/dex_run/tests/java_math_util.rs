@@ -419,6 +419,8 @@ fn builtin_big_decimal_zero_to_string_returns_zero() {
         program
             .runtime
             .borrow()
+            .framework
+            .text
             .math_context_values
             .get("object:20")
             .cloned(),

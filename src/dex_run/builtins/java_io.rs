@@ -288,7 +288,12 @@ impl DexProgram {
         {
             let invocation = invocation?;
             if let Some(key) = self.resolve_input_stream_key(invocation.arguments.first()?) {
-                self.runtime.borrow_mut().input_stream_values.remove(&key);
+                self.runtime
+                    .borrow_mut()
+                    .framework
+                    .io_net
+                    .input_stream_values
+                    .remove(&key);
             }
 
             return Some(DexExecutionResult::Void);
@@ -1179,6 +1184,7 @@ impl DexProgram {
         let candidates = self
             .runtime
             .borrow()
+            .heap
             .array_entries
             .get_by_value(&unfiltered)
             .map(RuntimeArray::to_dex_values)
@@ -1362,10 +1368,15 @@ impl DexProgram {
             }
         };
 
-        self.runtime.borrow_mut().input_stream_values.insert(
-            map_identity_key(&invocation.arguments[0]),
-            InputStreamState { bytes, position: 0 },
-        );
+        self.runtime
+            .borrow_mut()
+            .framework
+            .io_net
+            .input_stream_values
+            .insert(
+                map_identity_key(&invocation.arguments[0]),
+                InputStreamState { bytes, position: 0 },
+            );
 
         Some(DexExecutionResult::Void)
     }
@@ -1386,7 +1397,14 @@ impl DexProgram {
     fn resolve_input_stream_key(&self, value: &DexValue) -> Option<String> {
         if dex_value_is_object_like(value) {
             let key = map_identity_key(value);
-            if self.runtime.borrow().input_stream_values.contains_key(&key) {
+            if self
+                .runtime
+                .borrow()
+                .framework
+                .io_net
+                .input_stream_values
+                .contains_key(&key)
+            {
                 return Some(key);
             }
         }
@@ -1398,7 +1416,7 @@ impl DexProgram {
     fn reader_read_line(&self, reader: &DexValue) -> Option<DexValue> {
         let key = self.resolve_input_stream_key(reader)?;
         let mut runtime = self.runtime.borrow_mut();
-        let stream = runtime.input_stream_values.get_mut(&key)?;
+        let stream = runtime.framework.io_net.input_stream_values.get_mut(&key)?;
         if stream.position >= stream.bytes.len() {
             return Some(DexValue::Null);
         }

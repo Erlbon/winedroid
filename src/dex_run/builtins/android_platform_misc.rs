@@ -78,16 +78,6 @@ impl DexProgram {
             return Some(DexExecutionResult::Void);
         }
 
-        if method.class_descriptor == "Landroid/database/ContentObserver;"
-            && method.name == "<init>"
-            && method.proto.descriptor_is("(Landroid/os/Handler;)V")
-        {
-            let invocation = invocation?;
-            self.initialize_content_observer(invocation)?;
-
-            return Some(DexExecutionResult::Void);
-        }
-
         if method.class_descriptor == "Landroid/view/animation/AnimationUtils;"
             && method.name == "currentAnimationTimeMillis"
             && method.proto.descriptor_is("()J")
@@ -410,27 +400,6 @@ impl DexProgram {
                 self.remove_accessibility_touch_exploration_state_change_listener(invocation)?;
 
             return Some(DexExecutionResult::Int(value));
-        }
-
-        if method.class_descriptor == "Landroid/graphics/Color;"
-            && method.name == "argb"
-            && method.proto.descriptor_is("(IIII)I")
-        {
-            let invocation = invocation?;
-            let value = android_color_argb(invocation)?;
-
-            return Some(DexExecutionResult::Int(value));
-        }
-
-        if method.class_descriptor == "Landroid/graphics/ColorSpace;"
-            && method.name == "get"
-            && method.proto.descriptor()
-                == "(Landroid/graphics/ColorSpace$Named;)Landroid/graphics/ColorSpace;"
-        {
-            let invocation = invocation?;
-            let value = android_color_space_get(invocation)?;
-
-            return Some(DexExecutionResult::Value(value));
         }
 
         if method.class_descriptor == "Landroid/util/SparseArray;"
@@ -1207,27 +1176,6 @@ impl DexProgram {
             return Some(DexExecutionResult::Int(BOOTSTRAP_PROCESS_UID));
         }
 
-        if method.class_descriptor == "Landroid/database/Observable;"
-            && method.name == "<init>"
-            && method.proto.descriptor_is("()V")
-        {
-            return Some(DexExecutionResult::Void);
-        }
-
-        if method.class_descriptor == "Landroid/database/Observable;"
-            && method.name == "registerObserver"
-            && method.proto.descriptor_is("(Ljava/lang/Object;)V")
-        {
-            return Some(DexExecutionResult::Void);
-        }
-
-        if method.class_descriptor == "Landroid/database/Observable;"
-            && method.name == "unregisterObserver"
-            && method.proto.descriptor_is("(Ljava/lang/Object;)V")
-        {
-            return Some(DexExecutionResult::Void);
-        }
-
         if method.class_descriptor == "Landroid/view/autofill/AutofillValue;"
             && method.name == "forText"
             && method.proto.descriptor()
@@ -1406,423 +1354,6 @@ impl DexProgram {
             return Some(DexExecutionResult::Void);
         }
 
-        if method.class_descriptor == "Landroid/database/sqlite/SQLiteOpenHelper;"
-            && method.name == "<init>"
-            && method.proto.descriptor()
-                == "(Landroid/content/Context;Ljava/lang/String;Landroid/database/sqlite/SQLiteDatabase$CursorFactory;I)V"
-        {
-            let invocation = invocation?;
-            self.initialize_sqlite_open_helper(invocation, false)?;
-
-            return Some(DexExecutionResult::Void);
-        }
-
-        if method.class_descriptor == "Landroid/database/sqlite/SQLiteOpenHelper;"
-            && method.name == "<init>"
-            && method.proto.descriptor()
-                == "(Landroid/content/Context;Ljava/lang/String;Landroid/database/sqlite/SQLiteDatabase$CursorFactory;ILandroid/database/DatabaseErrorHandler;)V"
-        {
-            let invocation = invocation?;
-            self.initialize_sqlite_open_helper(invocation, true)?;
-
-            return Some(DexExecutionResult::Void);
-        }
-
-        if method.class_descriptor == "Landroid/database/sqlite/SQLiteOpenHelper;"
-            && method.name == "getWritableDatabase"
-            && method
-                .proto
-                .descriptor_is("()Landroid/database/sqlite/SQLiteDatabase;")
-        {
-            let invocation = invocation?;
-            let value = match self.sqlite_writable_database(invocation) {
-                Ok(value) => value,
-                Err(error) => {
-                    eprintln!("SQLiteOpenHelper lifecycle failed\n  error: {error}");
-                    return None;
-                }
-            };
-
-            return Some(DexExecutionResult::Value(value));
-        }
-
-        if method.class_descriptor == "Landroid/database/sqlite/SQLiteOpenHelper;"
-            && method.name == "setWriteAheadLoggingEnabled"
-            && method.proto.descriptor_is("(Z)V")
-        {
-            let invocation = invocation?;
-            self.sqlite_open_helper_set_write_ahead_logging_enabled(invocation)?;
-
-            return Some(DexExecutionResult::Void);
-        }
-
-        if method.class_descriptor == "Landroid/database/sqlite/SQLiteOpenHelper;"
-            && method.name == "getDatabaseName"
-            && method.proto.descriptor_is("()Ljava/lang/String;")
-        {
-            let invocation = invocation?;
-            let value = self.sqlite_open_helper_database_name(invocation)?;
-
-            return Some(DexExecutionResult::Value(value));
-        }
-
-        if method.class_descriptor == "Landroid/database/sqlite/SQLiteOpenHelper;"
-            && method.name == "close"
-            && method.proto.descriptor_is("()V")
-        {
-            return Some(DexExecutionResult::Void);
-        }
-
-        if method.class_descriptor == "Landroid/database/sqlite/SQLiteDatabase;"
-            && method.name == "execSQL"
-            && method.proto.descriptor_is("(Ljava/lang/String;)V")
-        {
-            let invocation = invocation?;
-            return Some(match self.sqlite_database_exec_sql(invocation)? {
-                Ok(()) => DexExecutionResult::Void,
-                Err(error) => DexExecutionResult::Throw(self.sqlite_transaction_exception(error)),
-            });
-        }
-
-        if method.class_descriptor == "Landroid/database/sqlite/SQLiteDatabase;"
-            && method.name == "execSQL"
-            && method
-                .proto
-                .descriptor_is("(Ljava/lang/String;[Ljava/lang/Object;)V")
-        {
-            let invocation = invocation?;
-            return Some(match self.sqlite_database_exec_sql(invocation)? {
-                Ok(()) => DexExecutionResult::Void,
-                Err(error) => DexExecutionResult::Throw(self.sqlite_transaction_exception(error)),
-            });
-        }
-
-        if method.class_descriptor == "Landroid/database/sqlite/SQLiteDatabase;"
-            && matches!(
-                method.name.as_str(),
-                "beginTransaction" | "beginTransactionNonExclusive"
-            )
-            && method.proto.descriptor_is("()V")
-        {
-            let invocation = invocation?;
-            let exclusive = method.name == "beginTransaction";
-            return Some(
-                match self.sqlite_begin_transaction(invocation, exclusive)? {
-                    Ok(()) => DexExecutionResult::Void,
-                    Err(error) => {
-                        DexExecutionResult::Throw(self.sqlite_transaction_exception(error))
-                    }
-                },
-            );
-        }
-
-        if method.class_descriptor == "Landroid/database/sqlite/SQLiteDatabase;"
-            && method.name == "setTransactionSuccessful"
-            && method.proto.descriptor_is("()V")
-        {
-            let invocation = invocation?;
-            return Some(match self.sqlite_set_transaction_successful(invocation)? {
-                Ok(()) => DexExecutionResult::Void,
-                Err(error) => DexExecutionResult::Throw(self.sqlite_transaction_exception(error)),
-            });
-        }
-
-        if method.class_descriptor == "Landroid/database/sqlite/SQLiteDatabase;"
-            && method.name == "endTransaction"
-            && method.proto.descriptor_is("()V")
-        {
-            let invocation = invocation?;
-            return Some(match self.sqlite_end_transaction(invocation)? {
-                Ok(()) => DexExecutionResult::Void,
-                Err(error) => DexExecutionResult::Throw(self.sqlite_transaction_exception(error)),
-            });
-        }
-
-        if method.class_descriptor == "Landroid/database/sqlite/SQLiteDatabase;"
-            && method.name == "inTransaction"
-            && method.proto.descriptor_is("()Z")
-        {
-            let invocation = invocation?;
-            let value = self.sqlite_in_transaction(invocation)?;
-
-            return Some(DexExecutionResult::Int(value));
-        }
-
-        if method.class_descriptor == "Landroid/database/sqlite/SQLiteDatabase;"
-            && method.name == "insert"
-            && method.proto.descriptor()
-                == "(Ljava/lang/String;Ljava/lang/String;Landroid/content/ContentValues;)J"
-        {
-            let invocation = invocation?;
-            let row_id = self.sqlite_insert_content_values(invocation)?;
-
-            return Some(DexExecutionResult::Value(DexValue::Long(row_id)));
-        }
-
-        if method.class_descriptor == "Landroid/database/sqlite/SQLiteDatabase;"
-            && method.name == "isOpen"
-            && method.proto.descriptor_is("()Z")
-        {
-            let invocation = invocation?;
-            sqlite_database_is_open(invocation)?;
-
-            return Some(DexExecutionResult::Int(1));
-        }
-
-        if method.class_descriptor == "Landroid/database/sqlite/SQLiteDatabase;"
-            && method.name == "getVersion"
-            && method.proto.descriptor_is("()I")
-        {
-            let invocation = invocation?;
-            let value = self.sqlite_database_version(invocation)?;
-
-            return Some(DexExecutionResult::Int(value));
-        }
-
-        if method.class_descriptor == "Landroid/database/sqlite/SQLiteDatabase;"
-            && method.name == "setVersion"
-            && method.proto.descriptor_is("(I)V")
-        {
-            let invocation = invocation?;
-            self.sqlite_database_set_version(invocation)?;
-
-            return Some(DexExecutionResult::Void);
-        }
-
-        if method.class_descriptor == "Landroid/database/sqlite/SQLiteDatabase;"
-            && method.name == "setMaxSqlCacheSize"
-            && method.proto.descriptor_is("(I)V")
-        {
-            let invocation = invocation?;
-            sqlite_database_int_configuration(invocation)?;
-
-            return Some(DexExecutionResult::Void);
-        }
-
-        if method.class_descriptor == "Landroid/database/sqlite/SQLiteDatabase;"
-            && method.name == "compileStatement"
-            && method.proto.descriptor()
-                == "(Ljava/lang/String;)Landroid/database/sqlite/SQLiteStatement;"
-        {
-            let invocation = invocation?;
-            let value = self.sqlite_database_compile_statement(invocation)?;
-
-            return Some(DexExecutionResult::Value(value));
-        }
-
-        if matches!(
-            method.class_descriptor.as_str(),
-            "Landroid/database/sqlite/SQLiteProgram;"
-                | "Landroid/database/sqlite/SQLiteQuery;"
-                | "Landroid/database/sqlite/SQLiteStatement;"
-        ) && method.name == "bindString"
-            && method.proto.descriptor_is("(ILjava/lang/String;)V")
-        {
-            let invocation = invocation?;
-            self.sqlite_statement_bind_value(invocation, sqlite_statement_bind_string)?;
-
-            return Some(DexExecutionResult::Void);
-        }
-
-        if matches!(
-            method.class_descriptor.as_str(),
-            "Landroid/database/sqlite/SQLiteProgram;"
-                | "Landroid/database/sqlite/SQLiteQuery;"
-                | "Landroid/database/sqlite/SQLiteStatement;"
-        ) && method.name == "bindLong"
-            && method.proto.descriptor_is("(IJ)V")
-        {
-            let invocation = invocation?;
-            self.sqlite_statement_bind_value(invocation, sqlite_statement_bind_long)?;
-
-            return Some(DexExecutionResult::Void);
-        }
-
-        if matches!(
-            method.class_descriptor.as_str(),
-            "Landroid/database/sqlite/SQLiteProgram;"
-                | "Landroid/database/sqlite/SQLiteQuery;"
-                | "Landroid/database/sqlite/SQLiteStatement;"
-        ) && method.name == "bindNull"
-            && method.proto.descriptor_is("(I)V")
-        {
-            let invocation = invocation?;
-            self.sqlite_statement_bind_value(invocation, sqlite_statement_bind_null)?;
-
-            return Some(DexExecutionResult::Void);
-        }
-
-        if matches!(
-            method.class_descriptor.as_str(),
-            "Landroid/database/sqlite/SQLiteProgram;"
-                | "Landroid/database/sqlite/SQLiteQuery;"
-                | "Landroid/database/sqlite/SQLiteStatement;"
-        ) && method.name == "clearBindings"
-            && method.proto.descriptor_is("()V")
-        {
-            let invocation = invocation?;
-            self.sqlite_statement_clear_bindings(invocation)?;
-
-            return Some(DexExecutionResult::Void);
-        }
-
-        if method.class_descriptor == "Landroid/database/sqlite/SQLiteStatement;"
-            && method.name == "execute"
-            && method.proto.descriptor_is("()V")
-        {
-            let invocation = invocation?;
-            return Some(match self.sqlite_statement_execute(invocation)? {
-                Ok(()) => DexExecutionResult::Void,
-                Err(error) => DexExecutionResult::Throw(self.sqlite_transaction_exception(error)),
-            });
-        }
-
-        if method.class_descriptor == "Landroid/database/sqlite/SQLiteStatement;"
-            && method.name == "executeInsert"
-            && method.proto.descriptor_is("()J")
-        {
-            let invocation = invocation?;
-            return Some(match self.sqlite_statement_execute_insert(invocation)? {
-                Ok(value) => DexExecutionResult::Value(DexValue::Long(value)),
-                Err(error) => DexExecutionResult::Throw(self.sqlite_transaction_exception(error)),
-            });
-        }
-
-        if method.class_descriptor == "Landroid/database/sqlite/SQLiteCursor;"
-            && method.name == "<init>"
-            && method.proto.descriptor()
-                == "(Landroid/database/sqlite/SQLiteCursorDriver;Ljava/lang/String;Landroid/database/sqlite/SQLiteQuery;)V"
-        {
-            let invocation = invocation?;
-            sqlite_cursor_constructor(invocation)?;
-
-            return Some(DexExecutionResult::Void);
-        }
-
-        if method.class_descriptor == "Landroid/database/sqlite/SQLiteClosable;"
-            && method.name == "close"
-            && method.proto.descriptor_is("()V")
-        {
-            let invocation = invocation?;
-            sqlite_statement_reference(invocation)?;
-
-            return Some(DexExecutionResult::Void);
-        }
-
-        if method.class_descriptor == "Landroid/database/sqlite/SQLiteDatabase;"
-            && method.name == "rawQueryWithFactory"
-            && method.proto.descriptor()
-                == "(Landroid/database/sqlite/SQLiteDatabase$CursorFactory;Ljava/lang/String;[Ljava/lang/String;Ljava/lang/String;)Landroid/database/Cursor;"
-        {
-            let invocation = invocation?;
-            return Some(match self.sqlite_database_raw_query_with_factory(invocation)? {
-                Ok(value) => DexExecutionResult::Value(value),
-                Err(error) => DexExecutionResult::Throw(self.sqlite_transaction_exception(error)),
-            });
-        }
-
-        if method.class_descriptor == "Landroid/database/Cursor;"
-            && method.name == "getColumnCount"
-            && method.proto.descriptor_is("()I")
-        {
-            let invocation = invocation?;
-            let value = self.sqlite_cursor_column_count(invocation)?;
-
-            return Some(DexExecutionResult::Int(value));
-        }
-
-        if method.class_descriptor == "Landroid/database/Cursor;"
-            && method.name == "getColumnName"
-            && method.proto.descriptor_is("(I)Ljava/lang/String;")
-        {
-            let invocation = invocation?;
-            let value = self.sqlite_cursor_column_name(invocation)?;
-
-            return Some(DexExecutionResult::Value(DexValue::String(
-                std::rc::Rc::from(value),
-            )));
-        }
-
-        if method.class_descriptor == "Landroid/database/Cursor;"
-            && method.name == "getColumnIndex"
-            && method.proto.descriptor_is("(Ljava/lang/String;)I")
-        {
-            let invocation = invocation?;
-            let value = self.sqlite_cursor_column_index(invocation)?;
-
-            return Some(DexExecutionResult::Int(value));
-        }
-
-        if method.class_descriptor == "Landroid/database/Cursor;"
-            && method.name == "getColumnIndexOrThrow"
-            && method.proto.descriptor_is("(Ljava/lang/String;)I")
-        {
-            let invocation = invocation?;
-            let value = self.sqlite_cursor_column_index(invocation)?;
-
-            return Some(DexExecutionResult::Int(value));
-        }
-
-        if method.class_descriptor == "Landroid/database/Cursor;"
-            && method.name == "close"
-            && method.proto.descriptor_is("()V")
-        {
-            let invocation = invocation?;
-            sqlite_cursor_reference(invocation)?;
-
-            return Some(DexExecutionResult::Void);
-        }
-
-        if method.class_descriptor == "Landroid/database/Cursor;"
-            && method.name == "getString"
-            && method.proto.descriptor_is("(I)Ljava/lang/String;")
-        {
-            let invocation = invocation?;
-            let value = self.sqlite_cursor_string(invocation)?;
-
-            return Some(DexExecutionResult::Value(value));
-        }
-
-        if method.class_descriptor == "Landroid/database/Cursor;"
-            && method.name == "getInt"
-            && method.proto.descriptor_is("(I)I")
-        {
-            let invocation = invocation?;
-            let value = self.sqlite_cursor_int(invocation)?;
-
-            return Some(DexExecutionResult::Int(value));
-        }
-
-        if method.class_descriptor == "Landroid/database/Cursor;"
-            && method.name == "getLong"
-            && method.proto.descriptor_is("(I)J")
-        {
-            let invocation = invocation?;
-            let value = self.sqlite_cursor_long(invocation)?;
-
-            return Some(DexExecutionResult::Value(DexValue::Long(value)));
-        }
-
-        if method.class_descriptor == "Landroid/database/Cursor;"
-            && method.name == "isNull"
-            && method.proto.descriptor_is("(I)Z")
-        {
-            let invocation = invocation?;
-            let value = self.sqlite_cursor_is_null(invocation)?;
-
-            return Some(DexExecutionResult::Int(value));
-        }
-
-        if method.class_descriptor == "Landroid/database/Cursor;"
-            && method.name == "moveToNext"
-            && method.proto.descriptor_is("()Z")
-        {
-            let invocation = invocation?;
-            let value = self.sqlite_cursor_move_to_next(invocation)?;
-
-            return Some(DexExecutionResult::Int(value));
-        }
-
         // cite: frameworks-base MimeTypeMap.java#getSingleton
         if method.class_descriptor == "Landroid/webkit/MimeTypeMap;"
             && method.name == "getSingleton"
@@ -1972,6 +1503,8 @@ impl DexProgram {
         let listener = invocation.arguments[1].clone();
         let mut runtime = self.runtime.borrow_mut();
         let listeners = runtime
+            .framework
+            .view
             .accessibility_state_change_listeners
             .entry(manager_key)
             .or_default();
@@ -2004,6 +1537,8 @@ impl DexProgram {
         let listener_key = map_identity_key(&invocation.arguments[1]);
         let mut runtime = self.runtime.borrow_mut();
         let Some(listeners) = runtime
+            .framework
+            .view
             .accessibility_state_change_listeners
             .get_mut(&manager_key)
         else {
@@ -2015,6 +1550,8 @@ impl DexProgram {
         let removed = listeners.len() != previous_len;
         if listeners.is_empty() {
             runtime
+                .framework
+                .view
                 .accessibility_state_change_listeners
                 .remove(&manager_key);
         }
@@ -2040,6 +1577,8 @@ impl DexProgram {
         let listener = invocation.arguments[1].clone();
         let mut runtime = self.runtime.borrow_mut();
         let listeners = runtime
+            .framework
+            .view
             .accessibility_touch_exploration_state_change_listeners
             .entry(manager_key)
             .or_default();
@@ -2072,6 +1611,8 @@ impl DexProgram {
         let listener_key = map_identity_key(&invocation.arguments[1]);
         let mut runtime = self.runtime.borrow_mut();
         let Some(listeners) = runtime
+            .framework
+            .view
             .accessibility_touch_exploration_state_change_listeners
             .get_mut(&manager_key)
         else {
@@ -2083,6 +1624,8 @@ impl DexProgram {
         let removed = listeners.len() != previous_len;
         if listeners.is_empty() {
             runtime
+                .framework
+                .view
                 .accessibility_touch_exploration_state_change_listeners
                 .remove(&manager_key);
         }
@@ -2241,6 +1784,8 @@ impl DexProgram {
         if self
             .runtime
             .borrow()
+            .framework
+            .storage
             .sqlite_open_helpers_opened
             .contains(&map_identity_key(helper))
         {
@@ -2289,6 +1834,8 @@ impl DexProgram {
         self.execute_optional_sqlite_open_helper_method(helper, database, "onOpen")?;
         self.runtime
             .borrow_mut()
+            .framework
+            .storage
             .sqlite_open_helpers_opened
             .insert(map_identity_key(helper));
 
@@ -2517,9 +2064,15 @@ impl DexProgram {
         {
             let mut runtime = self.runtime.borrow_mut();
             runtime
+                .framework
+                .storage
                 .sqlite_statement_database
                 .insert(key.clone(), invocation.arguments[0].clone());
-            runtime.sqlite_statement_sql.insert(key, sql.to_string());
+            runtime
+                .framework
+                .storage
+                .sqlite_statement_sql
+                .insert(key, sql.to_string());
         }
 
         Some(statement)
@@ -2546,6 +2099,8 @@ impl DexProgram {
         let key = map_identity_key(statement);
         self.runtime
             .borrow_mut()
+            .framework
+            .storage
             .sqlite_bind_values
             .insert((key, index), value);
         true
@@ -2559,6 +2114,8 @@ impl DexProgram {
         let statement_key = map_identity_key(&invocation.arguments[0]);
         self.runtime
             .borrow_mut()
+            .framework
+            .storage
             .sqlite_bind_values
             .retain(|(owner_key, _), _| owner_key != &statement_key);
 
@@ -2582,6 +2139,8 @@ impl DexProgram {
         let database = self
             .runtime
             .borrow()
+            .framework
+            .storage
             .sqlite_statement_database
             .get(&map_identity_key(statement))
             .cloned()?;
@@ -2604,6 +2163,8 @@ impl DexProgram {
         let database = self
             .runtime
             .borrow()
+            .framework
+            .storage
             .sqlite_statement_database
             .get(&map_identity_key(statement))
             .cloned()?;
@@ -2692,6 +2253,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .storage
             .sqlite_cursors
             .insert(cursor_key, cursor_state);
 
@@ -2708,6 +2271,7 @@ impl DexProgram {
             DexValue::Object(_) | DexValue::Reference(_) => self
                 .runtime
                 .borrow()
+                .heap
                 .array_entries
                 .get_by_value(selection_args)?
                 .to_dex_values(),
@@ -2835,6 +2399,8 @@ impl DexProgram {
     fn sqlite_cursor_columns(&self, cursor_key: &str) -> Vec<String> {
         self.runtime
             .borrow()
+            .framework
+            .storage
             .sqlite_cursors
             .get(cursor_key)
             .map(|cursor| cursor.columns.clone())
@@ -2844,7 +2410,11 @@ impl DexProgram {
     fn sqlite_cursor_move_to_next(&self, invocation: &DexInvocation) -> Option<i32> {
         let cursor_key = sqlite_cursor_key(invocation)?;
         let mut runtime = self.runtime.borrow_mut();
-        let cursor = runtime.sqlite_cursors.get_mut(&cursor_key)?;
+        let cursor = runtime
+            .framework
+            .storage
+            .sqlite_cursors
+            .get_mut(&cursor_key)?;
         let next_position = cursor.position.saturating_add(1);
         let row_count = isize::try_from(cursor.rows.len()).ok()?;
 
@@ -2912,7 +2482,7 @@ impl DexProgram {
         let column_index = usize::try_from(column_index).ok()?;
         let cursor_key = map_identity_key(&invocation.arguments[0]);
         let runtime = self.runtime.borrow();
-        let cursor = runtime.sqlite_cursors.get(&cursor_key)?;
+        let cursor = runtime.framework.storage.sqlite_cursors.get(&cursor_key)?;
         let position = usize::try_from(cursor.position).ok()?;
         let row = cursor.rows.get(position)?;
 
@@ -3290,42 +2860,218 @@ fn sqlite_nullable_object_value(value: &DexValue) -> DexValue {
     }
 }
 
-fn android_color_argb(invocation: &DexInvocation) -> Option<i32> {
-    if invocation.arguments.len() != 4 {
-        return None;
+impl DexProgram {
+    pub(crate) fn fw_initialize_content_observer(&self, invocation: &DexInvocation) -> Option<()> {
+        self.initialize_content_observer(invocation)
     }
 
-    let DexValue::Int(alpha) = invocation.arguments[0] else {
-        return None;
-    };
-    let DexValue::Int(red) = invocation.arguments[1] else {
-        return None;
-    };
-    let DexValue::Int(green) = invocation.arguments[2] else {
-        return None;
-    };
-    let DexValue::Int(blue) = invocation.arguments[3] else {
-        return None;
-    };
-
-    let color =
-        ((alpha & 0xff) << 24) | ((red & 0xff) << 16) | ((green & 0xff) << 8) | (blue & 0xff);
-
-    Some(color)
-}
-
-fn android_color_space_get(invocation: &DexInvocation) -> Option<DexValue> {
-    if invocation.arguments.len() != 1 {
-        return None;
+    pub(crate) fn fw_initialize_sqlite_open_helper(
+        &self,
+        invocation: &DexInvocation,
+        has_error_handler: bool,
+    ) -> Option<()> {
+        self.initialize_sqlite_open_helper(invocation, has_error_handler)
     }
 
-    match &invocation.arguments[0] {
-        DexValue::Reference(_) | DexValue::Object(_) => {
-            Some(DexValue::Reference(std::rc::Rc::from(format!(
-                "Landroid/graphics/ColorSpace;:{}",
-                map_identity_key(&invocation.arguments[0])
-            ))))
+    pub(crate) fn fw_sqlite_writable_database(
+        &self,
+        invocation: &DexInvocation,
+    ) -> Option<DexValue> {
+        match self.sqlite_writable_database(invocation) {
+            Ok(value) => Some(value),
+            Err(error) => {
+                eprintln!("SQLiteOpenHelper lifecycle failed\n  error: {error}");
+                None
+            }
         }
-        _ => None,
+    }
+
+    pub(crate) fn fw_sqlite_open_helper_set_wal(&self, invocation: &DexInvocation) -> Option<()> {
+        self.sqlite_open_helper_set_write_ahead_logging_enabled(invocation)
+    }
+
+    pub(crate) fn fw_sqlite_open_helper_database_name(
+        &self,
+        invocation: &DexInvocation,
+    ) -> Option<DexValue> {
+        self.sqlite_open_helper_database_name(invocation)
+    }
+
+    pub(crate) fn fw_sqlite_database_exec_sql(
+        &self,
+        invocation: &DexInvocation,
+    ) -> Option<DexExecutionResult> {
+        Some(match self.sqlite_database_exec_sql(invocation)? {
+            Ok(()) => DexExecutionResult::Void,
+            Err(error) => DexExecutionResult::Throw(self.sqlite_transaction_exception(error)),
+        })
+    }
+
+    pub(crate) fn fw_sqlite_begin_transaction(
+        &self,
+        invocation: &DexInvocation,
+        exclusive: bool,
+    ) -> Option<DexExecutionResult> {
+        Some(
+            match self.sqlite_begin_transaction(invocation, exclusive)? {
+                Ok(()) => DexExecutionResult::Void,
+                Err(error) => DexExecutionResult::Throw(self.sqlite_transaction_exception(error)),
+            },
+        )
+    }
+
+    pub(crate) fn fw_sqlite_set_transaction_successful(
+        &self,
+        invocation: &DexInvocation,
+    ) -> Option<DexExecutionResult> {
+        Some(match self.sqlite_set_transaction_successful(invocation)? {
+            Ok(()) => DexExecutionResult::Void,
+            Err(error) => DexExecutionResult::Throw(self.sqlite_transaction_exception(error)),
+        })
+    }
+
+    pub(crate) fn fw_sqlite_end_transaction(
+        &self,
+        invocation: &DexInvocation,
+    ) -> Option<DexExecutionResult> {
+        Some(match self.sqlite_end_transaction(invocation)? {
+            Ok(()) => DexExecutionResult::Void,
+            Err(error) => DexExecutionResult::Throw(self.sqlite_transaction_exception(error)),
+        })
+    }
+
+    pub(crate) fn fw_sqlite_in_transaction(&self, invocation: &DexInvocation) -> Option<i32> {
+        self.sqlite_in_transaction(invocation)
+    }
+
+    pub(crate) fn fw_sqlite_insert_content_values(
+        &self,
+        invocation: &DexInvocation,
+    ) -> Option<i64> {
+        self.sqlite_insert_content_values(invocation)
+    }
+
+    pub(crate) fn fw_sqlite_database_is_open(&self, invocation: &DexInvocation) -> Option<()> {
+        sqlite_database_is_open(invocation)
+    }
+
+    pub(crate) fn fw_sqlite_database_version(&self, invocation: &DexInvocation) -> Option<i32> {
+        self.sqlite_database_version(invocation)
+    }
+
+    pub(crate) fn fw_sqlite_database_set_version(&self, invocation: &DexInvocation) -> Option<()> {
+        self.sqlite_database_set_version(invocation)
+    }
+
+    pub(crate) fn fw_sqlite_database_int_configuration(
+        &self,
+        invocation: &DexInvocation,
+    ) -> Option<()> {
+        sqlite_database_int_configuration(invocation)
+    }
+
+    pub(crate) fn fw_sqlite_database_compile_statement(
+        &self,
+        invocation: &DexInvocation,
+    ) -> Option<DexValue> {
+        self.sqlite_database_compile_statement(invocation)
+    }
+
+    pub(crate) fn fw_sqlite_database_raw_query_with_factory(
+        &self,
+        invocation: &DexInvocation,
+    ) -> Option<DexExecutionResult> {
+        Some(
+            match self.sqlite_database_raw_query_with_factory(invocation)? {
+                Ok(value) => DexExecutionResult::Value(value),
+                Err(error) => DexExecutionResult::Throw(self.sqlite_transaction_exception(error)),
+            },
+        )
+    }
+
+    pub(crate) fn fw_sqlite_program_bind_string(&self, invocation: &DexInvocation) -> Option<()> {
+        self.sqlite_statement_bind_value(invocation, sqlite_statement_bind_string)
+    }
+
+    pub(crate) fn fw_sqlite_program_bind_long(&self, invocation: &DexInvocation) -> Option<()> {
+        self.sqlite_statement_bind_value(invocation, sqlite_statement_bind_long)
+    }
+
+    pub(crate) fn fw_sqlite_program_bind_null(&self, invocation: &DexInvocation) -> Option<()> {
+        self.sqlite_statement_bind_value(invocation, sqlite_statement_bind_null)
+    }
+
+    pub(crate) fn fw_sqlite_statement_clear_bindings(
+        &self,
+        invocation: &DexInvocation,
+    ) -> Option<()> {
+        self.sqlite_statement_clear_bindings(invocation)
+    }
+
+    pub(crate) fn fw_sqlite_statement_execute(
+        &self,
+        invocation: &DexInvocation,
+    ) -> Option<DexExecutionResult> {
+        Some(match self.sqlite_statement_execute(invocation)? {
+            Ok(()) => DexExecutionResult::Void,
+            Err(error) => DexExecutionResult::Throw(self.sqlite_transaction_exception(error)),
+        })
+    }
+
+    pub(crate) fn fw_sqlite_statement_execute_insert(
+        &self,
+        invocation: &DexInvocation,
+    ) -> Option<DexExecutionResult> {
+        Some(match self.sqlite_statement_execute_insert(invocation)? {
+            Ok(value) => DexExecutionResult::Value(DexValue::Long(value)),
+            Err(error) => DexExecutionResult::Throw(self.sqlite_transaction_exception(error)),
+        })
+    }
+
+    pub(crate) fn fw_sqlite_cursor_constructor(&self, invocation: &DexInvocation) -> Option<()> {
+        sqlite_cursor_constructor(invocation)
+    }
+
+    pub(crate) fn fw_sqlite_closable_close(&self, invocation: &DexInvocation) -> Option<()> {
+        sqlite_statement_reference(invocation)
+    }
+
+    pub(crate) fn fw_sqlite_cursor_column_count(&self, invocation: &DexInvocation) -> Option<i32> {
+        self.sqlite_cursor_column_count(invocation)
+    }
+
+    pub(crate) fn fw_sqlite_cursor_column_name(
+        &self,
+        invocation: &DexInvocation,
+    ) -> Option<String> {
+        self.sqlite_cursor_column_name(invocation)
+    }
+
+    pub(crate) fn fw_sqlite_cursor_column_index(&self, invocation: &DexInvocation) -> Option<i32> {
+        self.sqlite_cursor_column_index(invocation)
+    }
+
+    pub(crate) fn fw_sqlite_cursor_close(&self, invocation: &DexInvocation) -> Option<()> {
+        sqlite_cursor_reference(invocation)
+    }
+
+    pub(crate) fn fw_sqlite_cursor_string(&self, invocation: &DexInvocation) -> Option<DexValue> {
+        self.sqlite_cursor_string(invocation)
+    }
+
+    pub(crate) fn fw_sqlite_cursor_int(&self, invocation: &DexInvocation) -> Option<i32> {
+        self.sqlite_cursor_int(invocation)
+    }
+
+    pub(crate) fn fw_sqlite_cursor_long(&self, invocation: &DexInvocation) -> Option<i64> {
+        self.sqlite_cursor_long(invocation)
+    }
+
+    pub(crate) fn fw_sqlite_cursor_is_null(&self, invocation: &DexInvocation) -> Option<i32> {
+        self.sqlite_cursor_is_null(invocation)
+    }
+
+    pub(crate) fn fw_sqlite_cursor_move_to_next(&self, invocation: &DexInvocation) -> Option<i32> {
+        self.sqlite_cursor_move_to_next(invocation)
     }
 }

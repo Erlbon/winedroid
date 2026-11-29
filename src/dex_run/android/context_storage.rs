@@ -15,6 +15,8 @@ impl DexProgram {
             if let Some(storage) = self
                 .runtime
                 .borrow()
+                .framework
+                .storage
                 .context_storage_kinds
                 .get(&key)
                 .copied()
@@ -36,10 +38,14 @@ impl DexProgram {
         let current_key = map_identity_key(&current);
         let runtime = self.runtime.borrow();
         let is_application = runtime
+            .framework
+            .app
             .application_instance
             .as_ref()
             .is_some_and(|application| map_identity_key(application) == current_key);
         let is_activity = runtime
+            .framework
+            .app
             .activity_stack
             .iter()
             .any(|activity| map_identity_key(&activity.receiver) == current_key);
@@ -62,6 +68,8 @@ impl DexProgram {
         let context = self.allocate_object("Landroid/app/ContextImpl;".to_owned());
         self.runtime
             .borrow_mut()
+            .framework
+            .storage
             .context_storage_kinds
             .insert(map_identity_key(&context), storage);
 

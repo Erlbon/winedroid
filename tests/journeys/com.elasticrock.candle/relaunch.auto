@@ -1,0 +1,3 @@
+0    waitidle 4000
+300  tap 210:725
+500  waittext "Settings" 5000

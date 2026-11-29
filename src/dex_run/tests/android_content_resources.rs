@@ -932,25 +932,31 @@ fn typed_array_get_string_reads_current_xml_attribute_by_styleable_name() {
         "Landroid/content/res/TypedArray;:{parser_key}:{styleable_key}:int:0:int:0"
     )));
 
-    program.runtime.borrow_mut().xml_parsers.insert(
-        parser_key,
-        XmlParserState {
-            resource_id: 2132017153,
-            events: vec![XmlEvent::Start(binary_xml::XmlStartElement {
-                name: "ListPreference".to_owned(),
-                namespace: None,
-                attributes: vec![binary_xml::XmlAttribute {
-                    name: "key".to_owned(),
+    program
+        .runtime
+        .borrow_mut()
+        .framework
+        .resources
+        .xml_parsers
+        .insert(
+            parser_key,
+            XmlParserState {
+                resource_id: 2132017153,
+                events: vec![XmlEvent::Start(binary_xml::XmlStartElement {
+                    name: "ListPreference".to_owned(),
                     namespace: None,
-                    value: binary_xml::XmlValue::String(
-                        "darkempire78.opencalculator.APP_LANGUAGE".to_owned(),
-                    ),
-                }],
-            })],
-            position: XmlParserPosition::Event(0),
-            closed: false,
-        },
-    );
+                    attributes: vec![binary_xml::XmlAttribute {
+                        name: "key".to_owned(),
+                        namespace: None,
+                        value: binary_xml::XmlValue::String(
+                            "darkempire78.opencalculator.APP_LANGUAGE".to_owned(),
+                        ),
+                    }],
+                })],
+                position: XmlParserPosition::Event(0),
+                closed: false,
+            },
+        );
 
     assert_eq!(
         program.invoke_builtin_method(
@@ -986,23 +992,29 @@ fn typed_array_get_drawable_reads_current_xml_attribute_by_styleable_name() {
         "Landroid/content/res/TypedArray;:{parser_key}:{styleable_key}:int:0:int:0"
     )));
 
-    program.runtime.borrow_mut().xml_parsers.insert(
-        parser_key,
-        XmlParserState {
-            resource_id: 2132017153,
-            events: vec![XmlEvent::Start(binary_xml::XmlStartElement {
-                name: "Preference".to_owned(),
-                namespace: None,
-                attributes: vec![binary_xml::XmlAttribute {
-                    name: "icon".to_owned(),
+    program
+        .runtime
+        .borrow_mut()
+        .framework
+        .resources
+        .xml_parsers
+        .insert(
+            parser_key,
+            XmlParserState {
+                resource_id: 2132017153,
+                events: vec![XmlEvent::Start(binary_xml::XmlStartElement {
+                    name: "Preference".to_owned(),
                     namespace: None,
-                    value: binary_xml::XmlValue::Reference(2131230888),
-                }],
-            })],
-            position: XmlParserPosition::Event(0),
-            closed: false,
-        },
-    );
+                    attributes: vec![binary_xml::XmlAttribute {
+                        name: "icon".to_owned(),
+                        namespace: None,
+                        value: binary_xml::XmlValue::Reference(2131230888),
+                    }],
+                })],
+                position: XmlParserPosition::Event(0),
+                closed: false,
+            },
+        );
 
     assert_eq!(
         program.invoke_builtin_method(
@@ -1037,23 +1049,29 @@ fn typed_array_get_resource_id_reads_current_xml_attribute_by_styleable_name() {
         "Landroid/content/res/TypedArray;:{parser_key}:{styleable_key}:int:0:int:0"
     )));
 
-    program.runtime.borrow_mut().xml_parsers.insert(
-        parser_key,
-        XmlParserState {
-            resource_id: 2132017153,
-            events: vec![XmlEvent::Start(binary_xml::XmlStartElement {
-                name: "Preference".to_owned(),
-                namespace: None,
-                attributes: vec![binary_xml::XmlAttribute {
-                    name: "icon".to_owned(),
+    program
+        .runtime
+        .borrow_mut()
+        .framework
+        .resources
+        .xml_parsers
+        .insert(
+            parser_key,
+            XmlParserState {
+                resource_id: 2132017153,
+                events: vec![XmlEvent::Start(binary_xml::XmlStartElement {
+                    name: "Preference".to_owned(),
                     namespace: None,
-                    value: binary_xml::XmlValue::Reference(2131230888),
-                }],
-            })],
-            position: XmlParserPosition::Event(0),
-            closed: false,
-        },
-    );
+                    attributes: vec![binary_xml::XmlAttribute {
+                        name: "icon".to_owned(),
+                        namespace: None,
+                        value: binary_xml::XmlValue::Reference(2131230888),
+                    }],
+                })],
+                position: XmlParserPosition::Event(0),
+                closed: false,
+            },
+        );
 
     assert_eq!(
         program.invoke_builtin_method(
@@ -1090,32 +1108,40 @@ fn typed_array_get_int_reads_current_xml_integer_by_framework_styleable_name() {
         "Landroid/content/res/TypedArray;:{parser_key}:{styleable_key}:int:0:int:0"
     )));
 
-    program.runtime.borrow_mut().xml_parsers.insert(
-        parser_key,
-        XmlParserState {
-            resource_id: 2131492893,
-            events: vec![XmlEvent::Start(binary_xml::XmlStartElement {
-                name: "com.example.CustomView".to_owned(),
-                namespace: None,
-                attributes: vec![
-                    binary_xml::XmlAttribute {
-                        name: "gravity".to_owned(),
-                        namespace: Some(
-                            "http://schemas.android.com/apk/res/com.example".to_owned(),
-                        ),
-                        value: binary_xml::XmlValue::Hex(80),
-                    },
-                    binary_xml::XmlAttribute {
-                        name: "gravity".to_owned(),
-                        namespace: Some("http://schemas.android.com/apk/res/android".to_owned()),
-                        value: binary_xml::XmlValue::Hex(48),
-                    },
-                ],
-            })],
-            position: XmlParserPosition::Event(0),
-            closed: false,
-        },
-    );
+    program
+        .runtime
+        .borrow_mut()
+        .framework
+        .resources
+        .xml_parsers
+        .insert(
+            parser_key,
+            XmlParserState {
+                resource_id: 2131492893,
+                events: vec![XmlEvent::Start(binary_xml::XmlStartElement {
+                    name: "com.example.CustomView".to_owned(),
+                    namespace: None,
+                    attributes: vec![
+                        binary_xml::XmlAttribute {
+                            name: "gravity".to_owned(),
+                            namespace: Some(
+                                "http://schemas.android.com/apk/res/com.example".to_owned(),
+                            ),
+                            value: binary_xml::XmlValue::Hex(80),
+                        },
+                        binary_xml::XmlAttribute {
+                            name: "gravity".to_owned(),
+                            namespace: Some(
+                                "http://schemas.android.com/apk/res/android".to_owned(),
+                            ),
+                            value: binary_xml::XmlValue::Hex(48),
+                        },
+                    ],
+                })],
+                position: XmlParserPosition::Event(0),
+                closed: false,
+            },
+        );
 
     assert_eq!(
         program.invoke_builtin_method(
@@ -1157,23 +1183,29 @@ fn single_xml_attribute_typed_array(
         "Landroid/content/res/TypedArray;:{parser_key}:{styleable_key}:int:0:int:0"
     )));
 
-    program.runtime.borrow_mut().xml_parsers.insert(
-        parser_key,
-        XmlParserState {
-            resource_id: 2131492893,
-            events: vec![XmlEvent::Start(binary_xml::XmlStartElement {
-                name: "com.example.CustomView".to_owned(),
-                namespace: None,
-                attributes: vec![binary_xml::XmlAttribute {
-                    name: attribute_name.to_owned(),
+    program
+        .runtime
+        .borrow_mut()
+        .framework
+        .resources
+        .xml_parsers
+        .insert(
+            parser_key,
+            XmlParserState {
+                resource_id: 2131492893,
+                events: vec![XmlEvent::Start(binary_xml::XmlStartElement {
+                    name: "com.example.CustomView".to_owned(),
                     namespace: None,
-                    value,
-                }],
-            })],
-            position: XmlParserPosition::Event(0),
-            closed: false,
-        },
-    );
+                    attributes: vec![binary_xml::XmlAttribute {
+                        name: attribute_name.to_owned(),
+                        namespace: None,
+                        value,
+                    }],
+                })],
+                position: XmlParserPosition::Event(0),
+                closed: false,
+            },
+        );
 
     typed_array
 }
@@ -1380,23 +1412,31 @@ fn typed_array_get_color_reads_current_xml_color_by_styleable_name() {
         "Landroid/content/res/TypedArray;:{parser_key}:{styleable_key}:int:0:int:0"
     )));
 
-    program.runtime.borrow_mut().xml_parsers.insert(
-        parser_key,
-        XmlParserState {
-            resource_id: 2131492893,
-            events: vec![XmlEvent::Start(binary_xml::XmlStartElement {
-                name: "com.example.CustomView".to_owned(),
-                namespace: None,
-                attributes: vec![binary_xml::XmlAttribute {
-                    name: "fadeColor".to_owned(),
-                    namespace: Some("http://schemas.android.com/apk/res/com.example".to_owned()),
-                    value: binary_xml::XmlValue::Color(0x9911_2233),
-                }],
-            })],
-            position: XmlParserPosition::Event(0),
-            closed: false,
-        },
-    );
+    program
+        .runtime
+        .borrow_mut()
+        .framework
+        .resources
+        .xml_parsers
+        .insert(
+            parser_key,
+            XmlParserState {
+                resource_id: 2131492893,
+                events: vec![XmlEvent::Start(binary_xml::XmlStartElement {
+                    name: "com.example.CustomView".to_owned(),
+                    namespace: None,
+                    attributes: vec![binary_xml::XmlAttribute {
+                        name: "fadeColor".to_owned(),
+                        namespace: Some(
+                            "http://schemas.android.com/apk/res/com.example".to_owned(),
+                        ),
+                        value: binary_xml::XmlValue::Color(0x9911_2233),
+                    }],
+                })],
+                position: XmlParserPosition::Event(0),
+                closed: false,
+            },
+        );
 
     assert_eq!(
         program.invoke_builtin_method(
@@ -1442,23 +1482,29 @@ fn typed_array_get_float_reads_current_xml_attribute_by_framework_styleable_name
         "Landroid/content/res/TypedArray;:{parser_key}:{styleable_key}:int:0:int:0"
     )));
 
-    program.runtime.borrow_mut().xml_parsers.insert(
-        parser_key,
-        XmlParserState {
-            resource_id: 2131165433,
-            events: vec![XmlEvent::Start(binary_xml::XmlStartElement {
-                name: "vector".to_owned(),
-                namespace: None,
-                attributes: vec![binary_xml::XmlAttribute {
-                    name: "viewportWidth".to_owned(),
-                    namespace: Some("http://schemas.android.com/apk/res/android".to_owned()),
-                    value: binary_xml::XmlValue::Float(24.0f32.to_bits()),
-                }],
-            })],
-            position: XmlParserPosition::Event(0),
-            closed: false,
-        },
-    );
+    program
+        .runtime
+        .borrow_mut()
+        .framework
+        .resources
+        .xml_parsers
+        .insert(
+            parser_key,
+            XmlParserState {
+                resource_id: 2131165433,
+                events: vec![XmlEvent::Start(binary_xml::XmlStartElement {
+                    name: "vector".to_owned(),
+                    namespace: None,
+                    attributes: vec![binary_xml::XmlAttribute {
+                        name: "viewportWidth".to_owned(),
+                        namespace: Some("http://schemas.android.com/apk/res/android".to_owned()),
+                        value: binary_xml::XmlValue::Float(24.0f32.to_bits()),
+                    }],
+                })],
+                position: XmlParserPosition::Event(0),
+                closed: false,
+            },
+        );
 
     assert_eq!(
         program.invoke_builtin_method(
@@ -1529,35 +1575,43 @@ fn typed_array_get_dimension_reads_current_xml_attribute_by_framework_styleable_
         "Landroid/content/res/TypedArray;:{parser_key}:{styleable_key}:int:0:int:0"
     )));
 
-    program.runtime.borrow_mut().xml_parsers.insert(
-        parser_key,
-        XmlParserState {
-            resource_id: 2131165433,
-            events: vec![XmlEvent::Start(binary_xml::XmlStartElement {
-                name: "vector".to_owned(),
-                namespace: None,
-                attributes: vec![
-                    binary_xml::XmlAttribute {
-                        name: "width".to_owned(),
-                        namespace: Some("http://schemas.android.com/apk/res/android".to_owned()),
-                        value: binary_xml::XmlValue::Dimension(0x0000_1001),
-                    },
-                    binary_xml::XmlAttribute {
-                        name: "integerWidth".to_owned(),
-                        namespace: None,
-                        value: binary_xml::XmlValue::Integer(80),
-                    },
-                    binary_xml::XmlAttribute {
-                        name: "stringWidth".to_owned(),
-                        namespace: None,
-                        value: binary_xml::XmlValue::String("16".to_owned()),
-                    },
-                ],
-            })],
-            position: XmlParserPosition::Event(0),
-            closed: false,
-        },
-    );
+    program
+        .runtime
+        .borrow_mut()
+        .framework
+        .resources
+        .xml_parsers
+        .insert(
+            parser_key,
+            XmlParserState {
+                resource_id: 2131165433,
+                events: vec![XmlEvent::Start(binary_xml::XmlStartElement {
+                    name: "vector".to_owned(),
+                    namespace: None,
+                    attributes: vec![
+                        binary_xml::XmlAttribute {
+                            name: "width".to_owned(),
+                            namespace: Some(
+                                "http://schemas.android.com/apk/res/android".to_owned(),
+                            ),
+                            value: binary_xml::XmlValue::Dimension(0x0000_1001),
+                        },
+                        binary_xml::XmlAttribute {
+                            name: "integerWidth".to_owned(),
+                            namespace: None,
+                            value: binary_xml::XmlValue::Integer(80),
+                        },
+                        binary_xml::XmlAttribute {
+                            name: "stringWidth".to_owned(),
+                            namespace: None,
+                            value: binary_xml::XmlValue::String("16".to_owned()),
+                        },
+                    ],
+                })],
+                position: XmlParserPosition::Event(0),
+                closed: false,
+            },
+        );
 
     assert_eq!(
         program.invoke_builtin_method(
@@ -1651,23 +1705,29 @@ fn typed_array_missing_xml_reference_preserves_value_and_getter_contracts() {
         class_descriptor: std::rc::Rc::from("Landroid/util/TypedValue;"),
     });
 
-    program.runtime.borrow_mut().xml_parsers.insert(
-        parser_key.clone(),
-        XmlParserState {
-            resource_id: 2131165433,
-            events: vec![XmlEvent::Start(binary_xml::XmlStartElement {
-                name: "vector".to_owned(),
-                namespace: None,
-                attributes: vec![binary_xml::XmlAttribute {
-                    name: "tint".to_owned(),
-                    namespace: Some("http://schemas.android.com/apk/res/android".to_owned()),
-                    value: binary_xml::XmlValue::Reference(2131099744),
-                }],
-            })],
-            position: XmlParserPosition::Event(0),
-            closed: false,
-        },
-    );
+    program
+        .runtime
+        .borrow_mut()
+        .framework
+        .resources
+        .xml_parsers
+        .insert(
+            parser_key.clone(),
+            XmlParserState {
+                resource_id: 2131165433,
+                events: vec![XmlEvent::Start(binary_xml::XmlStartElement {
+                    name: "vector".to_owned(),
+                    namespace: None,
+                    attributes: vec![binary_xml::XmlAttribute {
+                        name: "tint".to_owned(),
+                        namespace: Some("http://schemas.android.com/apk/res/android".to_owned()),
+                        value: binary_xml::XmlValue::Reference(2131099744),
+                    }],
+                })],
+                position: XmlParserPosition::Event(0),
+                closed: false,
+            },
+        );
 
     assert_eq!(
         program.invoke_builtin_method(
@@ -1765,6 +1825,8 @@ fn typed_array_missing_xml_reference_preserves_value_and_getter_contracts() {
     {
         let mut runtime = program.runtime.borrow_mut();
         let parser = runtime
+            .framework
+            .resources
             .xml_parsers
             .get_mut(&parser_key)
             .expect("parser should exist");
@@ -1788,6 +1850,8 @@ fn typed_array_missing_xml_reference_preserves_value_and_getter_contracts() {
     {
         let mut runtime = program.runtime.borrow_mut();
         let parser = runtime
+            .framework
+            .resources
             .xml_parsers
             .get_mut(&parser_key)
             .expect("parser should exist");
@@ -1838,23 +1902,29 @@ fn typed_array_get_value_resolves_android_framework_color_reference() {
         class_descriptor: std::rc::Rc::from("Landroid/util/TypedValue;"),
     });
 
-    program.runtime.borrow_mut().xml_parsers.insert(
-        parser_key,
-        XmlParserState {
-            resource_id: 2131165433,
-            events: vec![XmlEvent::Start(binary_xml::XmlStartElement {
-                name: "path".to_owned(),
-                namespace: None,
-                attributes: vec![binary_xml::XmlAttribute {
-                    name: "fillColor".to_owned(),
-                    namespace: Some("http://schemas.android.com/apk/res/android".to_owned()),
-                    value: binary_xml::XmlValue::Reference(0x0106_000b),
-                }],
-            })],
-            position: XmlParserPosition::Event(0),
-            closed: false,
-        },
-    );
+    program
+        .runtime
+        .borrow_mut()
+        .framework
+        .resources
+        .xml_parsers
+        .insert(
+            parser_key,
+            XmlParserState {
+                resource_id: 2131165433,
+                events: vec![XmlEvent::Start(binary_xml::XmlStartElement {
+                    name: "path".to_owned(),
+                    namespace: None,
+                    attributes: vec![binary_xml::XmlAttribute {
+                        name: "fillColor".to_owned(),
+                        namespace: Some("http://schemas.android.com/apk/res/android".to_owned()),
+                        value: binary_xml::XmlValue::Reference(0x0106_000b),
+                    }],
+                })],
+                position: XmlParserPosition::Event(0),
+                closed: false,
+            },
+        );
 
     assert_eq!(
         program.invoke_builtin_method(
@@ -1928,38 +1998,46 @@ fn builtin_xml_pull_parser_iterates_events() {
     let program = DexProgram::new(Vec::new());
     let parser = xml_resource_parser_reference(2131624225);
     let parser_key = map_identity_key(&parser);
-    program.runtime.borrow_mut().xml_parsers.insert(
-        parser_key,
-        XmlParserState {
-            resource_id: 2131624225,
-            events: vec![
-                XmlEvent::Start(binary_xml::XmlStartElement {
-                    name: "menu".to_owned(),
-                    namespace: None,
-                    attributes: Vec::new(),
-                }),
-                XmlEvent::Start(binary_xml::XmlStartElement {
-                    name: "item".to_owned(),
-                    namespace: None,
-                    attributes: vec![binary_xml::XmlAttribute {
-                        name: "autoMirrored".to_owned(),
-                        namespace: Some("http://schemas.android.com/apk/res/android".to_owned()),
-                        value: binary_xml::XmlValue::Boolean(true),
-                    }],
-                }),
-                XmlEvent::End(binary_xml::XmlEndElement {
-                    name: "item".to_owned(),
-                    namespace: None,
-                }),
-                XmlEvent::End(binary_xml::XmlEndElement {
-                    name: "menu".to_owned(),
-                    namespace: None,
-                }),
-            ],
-            position: XmlParserPosition::StartDocument,
-            closed: false,
-        },
-    );
+    program
+        .runtime
+        .borrow_mut()
+        .framework
+        .resources
+        .xml_parsers
+        .insert(
+            parser_key,
+            XmlParserState {
+                resource_id: 2131624225,
+                events: vec![
+                    XmlEvent::Start(binary_xml::XmlStartElement {
+                        name: "menu".to_owned(),
+                        namespace: None,
+                        attributes: Vec::new(),
+                    }),
+                    XmlEvent::Start(binary_xml::XmlStartElement {
+                        name: "item".to_owned(),
+                        namespace: None,
+                        attributes: vec![binary_xml::XmlAttribute {
+                            name: "autoMirrored".to_owned(),
+                            namespace: Some(
+                                "http://schemas.android.com/apk/res/android".to_owned(),
+                            ),
+                            value: binary_xml::XmlValue::Boolean(true),
+                        }],
+                    }),
+                    XmlEvent::End(binary_xml::XmlEndElement {
+                        name: "item".to_owned(),
+                        namespace: None,
+                    }),
+                    XmlEvent::End(binary_xml::XmlEndElement {
+                        name: "menu".to_owned(),
+                        namespace: None,
+                    }),
+                ],
+                position: XmlParserPosition::StartDocument,
+                closed: false,
+            },
+        );
     let get_event_type = DexMethodId {
         class_descriptor: "Lorg/xmlpull/v1/XmlPullParser;".to_owned(),
         name: "getEventType".to_owned(),
@@ -2204,7 +2282,7 @@ fn popup_window_show_records_menu_overlay_from_adapter_menu() {
         name: "a".to_owned(),
     };
 
-    program.runtime.borrow_mut().menus.insert(
+    program.runtime.borrow_mut().framework.app.menus.insert(
         map_identity_key(&menu),
         RuntimeMenu {
             resource_id: 0x7f0e_0000,
@@ -2247,7 +2325,7 @@ fn popup_window_show_records_menu_overlay_from_adapter_menu() {
         }]
     );
     assert_eq!(
-        program.runtime.borrow().active_menu_overlays[0].items[0].on_click,
+        program.runtime.borrow().framework.app.active_menu_overlays[0].items[0].on_click,
         Some("openSettings".to_owned())
     );
     assert_eq!(

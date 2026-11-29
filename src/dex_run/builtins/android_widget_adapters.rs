@@ -69,20 +69,6 @@ impl DexProgram {
             return Some(DexExecutionResult::Void);
         }
 
-        if method.class_descriptor == "Landroid/database/DataSetObserver;"
-            && method.name == "<init>"
-            && method.proto.descriptor_is("()V")
-        {
-            return Some(DexExecutionResult::Void);
-        }
-
-        if method.class_descriptor == "Landroid/database/DataSetObserver;"
-            && matches!(method.name.as_str(), "onChanged" | "onInvalidated")
-            && method.proto.descriptor_is("()V")
-        {
-            return Some(DexExecutionResult::Void);
-        }
-
         if matches!(
             method.class_descriptor.as_str(),
             "Landroid/widget/Adapter;"

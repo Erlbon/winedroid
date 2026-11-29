@@ -61,6 +61,8 @@ impl DexProgram {
         if invocation.arguments[1] == DexValue::Null {
             self.runtime
                 .borrow_mut()
+                .framework
+                .view
                 .view_click_listeners
                 .remove(&view_key);
             return Some(());
@@ -78,6 +80,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .view
             .view_click_listeners
             .insert(view_key, invocation.arguments[1].clone());
 
@@ -274,6 +278,8 @@ impl DexProgram {
         let listener = self
             .runtime
             .borrow()
+            .framework
+            .view
             .view_click_listeners
             .get(&view_key)
             .cloned();
@@ -282,6 +288,8 @@ impl DexProgram {
             let declared_handler = self
                 .runtime
                 .borrow()
+                .framework
+                .view
                 .view_declared_on_click_handlers
                 .get(&view_key)
                 .cloned();
@@ -318,7 +326,8 @@ impl DexProgram {
 
         if view_id == ACTION_BAR_OVERFLOW_TOGGLE_ID {
             let mut runtime = self.runtime.borrow_mut();
-            runtime.action_bar_overflow_open = !runtime.action_bar_overflow_open;
+            runtime.framework.app.action_bar_overflow_open =
+                !runtime.framework.app.action_bar_overflow_open;
             return Ok(1);
         }
 
@@ -333,12 +342,18 @@ impl DexProgram {
         if self
             .runtime
             .borrow()
+            .framework
+            .app
             .options_menu
             .iter()
             .any(|item| item.item_id == view_id)
         {
             trace::event("click", format!("dispatch options item id={view_id}"));
-            self.runtime.borrow_mut().action_bar_overflow_open = false;
+            self.runtime
+                .borrow_mut()
+                .framework
+                .app
+                .action_bar_overflow_open = false;
             self.dismiss_menu_overlay_containing_item(view_id);
             return self.dispatch_options_item_selected(view_id, depth);
         }
@@ -441,7 +456,7 @@ impl DexProgram {
             "runtime",
             format!("runtime View touch x={x:.1} y={y:.1} hold={hold_ms}ms root={root}"),
         );
-        let down_time = self.runtime.borrow().main_thread_uptime_millis;
+        let down_time = self.runtime.borrow().vm.main_thread_uptime_millis;
         let handled_down = self.dispatch_runtime_view_motion_event(
             &root,
             MOTION_EVENT_ACTION_DOWN,
@@ -465,12 +480,14 @@ impl DexProgram {
         let (width, height) = self
             .runtime
             .borrow()
+            .framework
+            .view
             .window_visible_frame
             .map(|(width, height)| (width.max(0) as u32, height.max(0) as u32))
             .unwrap_or((display_size.width(), display_size.height()));
         let pump_step_millis = self.runtime.borrow().frame_interval_millis_ceil().max(1);
         loop {
-            let current = self.runtime.borrow().main_thread_uptime_millis;
+            let current = self.runtime.borrow().vm.main_thread_uptime_millis;
             if current >= target_up_time {
                 break;
             }
@@ -521,7 +538,7 @@ impl DexProgram {
                 "runtime View swipe {start_x:.1}:{start_y:.1} -> {end_x:.1}:{end_y:.1} duration={duration_ms}ms steps={steps} root={root}"
             ),
         );
-        let down_time = self.runtime.borrow().main_thread_uptime_millis;
+        let down_time = self.runtime.borrow().vm.main_thread_uptime_millis;
         let mut handled = self.dispatch_runtime_view_motion_event(
             &root,
             MOTION_EVENT_ACTION_DOWN,
@@ -574,7 +591,7 @@ impl DexProgram {
 
     fn resolve_runtime_touch_target(&self, x: f32, y: f32) -> Result<(DexValue, String, f32, f32)> {
         let runtime = self.runtime.borrow();
-        let root = runtime.runtime_view_roots.last().ok_or_else(|| {
+        let root = runtime.framework.view.runtime_view_roots.last().ok_or_else(|| {
             WinedroidError::new(
                 "runtime touch dispatch has no runtime View root\nnext missing primitive: runtime ViewRoot touch target",
             )
@@ -587,6 +604,8 @@ impl DexProgram {
             ))
         })?;
         let (origin_x, origin_y) = runtime
+            .framework
+            .graphics
             .runtime_canvas_frames
             .iter()
             .rev()
@@ -605,6 +624,8 @@ impl DexProgram {
     fn runtime_view_root_attached(&self, root_view_key: &str) -> bool {
         self.runtime
             .borrow()
+            .framework
+            .view
             .runtime_view_roots
             .iter()
             .any(|candidate| candidate.view_key == root_view_key)
@@ -612,8 +633,8 @@ impl DexProgram {
 
     fn advance_runtime_uptime(&self, at_least: i64) -> i64 {
         let mut runtime = self.runtime.borrow_mut();
-        let next = runtime.main_thread_uptime_millis.max(at_least);
-        runtime.main_thread_uptime_millis = next;
+        let next = runtime.vm.main_thread_uptime_millis.max(at_least);
+        runtime.vm.main_thread_uptime_millis = next;
         next
     }
 
@@ -1026,8 +1047,14 @@ impl DexProgram {
         let view_key = map_identity_key(view);
         let runtime = self.runtime.borrow();
 
-        runtime.view_click_listeners.contains_key(&view_key)
+        runtime
+            .framework
+            .view
+            .view_click_listeners
+            .contains_key(&view_key)
             || runtime
+                .framework
+                .view
                 .view_declared_on_click_handlers
                 .contains_key(&view_key)
     }
@@ -1038,7 +1065,7 @@ impl DexProgram {
     ) -> Option<(DexValue, RuntimeMenuOverlayItem)> {
         let runtime = self.runtime.borrow();
 
-        for overlay in runtime.active_menu_overlays.iter().rev() {
+        for overlay in runtime.framework.app.active_menu_overlays.iter().rev() {
             if let Some(item) = overlay.items.iter().find(|item| item.item_id == item_id) {
                 return Some((overlay.list_view.clone(), item.clone()));
             }
@@ -1052,7 +1079,7 @@ impl DexProgram {
         item_id: i32,
     ) -> Option<DexValue> {
         let runtime = self.runtime.borrow();
-        for overlay in runtime.active_menu_overlays.iter().rev() {
+        for overlay in runtime.framework.app.active_menu_overlays.iter().rev() {
             if overlay.items.iter().any(|item| item.item_id == item_id) {
                 return overlay.menu_item_click_listener.clone();
             }
@@ -1111,7 +1138,13 @@ impl DexProgram {
     pub(in crate::dex_run) fn perform_action_bar_navigation(&self, depth: usize) -> Result<i32> {
         const ANDROID_R_ID_HOME: i32 = 0x0102_002c;
 
-        let listener = self.runtime.borrow().action_bar_nav_click.clone();
+        let listener = self
+            .runtime
+            .borrow()
+            .framework
+            .app
+            .action_bar_nav_click
+            .clone();
         if let Some(listener) = listener {
             let nav_view = DexValue::Reference(std::rc::Rc::from(
                 "Landroid/view/View;:action-bar-navigation",
@@ -1172,6 +1205,8 @@ impl DexProgram {
         let activity = self.active_activity_receiver()?;
         self.runtime
             .borrow()
+            .framework
+            .view
             .adapter_item_click_listeners
             .get(&(map_identity_key(&activity), view_id))
             .cloned()
@@ -1285,6 +1320,8 @@ impl DexProgram {
             let popup_key = map_identity_key(&list_view);
             self.runtime
                 .borrow_mut()
+                .framework
+                .app
                 .active_menu_overlays
                 .retain(|overlay| overlay.popup_key != popup_key);
             return Ok(handled);

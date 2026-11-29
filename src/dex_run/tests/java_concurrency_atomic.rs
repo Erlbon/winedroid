@@ -591,9 +591,9 @@ fn builtin_lock_support_unpark_queues_parked_thread_resume() {
     );
 
     let runtime = program.runtime.borrow();
-    assert!(runtime.parked_threads.is_empty());
-    assert_eq!(runtime.thread_resumes.len(), 1);
-    assert_eq!(runtime.thread_resumes[0].thread, thread);
+    assert!(runtime.vm.parked_threads.is_empty());
+    assert_eq!(runtime.vm.thread_resumes.len(), 1);
+    assert_eq!(runtime.vm.thread_resumes[0].thread, thread);
 }
 
 #[test]
@@ -626,9 +626,9 @@ fn lock_support_unpark_before_park_grants_a_permit() {
         .unwrap();
 
     let runtime = program.runtime.borrow();
-    assert!(runtime.parked_threads.is_empty());
-    assert_eq!(runtime.thread_resumes.len(), 1);
-    assert_eq!(runtime.thread_resumes[0].thread, thread);
+    assert!(runtime.vm.parked_threads.is_empty());
+    assert_eq!(runtime.vm.thread_resumes.len(), 1);
+    assert_eq!(runtime.vm.thread_resumes[0].thread, thread);
 }
 
 #[test]
@@ -649,13 +649,13 @@ fn timed_park_resumes_when_the_uptime_clock_reaches_the_deadline() {
     {
         let mut runtime = program.runtime.borrow_mut();
         runtime.resume_expired_parked_threads();
-        assert!(runtime.thread_resumes.is_empty());
+        assert!(runtime.vm.thread_resumes.is_empty());
 
-        runtime.main_thread_uptime_millis += 50;
+        runtime.vm.main_thread_uptime_millis += 50;
         runtime.resume_expired_parked_threads();
-        assert_eq!(runtime.thread_resumes.len(), 1);
-        assert_eq!(runtime.thread_resumes[0].thread, thread);
-        assert!(runtime.parked_threads.is_empty());
+        assert_eq!(runtime.vm.thread_resumes.len(), 1);
+        assert_eq!(runtime.vm.thread_resumes[0].thread, thread);
+        assert!(runtime.vm.parked_threads.is_empty());
     }
 }
 
@@ -943,6 +943,8 @@ fn builtin_atomic_reference_constructor_stores_initial_value() {
         program
             .runtime
             .borrow()
+            .framework
+            .collections
             .atomic_reference_values
             .get(&map_identity_key(&object)),
         Some(&value)
@@ -951,6 +953,8 @@ fn builtin_atomic_reference_constructor_stores_initial_value() {
         program
             .runtime
             .borrow()
+            .framework
+            .collections
             .atomic_reference_values
             .get(&map_identity_key(&null_object)),
         Some(&DexValue::Null)

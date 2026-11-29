@@ -1605,7 +1605,7 @@ impl DexProgram {
             && method.name == "elapsedRealtime"
             && method.proto.descriptor_is("()J")
         {
-            let value = self.runtime.borrow().main_thread_uptime_millis;
+            let value = self.runtime.borrow().vm.main_thread_uptime_millis;
 
             return Some(DexExecutionResult::Value(DexValue::Long(value)));
         }
@@ -1614,7 +1614,7 @@ impl DexProgram {
             && method.name == "uptimeMillis"
             && method.proto.descriptor_is("()J")
         {
-            let value = self.runtime.borrow().main_thread_uptime_millis;
+            let value = self.runtime.borrow().vm.main_thread_uptime_millis;
 
             return Some(DexExecutionResult::Value(DexValue::Long(value)));
         }
@@ -1659,7 +1659,7 @@ impl DexProgram {
         {
             // cite: libcore Thread.java#currentThread
             return Some(DexExecutionResult::Value(
-                self.runtime.borrow().current_guest_thread.clone(),
+                self.runtime.borrow().vm.current_guest_thread.clone(),
             ));
         }
 
@@ -2704,6 +2704,7 @@ impl DexProgram {
             Some(array) => self
                 .runtime
                 .borrow()
+                .heap
                 .array_entries
                 .get_by_value(&array)
                 .map(RuntimeArray::to_dex_values)
@@ -2733,6 +2734,7 @@ impl DexProgram {
             Some(array) => self
                 .runtime
                 .borrow()
+                .heap
                 .array_entries
                 .get_by_value(&array)
                 .map(RuntimeArray::to_dex_values)

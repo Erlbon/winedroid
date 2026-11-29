@@ -13,6 +13,8 @@ impl DexProgram {
         Some(
             self.runtime
                 .borrow()
+                .framework
+                .collections
                 .map_entries
                 .get_value(&invocation.arguments[0])
                 .and_then(|entries| entries.get(&entry_key))
@@ -32,6 +34,8 @@ impl DexProgram {
 
         let mut runtime = self.runtime.borrow_mut();
         let entries = runtime
+            .framework
+            .collections
             .map_entries
             .entry_or_default_value(&invocation.arguments[0]);
 
@@ -51,6 +55,8 @@ impl DexProgram {
         let entry_key = self.map_storage_entry_key(&invocation.arguments[1]);
         let mut runtime = self.runtime.borrow_mut();
         let removed = runtime
+            .framework
+            .collections
             .map_entries
             .get_value_mut(&invocation.arguments[0])
             .and_then(|entries| entries.remove(&entry_key))
@@ -106,6 +112,8 @@ impl DexProgram {
             let previous = self
                 .runtime
                 .borrow_mut()
+                .framework
+                .collections
                 .map_entries
                 .entry_or_default_value(map)
                 .insert(entry_key, (stored_key, value))
@@ -118,6 +126,8 @@ impl DexProgram {
         let entry_key = self.map_storage_entry_key(&key);
         let mut runtime = self.runtime.borrow_mut();
         let previous = runtime
+            .framework
+            .collections
             .map_entries
             .entry_or_default_value(map)
             .insert(entry_key, (key, value))
@@ -149,6 +159,8 @@ impl DexProgram {
 
         let mut runtime = self.runtime.borrow_mut();
         let removed = runtime
+            .framework
+            .collections
             .map_entries
             .get_value_mut(map)
             .and_then(|entries| entries.remove(&entry_key))
@@ -164,7 +176,12 @@ impl DexProgram {
         }
 
         let mut runtime = self.runtime.borrow_mut();
-        if let Some(entries) = runtime.map_entries.get_value_mut(&invocation.arguments[0]) {
+        if let Some(entries) = runtime
+            .framework
+            .collections
+            .map_entries
+            .get_value_mut(&invocation.arguments[0])
+        {
             entries.clear();
         }
 
@@ -180,6 +197,8 @@ impl DexProgram {
         let contains_key = self
             .runtime
             .borrow()
+            .framework
+            .collections
             .map_entries
             .get_value(&invocation.arguments[0])
             .is_some_and(|entries| entries.contains_key(&entry_key));
@@ -221,7 +240,7 @@ impl DexProgram {
 
         let entries = {
             let runtime = self.runtime.borrow();
-            let Some(map_table) = runtime.map_entries.get_value(map) else {
+            let Some(map_table) = runtime.framework.collections.map_entries.get_value(map) else {
                 return Ok(None);
             };
             if let Some((stored_key, value)) = map_table.get(&direct_entry_key) {
@@ -261,10 +280,11 @@ impl DexProgram {
         let descriptor = value_class_descriptor(value)?;
         let runtime = self.runtime.borrow();
         let fields = match value {
-            DexValue::Object(obj) => runtime.instance_fields.fields_of_object(obj.id)?,
-            DexValue::Reference(reference) => {
-                runtime.reference_fields.fields_of_reference(reference)?
-            }
+            DexValue::Object(obj) => runtime.heap.instance_fields.fields_of_object(obj.id)?,
+            DexValue::Reference(reference) => runtime
+                .heap
+                .reference_fields
+                .fields_of_reference(reference)?,
             _ => return None,
         };
         for (field, field_value) in fields.iter() {
@@ -291,9 +311,9 @@ impl DexProgram {
         {
             let runtime = self.runtime.borrow();
             let fields = match value {
-                DexValue::Object(obj) => runtime.instance_fields.fields_of_object(obj.id),
+                DexValue::Object(obj) => runtime.heap.instance_fields.fields_of_object(obj.id),
                 DexValue::Reference(reference) => {
-                    runtime.reference_fields.fields_of_reference(reference)
+                    runtime.heap.reference_fields.fields_of_reference(reference)
                 }
                 _ => None,
             };
@@ -327,6 +347,8 @@ impl DexProgram {
         let copied_entries = {
             let runtime = self.runtime.borrow();
             runtime
+                .framework
+                .collections
                 .map_entries
                 .get_value(&invocation.arguments[1])
                 .map(|entries| {
@@ -342,6 +364,8 @@ impl DexProgram {
 
         let mut runtime = self.runtime.borrow_mut();
         let destination = runtime
+            .framework
+            .collections
             .map_entries
             .entry_or_default_value(&invocation.arguments[0]);
         for (entry_key, pair) in copied_entries {
@@ -359,6 +383,8 @@ impl DexProgram {
         let size = self
             .runtime
             .borrow()
+            .framework
+            .collections
             .map_entries
             .get_value(&invocation.arguments[0])
             .map_or(0, |entries| entries.len());
@@ -391,6 +417,8 @@ impl DexProgram {
         let values = self
             .runtime
             .borrow()
+            .framework
+            .collections
             .map_entries
             .get_value(&invocation.arguments[0])
             .map(|entries| {
@@ -404,6 +432,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .collections
             .list_entries
             .insert_value(&collection, values);
 
@@ -418,6 +448,8 @@ impl DexProgram {
         let keys = self
             .runtime
             .borrow()
+            .framework
+            .collections
             .map_entries
             .get_value(&invocation.arguments[0])
             .map(|entries| {
@@ -431,6 +463,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .collections
             .list_entries
             .insert_value(&set, keys);
 
@@ -534,6 +568,8 @@ impl DexProgram {
     fn runtime_map_entries(&self, map: &DexValue) -> Vec<(DexValue, DexValue)> {
         self.runtime
             .borrow()
+            .framework
+            .collections
             .map_entries
             .get_value(map)
             .map(|entries| {
@@ -648,7 +684,7 @@ impl DexProgram {
     fn runtime_map_get_direct(&self, map: &DexValue, key: &DexValue) -> Option<Option<DexValue>> {
         let entry_key = self.map_storage_entry_key(key);
         let runtime = self.runtime.borrow();
-        if let Some(entries) = runtime.map_entries.get_value(map) {
+        if let Some(entries) = runtime.framework.collections.map_entries.get_value(map) {
             if let Some((_, value)) = entries.get(&entry_key) {
                 return Some(Some(value.clone()));
             }
@@ -847,6 +883,8 @@ impl DexProgram {
         if self
             .runtime
             .borrow()
+            .framework
+            .collections
             .map_entries
             .get_value(value)
             .is_some_and(|entries| !entries.is_empty())
@@ -908,6 +946,8 @@ impl DexProgram {
         let set_key = map_identity_key(set);
         self.runtime
             .borrow()
+            .framework
+            .collections
             .list_entries
             .get(&set_key)
             .cloned()
@@ -1078,7 +1118,14 @@ impl DexProgram {
 
     fn runtime_set_is_directly_known(&self, value: &DexValue) -> bool {
         let set_key = map_identity_key(value);
-        if self.runtime.borrow().list_entries.contains_key(&set_key) {
+        if self
+            .runtime
+            .borrow()
+            .framework
+            .collections
+            .list_entries
+            .contains_key(&set_key)
+        {
             return true;
         }
 
@@ -1172,6 +1219,8 @@ impl DexProgram {
         let tracked = self
             .runtime
             .borrow()
+            .framework
+            .collections
             .list_entries
             .get(&collection_key)
             .cloned();
@@ -1574,17 +1623,23 @@ impl DexProgram {
         source_key: Option<String>,
     ) -> Option<DexValue> {
         let mut runtime = self.runtime.borrow_mut();
-        let iterator_key = format!("iterator:{}", runtime.next_object_id);
-        runtime.next_object_id += 1;
+        let iterator_key = format!("iterator:{}", runtime.heap.next_object_id);
+        runtime.heap.next_object_id += 1;
 
         runtime
+            .framework
+            .collections
             .iterator_entries
             .insert(iterator_key.clone(), values);
         runtime
+            .framework
+            .collections
             .iterator_positions
             .insert(iterator_key.clone(), position);
         if let Some(source_key) = source_key {
             runtime
+                .framework
+                .collections
                 .iterator_sources
                 .insert(iterator_key.clone(), source_key);
         }
@@ -1608,6 +1663,8 @@ impl DexProgram {
                 let size = self
                     .runtime
                     .borrow()
+                    .framework
+                    .collections
                     .map_entries
                     .get(map_key)
                     .map_or(0, |entries| entries.len());
@@ -1710,10 +1767,10 @@ impl DexProgram {
     ) -> Option<usize> {
         {
             let runtime = self.runtime.borrow();
-            if let Some(values) = runtime.list_entries.get_value(value) {
+            if let Some(values) = runtime.framework.collections.list_entries.get_value(value) {
                 return Some(values.len());
             }
-            if !runtime.list_sub_lists.is_empty() {
+            if !runtime.framework.collections.list_sub_lists.is_empty() {
                 let list_key = map_identity_key(value);
                 if let Some(size) = runtime_list_len(&runtime, &list_key) {
                     return Some(size);
@@ -1748,6 +1805,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .collections
             .list_entries
             .entry_or_default_value(&invocation.arguments[0])
             .push(value);
@@ -1779,6 +1838,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .collections
             .list_entries
             .entry(map_identity_key(&receiver))
             .or_default()
@@ -1795,7 +1856,12 @@ impl DexProgram {
         let set_key = map_identity_key(&invocation.arguments[0]);
         let value = invocation.arguments[1].clone();
         let mut runtime = self.runtime.borrow_mut();
-        let values = runtime.list_entries.entry(set_key).or_default();
+        let values = runtime
+            .framework
+            .collections
+            .list_entries
+            .entry(set_key)
+            .or_default();
         if values.contains(&value) {
             return Some(0);
         }
@@ -1820,6 +1886,8 @@ impl DexProgram {
         if self.value_uses_direct_map_key_only(&value) {
             let mut runtime = self.runtime.borrow_mut();
             let values = runtime
+                .framework
+                .collections
                 .list_entries
                 .entry_or_default_value(&invocation.arguments[0]);
             if values.iter().any(|existing| existing == &value) {
@@ -1832,6 +1900,8 @@ impl DexProgram {
         let mut values = self
             .runtime
             .borrow()
+            .framework
+            .collections
             .list_entries
             .get(&set_key)
             .cloned()
@@ -1844,6 +1914,8 @@ impl DexProgram {
         values.push(value);
         self.runtime
             .borrow_mut()
+            .framework
+            .collections
             .list_entries
             .insert(set_key, values);
 
@@ -1889,8 +1961,17 @@ impl DexProgram {
             .cloned()
             .unwrap_or(DexValue::Null);
         let mut runtime = self.runtime.borrow_mut();
-        runtime.list_entries.entry(set_key.clone()).or_default();
-        runtime.tree_set_comparators.insert(set_key, comparator);
+        runtime
+            .framework
+            .collections
+            .list_entries
+            .entry(set_key.clone())
+            .or_default();
+        runtime
+            .framework
+            .collections
+            .tree_set_comparators
+            .insert(set_key, comparator);
 
         Some(())
     }
@@ -1933,6 +2014,8 @@ impl DexProgram {
         let queue_key = map_identity_key(&invocation.arguments[0]);
         self.runtime
             .borrow_mut()
+            .framework
+            .collections
             .list_entries
             .insert(queue_key, values);
 
@@ -1956,11 +2039,15 @@ impl DexProgram {
         let (comparator, mut values) = {
             let runtime = self.runtime.borrow();
             let comparator = runtime
+                .framework
+                .collections
                 .tree_set_comparators
                 .get(&set_key)
                 .cloned()
                 .unwrap_or(DexValue::Null);
             let values = runtime
+                .framework
+                .collections
                 .list_entries
                 .get(&set_key)
                 .cloned()
@@ -1990,6 +2077,8 @@ impl DexProgram {
         values.insert(insert_at, value);
         self.runtime
             .borrow_mut()
+            .framework
+            .collections
             .list_entries
             .insert(set_key, values);
 
@@ -2005,6 +2094,8 @@ impl DexProgram {
         let first = self
             .runtime
             .borrow()
+            .framework
+            .collections
             .list_entries
             .get(&set_key)
             .and_then(|values| values.first().cloned())
@@ -2039,6 +2130,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .collections
             .list_entries
             .insert(target_key, source_values);
 
@@ -2062,6 +2155,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .collections
             .list_entries
             .insert(map_identity_key(&invocation.arguments[0]), Vec::new());
 
@@ -2086,6 +2181,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .collections
             .list_entries
             .insert(target_key, source_values);
 
@@ -2116,6 +2213,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .collections
             .list_entries
             .insert(target_key, set_values);
 
@@ -2143,6 +2242,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .collections
             .list_entries
             .insert(map_identity_key(&invocation.arguments[0]), Vec::new());
 
@@ -2160,6 +2261,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .collections
             .list_entries
             .insert(map_identity_key(&invocation.arguments[0]), Vec::new());
 
@@ -2180,7 +2283,7 @@ impl DexProgram {
                 continue;
             }
 
-            let values = runtime.array_entries.get_by_value(&field_value)?;
+            let values = runtime.heap.array_entries.get_by_value(&field_value)?;
             array_values.push(values.to_dex_values());
         }
 
@@ -2447,7 +2550,11 @@ impl DexProgram {
         let collection_key = map_identity_key(&invocation.arguments[0]);
         let retained_values = self.projected_collection_values(&invocation.arguments[1])?;
         let mut runtime = self.runtime.borrow_mut();
-        let entries = runtime.list_entries.get_mut(&collection_key)?;
+        let entries = runtime
+            .framework
+            .collections
+            .list_entries
+            .get_mut(&collection_key)?;
         let before = entries.len();
         entries.retain(|value| retained_values.contains(value));
 
@@ -2464,6 +2571,8 @@ impl DexProgram {
         let removed_values = self
             .runtime
             .borrow()
+            .framework
+            .collections
             .list_entries
             .get(&removed_key)
             .cloned()
@@ -2474,7 +2583,12 @@ impl DexProgram {
         }
 
         let mut runtime = self.runtime.borrow_mut();
-        let values = runtime.list_entries.entry(collection_key).or_default();
+        let values = runtime
+            .framework
+            .collections
+            .list_entries
+            .entry(collection_key)
+            .or_default();
         let original_len = values.len();
 
         values.retain(|value| !removed_values.contains(value));
@@ -2506,6 +2620,8 @@ impl DexProgram {
         let original_values = self
             .runtime
             .borrow()
+            .framework
+            .collections
             .list_entries
             .get(&collection_key)
             .cloned()
@@ -2524,6 +2640,8 @@ impl DexProgram {
         if removed_any {
             self.runtime
                 .borrow_mut()
+                .framework
+                .collections
                 .list_entries
                 .insert(collection_key, kept_values);
         }
@@ -2539,7 +2657,12 @@ impl DexProgram {
         let collection_key = map_identity_key(&invocation.arguments[0]);
         let needle = &invocation.arguments[1];
         let mut runtime = self.runtime.borrow_mut();
-        let values = runtime.list_entries.entry(collection_key).or_default();
+        let values = runtime
+            .framework
+            .collections
+            .list_entries
+            .entry(collection_key)
+            .or_default();
         let Some(index) = values.iter().position(|value| value == needle) else {
             return Some(0);
         };
@@ -2564,6 +2687,8 @@ impl DexProgram {
         let values = self
             .runtime
             .borrow()
+            .framework
+            .collections
             .list_entries
             .get(&collection_key)
             .cloned()
@@ -2577,6 +2702,8 @@ impl DexProgram {
         if let Some(values) = self
             .runtime
             .borrow_mut()
+            .framework
+            .collections
             .list_entries
             .get_mut(&collection_key)
         {
@@ -2610,6 +2737,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .collections
             .list_entries
             .entry(target_key)
             .or_default()
@@ -2641,6 +2770,8 @@ impl DexProgram {
         let mut values = self
             .runtime
             .borrow()
+            .framework
+            .collections
             .list_entries
             .get(&target_key)
             .cloned()
@@ -2659,6 +2790,8 @@ impl DexProgram {
         if changed {
             self.runtime
                 .borrow_mut()
+                .framework
+                .collections
                 .list_entries
                 .insert(target_key, values);
         }
@@ -2670,6 +2803,8 @@ impl DexProgram {
         let mut entries = {
             let runtime = self.runtime.borrow();
             runtime
+                .framework
+                .collections
                 .map_entries
                 .get(source_map_key)
                 .map(|map_table| {
@@ -2686,22 +2821,30 @@ impl DexProgram {
         entries.sort_by(|left, right| left.0.cmp(&right.0));
 
         let mut runtime = self.runtime.borrow_mut();
-        let iterator_key = format!("iterator:{}", runtime.next_object_id);
-        runtime.next_object_id += 1;
+        let iterator_key = format!("iterator:{}", runtime.heap.next_object_id);
+        runtime.heap.next_object_id += 1;
 
         let mut iterator_entries = Vec::new();
         for (index, (_entry_key, key, value)) in entries.into_iter().enumerate() {
             let entry_reference = format!("Ljava/util/Map$Entry;:{iterator_key}:{index}");
             runtime
+                .framework
+                .collections
                 .map_entry_objects
                 .insert(entry_reference.clone(), (key, value));
             iterator_entries.push(DexValue::Reference(std::rc::Rc::from(entry_reference)));
         }
 
         runtime
+            .framework
+            .collections
             .iterator_entries
             .insert(iterator_key.clone(), iterator_entries);
-        runtime.iterator_positions.insert(iterator_key.clone(), 0);
+        runtime
+            .framework
+            .collections
+            .iterator_positions
+            .insert(iterator_key.clone(), 0);
 
         Some(DexValue::Reference(std::rc::Rc::from(format!(
             "Ljava/util/Iterator;:{iterator_key}"
@@ -2730,11 +2873,15 @@ impl DexProgram {
 
         let runtime = self.runtime.borrow();
         let position = runtime
+            .framework
+            .collections
             .iterator_positions
             .get(iterator_key)
             .copied()
             .unwrap_or(0);
         let length = runtime
+            .framework
+            .collections
             .iterator_entries
             .get(iterator_key)
             .map(Vec::len)
@@ -2755,20 +2902,28 @@ impl DexProgram {
 
         let mut runtime = self.runtime.borrow_mut();
         let position = runtime
+            .framework
+            .collections
             .iterator_positions
             .get(iterator_key)
             .copied()
             .unwrap_or(0);
         let value = runtime
+            .framework
+            .collections
             .iterator_entries
             .get(iterator_key)
             .and_then(|entries| entries.get(position))
             .cloned()?;
 
         runtime
+            .framework
+            .collections
             .iterator_positions
             .insert(iterator_key.to_owned(), position + 1);
         runtime
+            .framework
+            .collections
             .iterator_last_returned_indices
             .insert(iterator_key.to_owned(), position);
 
@@ -2798,6 +2953,8 @@ impl DexProgram {
         let position = self
             .runtime
             .borrow()
+            .framework
+            .collections
             .iterator_positions
             .get(iterator_key)
             .copied()
@@ -2818,6 +2975,8 @@ impl DexProgram {
 
         let mut runtime = self.runtime.borrow_mut();
         let position = runtime
+            .framework
+            .collections
             .iterator_positions
             .get(iterator_key)
             .copied()
@@ -2828,15 +2987,21 @@ impl DexProgram {
 
         let next_position = position - 1;
         let value = runtime
+            .framework
+            .collections
             .iterator_entries
             .get(iterator_key)
             .and_then(|entries| entries.get(next_position))
             .cloned()?;
 
         runtime
+            .framework
+            .collections
             .iterator_positions
             .insert(iterator_key.to_owned(), next_position);
         runtime
+            .framework
+            .collections
             .iterator_last_returned_indices
             .insert(iterator_key.to_owned(), next_position);
 
@@ -2854,24 +3019,46 @@ impl DexProgram {
         let iterator_key = iterator_storage_key(reference)?;
 
         let mut runtime = self.runtime.borrow_mut();
-        let source_key = runtime.iterator_sources.get(iterator_key)?.clone();
+        let source_key = runtime
+            .framework
+            .collections
+            .iterator_sources
+            .get(iterator_key)?
+            .clone();
         let removed_index = runtime
+            .framework
+            .collections
             .iterator_last_returned_indices
             .remove(iterator_key)?;
 
-        if let Some(values) = runtime.list_entries.get_mut(&source_key) {
+        if let Some(values) = runtime
+            .framework
+            .collections
+            .list_entries
+            .get_mut(&source_key)
+        {
             if removed_index < values.len() {
                 values.remove(removed_index);
             }
         }
 
-        if let Some(values) = runtime.iterator_entries.get_mut(iterator_key) {
+        if let Some(values) = runtime
+            .framework
+            .collections
+            .iterator_entries
+            .get_mut(iterator_key)
+        {
             if removed_index < values.len() {
                 values.remove(removed_index);
             }
         }
 
-        if let Some(position) = runtime.iterator_positions.get_mut(iterator_key) {
+        if let Some(position) = runtime
+            .framework
+            .collections
+            .iterator_positions
+            .get_mut(iterator_key)
+        {
             if removed_index < *position {
                 *position -= 1;
             }
@@ -2884,6 +3071,8 @@ impl DexProgram {
         let entry_key = map_entry_object_key(invocation)?;
         self.runtime
             .borrow()
+            .framework
+            .collections
             .map_entry_objects
             .get(&entry_key)
             .map(|(key, _value)| key.clone())
@@ -2893,6 +3082,8 @@ impl DexProgram {
         let entry_key = map_entry_object_key(invocation)?;
         self.runtime
             .borrow()
+            .framework
+            .collections
             .map_entry_objects
             .get(&entry_key)
             .map(|(_key, value)| value.clone())
@@ -2912,6 +3103,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .collections
             .json_entries
             .insert((object_key, entry_key.clone().to_string()), value);
 
@@ -2939,10 +3132,15 @@ impl DexProgram {
             return None;
         }
 
-        self.runtime.borrow_mut().json_entries.insert(
-            (object_key, entry_key.clone().to_string()),
-            DexValue::Long(value),
-        );
+        self.runtime
+            .borrow_mut()
+            .framework
+            .collections
+            .json_entries
+            .insert(
+                (object_key, entry_key.clone().to_string()),
+                DexValue::Long(value),
+            );
 
         Some(object)
     }
@@ -2969,6 +3167,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .collections
             .content_values_entries
             .insert((values_key, entry_key.clone().to_string()), value);
 
@@ -2999,6 +3199,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .collections
             .content_values_entries
             .insert((values_key, entry_key.clone().to_string()), value);
 
@@ -3013,6 +3215,8 @@ impl DexProgram {
         let bundle_key = map_identity_key(&invocation.arguments[0]);
         self.runtime
             .borrow_mut()
+            .framework
+            .collections
             .bundle_entries
             .retain(|(entry_bundle_key, _), _| entry_bundle_key != &bundle_key);
 
@@ -3030,6 +3234,8 @@ impl DexProgram {
             DexValue::Null | DexValue::Int(0) => {
                 self.runtime
                     .borrow_mut()
+                    .framework
+                    .collections
                     .bundle_entries
                     .retain(|(entry_bundle_key, _), _| entry_bundle_key != &bundle_key);
                 return Some(());
@@ -3047,6 +3253,8 @@ impl DexProgram {
         let entries: Vec<((String, String), DexValue)> = self
             .runtime
             .borrow()
+            .framework
+            .collections
             .bundle_entries
             .iter()
             .filter(|((entry_bundle_key, _), _)| entry_bundle_key == &source)
@@ -3055,10 +3263,16 @@ impl DexProgram {
 
         let mut runtime = self.runtime.borrow_mut();
         runtime
+            .framework
+            .collections
             .bundle_entries
             .retain(|(entry_bundle_key, _), _| entry_bundle_key != &bundle_key);
         for (key, value) in entries {
-            runtime.bundle_entries.insert(key, value);
+            runtime
+                .framework
+                .collections
+                .bundle_entries
+                .insert(key, value);
         }
 
         Some(())
@@ -3077,6 +3291,8 @@ impl DexProgram {
         Some(i32::from(
             self.runtime
                 .borrow()
+                .framework
+                .collections
                 .bundle_entries
                 .contains_key(&(bundle_key, entry_key.clone().to_string())),
         ))
@@ -3091,6 +3307,8 @@ impl DexProgram {
         let count = self
             .runtime
             .borrow()
+            .framework
+            .collections
             .bundle_entries
             .keys()
             .filter(|(entry_bundle_key, _)| entry_bundle_key == &bundle_key)
@@ -3128,6 +3346,8 @@ impl DexProgram {
         let Some(stored) = self
             .runtime
             .borrow()
+            .framework
+            .collections
             .bundle_entries
             .get(&(bundle_key, entry_key.clone().to_string()))
             .cloned()
@@ -3182,6 +3402,8 @@ impl DexProgram {
         Some(
             self.runtime
                 .borrow()
+                .framework
+                .collections
                 .bundle_entries
                 .get(&(bundle_key, entry_key.clone().to_string()))
                 .cloned()
@@ -3223,6 +3445,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .collections
             .bundle_entries
             .insert((bundle_key, entry_key.clone().to_string()), value);
 
@@ -3252,6 +3476,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .collections
             .bundle_entries
             .insert((bundle_key, entry_key.clone().to_string()), value);
 
@@ -3280,6 +3506,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .collections
             .bundle_entries
             .insert((bundle_key, entry_key.clone().to_string()), value);
 
@@ -3308,6 +3536,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .collections
             .bundle_entries
             .insert((bundle_key, entry_key.clone().to_string()), value);
 
@@ -3335,6 +3565,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .collections
             .bundle_entries
             .insert((bundle_key, entry_key.clone().to_string()), value);
 
@@ -3355,6 +3587,8 @@ impl DexProgram {
         Some(
             self.runtime
                 .borrow()
+                .framework
+                .collections
                 .bundle_entries
                 .get(&(bundle_key, entry_key.clone().to_string()))
                 .cloned()
@@ -3371,6 +3605,8 @@ impl DexProgram {
         let keys = self
             .runtime
             .borrow()
+            .framework
+            .collections
             .bundle_entries
             .keys()
             .filter(|(entry_bundle_key, _)| entry_bundle_key == &bundle_key)
@@ -3380,6 +3616,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .collections
             .list_entries
             .insert(map_identity_key(&set), keys);
 
@@ -3399,6 +3637,8 @@ impl DexProgram {
         Some(
             self.runtime
                 .borrow()
+                .framework
+                .collections
                 .bundle_entries
                 .get(&(bundle_key, entry_key.clone().to_string()))
                 .cloned()
@@ -3418,6 +3658,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .collections
             .bundle_entries
             .remove(&(bundle_key, entry_key.clone().to_string()));
 
@@ -3434,6 +3676,8 @@ impl DexProgram {
         let copied = self
             .runtime
             .borrow()
+            .framework
+            .collections
             .bundle_entries
             .iter()
             .filter(|((entry_bundle_key, _), _)| entry_bundle_key == &source_key)
@@ -3443,6 +3687,8 @@ impl DexProgram {
 
         for (entry_key, value) in copied {
             runtime
+                .framework
+                .collections
                 .bundle_entries
                 .insert((target_key.clone(), entry_key), value);
         }
@@ -3458,6 +3704,8 @@ impl DexProgram {
         let array_key = map_identity_key(&invocation.arguments[0]);
         self.runtime
             .borrow_mut()
+            .framework
+            .collections
             .sparse_array_entries
             .entry(array_key)
             .or_default()
@@ -3475,6 +3723,8 @@ impl DexProgram {
         let size = self
             .runtime
             .borrow()
+            .framework
+            .collections
             .sparse_array_entries
             .get(&array_key)
             .map(Vec::len)
@@ -3495,7 +3745,12 @@ impl DexProgram {
         let entry_key = *entry_key;
         let value = invocation.arguments[2].clone();
         let mut runtime = self.runtime.borrow_mut();
-        let entries = runtime.sparse_array_entries.entry(array_key).or_default();
+        let entries = runtime
+            .framework
+            .collections
+            .sparse_array_entries
+            .entry(array_key)
+            .or_default();
 
         if let Some((_, stored_value)) = entries.iter_mut().find(|(key, _)| *key == entry_key) {
             *stored_value = value;
@@ -3522,6 +3777,8 @@ impl DexProgram {
         let value = self
             .runtime
             .borrow()
+            .framework
+            .collections
             .sparse_array_entries
             .get_value(&invocation.arguments[0])
             .and_then(|entries| {
@@ -3546,6 +3803,8 @@ impl DexProgram {
         let entry_key = *entry_key;
         let mut runtime = self.runtime.borrow_mut();
         let entries = runtime
+            .framework
+            .collections
             .sparse_array_entries
             .entry_or_default_value(&invocation.arguments[0]);
 
@@ -3569,6 +3828,8 @@ impl DexProgram {
 
         let mut runtime = self.runtime.borrow_mut();
         let entries = runtime
+            .framework
+            .collections
             .sparse_array_entries
             .entry_or_default_value(&invocation.arguments[0]);
         let index = usize::try_from(index).ok()?;
@@ -3586,6 +3847,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .collections
             .sparse_array_entries
             .entry_or_default_value(&invocation.arguments[0])
             .clear();
@@ -3610,6 +3873,8 @@ impl DexProgram {
         let value = self
             .runtime
             .borrow()
+            .framework
+            .collections
             .sparse_array_entries
             .get_value(&invocation.arguments[0])
             .and_then(|entries| entries.get(index))
@@ -3637,6 +3902,8 @@ impl DexProgram {
         let value = self
             .runtime
             .borrow()
+            .framework
+            .collections
             .sparse_array_entries
             .get(&array_key)
             .and_then(|entries| entries.get(index))
@@ -3659,6 +3926,8 @@ impl DexProgram {
         let index = self
             .runtime
             .borrow()
+            .framework
+            .collections
             .sparse_array_entries
             .get(&array_key)
             .and_then(|entries| entries.iter().position(|(key, _)| *key == entry_key));
@@ -3837,6 +4106,8 @@ impl DexProgram {
         let count = self
             .runtime
             .borrow()
+            .framework
+            .collections
             .json_entries
             .keys()
             .filter(|(json_key, _entry_key)| json_key == &object_key)
@@ -3857,6 +4128,8 @@ impl DexProgram {
         let value = self
             .runtime
             .borrow()
+            .framework
+            .collections
             .json_entries
             .get(&(object_key, entry_key.clone().to_string()))
             .cloned()
@@ -3886,7 +4159,7 @@ impl DexProgram {
         let mut entries = Vec::new();
         let runtime = self.runtime.borrow();
 
-        for ((json_key, entry_key), value) in &runtime.json_entries {
+        for ((json_key, entry_key), value) in &runtime.framework.collections.json_entries {
             if json_key != object_key {
                 continue;
             }
@@ -3939,12 +4212,16 @@ impl DexProgram {
         let values = self
             .runtime
             .borrow()
+            .framework
+            .collections
             .list_entries
             .get(&collection_key)
             .cloned()
             .unwrap_or_default();
         self.runtime
             .borrow_mut()
+            .framework
+            .collections
             .list_entries
             .insert(array_key, values);
 
@@ -3966,6 +4243,8 @@ impl DexProgram {
         let values = self.parse_json_array_body(&mut chars)?;
         self.runtime
             .borrow_mut()
+            .framework
+            .collections
             .list_entries
             .insert(array_key, values);
 
@@ -3988,6 +4267,8 @@ impl DexProgram {
         let mut runtime = self.runtime.borrow_mut();
         for (entry_key, value) in entries {
             runtime
+                .framework
+                .collections
                 .json_entries
                 .insert((object_key.clone(), entry_key), value);
         }
@@ -4007,6 +4288,8 @@ impl DexProgram {
 
         self.runtime
             .borrow()
+            .framework
+            .collections
             .json_entries
             .get(&(object_key, entry_key.clone().to_string()))
             .cloned()
@@ -4025,6 +4308,8 @@ impl DexProgram {
 
         self.runtime
             .borrow()
+            .framework
+            .collections
             .list_entries
             .get(&array_key)?
             .get(index)
@@ -4049,7 +4334,14 @@ impl DexProgram {
         let Ok(index) = usize::try_from(index) else {
             return Some(1);
         };
-        let is_null = match self.runtime.borrow().list_entries.get(&array_key) {
+        let is_null = match self
+            .runtime
+            .borrow()
+            .framework
+            .collections
+            .list_entries
+            .get(&array_key)
+        {
             Some(values) => {
                 !matches!(values.get(index), Some(value) if !matches!(value, DexValue::Null))
             }
@@ -4071,6 +4363,8 @@ impl DexProgram {
                 let array = self.allocate_object("Lorg/json/JSONArray;".to_owned());
                 self.runtime
                     .borrow_mut()
+                    .framework
+                    .collections
                     .list_entries
                     .insert(map_identity_key(&array), values);
                 Some(array)
@@ -4082,6 +4376,8 @@ impl DexProgram {
                 let mut runtime = self.runtime.borrow_mut();
                 for (entry_key, value) in entries {
                     runtime
+                        .framework
+                        .collections
                         .json_entries
                         .insert((object_key.clone(), entry_key), value);
                 }
@@ -4162,6 +4458,8 @@ impl DexProgram {
         let value = invocation.arguments[1].clone();
         self.runtime
             .borrow_mut()
+            .framework
+            .collections
             .list_entries
             .entry(array_key)
             .or_default()
@@ -4179,6 +4477,8 @@ impl DexProgram {
         let length = self
             .runtime
             .borrow()
+            .framework
+            .collections
             .list_entries
             .get(&array_key)
             .map(|values| values.len())
@@ -4208,6 +4508,8 @@ impl DexProgram {
         let values = self
             .runtime
             .borrow()
+            .framework
+            .collections
             .list_entries
             .get(array_key)
             .cloned()
@@ -4231,6 +4533,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .collections
             .list_entries
             .entry(list_key)
             .or_default()
@@ -4252,7 +4556,12 @@ impl DexProgram {
         let value = invocation.arguments[2].clone();
 
         let mut runtime = self.runtime.borrow_mut();
-        let values = runtime.list_entries.entry(list_key).or_default();
+        let values = runtime
+            .framework
+            .collections
+            .list_entries
+            .entry(list_key)
+            .or_default();
         if index > values.len() {
             return None;
         }
@@ -4276,7 +4585,11 @@ impl DexProgram {
         }
 
         let mut runtime = self.runtime.borrow_mut();
-        let values = runtime.list_entries.get_mut(&list_key)?;
+        let values = runtime
+            .framework
+            .collections
+            .list_entries
+            .get_mut(&list_key)?;
         let slot = values.get_mut(usize::try_from(index).ok()?)?;
         let previous = slot.clone();
         *slot = invocation.arguments[2].clone();
@@ -4312,7 +4625,12 @@ impl DexProgram {
         let changed = !source_values.is_empty();
 
         let mut runtime = self.runtime.borrow_mut();
-        let values = runtime.list_entries.entry(list_key).or_default();
+        let values = runtime
+            .framework
+            .collections
+            .list_entries
+            .entry(list_key)
+            .or_default();
         if index > values.len() {
             return Err(WinedroidError::new(format!(
                 "List.addAll(int, Collection) index {index} exceeds size {}",
@@ -4345,20 +4663,25 @@ impl DexProgram {
 
         {
             let runtime = self.runtime.borrow();
-            let values = runtime.list_entries.get(&list_key)?;
+            let values = runtime.framework.collections.list_entries.get(&list_key)?;
             values.get(from_index..to_index)?;
         }
 
         let sub_list = self.allocate_object("Ljava/util/ArrayList;".to_owned());
 
-        self.runtime.borrow_mut().list_sub_lists.insert_value(
-            &sub_list,
-            RuntimeSubList {
-                parent_key: list_key,
-                from_index,
-                to_index,
-            },
-        );
+        self.runtime
+            .borrow_mut()
+            .framework
+            .collections
+            .list_sub_lists
+            .insert_value(
+                &sub_list,
+                RuntimeSubList {
+                    parent_key: list_key,
+                    from_index,
+                    to_index,
+                },
+            );
 
         Some(sub_list)
     }
@@ -4458,6 +4781,8 @@ impl DexProgram {
         let collection_key = map_identity_key(collection);
         self.runtime
             .borrow()
+            .framework
+            .collections
             .list_entries
             .get(&collection_key)
             .cloned()
@@ -4510,6 +4835,8 @@ impl DexProgram {
         let values = self
             .runtime
             .borrow()
+            .framework
+            .collections
             .list_entries
             .get(&list_key)
             .cloned()
@@ -4547,7 +4874,11 @@ impl DexProgram {
 
         let list_key = map_identity_key(&invocation.arguments[0]);
         let mut runtime = self.runtime.borrow_mut();
-        let values = runtime.list_entries.get_mut(&list_key)?;
+        let values = runtime
+            .framework
+            .collections
+            .list_entries
+            .get_mut(&list_key)?;
         values.reverse();
 
         Some(())
@@ -4572,6 +4903,8 @@ impl DexProgram {
         let mut values = self
             .runtime
             .borrow()
+            .framework
+            .collections
             .list_entries
             .get(&list_key)
             .cloned()
@@ -4585,6 +4918,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .collections
             .list_entries
             .insert(list_key, values);
         Some(())
@@ -4637,6 +4972,8 @@ impl DexProgram {
         let mut values = self
             .runtime
             .borrow()
+            .framework
+            .collections
             .list_entries
             .get(&list_key)
             .cloned()
@@ -4663,6 +5000,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .collections
             .list_entries
             .insert(list_key, values);
         Ok(())
@@ -4724,11 +5063,13 @@ impl DexProgram {
 
         let value = invocation.arguments[0].clone();
         let mut runtime = self.runtime.borrow_mut();
-        let list_key = format!("collections:singletonList:{}", runtime.next_object_id);
-        runtime.next_object_id += 1;
+        let list_key = format!("collections:singletonList:{}", runtime.heap.next_object_id);
+        runtime.heap.next_object_id += 1;
         let list = DexValue::Reference(std::rc::Rc::from(format!("Ljava/util/List;:{list_key}")));
 
         runtime
+            .framework
+            .collections
             .list_entries
             .insert(map_identity_key(&list), vec![value]);
 
@@ -4740,6 +5081,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .collections
             .list_entries
             .entry(map_identity_key(&list))
             .or_default();
@@ -4755,6 +5098,7 @@ impl DexProgram {
         let values = self
             .runtime
             .borrow()
+            .heap
             .array_entries
             .get_by_value(&invocation.arguments[0])?
             .to_dex_values();
@@ -4763,6 +5107,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .collections
             .list_entries
             .insert(list_key, values);
 
@@ -4795,6 +5141,7 @@ impl DexProgram {
         let to_index = usize::try_from(to_index).ok()?;
         let mut runtime = self.runtime.borrow_mut();
         let values = runtime
+            .heap
             .array_entries
             .get_by_value_mut(&invocation.arguments[0])?;
 
@@ -4807,7 +5154,7 @@ impl DexProgram {
             RuntimeArray::Object { .. } => values.fill_long_range(from_index..to_index, value),
             RuntimeArray::Int(_) => {
                 for index in from_index..to_index {
-                    if !runtime.array_entries.set_value_for_array(
+                    if !runtime.heap.array_entries.set_value_for_array(
                         &invocation.arguments[0],
                         index,
                         DexValue::Long(value),
@@ -4844,6 +5191,7 @@ impl DexProgram {
         let to_index = usize::try_from(to_index).ok()?;
         let mut runtime = self.runtime.borrow_mut();
         let values = runtime
+            .heap
             .array_entries
             .get_by_value_mut(&invocation.arguments[0])?;
 
@@ -4856,7 +5204,7 @@ impl DexProgram {
             RuntimeArray::Object { .. } => values.fill_int_range(from_index..to_index, value),
             RuntimeArray::Long(_) => {
                 for index in from_index..to_index {
-                    if !runtime.array_entries.set_value_for_array(
+                    if !runtime.heap.array_entries.set_value_for_array(
                         &invocation.arguments[0],
                         index,
                         DexValue::Int(value),
@@ -4891,6 +5239,7 @@ impl DexProgram {
         let fill_value = invocation.arguments[3].clone();
         let mut runtime = self.runtime.borrow_mut();
         if let Some(arr) = runtime
+            .heap
             .array_entries
             .get_by_value_mut(&invocation.arguments[0])
         {
@@ -4905,7 +5254,7 @@ impl DexProgram {
         }
 
         for index in from_index..to_index {
-            if !runtime.array_entries.set_value_for_array(
+            if !runtime.heap.array_entries.set_value_for_array(
                 &invocation.arguments[0],
                 index,
                 fill_value.clone(),
@@ -4931,9 +5280,11 @@ impl DexProgram {
 
         let runtime = self.runtime.borrow();
         let left = runtime
+            .heap
             .array_entries
             .get_by_value(&invocation.arguments[0])?;
         let right = runtime
+            .heap
             .array_entries
             .get_by_value(&invocation.arguments[1])?;
 
@@ -4958,6 +5309,7 @@ impl DexProgram {
         let to_index = usize::try_from(to_index).ok()?;
         let mut runtime = self.runtime.borrow_mut();
         let values = runtime
+            .heap
             .array_entries
             .get_by_value_mut(&invocation.arguments[0])?;
         if to_index > values.len() {
@@ -4998,6 +5350,7 @@ impl DexProgram {
         let copied = {
             let runtime = self.runtime.borrow();
             let original = runtime
+                .heap
                 .array_entries
                 .get_by_value(&invocation.arguments[0])?;
             let mut copied = Vec::with_capacity(new_len);
@@ -5046,6 +5399,7 @@ impl DexProgram {
         let copied = {
             let runtime = self.runtime.borrow();
             let original = runtime
+                .heap
                 .array_entries
                 .get_by_value(&invocation.arguments[0])?;
             if from > original.len() {
@@ -5077,6 +5431,7 @@ impl DexProgram {
         let copied = {
             let runtime = self.runtime.borrow();
             let original = runtime
+                .heap
                 .array_entries
                 .get_by_value(&invocation.arguments[0])?;
             let mut copied = vec![0i32; new_len];
@@ -5111,6 +5466,7 @@ impl DexProgram {
         let copied = {
             let runtime = self.runtime.borrow();
             let original = runtime
+                .heap
                 .array_entries
                 .get_by_value(&invocation.arguments[0])?;
             let mut copied = vec![0i64; new_len];
@@ -5144,6 +5500,7 @@ impl DexProgram {
         let array_len = {
             let runtime = self.runtime.borrow();
             let values = runtime
+                .heap
                 .array_entries
                 .get_by_value(&invocation.arguments[0])
                 .ok_or_else(|| {
@@ -5210,6 +5567,7 @@ impl DexProgram {
         let mut range = {
             let runtime = self.runtime.borrow();
             let values = runtime
+                .heap
                 .array_entries
                 .get_by_value(&invocation.arguments[0])
                 .ok_or_else(|| {
@@ -5259,7 +5617,7 @@ impl DexProgram {
 
         let mut runtime = self.runtime.borrow_mut();
         for (offset, value) in range.into_iter().enumerate() {
-            if !runtime.array_entries.set_value_for_array(
+            if !runtime.heap.array_entries.set_value_for_array(
                 &invocation.arguments[0],
                 from_index + offset,
                 value,
@@ -5339,13 +5697,18 @@ impl DexProgram {
         let map = self.allocate_object("Ljava/util/LinkedHashMap;".to_owned());
         let entry_key = self.map_storage_entry_key(&invocation.arguments[0]);
         let mut runtime = self.runtime.borrow_mut();
-        runtime.map_entries.entry_or_default_value(&map).insert(
-            entry_key,
-            (
-                invocation.arguments[0].clone(),
-                invocation.arguments[1].clone(),
-            ),
-        );
+        runtime
+            .framework
+            .collections
+            .map_entries
+            .entry_or_default_value(&map)
+            .insert(
+                entry_key,
+                (
+                    invocation.arguments[0].clone(),
+                    invocation.arguments[1].clone(),
+                ),
+            );
 
         Some(map)
     }
@@ -5357,11 +5720,13 @@ impl DexProgram {
 
         let value = invocation.arguments[0].clone();
         let mut runtime = self.runtime.borrow_mut();
-        let set_key = format!("collections:singleton:{}", runtime.next_object_id);
-        runtime.next_object_id += 1;
+        let set_key = format!("collections:singleton:{}", runtime.heap.next_object_id);
+        runtime.heap.next_object_id += 1;
         let set = DexValue::Reference(std::rc::Rc::from(format!("Ljava/util/Set;:{set_key}")));
 
         runtime
+            .framework
+            .collections
             .list_entries
             .insert(map_identity_key(&set), vec![value]);
 
@@ -5380,12 +5745,14 @@ impl DexProgram {
         let mut runtime = self.runtime.borrow_mut();
         let set_key = format!(
             "collections:newSetFromMap:{}:{}",
-            runtime.next_object_id, backing_map_key
+            runtime.heap.next_object_id, backing_map_key
         );
-        runtime.next_object_id += 1;
+        runtime.heap.next_object_id += 1;
         let set = DexValue::Reference(std::rc::Rc::from(format!("Ljava/util/Set;:{set_key}")));
 
         runtime
+            .framework
+            .collections
             .list_entries
             .insert(map_identity_key(&set), Vec::new());
 
@@ -5433,13 +5800,18 @@ impl DexProgram {
             seed
         } else {
             let runtime = self.runtime.borrow();
-            runtime.boot_wall_clock_millis ^ runtime.next_object_id as i64
+            runtime.vm.boot_wall_clock_millis ^ runtime.heap.next_object_id as i64
         };
 
-        self.runtime.borrow_mut().random_seeds.insert(
-            map_identity_key(&receiver),
-            java_random_initial_scramble(seed),
-        );
+        self.runtime
+            .borrow_mut()
+            .framework
+            .collections
+            .random_seeds
+            .insert(
+                map_identity_key(&receiver),
+                java_random_initial_scramble(seed),
+            );
 
         Ok(Some(()))
     }
@@ -5462,6 +5834,8 @@ impl DexProgram {
         let random_key = map_identity_key(&receiver);
         let mut runtime = self.runtime.borrow_mut();
         let seed = runtime
+            .framework
+            .collections
             .random_seeds
             .entry(random_key)
             .or_insert_with(|| java_random_initial_scramble(0));
@@ -5497,6 +5871,8 @@ impl DexProgram {
         let random_key = map_identity_key(&receiver);
         let mut runtime = self.runtime.borrow_mut();
         let seed = runtime
+            .framework
+            .collections
             .random_seeds
             .entry(random_key)
             .or_insert_with(|| java_random_initial_scramble(0));
@@ -5541,7 +5917,11 @@ impl DexProgram {
         }
 
         let mut runtime = self.runtime.borrow_mut();
-        let values = runtime.list_entries.get_mut(&list_key)?;
+        let values = runtime
+            .framework
+            .collections
+            .list_entries
+            .get_mut(&list_key)?;
 
         if index as usize >= values.len() {
             return None;
@@ -5598,7 +5978,7 @@ impl DexProgram {
 
         let target_length = {
             let runtime = self.runtime.borrow();
-            runtime.array_entries.get_by_value(&array)?.len()
+            runtime.heap.array_entries.get_by_value(&array)?.len()
         };
 
         let target = if target_length >= value_count {
@@ -5608,10 +5988,11 @@ impl DexProgram {
         };
 
         let mut runtime = self.runtime.borrow_mut();
-        let target_len = runtime.array_entries.get_by_value(&target)?.len();
+        let target_len = runtime.heap.array_entries.get_by_value(&target)?.len();
 
         for (index, value) in values.into_iter().enumerate() {
             if !runtime
+                .heap
                 .array_entries
                 .set_value_for_array(&target, index, value)
             {
@@ -5621,6 +6002,7 @@ impl DexProgram {
 
         if target_len > value_count {
             if !runtime
+                .heap
                 .array_entries
                 .set_value_for_array(&target, value_count, DexValue::Null)
             {
@@ -5638,45 +6020,74 @@ impl DexProgram {
 
         let list_key = map_identity_key(&invocation.arguments[0]);
         let mut runtime = self.runtime.borrow_mut();
-        if let Some(sub_list) = runtime.list_sub_lists.get(&list_key).cloned() {
-            let values = runtime.list_entries.get_mut(&sub_list.parent_key)?;
+        if let Some(sub_list) = runtime
+            .framework
+            .collections
+            .list_sub_lists
+            .get(&list_key)
+            .cloned()
+        {
+            let values = runtime
+                .framework
+                .collections
+                .list_entries
+                .get_mut(&sub_list.parent_key)?;
             if sub_list.from_index > sub_list.to_index || sub_list.to_index > values.len() {
                 return None;
             }
 
             values.drain(sub_list.from_index..sub_list.to_index);
-            if let Some(stored_sub_list) = runtime.list_sub_lists.get_mut(&list_key) {
+            if let Some(stored_sub_list) = runtime
+                .framework
+                .collections
+                .list_sub_lists
+                .get_mut(&list_key)
+            {
                 stored_sub_list.to_index = stored_sub_list.from_index;
             }
 
             return Some(());
         }
 
-        runtime.list_entries.entry(list_key).or_default().clear();
+        runtime
+            .framework
+            .collections
+            .list_entries
+            .entry(list_key)
+            .or_default()
+            .clear();
 
         Some(())
     }
 }
 
 fn runtime_list_len(runtime: &DexRuntimeState, list_key: &str) -> Option<usize> {
-    if let Some(values) = runtime.list_entries.get(list_key) {
+    if let Some(values) = runtime.framework.collections.list_entries.get(list_key) {
         return Some(values.len());
     }
 
-    let sub_list = runtime.list_sub_lists.get(list_key)?;
-    let values = runtime.list_entries.get(&sub_list.parent_key)?;
+    let sub_list = runtime.framework.collections.list_sub_lists.get(list_key)?;
+    let values = runtime
+        .framework
+        .collections
+        .list_entries
+        .get(&sub_list.parent_key)?;
     values
         .get(sub_list.from_index..sub_list.to_index)
         .map(<[DexValue]>::len)
 }
 
 fn runtime_list_values(runtime: &DexRuntimeState, list_key: &str) -> Option<Vec<DexValue>> {
-    if let Some(values) = runtime.list_entries.get(list_key) {
+    if let Some(values) = runtime.framework.collections.list_entries.get(list_key) {
         return Some(values.clone());
     }
 
-    let sub_list = runtime.list_sub_lists.get(list_key)?;
-    let values = runtime.list_entries.get(&sub_list.parent_key)?;
+    let sub_list = runtime.framework.collections.list_sub_lists.get(list_key)?;
+    let values = runtime
+        .framework
+        .collections
+        .list_entries
+        .get(&sub_list.parent_key)?;
     values
         .get(sub_list.from_index..sub_list.to_index)
         .map(<[DexValue]>::to_vec)

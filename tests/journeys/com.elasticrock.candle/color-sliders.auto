@@ -1,0 +1,8 @@
+0    waitidle 8000
+0    screenshot candle-before.png
+300  tap 210:725
+500  waittext "Settings" 5000
+300  swipe 70:554 220:554 300 10
+400  swipe 390:610 200:610 300 10
+500  waitidle 3000
+0    screenshot candle-after.png

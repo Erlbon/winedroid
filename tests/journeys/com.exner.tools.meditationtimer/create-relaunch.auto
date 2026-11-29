@@ -1,0 +1,2 @@
+0    waittext "Basic 1 - Arriving" 10000
+0    waitidle 2000

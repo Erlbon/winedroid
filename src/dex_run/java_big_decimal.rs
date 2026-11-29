@@ -30,6 +30,8 @@ impl DexProgram {
         let key = map_identity_key(&invocation.arguments[0]);
         self.runtime
             .borrow_mut()
+            .framework
+            .text
             .big_integer_values
             .insert(key, normalize_big_integer_literal(value));
 
@@ -54,6 +56,8 @@ impl DexProgram {
         let key = map_identity_key(&result);
         self.runtime
             .borrow_mut()
+            .framework
+            .text
             .big_integer_values
             .insert(key, value.to_string());
 
@@ -73,6 +77,8 @@ impl DexProgram {
         let key = map_identity_key(&result);
         self.runtime
             .borrow_mut()
+            .framework
+            .text
             .big_integer_values
             .insert(key, product);
 
@@ -83,7 +89,14 @@ impl DexProgram {
         match value {
             DexValue::Object(_) | DexValue::Reference(_) => {
                 let key = map_identity_key(value);
-                if let Some(value) = self.runtime.borrow().big_integer_values.get(&key) {
+                if let Some(value) = self
+                    .runtime
+                    .borrow()
+                    .framework
+                    .text
+                    .big_integer_values
+                    .get(&key)
+                {
                     return Some(value.clone());
                 }
             }
@@ -124,13 +137,18 @@ impl DexProgram {
         let rounding_mode = self.enum_name_value(&invocation.arguments[2])?;
 
         let key = map_identity_key(&invocation.arguments[0]);
-        self.runtime.borrow_mut().math_context_values.insert(
-            key,
-            MathContextRuntimeValue {
-                precision,
-                rounding_mode,
-            },
-        );
+        self.runtime
+            .borrow_mut()
+            .framework
+            .text
+            .math_context_values
+            .insert(
+                key,
+                MathContextRuntimeValue {
+                    precision,
+                    rounding_mode,
+                },
+            );
 
         Some(())
     }
@@ -163,6 +181,8 @@ impl DexProgram {
         let key = map_identity_key(&invocation.arguments[0]);
         self.runtime
             .borrow_mut()
+            .framework
+            .text
             .big_decimal_values
             .insert(key, value.clone().to_string());
 
@@ -191,6 +211,8 @@ impl DexProgram {
         let key = map_identity_key(&invocation.arguments[0]);
         self.runtime
             .borrow_mut()
+            .framework
+            .text
             .big_decimal_values
             .insert(key, value);
 
@@ -218,6 +240,8 @@ impl DexProgram {
         let key = map_identity_key(&invocation.arguments[0]);
         self.runtime
             .borrow_mut()
+            .framework
+            .text
             .big_decimal_values
             .insert(key, value.to_string());
 
@@ -248,6 +272,8 @@ impl DexProgram {
         let key = map_identity_key(receiver);
         self.runtime
             .borrow_mut()
+            .framework
+            .text
             .big_decimal_values
             .insert(key, value);
 
@@ -268,6 +294,8 @@ impl DexProgram {
         let key = map_identity_key(&result);
         self.runtime
             .borrow_mut()
+            .framework
+            .text
             .big_decimal_values
             .insert(key, value);
 
@@ -319,7 +347,14 @@ impl DexProgram {
         match value {
             DexValue::Object(_) | DexValue::Reference(_) => {
                 let key = map_identity_key(value);
-                if let Some(value) = self.runtime.borrow().big_decimal_values.get(&key) {
+                if let Some(value) = self
+                    .runtime
+                    .borrow()
+                    .framework
+                    .text
+                    .big_decimal_values
+                    .get(&key)
+                {
                     return Some(value.clone());
                 }
             }
@@ -365,6 +400,8 @@ impl DexProgram {
         let key = map_identity_key(&result);
         self.runtime
             .borrow_mut()
+            .framework
+            .text
             .big_decimal_values
             .insert(key, scaled);
 
@@ -384,6 +421,8 @@ impl DexProgram {
         let key = map_identity_key(&result);
         self.runtime
             .borrow_mut()
+            .framework
+            .text
             .big_decimal_values
             .insert(key, sum);
 
@@ -403,6 +442,8 @@ impl DexProgram {
         let key = map_identity_key(&result);
         self.runtime
             .borrow_mut()
+            .framework
+            .text
             .big_decimal_values
             .insert(key, difference);
 
@@ -422,6 +463,8 @@ impl DexProgram {
         let key = map_identity_key(&result);
         self.runtime
             .borrow_mut()
+            .framework
+            .text
             .big_decimal_values
             .insert(key, product);
 
@@ -441,6 +484,8 @@ impl DexProgram {
         let key = map_identity_key(&result);
         self.runtime
             .borrow_mut()
+            .framework
+            .text
             .big_decimal_values
             .insert(key, quotient);
 
@@ -457,6 +502,8 @@ impl DexProgram {
         let context = self
             .runtime
             .borrow()
+            .framework
+            .text
             .math_context_values
             .get(&context_key)
             .cloned()?;
@@ -466,6 +513,8 @@ impl DexProgram {
         let key = map_identity_key(&result);
         self.runtime
             .borrow_mut()
+            .framework
+            .text
             .big_decimal_values
             .insert(key, square_root);
 
@@ -497,6 +546,8 @@ impl DexProgram {
         let key = map_identity_key(&result);
         self.runtime
             .borrow_mut()
+            .framework
+            .text
             .big_decimal_values
             .insert(key, power);
 

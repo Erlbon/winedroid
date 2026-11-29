@@ -19,11 +19,11 @@ enum EnterBehavior {
 
 impl DexProgram {
     pub(in crate::dex_run) fn focused_view(&self) -> Option<DexValue> {
-        self.runtime.borrow().focused_view.clone()
+        self.runtime.borrow().framework.view.focused_view.clone()
     }
 
     pub(in crate::dex_run) fn set_focused_view(&self, view: Option<DexValue>) -> bool {
-        let previous = self.runtime.borrow().focused_view.clone();
+        let previous = self.runtime.borrow().framework.view.focused_view.clone();
         let unchanged = match (&previous, &view) {
             (Some(old), Some(new)) => map_identity_key(old) == map_identity_key(new),
             (None, None) => true,
@@ -59,23 +59,25 @@ impl DexProgram {
             }
         }
 
-        self.runtime.borrow_mut().focused_view = view;
+        self.runtime.borrow_mut().framework.view.focused_view = view;
         true
     }
 
     pub(in crate::dex_run) fn auto_focus_default_view(&self) -> Result<()> {
-        if self.runtime.borrow().focused_view.is_some() {
+        if self.runtime.borrow().framework.view.focused_view.is_some() {
             return Ok(());
         }
 
         let content_layouts = {
             let runtime = self.runtime.borrow();
             let start = runtime
+                .framework
+                .app
                 .activity_stack
                 .last()
                 .map(|activity| activity.content_layout_start)
                 .unwrap_or(0);
-            runtime.content_layouts[start..].to_vec()
+            runtime.framework.app.content_layouts[start..].to_vec()
         };
 
         for layout_id in content_layouts {
@@ -628,12 +630,12 @@ impl DexProgram {
     fn focused_layout_element(&self, view_id: i32) -> Option<crate::binary_xml::XmlStartElement> {
         let layouts = {
             let runtime = self.runtime.borrow();
-            let activity = runtime.activity_stack.last();
+            let activity = runtime.framework.app.activity_stack.last();
             let content_start = activity.map(|a| a.content_layout_start).unwrap_or(0);
             let inflated_start = activity.map(|a| a.inflated_layout_start).unwrap_or(0);
-            runtime.content_layouts[content_start..]
+            runtime.framework.app.content_layouts[content_start..]
                 .iter()
-                .chain(runtime.inflated_layouts[inflated_start..].iter())
+                .chain(runtime.framework.app.inflated_layouts[inflated_start..].iter())
                 .copied()
                 .collect::<Vec<i32>>()
         };

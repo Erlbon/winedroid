@@ -28,6 +28,7 @@ mod elf;
 mod error;
 mod external_storage;
 mod frame_clock;
+mod framework;
 mod fxhash;
 mod guest_filesystem;
 mod host_bridge;

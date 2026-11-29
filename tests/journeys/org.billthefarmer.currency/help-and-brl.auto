@@ -1,0 +1,16 @@
+0    waittext "EUR" 8000
+300  tap id android:id/home
+300  waittext "Help" 4000
+300  tap text "Help"
+500  waittext "Simple currency conversion." 4000
+300  tap id android:id/home
+500  waittext "EUR" 4000
+300  tap id action_add
+500  waittext "BRL" 4000
+300  tap 200:242
+500  waittext "Brasilian real" 4000
+300  tap 200:506
+500  waitidle 3000
+0    assert text "BRL"
+0    assert text "R$"
+0    dump ui currency-final.xml

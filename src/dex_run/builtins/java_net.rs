@@ -286,17 +286,22 @@ impl DexProgram {
     fn allocate_http_input_stream(&self, bytes: Vec<u8>) -> DexValue {
         let id = {
             let mut runtime = self.runtime.borrow_mut();
-            let id = runtime.next_object_id;
-            runtime.next_object_id += 1;
+            let id = runtime.heap.next_object_id;
+            runtime.heap.next_object_id += 1;
             id
         };
         let reference = DexValue::Reference(std::rc::Rc::from(format!(
             "Ljava/io/InputStream;:http/{id}"
         )));
-        self.runtime.borrow_mut().input_stream_values.insert(
-            map_identity_key(&reference),
-            InputStreamState { bytes, position: 0 },
-        );
+        self.runtime
+            .borrow_mut()
+            .framework
+            .io_net
+            .input_stream_values
+            .insert(
+                map_identity_key(&reference),
+                InputStreamState { bytes, position: 0 },
+            );
 
         reference
     }

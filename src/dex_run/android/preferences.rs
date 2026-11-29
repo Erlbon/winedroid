@@ -8,7 +8,14 @@ const PREFERENCE_KEY_MARKER: &str = ":key/";
 
 impl DexProgram {
     pub(in crate::dex_run) fn run_pending_fragment(&self, depth: usize) -> Result<()> {
-        let Some(fragment) = self.runtime.borrow_mut().pending_fragment.take() else {
+        let Some(fragment) = self
+            .runtime
+            .borrow_mut()
+            .framework
+            .app
+            .pending_fragment
+            .take()
+        else {
             return Ok(());
         };
         let Some(class_descriptor) = value_class_descriptor(&fragment).map(str::to_owned) else {
@@ -80,7 +87,7 @@ impl DexProgram {
         let Some(preferences) = self.preferences_from_xml_resource(*resource_id)? else {
             return Ok(None);
         };
-        self.runtime.borrow_mut().inflated_preferences = preferences;
+        self.runtime.borrow_mut().framework.app.inflated_preferences = preferences;
 
         Ok(Some(()))
     }
@@ -259,6 +266,8 @@ impl DexProgram {
         match self
             .runtime
             .borrow()
+            .framework
+            .storage
             .shared_preferences_entries
             .get(&entry_key)
         {
@@ -278,6 +287,8 @@ impl DexProgram {
         let class_descriptor = self
             .runtime
             .borrow()
+            .framework
+            .app
             .inflated_preferences
             .iter()
             .find(|preference| preference.key.as_deref() == Some(key.as_ref()))
@@ -369,6 +380,8 @@ impl DexProgram {
         let summary = self
             .runtime
             .borrow()
+            .framework
+            .app
             .inflated_preferences
             .iter()
             .find(|preference| preference.key.as_deref() == Some(key.as_str()))?
@@ -389,6 +402,8 @@ impl DexProgram {
         let key = preference_reference_key(invocation.arguments.first()?)?;
         let runtime = self.runtime.borrow();
         let preference = runtime
+            .framework
+            .app
             .inflated_preferences
             .iter()
             .find(|preference| preference.key.as_deref() == Some(key.as_str()))?;
@@ -423,6 +438,8 @@ impl DexProgram {
         let key = preference_reference_key(invocation.arguments.first()?)?;
         let runtime = self.runtime.borrow();
         let preference = runtime
+            .framework
+            .app
             .inflated_preferences
             .iter()
             .find(|preference| preference.key.as_deref() == Some(key.as_str()))?;
@@ -445,6 +462,8 @@ impl DexProgram {
     ) -> Option<()> {
         let mut runtime = self.runtime.borrow_mut();
         let preference = runtime
+            .framework
+            .app
             .inflated_preferences
             .iter_mut()
             .find(|preference| preference.key.as_deref() == Some(key))?;
@@ -456,6 +475,8 @@ impl DexProgram {
     pub(in crate::dex_run) fn inflated_preference_snapshot(&self) -> Vec<DexPreferenceSnapshot> {
         self.runtime
             .borrow()
+            .framework
+            .app
             .inflated_preferences
             .iter()
             .enumerate()

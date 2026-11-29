@@ -17,10 +17,11 @@ pub(super) enum ClassInitializationStart {
 impl DexProgram {
     pub(super) fn allocate_object(&self, class_descriptor: String) -> DexValue {
         let mut runtime = self.runtime.borrow_mut();
-        let id = runtime.next_object_id;
-        runtime.next_object_id += 1;
+        let id = runtime.heap.next_object_id;
+        runtime.heap.next_object_id += 1;
 
         let class_descriptor = runtime
+            .heap
             .instance_fields
             .register_object_id(id, &class_descriptor);
 
@@ -74,6 +75,7 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .heap
             .array_entries
             .insert_for_value(&array, storage);
 
@@ -88,6 +90,7 @@ impl DexProgram {
         let array = self.allocate_object(class_descriptor);
         self.runtime
             .borrow_mut()
+            .heap
             .array_entries
             .insert_for_value(&array, storage);
         array
@@ -100,6 +103,7 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .heap
             .array_entries
             .insert_for_value(&array, storage);
 
@@ -121,6 +125,7 @@ impl DexProgram {
         let cloned = self
             .runtime
             .borrow()
+            .heap
             .array_entries
             .get_by_value(receiver)?
             .clone();
@@ -169,8 +174,12 @@ impl DexProgram {
     ) -> Option<DexValue> {
         let runtime = self.runtime.borrow();
         match object {
-            DexValue::Object(object) => runtime.instance_fields.object_field(object.id, signature),
+            DexValue::Object(object) => runtime
+                .heap
+                .instance_fields
+                .object_field(object.id, signature),
             DexValue::Reference(reference) => runtime
+                .heap
                 .reference_fields
                 .reference_field(reference, signature)
                 .cloned(),
@@ -195,15 +204,11 @@ impl DexProgram {
         value: DexValue,
     ) -> bool {
         let mut runtime = self.runtime.borrow_mut();
-        if signature == super::runtime::CANVAS_BITMAP_FIELD_SIGNATURE {
-            let bitmap_key = map_identity_key(&value);
-            let owner_key = map_identity_key(object);
-            runtime.bitmap_canvas_owners.insert(bitmap_key, owner_key);
-        }
         match object {
             DexValue::Object(object) => {
                 let mut ic = None;
                 runtime
+                    .heap
                     .instance_fields
                     .set_object_field_cached(object.id, signature, value, &mut ic);
                 true
@@ -211,6 +216,7 @@ impl DexProgram {
             DexValue::Reference(reference) => {
                 let reference = reference.to_string();
                 runtime
+                    .heap
                     .reference_fields
                     .set_reference_field(&reference, signature, value);
                 true
@@ -297,6 +303,7 @@ impl DexProgram {
         let owner = self
             .runtime
             .borrow()
+            .heap
             .bootstrap_field_owners
             .get(reference.as_ref())?
             .clone();
@@ -337,6 +344,7 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .heap
             .bootstrap_field_owners
             .insert(scoped_reference.clone(), owner);
 
@@ -344,11 +352,15 @@ impl DexProgram {
     }
 
     pub(super) fn read_stored_static_field(&self, field: &DexFieldId) -> Option<DexValue> {
-        self.runtime.borrow().static_fields.get(field).cloned()
+        self.runtime.borrow().heap.static_fields.get(field).cloned()
     }
 
     pub(super) fn write_stored_static_field(&self, field: &DexFieldId, value: DexValue) {
-        self.runtime.borrow_mut().static_fields.insert(field, value);
+        self.runtime
+            .borrow_mut()
+            .heap
+            .static_fields
+            .insert(field, value);
     }
 
     pub(super) fn ensure_class_initialized(
@@ -590,11 +602,11 @@ impl DexProgram {
     ) -> ClassInitializationStart {
         // cite: art class_linker.cc#ClassLinker::InitializeClass, ClassLinker::WaitForInitializeClass
         let mut runtime = self.runtime.borrow_mut();
-        if runtime.initialized_classes.contains(class_descriptor) {
+        if runtime.vm.initialized_classes.contains(class_descriptor) {
             return ClassInitializationStart::Complete;
         }
-        let current_thread = map_identity_key(&runtime.current_guest_thread);
-        if let Some(initializing_thread) = runtime.initializing_classes.get(class_descriptor) {
+        let current_thread = map_identity_key(&runtime.vm.current_guest_thread);
+        if let Some(initializing_thread) = runtime.vm.initializing_classes.get(class_descriptor) {
             if initializing_thread == &current_thread {
                 return ClassInitializationStart::Complete;
             }
@@ -603,6 +615,7 @@ impl DexProgram {
             ));
         }
         runtime
+            .vm
             .initializing_classes
             .insert(class_descriptor.to_owned(), current_thread);
 
@@ -704,7 +717,7 @@ impl DexProgram {
             return None;
         };
 
-        self.runtime.borrow_mut().enum_values.insert(
+        self.runtime.borrow_mut().heap.enum_values.insert(
             enum_key,
             EnumRuntimeValue {
                 class_descriptor,
@@ -749,6 +762,7 @@ impl DexProgram {
 
         self.runtime
             .borrow()
+            .heap
             .enum_values
             .get(&enum_key)
             .map(|value| value.ordinal)
@@ -760,7 +774,7 @@ impl DexProgram {
     pub(super) fn enum_name_value(&self, value: &DexValue) -> Option<String> {
         let enum_key = map_identity_key(value);
 
-        if let Some(value) = self.runtime.borrow().enum_values.get(&enum_key) {
+        if let Some(value) = self.runtime.borrow().heap.enum_values.get(&enum_key) {
             return Some(value.name.clone());
         }
 
@@ -774,6 +788,7 @@ impl DexProgram {
     ) -> Option<DexValue> {
         self.runtime
             .borrow()
+            .heap
             .enum_values
             .iter()
             .find_map(|(key, value)| {

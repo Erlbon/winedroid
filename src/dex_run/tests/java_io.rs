@@ -1486,6 +1486,7 @@ fn builtin_byte_array_output_stream_to_byte_array_returns_empty_byte_array() {
         program
             .runtime
             .borrow()
+            .heap
             .array_entries
             .get_values(&map_identity_key(&expected)),
         Some(Vec::new())

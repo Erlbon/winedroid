@@ -15,6 +15,8 @@ impl DexProgram {
         if let Some(value) = self
             .runtime
             .borrow()
+            .framework
+            .view
             .view_tags
             .get(&(view_key, tag_id))
             .cloned()
@@ -39,6 +41,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .view
             .view_tags
             .insert((view_key, tag_id), value);
 
@@ -56,6 +60,8 @@ impl DexProgram {
 
         self.runtime
             .borrow()
+            .framework
+            .view
             .view_tags
             .get(&(decor_key, tag_id))
             .cloned()
@@ -75,6 +81,8 @@ impl DexProgram {
         Some(
             self.runtime
                 .borrow()
+                .framework
+                .view
                 .view_tags
                 .get(&(view_key, DEFAULT_VIEW_TAG_ID))
                 .cloned()
@@ -95,6 +103,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .view
             .view_tags
             .insert((view_key, DEFAULT_VIEW_TAG_ID), value);
 
@@ -119,6 +129,8 @@ impl DexProgram {
         let listener = invocation.arguments[1].clone();
         self.runtime
             .borrow_mut()
+            .framework
+            .view
             .view_attach_state_listeners
             .entry(view_key)
             .or_default()
@@ -144,7 +156,12 @@ impl DexProgram {
         let view_key = map_identity_key(&invocation.arguments[0]);
         let listener_key = map_identity_key(&invocation.arguments[1]);
         let mut runtime = self.runtime.borrow_mut();
-        let Some(listeners) = runtime.view_attach_state_listeners.get_mut(&view_key) else {
+        let Some(listeners) = runtime
+            .framework
+            .view
+            .view_attach_state_listeners
+            .get_mut(&view_key)
+        else {
             return Some(());
         };
 
@@ -155,7 +172,11 @@ impl DexProgram {
             listeners.remove(index);
         }
         if listeners.is_empty() {
-            runtime.view_attach_state_listeners.remove(&view_key);
+            runtime
+                .framework
+                .view
+                .view_attach_state_listeners
+                .remove(&view_key);
         }
 
         Some(())
@@ -180,6 +201,8 @@ impl DexProgram {
         let listener = invocation.arguments[1].clone();
         self.runtime
             .borrow_mut()
+            .framework
+            .view
             .view_tree_pre_draw_listeners
             .entry(observer_key)
             .or_default()
@@ -206,7 +229,12 @@ impl DexProgram {
         let observer_key = map_identity_key(&invocation.arguments[0]);
         let listener_key = map_identity_key(&invocation.arguments[1]);
         let mut runtime = self.runtime.borrow_mut();
-        let Some(listeners) = runtime.view_tree_pre_draw_listeners.get_mut(&observer_key) else {
+        let Some(listeners) = runtime
+            .framework
+            .view
+            .view_tree_pre_draw_listeners
+            .get_mut(&observer_key)
+        else {
             return Some(());
         };
 
@@ -217,7 +245,11 @@ impl DexProgram {
             listeners.remove(index);
         }
         if listeners.is_empty() {
-            runtime.view_tree_pre_draw_listeners.remove(&observer_key);
+            runtime
+                .framework
+                .view
+                .view_tree_pre_draw_listeners
+                .remove(&observer_key);
         }
 
         Some(())
@@ -241,6 +273,8 @@ impl DexProgram {
         let listener = invocation.arguments[1].clone();
         self.runtime
             .borrow_mut()
+            .framework
+            .view
             .view_tree_draw_listeners
             .entry(observer_key)
             .or_default()
@@ -266,7 +300,12 @@ impl DexProgram {
         let observer_key = map_identity_key(&invocation.arguments[0]);
         let listener_key = map_identity_key(&invocation.arguments[1]);
         let mut runtime = self.runtime.borrow_mut();
-        let Some(listeners) = runtime.view_tree_draw_listeners.get_mut(&observer_key) else {
+        let Some(listeners) = runtime
+            .framework
+            .view
+            .view_tree_draw_listeners
+            .get_mut(&observer_key)
+        else {
             return Some(());
         };
 
@@ -277,7 +316,11 @@ impl DexProgram {
             listeners.remove(index);
         }
         if listeners.is_empty() {
-            runtime.view_tree_draw_listeners.remove(&observer_key);
+            runtime
+                .framework
+                .view
+                .view_tree_draw_listeners
+                .remove(&observer_key);
         }
 
         Some(())
@@ -301,6 +344,8 @@ impl DexProgram {
         let listener = invocation.arguments[1].clone();
         self.runtime
             .borrow_mut()
+            .framework
+            .view
             .view_tree_global_layout_listeners
             .entry(observer_key)
             .or_default()
@@ -327,6 +372,8 @@ impl DexProgram {
         let listener_key = map_identity_key(&invocation.arguments[1]);
         let mut runtime = self.runtime.borrow_mut();
         let Some(listeners) = runtime
+            .framework
+            .view
             .view_tree_global_layout_listeners
             .get_mut(&observer_key)
         else {
@@ -341,6 +388,8 @@ impl DexProgram {
         }
         if listeners.is_empty() {
             runtime
+                .framework
+                .view
                 .view_tree_global_layout_listeners
                 .remove(&observer_key);
         }
@@ -366,6 +415,8 @@ impl DexProgram {
         let listener = invocation.arguments[1].clone();
         self.runtime
             .borrow_mut()
+            .framework
+            .view
             .view_tree_scroll_changed_listeners
             .entry(observer_key)
             .or_default()
@@ -392,6 +443,8 @@ impl DexProgram {
         let listener_key = map_identity_key(&invocation.arguments[1]);
         let mut runtime = self.runtime.borrow_mut();
         let Some(listeners) = runtime
+            .framework
+            .view
             .view_tree_scroll_changed_listeners
             .get_mut(&observer_key)
         else {
@@ -406,6 +459,8 @@ impl DexProgram {
         }
         if listeners.is_empty() {
             runtime
+                .framework
+                .view
                 .view_tree_scroll_changed_listeners
                 .remove(&observer_key);
         }
@@ -431,6 +486,8 @@ impl DexProgram {
         let listener = invocation.arguments[1].clone();
         self.runtime
             .borrow_mut()
+            .framework
+            .view
             .view_tree_window_focus_change_listeners
             .entry(observer_key)
             .or_default()
@@ -457,6 +514,8 @@ impl DexProgram {
         let listener_key = map_identity_key(&invocation.arguments[1]);
         let mut runtime = self.runtime.borrow_mut();
         let Some(listeners) = runtime
+            .framework
+            .view
             .view_tree_window_focus_change_listeners
             .get_mut(&observer_key)
         else {
@@ -471,6 +530,8 @@ impl DexProgram {
         }
         if listeners.is_empty() {
             runtime
+                .framework
+                .view
                 .view_tree_window_focus_change_listeners
                 .remove(&observer_key);
         }
@@ -496,6 +557,8 @@ impl DexProgram {
         let listener = invocation.arguments[1].clone();
         self.runtime
             .borrow_mut()
+            .framework
+            .view
             .view_tree_touch_mode_change_listeners
             .entry(observer_key)
             .or_default()
@@ -522,6 +585,8 @@ impl DexProgram {
         let listener_key = map_identity_key(&invocation.arguments[1]);
         let mut runtime = self.runtime.borrow_mut();
         let Some(listeners) = runtime
+            .framework
+            .view
             .view_tree_touch_mode_change_listeners
             .get_mut(&observer_key)
         else {
@@ -536,6 +601,8 @@ impl DexProgram {
         }
         if listeners.is_empty() {
             runtime
+                .framework
+                .view
                 .view_tree_touch_mode_change_listeners
                 .remove(&observer_key);
         }
@@ -567,6 +634,8 @@ impl DexProgram {
         let callback = invocation.arguments[2].clone();
         let mut runtime = self.runtime.borrow_mut();
         let callbacks = runtime
+            .framework
+            .view
             .back_invoked_callbacks
             .entry(dispatcher_key)
             .or_default();
@@ -594,7 +663,12 @@ impl DexProgram {
         let dispatcher_key = map_identity_key(&invocation.arguments[0]);
         let callback = &invocation.arguments[1];
         let mut runtime = self.runtime.borrow_mut();
-        if let Some(callbacks) = runtime.back_invoked_callbacks.get_mut(&dispatcher_key) {
+        if let Some(callbacks) = runtime
+            .framework
+            .view
+            .back_invoked_callbacks
+            .get_mut(&dispatcher_key)
+        {
             callbacks.retain(|(_, registered)| registered != callback);
         }
 

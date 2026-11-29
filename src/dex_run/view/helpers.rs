@@ -447,6 +447,7 @@ pub(in crate::dex_run) fn view_hierarchy_change_listener_field() -> DexFieldId {
     }
 }
 
+#[cfg(test)]
 pub(in crate::dex_run) fn image_view_adjust_view_bounds_field() -> DexFieldId {
     // cite: frameworks-base ImageView.java#setAdjustViewBounds, mAdjustViewBounds
     DexFieldId {
@@ -456,6 +457,7 @@ pub(in crate::dex_run) fn image_view_adjust_view_bounds_field() -> DexFieldId {
     }
 }
 
+#[cfg(test)]
 pub(in crate::dex_run) fn image_view_max_width_field() -> DexFieldId {
     // cite: frameworks-base ImageView.java#setMaxWidth, mMaxWidth
     DexFieldId {
@@ -465,6 +467,7 @@ pub(in crate::dex_run) fn image_view_max_width_field() -> DexFieldId {
     }
 }
 
+#[cfg(test)]
 pub(in crate::dex_run) fn image_view_max_height_field() -> DexFieldId {
     // cite: frameworks-base ImageView.java#setMaxHeight, mMaxHeight
     DexFieldId {
@@ -474,6 +477,7 @@ pub(in crate::dex_run) fn image_view_max_height_field() -> DexFieldId {
     }
 }
 
+#[cfg(test)]
 pub(in crate::dex_run) fn image_view_scale_type_field() -> DexFieldId {
     // cite: frameworks-base ImageView.java#setScaleType, mScaleType
     DexFieldId {
@@ -541,6 +545,7 @@ pub(in crate::dex_run) fn color_drawable_color_field() -> DexFieldId {
     }
 }
 
+#[cfg(test)]
 pub(in crate::dex_run) fn ripple_drawable_color_field() -> DexFieldId {
     DexFieldId {
         class_descriptor: "Landroid/graphics/drawable/RippleDrawable;".to_owned(),
@@ -549,6 +554,7 @@ pub(in crate::dex_run) fn ripple_drawable_color_field() -> DexFieldId {
     }
 }
 
+#[cfg(test)]
 pub(in crate::dex_run) fn ripple_drawable_content_field() -> DexFieldId {
     DexFieldId {
         class_descriptor: "Landroid/graphics/drawable/RippleDrawable;".to_owned(),
@@ -557,19 +563,12 @@ pub(in crate::dex_run) fn ripple_drawable_content_field() -> DexFieldId {
     }
 }
 
+#[cfg(test)]
 pub(in crate::dex_run) fn ripple_drawable_mask_field() -> DexFieldId {
     DexFieldId {
         class_descriptor: "Landroid/graphics/drawable/RippleDrawable;".to_owned(),
         type_descriptor: "Landroid/graphics/drawable/Drawable;".to_owned(),
         name: "mask".to_owned(),
-    }
-}
-
-pub(in crate::dex_run) fn ripple_drawable_radius_field() -> DexFieldId {
-    DexFieldId {
-        class_descriptor: "Landroid/graphics/drawable/RippleDrawable;".to_owned(),
-        type_descriptor: "I".to_owned(),
-        name: "radius".to_owned(),
     }
 }
 
@@ -1319,20 +1318,6 @@ pub(in crate::dex_run) fn text_view_selection_end_field() -> DexFieldId {
         type_descriptor: "I".to_owned(),
         name: "selectionEnd".to_owned(),
     }
-}
-
-pub(in crate::dex_run) fn is_text_view_class(class_descriptor: &str) -> bool {
-    matches!(
-        class_descriptor,
-        "Landroid/widget/TextView;" | "Landroid/widget/EditText;"
-    )
-}
-
-pub(in crate::dex_run) fn is_image_view_compatible_class(class_descriptor: &str) -> bool {
-    matches!(
-        class_descriptor,
-        "Landroid/widget/ImageView;" | "Landroid/widget/ImageButton;"
-    )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

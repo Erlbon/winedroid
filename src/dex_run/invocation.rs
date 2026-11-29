@@ -156,6 +156,8 @@ impl DexRunInvocationHandler<'_> {
                         self.program
                             .runtime
                             .borrow_mut()
+                            .framework
+                            .view
                             .adapter_bound_view
                             .insert(map_identity_key(&adapter), adapter_view.clone());
                         self.materialize_adapter_view(&adapter_view, &adapter)?;
@@ -180,6 +182,8 @@ impl DexRunInvocationHandler<'_> {
                     .program
                     .runtime
                     .borrow()
+                    .framework
+                    .view
                     .adapter_bound_view
                     .get(&map_identity_key(&adapter))
                     .cloned();
@@ -317,24 +321,6 @@ impl DexRunInvocationHandler<'_> {
         ) {
             self.program.run_pending_fragment(self.depth)?;
             return Ok(DexInvocationResult::Value(DexValue::Int(0)));
-        }
-
-        if method.class_descriptor == "Landroid/widget/TextView;"
-            && method.name == "setText"
-            && proto_descriptor == "(Ljava/lang/CharSequence;)V"
-        {
-            self.program
-                .set_text_view_text_and_dispatch(&invocation, self.depth)?;
-            return Ok(DexInvocationResult::Void);
-        }
-
-        if method.class_descriptor == "Landroid/widget/TextView;"
-            && method.name == "setText"
-            && proto_descriptor == "(I)V"
-        {
-            self.program
-                .set_text_view_text_resource_and_dispatch(&invocation, self.depth)?;
-            return Ok(DexInvocationResult::Void);
         }
 
         if method.class_descriptor == "Ljava/lang/Class;"
@@ -563,6 +549,14 @@ impl DexRunInvocationHandler<'_> {
                     .is_some_and(|classes| classes.contains(receiver_class))
             });
         if !known_direct_code && !known_virtual_code {
+            if let Some(result) = self.program.invoke_registered_framework_method(
+                &method,
+                Some(&invocation),
+                self.depth,
+                self.current_class_descriptor.as_deref(),
+            )? {
+                return Ok(invocation_result_from_execution(result));
+            }
             if let Some(result) = self.program.invoke_builtin_method_hinted(
                 Some(Rc::as_ptr(&method) as usize),
                 &method,
@@ -649,10 +643,12 @@ impl DexRunInvocationHandler<'_> {
             }
         }
 
-        if let Some(result) = self
-            .program
-            .invoke_builtin_method_in_hierarchy(&method, &invocation)
-        {
+        if let Some(result) = self.program.invoke_builtin_method_in_hierarchy_at_depth(
+            &method,
+            &invocation,
+            self.depth,
+            self.current_class_descriptor.as_deref(),
+        )? {
             return Ok(invocation_result_from_execution(result));
         }
 

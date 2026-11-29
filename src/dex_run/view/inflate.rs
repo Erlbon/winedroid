@@ -14,7 +14,12 @@ impl DexProgram {
             return None;
         };
 
-        self.runtime.borrow_mut().content_layouts.push(layout_id);
+        self.runtime
+            .borrow_mut()
+            .framework
+            .app
+            .content_layouts
+            .push(layout_id);
         let root = self.layout_reference_for_id(layout_id);
         self.register_inflated_layout_tree(layout_id, &root).ok()?;
 
@@ -39,8 +44,8 @@ impl DexProgram {
 
         {
             let mut runtime = self.runtime.borrow_mut();
-            if runtime.content_layouts.last() != Some(&layout_id) {
-                runtime.content_layouts.push(layout_id);
+            if runtime.framework.app.content_layouts.last() != Some(&layout_id) {
+                runtime.framework.app.content_layouts.push(layout_id);
             }
         }
 
@@ -54,8 +59,17 @@ impl DexProgram {
             let content_key = map_identity_key(&content);
             let root_key = map_identity_key(&root);
             let mut runtime = self.runtime.borrow_mut();
-            runtime.view_parents.insert(root_key, content);
-            let siblings = runtime.view_group_children.entry(content_key).or_default();
+            runtime
+                .framework
+                .view
+                .view_parents
+                .insert(root_key, content);
+            let siblings = runtime
+                .framework
+                .view
+                .view_group_children
+                .entry(content_key)
+                .or_default();
             if !siblings
                 .iter()
                 .any(|child| map_identity_key(child) == map_identity_key(&root))
@@ -102,43 +116,66 @@ impl DexProgram {
         let (removed_children, previous_parent) = {
             let mut runtime = self.runtime.borrow_mut();
             let removed_children = runtime
+                .framework
+                .view
                 .view_group_children
                 .remove(&content_key)
                 .unwrap_or_default();
             for child in &removed_children {
-                runtime.view_parents.remove(&map_identity_key(&child));
+                runtime
+                    .framework
+                    .view
+                    .view_parents
+                    .remove(&map_identity_key(&child));
             }
-            let previous_parent = runtime.view_parents.get(&view_key).cloned();
+            let previous_parent = runtime.framework.view.view_parents.get(&view_key).cloned();
             if let Some(previous_parent) = &previous_parent {
                 let previous_parent_key = map_identity_key(previous_parent);
-                if let Some(previous_siblings) =
-                    runtime.view_group_children.get_mut(&previous_parent_key)
+                if let Some(previous_siblings) = runtime
+                    .framework
+                    .view
+                    .view_group_children
+                    .get_mut(&previous_parent_key)
                 {
                     previous_siblings.retain(|child| map_identity_key(child) != view_key);
                 }
             }
             runtime
+                .framework
+                .view
                 .view_parents
                 .insert(view_key.clone(), content.clone());
             runtime
+                .framework
+                .view
                 .view_group_children
                 .entry(content_key.clone())
                 .or_default()
                 .push(view.clone());
 
             let root_start = runtime
+                .framework
+                .app
                 .activity_stack
                 .last()
                 .map(|activity| activity.runtime_view_root_start)
                 .unwrap_or(0);
-            runtime.runtime_view_roots.truncate(root_start);
+            runtime
+                .framework
+                .view
+                .runtime_view_roots
+                .truncate(root_start);
 
             if layout_id_from_view_value(&view).is_none() {
                 if let Some(class_descriptor) = value_class_descriptor(&view) {
-                    runtime.runtime_view_roots.push(DexRuntimeViewRoot {
-                        view_key,
-                        class_descriptor: class_descriptor.to_owned(),
-                    });
+                    runtime
+                        .framework
+                        .view
+                        .runtime_view_roots
+                        .push(DexRuntimeViewRoot {
+                            view_key,
+                            class_descriptor: class_descriptor.to_owned(),
+                        });
                 }
             }
             runtime.request_layout_traversal();
@@ -168,7 +205,12 @@ impl DexProgram {
             return None;
         };
 
-        self.runtime.borrow_mut().view_lookup_ids.push(view_id);
+        self.runtime
+            .borrow_mut()
+            .framework
+            .view
+            .view_lookup_ids
+            .push(view_id);
         if let Some(value) = self.find_registered_view_by_id(&invocation.arguments[0], view_id) {
             return Some(value);
         }
@@ -223,7 +265,12 @@ impl DexProgram {
             )));
         };
 
-        self.runtime.borrow_mut().inflated_layouts.push(layout_id);
+        self.runtime
+            .borrow_mut()
+            .framework
+            .app
+            .inflated_layouts
+            .push(layout_id);
         let root = self.layout_reference_for_id(layout_id);
         match initialization_depth {
             Some(depth) => {
@@ -263,8 +310,8 @@ impl DexProgram {
 
         {
             let mut runtime = self.runtime.borrow_mut();
-            if runtime.content_layouts.last() != Some(&layout_id) {
-                runtime.content_layouts.push(layout_id);
+            if runtime.framework.app.content_layouts.last() != Some(&layout_id) {
+                runtime.framework.app.content_layouts.push(layout_id);
             }
         }
 
@@ -305,6 +352,8 @@ impl DexProgram {
         if let Some(descriptor) = self
             .runtime
             .borrow()
+            .framework
+            .view
             .layout_root_descriptors
             .get(&layout_id)
         {
@@ -320,6 +369,8 @@ impl DexProgram {
         };
         self.runtime
             .borrow_mut()
+            .framework
+            .view
             .layout_root_descriptors
             .insert(layout_id, descriptor.clone());
 
@@ -435,15 +486,20 @@ impl DexProgram {
         let attrs = self.fresh_xml_resource_parser_reference(layout_id);
         let attrs_key = map_identity_key(&attrs);
         // cite: frameworks-base LayoutInflater.java#inflate, createViewFromTag, rInflate
-        self.runtime.borrow_mut().xml_parsers.insert(
-            attrs_key.clone(),
-            XmlParserState {
-                resource_id: layout_id,
-                events: events.clone(),
-                position: XmlParserPosition::StartDocument,
-                closed: false,
-            },
-        );
+        self.runtime
+            .borrow_mut()
+            .framework
+            .resources
+            .xml_parsers
+            .insert(
+                attrs_key.clone(),
+                XmlParserState {
+                    resource_id: layout_id,
+                    events: events.clone(),
+                    position: XmlParserPosition::StartDocument,
+                    closed: false,
+                },
+            );
         let result = self.register_layout_events_with_attribute_set(
             layout_id,
             events,
@@ -455,7 +511,12 @@ impl DexProgram {
             initialization_depth,
             &attrs,
         );
-        self.runtime.borrow_mut().xml_parsers.remove(&attrs_key);
+        self.runtime
+            .borrow_mut()
+            .framework
+            .resources
+            .xml_parsers
+            .remove(&attrs_key);
 
         result
     }
@@ -482,6 +543,8 @@ impl DexProgram {
             let positioned = self
                 .runtime
                 .borrow_mut()
+                .framework
+                .resources
                 .xml_parsers
                 .get_mut(&attrs_key)
                 .map(|parser| parser.position = XmlParserPosition::Event(event_index))
@@ -552,6 +615,8 @@ impl DexProgram {
                         );
                         self.runtime
                             .borrow_mut()
+                            .framework
+                            .view
                             .inflated_view_children
                             .insert((flat_root_key.to_owned(), view_id), view.clone());
                     }
@@ -689,7 +754,12 @@ impl DexProgram {
             return None;
         };
 
-        self.runtime.borrow_mut().view_lookup_ids.push(view_id);
+        self.runtime
+            .borrow_mut()
+            .framework
+            .view
+            .view_lookup_ids
+            .push(view_id);
         if let Some(value) = self.find_registered_view_by_id(&invocation.arguments[0], view_id) {
             return Some(value);
         }
@@ -730,6 +800,8 @@ impl DexProgram {
         let children = self
             .runtime
             .borrow()
+            .framework
+            .view
             .view_group_children
             .get(&map_identity_key(view))
             .cloned()
@@ -753,7 +825,7 @@ impl DexProgram {
             &view_id_field(),
             DexValue::Int(ANDROID_CONTENT_VIEW_ID),
         );
-        self.runtime.borrow_mut().decor_action_bar = None;
+        self.runtime.borrow_mut().framework.app.decor_action_bar = None;
         self.ensure_window_decor_tree();
     }
 
@@ -780,6 +852,8 @@ impl DexProgram {
         let already_attached = self
             .runtime
             .borrow()
+            .framework
+            .view
             .view_group_children
             .get(&decor_key)
             .is_some_and(|children| {
@@ -794,7 +868,7 @@ impl DexProgram {
     }
 
     fn window_has_decor_action_bar(&self) -> bool {
-        if let Some(cached) = self.runtime.borrow().decor_action_bar {
+        if let Some(cached) = self.runtime.borrow().framework.app.decor_action_bar {
             return cached;
         }
         let Some(apk_path) = self.apk_path.clone() else {
@@ -802,7 +876,7 @@ impl DexProgram {
         };
         let snapshot = self.view_snapshot();
         let value = crate::layout_render::activity_has_decor_action_bar(&apk_path, &snapshot);
-        self.runtime.borrow_mut().decor_action_bar = Some(value);
+        self.runtime.borrow_mut().framework.app.decor_action_bar = Some(value);
         value
     }
 }

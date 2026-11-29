@@ -4,10 +4,8 @@ mod activity_window;
 mod android_content_resources;
 mod android_content_storage;
 mod android_layout_menu;
-mod android_net;
 mod android_platform_misc;
 mod android_preferences;
-mod android_text_image;
 mod android_view_core;
 mod android_widget_adapters;
 mod androidx_runtime_widget;
@@ -103,11 +101,24 @@ impl DexProgram {
         Ok(None)
     }
 
+    #[cfg(test)]
     pub(super) fn invoke_builtin_method_in_hierarchy(
         &self,
         method: &DexMethodId,
         invocation: &DexInvocation,
     ) -> Option<DexExecutionResult> {
+        self.invoke_builtin_method_in_hierarchy_at_depth(method, invocation, 0, None)
+            .ok()
+            .flatten()
+    }
+
+    pub(super) fn invoke_builtin_method_in_hierarchy_at_depth(
+        &self,
+        method: &DexMethodId,
+        invocation: &DexInvocation,
+        depth: usize,
+        caller_class: Option<&str>,
+    ) -> Result<Option<DexExecutionResult>> {
         let mut current = self.superclass_descriptor(&method.class_descriptor);
         let mut candidate: Option<DexMethodId> = None;
         while let Some(class_descriptor) = current {
@@ -118,19 +129,27 @@ impl DexProgram {
             });
             target.class_descriptor.clear();
             target.class_descriptor.push_str(&class_descriptor);
+            if let Some(result) = self.invoke_registered_framework_method(
+                target,
+                Some(invocation),
+                depth,
+                caller_class,
+            )? {
+                return Ok(Some(result));
+            }
             if let Some(result) = self.invoke_builtin_method(target, Some(invocation)) {
-                return Some(result);
+                return Ok(Some(result));
             }
             current = self.superclass_descriptor(&class_descriptor);
         }
-        None
+        Ok(None)
     }
 
     const BUILTIN_FAMILIES: [fn(
         &DexProgram,
         &DexMethodId,
         Option<&DexInvocation>,
-    ) -> Option<DexExecutionResult>; 13] = [
+    ) -> Option<DexExecutionResult>; 12] = [
         DexProgram::invoke_android_activity_window_builtin,
         DexProgram::invoke_android_preferences_builtin,
         DexProgram::invoke_android_view_widget_builtin,
@@ -140,7 +159,6 @@ impl DexProgram {
         DexProgram::invoke_java_number_format_builtin,
         DexProgram::invoke_org_xml_sax_builtin,
         DexProgram::invoke_java_date_builtin,
-        DexProgram::invoke_android_net_builtin,
         DexProgram::invoke_java_net_builtin,
         DexProgram::invoke_concurrency_json_androidx_builtin,
         DexProgram::invoke_java_core_text_builtin,
@@ -161,6 +179,12 @@ impl DexProgram {
         invocation: Option<&DexInvocation>,
     ) -> Option<DexExecutionResult> {
         let method_metric_start = crate::method_metrics::start_timing();
+        if let Ok(Some(result)) =
+            self.invoke_registered_framework_method(method, invocation, 0, None)
+        {
+            crate::method_metrics::record_builtin_call_elapsed(method_metric_start);
+            return Some(result);
+        }
         if let Some(key) = hint_key {
             let hint = self.caches.borrow().builtin_family_hints.get(&key).copied();
             if let Some(family) = hint {

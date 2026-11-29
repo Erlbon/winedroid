@@ -53,6 +53,8 @@ impl DexProgram {
             let key = map_identity_key(invocation.arguments.first()?);
             self.runtime
                 .borrow_mut()
+                .framework
+                .text
                 .number_format_values
                 .entry(key)
                 .or_default()
@@ -167,14 +169,16 @@ impl DexProgram {
     fn new_number_format(&self, state: NumberFormatState) -> DexValue {
         let id = {
             let mut runtime = self.runtime.borrow_mut();
-            let id = runtime.next_object_id;
-            runtime.next_object_id += 1;
+            let id = runtime.heap.next_object_id;
+            runtime.heap.next_object_id += 1;
             id
         };
         let reference =
             DexValue::Reference(std::rc::Rc::from(format!("Ljava/text/NumberFormat;:{id}")));
         self.runtime
             .borrow_mut()
+            .framework
+            .text
             .number_format_values
             .insert(map_identity_key(&reference), state);
         reference
@@ -190,7 +194,12 @@ impl DexProgram {
         };
         let key = map_identity_key(invocation.arguments.first()?);
         let mut runtime = self.runtime.borrow_mut();
-        let state = runtime.number_format_values.entry(key).or_default();
+        let state = runtime
+            .framework
+            .text
+            .number_format_values
+            .entry(key)
+            .or_default();
         apply(state, digits.max(0) as u32);
         Some(())
     }
@@ -203,6 +212,8 @@ impl DexProgram {
             .and_then(|key| {
                 self.runtime
                     .borrow()
+                    .framework
+                    .text
                     .number_format_values
                     .get(&key)
                     .cloned()

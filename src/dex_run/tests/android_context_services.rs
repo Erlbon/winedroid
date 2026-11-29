@@ -15,13 +15,39 @@ fn builtin_context_get_system_service_returns_named_reference() {
     };
     let invocation = test_invocation(vec![
         DexValue::Reference(std::rc::Rc::from("context")),
+        DexValue::String(std::rc::Rc::from("power")),
+    ]);
+
+    assert_eq!(
+        program.invoke_builtin_method(&method, Some(&invocation)),
+        Some(DexExecutionResult::Value(DexValue::Reference(
+            std::rc::Rc::from("Landroid/content/SystemService;:power")
+        )))
+    );
+}
+
+// cite: frameworks-base Context.java#getSystemService, CONNECTIVITY_SERVICE
+#[test]
+fn frameworks_system_service_registry_returns_connectivity_manager() {
+    let program = DexProgram::new(Vec::new());
+    let method = DexMethodId {
+        class_descriptor: "Landroid/content/Context;".to_owned(),
+        name: "getSystemService".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "LL".to_owned(),
+            return_type: "Ljava/lang/Object;".to_owned(),
+            parameters: vec!["Ljava/lang/String;".to_owned()],
+        },
+    };
+    let invocation = test_invocation(vec![
+        DexValue::Reference(std::rc::Rc::from("context")),
         DexValue::String(std::rc::Rc::from("connectivity")),
     ]);
 
     assert_eq!(
         program.invoke_builtin_method(&method, Some(&invocation)),
         Some(DexExecutionResult::Value(DexValue::Reference(
-            std::rc::Rc::from("Landroid/content/SystemService;:connectivity")
+            std::rc::Rc::from("Landroid/net/ConnectivityManager;:connectivity")
         )))
     );
 }

@@ -467,6 +467,8 @@ impl DexProgram {
         let visible_height = self
             .runtime
             .borrow()
+            .framework
+            .view
             .window_visible_frame
             .map(|(_, height)| height.max(0))
             .unwrap_or(display_size.height_i32());
@@ -735,6 +737,8 @@ impl DexProgram {
         let menu_ref = popup_menu_menu_reference(&map_identity_key(popup));
         self.runtime
             .borrow_mut()
+            .framework
+            .app
             .menus
             .insert(map_identity_key(&menu_ref), runtime_menu);
         Some(())
@@ -747,6 +751,8 @@ impl DexProgram {
         let menu = self
             .runtime
             .borrow()
+            .framework
+            .app
             .menus
             .get(&map_identity_key(&menu_ref))?
             .clone();
@@ -778,9 +784,11 @@ impl DexProgram {
         };
         let mut runtime = self.runtime.borrow_mut();
         runtime
+            .framework
+            .app
             .active_menu_overlays
             .retain(|active| active.popup_key != popup_key);
-        runtime.active_menu_overlays.push(overlay);
+        runtime.framework.app.active_menu_overlays.push(overlay);
         Some(())
     }
 
@@ -788,6 +796,8 @@ impl DexProgram {
         let popup_key = map_identity_key(invocation.arguments.first()?);
         self.runtime
             .borrow_mut()
+            .framework
+            .app
             .active_menu_overlays
             .retain(|active| active.popup_key != popup_key);
         Some(())
@@ -795,7 +805,13 @@ impl DexProgram {
 
     // cite: frameworks-base PopupWindow.java#dismiss
     pub(in crate::dex_run) fn dismiss_top_menu_overlay(&self) -> bool {
-        let overlay = self.runtime.borrow_mut().active_menu_overlays.pop();
+        let overlay = self
+            .runtime
+            .borrow_mut()
+            .framework
+            .app
+            .active_menu_overlays
+            .pop();
         let Some(overlay) = overlay else {
             return false;
         };
@@ -811,13 +827,15 @@ impl DexProgram {
         let signature = self.field_signature(&popup_window_showing_field());
         let mut runtime = self.runtime.borrow_mut();
         let Some(index) = runtime
+            .framework
+            .app
             .active_menu_overlays
             .iter()
             .rposition(|overlay| overlay.items.iter().any(|item| item.item_id == item_id))
         else {
             return false;
         };
-        let overlay = runtime.active_menu_overlays.remove(index);
+        let overlay = runtime.framework.app.active_menu_overlays.remove(index);
         runtime.set_field(&overlay.popup_key, &signature, DexValue::Int(0));
         true
     }
@@ -849,9 +867,11 @@ impl DexProgram {
         );
         let mut runtime = self.runtime.borrow_mut();
         runtime
+            .framework
+            .app
             .active_menu_overlays
             .retain(|active| active.popup_key != popup_key);
-        runtime.active_menu_overlays.push(overlay);
+        runtime.framework.app.active_menu_overlays.push(overlay);
 
         Some(())
     }
@@ -882,6 +902,8 @@ impl DexProgram {
         let popup_key = map_identity_key(&invocation.arguments[0]);
         self.runtime
             .borrow_mut()
+            .framework
+            .app
             .active_menu_overlays
             .retain(|active| active.popup_key != popup_key);
 
@@ -926,7 +948,14 @@ impl DexProgram {
         let adapter =
             self.read_stored_instance_field(&content_view, &adapter_view_adapter_field())?;
         let menu_key = self.menu_key_for_adapter(&adapter)?;
-        let menu = self.runtime.borrow().menus.get(&menu_key)?.clone();
+        let menu = self
+            .runtime
+            .borrow()
+            .framework
+            .app
+            .menus
+            .get(&menu_key)?
+            .clone();
         let items = menu
             .items
             .iter()
@@ -957,7 +986,7 @@ impl DexProgram {
 
         for (_field, value) in fields.iter() {
             let value_key = map_identity_key(&value);
-            if runtime.menus.contains_key(&value_key) {
+            if runtime.framework.app.menus.contains_key(&value_key) {
                 return Some(value_key);
             }
         }
@@ -1336,6 +1365,8 @@ impl DexProgram {
         ) {
             self.runtime
                 .borrow_mut()
+                .framework
+                .view
                 .adapter_item_click_listeners
                 .insert((map_identity_key(&activity), view_id), listener.clone());
         }
@@ -1537,7 +1568,7 @@ impl DexProgram {
         };
 
         if let DexValue::Int(resource_id) = &invocation.arguments[1] {
-            self.runtime.borrow_mut().action_bar_nav_icon = match *resource_id {
+            self.runtime.borrow_mut().framework.app.action_bar_nav_icon = match *resource_id {
                 0 => None,
                 resource_id => Some(resource_id),
             };

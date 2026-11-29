@@ -404,6 +404,8 @@ fn builtin_text_view_set_typeface_returns_void() {
         program
             .runtime
             .borrow()
+            .framework
+            .view
             .view_text_watchers
             .get(&map_identity_key(&watched_view)),
         Some(&vec![watcher])
@@ -1196,6 +1198,8 @@ fn builtin_spannable_string_constructor_stores_char_sequence_text() {
         program
             .runtime
             .borrow()
+            .framework
+            .text
             .string_values
             .get(&map_identity_key(&spannable)),
         Some(&"timer".to_owned())
@@ -1217,6 +1221,8 @@ fn builtin_spannable_string_constructor_stores_char_sequence_text() {
         program
             .runtime
             .borrow()
+            .framework
+            .text
             .spannable_spans
             .get(&map_identity_key(&spannable))
             .cloned(),
@@ -1602,6 +1608,7 @@ fn builtin_layout_alignment_values_returns_android_enum_order() {
         program
             .runtime
             .borrow()
+            .heap
             .array_entries
             .get_values(&map_identity_key(&array)),
         Some(vec![
@@ -2979,6 +2986,8 @@ fn builtin_boring_layout_constructor_stores_layout_state() {
         program
             .runtime
             .borrow()
+            .framework
+            .graphics
             .canvas_draw_ops
             .get(&map_identity_key(&canvas))
             .cloned(),
@@ -2988,7 +2997,12 @@ fn builtin_boring_layout_constructor_stores_layout_state() {
             layout: layout.clone(),
         }])
     );
-    program.runtime.borrow_mut().active_canvas_key = Some(map_identity_key(&canvas));
+    program
+        .runtime
+        .borrow_mut()
+        .framework
+        .graphics
+        .active_canvas_key = Some(map_identity_key(&canvas));
     assert_eq!(
         program.invoke_builtin_method(
             &draw,
@@ -3000,6 +3014,8 @@ fn builtin_boring_layout_constructor_stores_layout_state() {
         program
             .runtime
             .borrow()
+            .framework
+            .graphics
             .canvas_draw_ops
             .get(&map_identity_key(&canvas))
             .cloned(),
@@ -3019,6 +3035,8 @@ fn builtin_boring_layout_constructor_stores_layout_state() {
     assert!(!program
         .runtime
         .borrow()
+        .framework
+        .graphics
         .canvas_draw_ops
         .contains_key(&map_identity_key(&text_canvas)));
     assert_eq!(
@@ -3246,9 +3264,9 @@ fn builtin_text_view_stores_and_reads_text() {
         Some(DexExecutionResult::Void)
     );
     assert_eq!(
-        program.invoke_builtin_method(
+        program.invoke_builtin_method_in_hierarchy(
             &get_selection_end,
-            Some(&test_invocation(vec![text_view.clone()]))
+            &test_invocation(vec![text_view.clone()])
         ),
         Some(DexExecutionResult::Int(0))
     );

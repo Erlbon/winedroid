@@ -205,6 +205,8 @@ impl DexProgram {
         let parser_state = self.load_xml_parser_state(resource_id).ok()?;
         self.runtime
             .borrow_mut()
+            .framework
+            .resources
             .xml_parsers
             .insert(parser_key, parser_state);
 
@@ -216,8 +218,8 @@ impl DexProgram {
         resource_id: i32,
     ) -> DexValue {
         let mut runtime = self.runtime.borrow_mut();
-        let parser_id = runtime.next_object_id;
-        runtime.next_object_id += 1;
+        let parser_id = runtime.heap.next_object_id;
+        runtime.heap.next_object_id += 1;
 
         DexValue::Reference(std::rc::Rc::from(format!(
             "Landroid/content/res/XmlResourceParser;:layout/{resource_id}:parser/{parser_id}"
@@ -795,7 +797,14 @@ impl DexProgram {
     ) -> Option<i32> {
         let index = typed_array_index(invocation)?;
         let typed_array_key = map_identity_key(&invocation.arguments[0]);
-        if let Some(typed_array) = self.runtime.borrow().typed_arrays.get(&typed_array_key) {
+        if let Some(typed_array) = self
+            .runtime
+            .borrow()
+            .framework
+            .resources
+            .typed_arrays
+            .get(&typed_array_key)
+        {
             // cite: frameworks-base AttributeResolution.cpp#ResolveAttrs, ApplyStyle
             // cite: frameworks-base TypedArray.java#hasValue
             return Some(i32::from(matches!(
@@ -1058,6 +1067,8 @@ impl DexProgram {
         let typed_array_key = map_identity_key(typed_array);
         self.runtime
             .borrow()
+            .framework
+            .resources
             .typed_arrays
             .get(&typed_array_key)?
             .values
@@ -1092,6 +1103,8 @@ impl DexProgram {
         let typed_array_key = map_identity_key(typed_array);
         let runtime = self.runtime.borrow();
         let parser = runtime
+            .framework
+            .resources
             .xml_parsers
             .iter()
             .find(|(key, _)| typed_array_reference_contains_key(&typed_array_key, key))
@@ -1103,6 +1116,7 @@ impl DexProgram {
             return None;
         };
         let styleable_entries = runtime
+            .heap
             .array_entries
             .find_matching_key(|key| typed_array_reference_contains_key(&typed_array_key, key))?;
         let styleable_entry = styleable_entries.get_value(index)?;
@@ -1674,17 +1688,22 @@ impl DexProgram {
         let bytes = self.read_raw_resource_bytes(resource_id).ok()?;
         let id = {
             let mut runtime = self.runtime.borrow_mut();
-            let id = runtime.next_object_id;
-            runtime.next_object_id += 1;
+            let id = runtime.heap.next_object_id;
+            runtime.heap.next_object_id += 1;
             id
         };
         let reference = DexValue::Reference(std::rc::Rc::from(format!(
             "Ljava/io/InputStream;:raw/{resource_id}/{id}"
         )));
-        self.runtime.borrow_mut().input_stream_values.insert(
-            map_identity_key(&reference),
-            InputStreamState { bytes, position: 0 },
-        );
+        self.runtime
+            .borrow_mut()
+            .framework
+            .io_net
+            .input_stream_values
+            .insert(
+                map_identity_key(&reference),
+                InputStreamState { bytes, position: 0 },
+            );
         Some(reference)
     }
 
@@ -1712,22 +1731,27 @@ impl DexProgram {
     pub(in crate::dex_run) fn xml_new_pull_parser(&self) -> DexValue {
         let id = {
             let mut runtime = self.runtime.borrow_mut();
-            let id = runtime.next_object_id;
-            runtime.next_object_id += 1;
+            let id = runtime.heap.next_object_id;
+            runtime.heap.next_object_id += 1;
             id
         };
         let reference = DexValue::Reference(std::rc::Rc::from(format!(
             "Lorg/xmlpull/v1/XmlPullParser;:parser/{id}"
         )));
-        self.runtime.borrow_mut().xml_parsers.insert(
-            map_identity_key(&reference),
-            XmlParserState {
-                resource_id: 0,
-                events: Vec::new(),
-                position: XmlParserPosition::StartDocument,
-                closed: false,
-            },
-        );
+        self.runtime
+            .borrow_mut()
+            .framework
+            .resources
+            .xml_parsers
+            .insert(
+                map_identity_key(&reference),
+                XmlParserState {
+                    resource_id: 0,
+                    events: Vec::new(),
+                    position: XmlParserPosition::StartDocument,
+                    closed: false,
+                },
+            );
         reference
     }
 
@@ -1740,19 +1764,26 @@ impl DexProgram {
         let bytes = self
             .runtime
             .borrow()
+            .framework
+            .io_net
             .input_stream_values
             .get(&stream_key)
             .map(|stream| stream.bytes[stream.position.min(stream.bytes.len())..].to_vec())?;
         let events = binary_xml::parse_plain_xml(&bytes).ok()?;
-        self.runtime.borrow_mut().xml_parsers.insert(
-            parser_key,
-            XmlParserState {
-                resource_id: 0,
-                events,
-                position: XmlParserPosition::StartDocument,
-                closed: false,
-            },
-        );
+        self.runtime
+            .borrow_mut()
+            .framework
+            .resources
+            .xml_parsers
+            .insert(
+                parser_key,
+                XmlParserState {
+                    resource_id: 0,
+                    events,
+                    position: XmlParserPosition::StartDocument,
+                    closed: false,
+                },
+            );
         Some(())
     }
 
@@ -1789,6 +1820,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .app
             .menus
             .insert(menu_key, runtime_menu);
 
@@ -1807,7 +1840,7 @@ impl DexProgram {
         let menu_key = map_identity_key(&menu);
         let parsed_items = {
             let runtime = self.runtime.borrow();
-            let Some(menu) = runtime.menus.get(&menu_key) else {
+            let Some(menu) = runtime.framework.app.menus.get(&menu_key) else {
                 return Ok(());
             };
             menu.items.clone()
@@ -1886,7 +1919,7 @@ impl DexProgram {
         if let Some(fields) = runtime.fields_of(menu_key) {
             for (_field, value) in fields.iter() {
                 let list_key = map_identity_key(&value);
-                if let Some(values) = runtime.list_entries.get(&list_key) {
+                if let Some(values) = runtime.framework.collections.list_entries.get(&list_key) {
                     candidate_lists.push(values.clone());
                 }
             }
@@ -1943,7 +1976,7 @@ impl DexProgram {
     ) -> Option<i32> {
         let parser_key = xml_parser_receiver_key(invocation)?;
         let runtime = self.runtime.borrow();
-        let parser = runtime.xml_parsers.get(&parser_key)?;
+        let parser = runtime.framework.resources.xml_parsers.get(&parser_key)?;
 
         xml_parser_event_type(parser)
     }
@@ -1954,7 +1987,11 @@ impl DexProgram {
     ) -> Option<i32> {
         let parser_key = xml_parser_receiver_key(invocation)?;
         let mut runtime = self.runtime.borrow_mut();
-        let parser = runtime.xml_parsers.get_mut(&parser_key)?;
+        let parser = runtime
+            .framework
+            .resources
+            .xml_parsers
+            .get_mut(&parser_key)?;
 
         if parser.closed {
             return None;
@@ -1982,7 +2019,7 @@ impl DexProgram {
     ) -> Option<DexValue> {
         let parser_key = xml_parser_receiver_key(invocation)?;
         let runtime = self.runtime.borrow();
-        let parser = runtime.xml_parsers.get(&parser_key)?;
+        let parser = runtime.framework.resources.xml_parsers.get(&parser_key)?;
 
         if parser.closed {
             return None;
@@ -2006,7 +2043,7 @@ impl DexProgram {
     ) -> Option<i32> {
         let parser_key = xml_parser_receiver_key(invocation)?;
         let runtime = self.runtime.borrow();
-        let parser = runtime.xml_parsers.get(&parser_key)?;
+        let parser = runtime.framework.resources.xml_parsers.get(&parser_key)?;
 
         xml_parser_depth(parser)
     }
@@ -2025,7 +2062,7 @@ impl DexProgram {
             return None;
         };
         let runtime = self.runtime.borrow();
-        let parser = runtime.xml_parsers.get(&parser_key)?;
+        let parser = runtime.framework.resources.xml_parsers.get(&parser_key)?;
 
         if parser.closed {
             return None;
@@ -2057,7 +2094,11 @@ impl DexProgram {
     ) -> Option<()> {
         let parser_key = xml_parser_receiver_key(invocation)?;
         let mut runtime = self.runtime.borrow_mut();
-        let parser = runtime.xml_parsers.get_mut(&parser_key)?;
+        let parser = runtime
+            .framework
+            .resources
+            .xml_parsers
+            .get_mut(&parser_key)?;
 
         parser.closed = true;
 
@@ -2262,6 +2303,8 @@ impl DexProgram {
         .then_some(())?;
         self.runtime
             .borrow_mut()
+            .framework
+            .graphics
             .bitmap_encoded_images
             .insert(map_identity_key(&bitmap), bytes);
 
@@ -3042,6 +3085,8 @@ impl DexProgram {
             let typed_array_key = map_identity_key(&typed_array);
             self.runtime
                 .borrow_mut()
+                .framework
+                .resources
                 .typed_arrays
                 .insert(typed_array_key, RuntimeTypedArray { values });
         }
@@ -3112,6 +3157,7 @@ impl DexProgram {
         let args = self
             .runtime
             .borrow()
+            .heap
             .array_entries
             .get_by_value(&invocation.arguments[2])
             .map(RuntimeArray::to_dex_values)
@@ -3123,6 +3169,7 @@ impl DexProgram {
     fn styleable_entries(&self, styleable: &DexValue) -> Option<Vec<DexValue>> {
         self.runtime
             .borrow()
+            .heap
             .array_entries
             .get_by_value(styleable)
             .map(RuntimeArray::to_dex_values)
@@ -3877,8 +3924,14 @@ impl DexProgram {
 
         let theme = context_theme_reference(&invocation.arguments[0])?;
         let theme_key = map_identity_key(&theme);
-        let theme_exists = self.runtime.borrow().themes.contains_key(&theme_key);
-        self.runtime.borrow_mut().decor_action_bar = None;
+        let theme_exists = self
+            .runtime
+            .borrow()
+            .framework
+            .resources
+            .themes
+            .contains_key(&theme_key);
+        self.runtime.borrow_mut().framework.app.decor_action_bar = None;
         self.write_stored_instance_field(
             &invocation.arguments[0],
             &context_theme_wrapper_theme_resource_field(),
@@ -3965,6 +4018,8 @@ impl DexProgram {
 
         self.runtime
             .borrow()
+            .framework
+            .resources
             .themes
             .get(&theme_key)
             .map(|theme| {
@@ -3987,7 +4042,14 @@ impl DexProgram {
 
         let theme = context_theme_reference(context)?;
         let theme_key = map_identity_key(&theme);
-        if self.runtime.borrow().themes.contains_key(&theme_key) {
+        if self
+            .runtime
+            .borrow()
+            .framework
+            .resources
+            .themes
+            .contains_key(&theme_key)
+        {
             return Some(theme);
         }
 
@@ -3998,8 +4060,14 @@ impl DexProgram {
             if map_identity_key(&base_context) != map_identity_key(context) {
                 if let Some(base_theme) = self.ensure_context_theme(&base_context) {
                     let base_theme_key = map_identity_key(&base_theme);
-                    if let Some(base_state) =
-                        self.runtime.borrow().themes.get(&base_theme_key).cloned()
+                    if let Some(base_state) = self
+                        .runtime
+                        .borrow()
+                        .framework
+                        .resources
+                        .themes
+                        .get(&base_theme_key)
+                        .cloned()
                     {
                         theme_state.styles.extend(base_state.styles);
                     }
@@ -4020,6 +4088,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .resources
             .themes
             .insert(theme_key, theme_state);
 
@@ -4039,6 +4109,8 @@ impl DexProgram {
         let theme_key = map_identity_key(theme);
         self.runtime
             .borrow_mut()
+            .framework
+            .resources
             .themes
             .entry(theme_key)
             .or_default()
@@ -4060,6 +4132,8 @@ impl DexProgram {
         let styles = self
             .runtime
             .borrow()
+            .framework
+            .resources
             .themes
             .get(&theme_key)
             .map(|theme| theme.styles.clone())

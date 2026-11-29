@@ -274,36 +274,6 @@ impl DexProgram {
             return Some(DexExecutionResult::Int(value));
         }
 
-        // cite: frameworks-base TextUtils.java#getLayoutDirectionFromLocale
-        if method.class_descriptor == "Landroid/text/TextUtils;"
-            && method.name == "getLayoutDirectionFromLocale"
-            && method.proto.descriptor_is("(Ljava/util/Locale;)I")
-        {
-            return Some(DexExecutionResult::Int(0));
-        }
-
-        if method.class_descriptor == "Landroid/text/TextUtils;"
-            && method.name == "isEmpty"
-            && method.proto.descriptor_is("(Ljava/lang/CharSequence;)Z")
-        {
-            let invocation = invocation?;
-            let value = text_utils_is_empty(invocation)?;
-
-            return Some(DexExecutionResult::Int(value));
-        }
-
-        if method.class_descriptor == "Landroid/text/TextUtils;"
-            && method.name == "equals"
-            && method
-                .proto
-                .descriptor_is("(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Z")
-        {
-            let invocation = invocation?;
-            let value = text_utils_equals(invocation)?;
-
-            return Some(DexExecutionResult::Int(value));
-        }
-
         if method.class_descriptor == "Ljava/lang/String;"
             && method.name == "substring"
             && method.proto.descriptor_is("(I)Ljava/lang/String;")

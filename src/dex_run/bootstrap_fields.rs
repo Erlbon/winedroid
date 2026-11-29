@@ -1,3 +1,5 @@
+use crate::framework::{FrameworkFieldContext, FrameworkRegistry, StaticFieldValue};
+
 use super::*;
 
 #[cfg(test)]
@@ -12,6 +14,14 @@ pub(in crate::dex_run) fn bootstrap_instance_field_with_display_size(
     field: &DexFieldId,
     display_size: DisplaySize,
 ) -> Option<DexValue> {
+    if let Some(spec) = FrameworkRegistry::global().instance_field(
+        field.class_descriptor.as_str(),
+        field.name.as_str(),
+        field.type_descriptor.as_str(),
+    ) {
+        let context = FrameworkFieldContext::new(display_size);
+        return (spec.default)(&context, object);
+    }
     if field.class_descriptor == "Landroid/util/DisplayMetrics;" {
         let system_metrics = matches!(
             object,
@@ -151,15 +161,6 @@ pub(in crate::dex_run) fn bootstrap_instance_field_with_display_size(
     if field.class_descriptor == "Landroidx/work/Data;"
         && field.name == "values"
         && field.type_descriptor == "Ljava/util/Map;"
-    {
-        return Some(DexValue::Reference(std::rc::Rc::from(
-            field.display_signature(),
-        )));
-    }
-
-    if field.class_descriptor == "Landroid/database/Observable;"
-        && field.name == "mObservers"
-        && field.type_descriptor == "Ljava/util/ArrayList;"
     {
         return Some(DexValue::Reference(std::rc::Rc::from(
             field.display_signature(),
@@ -721,6 +722,13 @@ pub(in crate::dex_run) fn bootstrap_instance_field_for_object(
 }
 
 pub(in crate::dex_run) fn bootstrap_instance_field_write(field: &DexFieldId) -> bool {
+    if let Some(spec) = FrameworkRegistry::global().instance_field(
+        field.class_descriptor.as_str(),
+        field.name.as_str(),
+        field.type_descriptor.as_str(),
+    ) {
+        return spec.writable;
+    }
     if field.class_descriptor == "Landroidx/savedstate/internal/SavedStateRegistryImpl;"
         && field.name == "attached"
         && field.type_descriptor == "Z"
@@ -832,6 +840,9 @@ pub(in crate::dex_run) fn bootstrap_enum_static_field(
 pub(in crate::dex_run) fn bootstrap_enum_names(
     class_descriptor: &str,
 ) -> Option<&'static [&'static str]> {
+    if let Some(constants) = FrameworkRegistry::global().enum_constants(class_descriptor) {
+        return Some(constants);
+    }
     match class_descriptor {
         "Ljava/util/concurrent/TimeUnit;" => Some(&[
             "NANOSECONDS",
@@ -883,88 +894,6 @@ pub(in crate::dex_run) fn bootstrap_enum_names(
             "HALF_EVEN",
             "UNNECESSARY",
         ]),
-        "Landroid/graphics/Path$FillType;" => {
-            Some(&["WINDING", "EVEN_ODD", "INVERSE_WINDING", "INVERSE_EVEN_ODD"])
-        }
-        "Landroid/graphics/Path$Direction;" => Some(&["CW", "CCW"]),
-        "Landroid/graphics/Path$Op;" => Some(&[
-            "DIFFERENCE",
-            "INTERSECT",
-            "UNION",
-            "XOR",
-            "REVERSE_DIFFERENCE",
-        ]),
-        "Landroid/graphics/Paint$Style;" => Some(&["FILL", "STROKE", "FILL_AND_STROKE"]),
-        "Landroid/graphics/Paint$Cap;" => Some(&["BUTT", "ROUND", "SQUARE"]),
-        "Landroid/graphics/Paint$Join;" => Some(&["MITER", "ROUND", "BEVEL"]),
-        "Landroid/graphics/Region$Op;" => Some(&[
-            "DIFFERENCE",
-            "INTERSECT",
-            "UNION",
-            "XOR",
-            "REVERSE_DIFFERENCE",
-            "REPLACE",
-        ]),
-        "Landroid/graphics/Bitmap$Config;" => Some(&[
-            "ALPHA_8",
-            "RGB_565",
-            "ARGB_4444",
-            "ARGB_8888",
-            "RGBA_F16",
-            "HARDWARE",
-        ]),
-        "Landroid/text/Layout$Alignment;" => {
-            Some(&["ALIGN_NORMAL", "ALIGN_OPPOSITE", "ALIGN_CENTER"])
-        }
-        "Landroid/graphics/BlendMode;" => Some(&[
-            "CLEAR",
-            "SRC",
-            "DST",
-            "SRC_OVER",
-            "DST_OVER",
-            "SRC_IN",
-            "DST_IN",
-            "SRC_OUT",
-            "DST_OUT",
-            "SRC_ATOP",
-            "DST_ATOP",
-            "XOR",
-            "PLUS",
-            "MODULATE",
-            "SCREEN",
-            "OVERLAY",
-            "DARKEN",
-            "LIGHTEN",
-            "COLOR_DODGE",
-            "COLOR_BURN",
-            "HARD_LIGHT",
-            "SOFT_LIGHT",
-            "DIFFERENCE",
-            "EXCLUSION",
-            "MULTIPLY",
-            "HUE",
-            "SATURATION",
-            "COLOR",
-            "LUMINOSITY",
-        ]),
-        "Landroid/graphics/ColorSpace$Named;" => Some(&[
-            "SRGB",
-            "LINEAR_SRGB",
-            "EXTENDED_SRGB",
-            "LINEAR_EXTENDED_SRGB",
-            "BT709",
-            "BT2020",
-            "DCI_P3",
-            "DISPLAY_P3",
-            "NTSC_1953",
-            "SMPTE_C",
-            "ADOBE_RGB",
-            "PRO_PHOTO_RGB",
-            "ACES",
-            "ACESCG",
-            "CIE_XYZ",
-            "CIE_LAB",
-        ]),
         "Landroidx/work/BackoffPolicy;" => Some(&["EXPONENTIAL", "LINEAR"]),
         "Landroidx/work/NetworkType;" => Some(&[
             "NOT_REQUIRED",
@@ -1003,21 +932,23 @@ pub(in crate::dex_run) fn bootstrap_enum_reference_ordinal(value: &DexValue) -> 
 }
 
 pub(in crate::dex_run) fn bootstrap_static_field(field: &DexFieldId) -> Option<DexValue> {
-    // cite: frameworks-base Typeface.java#DEFAULT, DEFAULT_BOLD, SANS_SERIF, SERIF, MONOSPACE
-    if field.class_descriptor == "Landroid/graphics/Typeface;"
-        && field.type_descriptor == "Landroid/graphics/Typeface;"
-    {
-        let reference = match field.name.as_str() {
-            "DEFAULT" => Some("Landroid/graphics/Typeface;:family/sans-serif:style/0"),
-            "DEFAULT_BOLD" => Some("Landroid/graphics/Typeface;:family/sans-serif:style/1"),
-            "SANS_SERIF" => Some("Landroid/graphics/Typeface;:family/sans-serif:style/0"),
-            "SERIF" => Some("Landroid/graphics/Typeface;:family/serif:style/0"),
-            "MONOSPACE" => Some("Landroid/graphics/Typeface;:family/monospace:style/0"),
-            _ => None,
+    if let Some(value) = FrameworkRegistry::global().static_field(
+        field.class_descriptor.as_str(),
+        field.name.as_str(),
+        field.type_descriptor.as_str(),
+    ) {
+        return match value {
+            StaticFieldValue::Int(v) => Some(DexValue::Int(v)),
+            StaticFieldValue::Long(v) => Some(DexValue::Long(v)),
+            StaticFieldValue::Float(v) => Some(DexValue::Float(v)),
+            StaticFieldValue::Double(v) => Some(DexValue::Long(v.to_bits() as i64)),
+            StaticFieldValue::Str(s) => Some(DexValue::String(std::rc::Rc::from(s))),
+            StaticFieldValue::Null => Some(DexValue::Null),
+            StaticFieldValue::Dynamic(getter) => {
+                let context = FrameworkFieldContext::new(DisplaySize::default());
+                getter(&context)
+            }
         };
-        if let Some(reference) = reference {
-            return Some(DexValue::Reference(std::rc::Rc::from(reference.to_owned())));
-        }
     }
 
     // cite: libcore Boolean.java#TYPE
@@ -1080,97 +1011,6 @@ pub(in crate::dex_run) fn bootstrap_static_field(field: &DexFieldId) -> Option<D
         return Some(value);
     }
 
-    if let Some(value) = bootstrap_enum_static_field(
-        field,
-        "Landroid/graphics/Path$FillType;",
-        &["WINDING", "EVEN_ODD", "INVERSE_WINDING", "INVERSE_EVEN_ODD"],
-    ) {
-        return Some(value);
-    }
-
-    if let Some(value) =
-        bootstrap_enum_static_field(field, "Landroid/graphics/Path$Direction;", &["CW", "CCW"])
-    {
-        return Some(value);
-    }
-
-    if let Some(value) = bootstrap_enum_static_field(
-        field,
-        "Landroid/graphics/Path$Op;",
-        &[
-            "DIFFERENCE",
-            "INTERSECT",
-            "UNION",
-            "XOR",
-            "REVERSE_DIFFERENCE",
-        ],
-    ) {
-        return Some(value);
-    }
-
-    if let Some(value) = bootstrap_enum_static_field(
-        field,
-        "Landroid/graphics/Paint$Style;",
-        &["FILL", "STROKE", "FILL_AND_STROKE"],
-    ) {
-        return Some(value);
-    }
-
-    if let Some(value) = bootstrap_enum_static_field(
-        field,
-        "Landroid/widget/ImageView$ScaleType;",
-        &[
-            "MATRIX",
-            "FIT_XY",
-            "FIT_START",
-            "FIT_CENTER",
-            "FIT_END",
-            "CENTER",
-            "CENTER_CROP",
-            "CENTER_INSIDE",
-        ],
-    ) {
-        return Some(value);
-    }
-
-    if let Some(value) = bootstrap_enum_static_field(
-        field,
-        "Landroid/graphics/Region$Op;",
-        &[
-            "DIFFERENCE",
-            "INTERSECT",
-            "UNION",
-            "XOR",
-            "REVERSE_DIFFERENCE",
-            "REPLACE",
-        ],
-    ) {
-        return Some(value);
-    }
-
-    if let Some(value) = bootstrap_enum_static_field(
-        field,
-        "Landroid/graphics/Bitmap$Config;",
-        &[
-            "ALPHA_8",
-            "RGB_565",
-            "ARGB_4444",
-            "ARGB_8888",
-            "RGBA_F16",
-            "HARDWARE",
-        ],
-    ) {
-        return Some(value);
-    }
-
-    if let Some(value) = bootstrap_enum_static_field(
-        field,
-        "Landroid/text/Layout$Alignment;",
-        &["ALIGN_NORMAL", "ALIGN_OPPOSITE", "ALIGN_CENTER"],
-    ) {
-        return Some(value);
-    }
-
     // cite: libcore ZoneOffset.java#UTC, MIN, MAX
     if field.class_descriptor == "Ljava/time/ZoneOffset;"
         && field.type_descriptor == "Ljava/time/ZoneOffset;"
@@ -1201,90 +1041,6 @@ pub(in crate::dex_run) fn bootstrap_static_field(field: &DexFieldId) -> Option<D
         return Some(DexValue::Reference(std::rc::Rc::from(format!(
             "Ljava/time/LocalTime;:{payload}"
         ))));
-    }
-
-    if field.class_descriptor == "Landroid/text/TextDirectionHeuristics;"
-        && field.type_descriptor == "Landroid/text/TextDirectionHeuristic;"
-        && matches!(
-            field.name.as_str(),
-            "LTR" | "RTL" | "FIRSTSTRONG_LTR" | "FIRSTSTRONG_RTL" | "ANYRTL_LTR" | "LOCALE"
-        )
-    {
-        return Some(DexValue::Reference(std::rc::Rc::from(format!(
-            "Landroid/text/TextDirectionHeuristics;.{}",
-            field.name
-        ))));
-    }
-
-    if let Some(value) = bootstrap_enum_static_field(
-        field,
-        "Landroid/text/TextUtils$TruncateAt;",
-        &["START", "MIDDLE", "END", "MARQUEE", "END_SMALL"],
-    ) {
-        return Some(value);
-    }
-
-    if let Some(value) = bootstrap_enum_static_field(
-        field,
-        "Landroid/graphics/BlendMode;",
-        &[
-            "CLEAR",
-            "COLOR",
-            "COLOR_BURN",
-            "COLOR_DODGE",
-            "DARKEN",
-            "DIFFERENCE",
-            "DST",
-            "DST_ATOP",
-            "DST_IN",
-            "DST_OUT",
-            "DST_OVER",
-            "EXCLUSION",
-            "HARD_LIGHT",
-            "HUE",
-            "LIGHTEN",
-            "LUMINOSITY",
-            "MODULATE",
-            "MULTIPLY",
-            "OVERLAY",
-            "PLUS",
-            "SATURATION",
-            "SCREEN",
-            "SOFT_LIGHT",
-            "SRC",
-            "SRC_ATOP",
-            "SRC_IN",
-            "SRC_OUT",
-            "SRC_OVER",
-            "XOR",
-        ],
-    ) {
-        return Some(value);
-    }
-
-    if let Some(value) = bootstrap_enum_static_field(
-        field,
-        "Landroid/graphics/ColorSpace$Named;",
-        &[
-            "SRGB",
-            "LINEAR_SRGB",
-            "EXTENDED_SRGB",
-            "LINEAR_EXTENDED_SRGB",
-            "BT709",
-            "BT2020",
-            "DCI_P3",
-            "DISPLAY_P3",
-            "NTSC_1953",
-            "SMPTE_C",
-            "ADOBE_RGB",
-            "PRO_PHOTO_RGB",
-            "ACES",
-            "ACESCG",
-            "CIE_XYZ",
-            "CIE_LAB",
-        ],
-    ) {
-        return Some(value);
     }
 
     if field.class_descriptor == "Ljava/math/MathContext;"

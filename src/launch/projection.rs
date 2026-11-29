@@ -1880,8 +1880,27 @@ fn load_activity_image_resource(
     resource_id: u32,
     theme: &layout_render::LayoutTheme,
 ) -> Result<host_window::ActivityImage> {
+    load_activity_image_resource_with_strict(
+        apk_path,
+        resource_id,
+        theme,
+        crate::missing::strict_enabled(),
+    )
+}
+
+fn load_activity_image_resource_with_strict(
+    apk_path: &Path,
+    resource_id: u32,
+    theme: &layout_render::LayoutTheme,
+    strict: bool,
+) -> Result<host_window::ActivityImage> {
     if android_framework::is_framework_package_resource_id(resource_id) {
         // cite: frameworks-base ResourcesImpl.java#loadDrawable, loadDrawableForCookie
+        if strict {
+            return Err(WinedroidError::new(format!(
+                "framework drawable resource 0x{resource_id:08x} is not bundled with the app\nnext missing primitive: framework drawable resource loading"
+            )));
+        }
         return Ok(missing_framework_drawable_image(resource_id, theme));
     }
 
@@ -1935,7 +1954,7 @@ mod tests {
     use std::path::Path;
 
     use super::{
-        activity_image, android_touch_coordinate_y, load_activity_image_resource,
+        activity_image, android_touch_coordinate_y, load_activity_image_resource_with_strict,
         preference_row_image,
     };
 
@@ -1997,13 +2016,14 @@ mod tests {
     // cite: frameworks-base ResourcesImpl.java#loadDrawable, loadDrawableForCookie
     #[test]
     fn resources_impl_unavailable_framework_drawable_is_an_explicit_error() {
-        let error = load_activity_image_resource(
+        let error = load_activity_image_resource_with_strict(
             Path::new("/unused.apk"),
             0x0108_0000,
             &crate::layout_render::LayoutTheme {
                 styles: Vec::new(),
                 config: crate::resource_table::ResourceResolutionConfig::default(),
             },
+            true,
         )
         .expect_err("unavailable framework drawable should fail");
 

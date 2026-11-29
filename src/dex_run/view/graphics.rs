@@ -209,6 +209,7 @@ impl DexProgram {
             DexValue::Object(_) | DexValue::Reference(_) => self
                 .runtime
                 .borrow()
+                .heap
                 .array_entries
                 .get_by_value(&invocation.arguments[1])?
                 .to_dex_values(),
@@ -231,6 +232,7 @@ impl DexProgram {
             .and_then(|state_array| {
                 self.runtime
                     .borrow()
+                    .heap
                     .array_entries
                     .get_by_value(&state_array)
                     .map(RuntimeArray::to_dex_values)
@@ -331,6 +333,8 @@ impl DexProgram {
         let matrix_key = map_identity_key(&invocation.arguments[0]);
         self.runtime
             .borrow_mut()
+            .framework
+            .graphics
             .matrix_values
             .insert(matrix_key, AndroidMatrixState::identity());
 
@@ -455,12 +459,17 @@ impl DexProgram {
         let dx = canvas_float_argument(&invocation.arguments[1])?;
         let dy = canvas_float_argument(&invocation.arguments[2])?;
         let matrix_key = map_identity_key(&invocation.arguments[0]);
-        self.runtime.borrow_mut().matrix_values.insert(
-            matrix_key,
-            AndroidMatrixState {
-                values: [1.0, 0.0, dx, 0.0, 1.0, dy, 0.0, 0.0, 1.0],
-            },
-        );
+        self.runtime
+            .borrow_mut()
+            .framework
+            .graphics
+            .matrix_values
+            .insert(
+                matrix_key,
+                AndroidMatrixState {
+                    values: [1.0, 0.0, dx, 0.0, 1.0, dy, 0.0, 0.0, 1.0],
+                },
+            );
 
         Some(())
     }
@@ -477,6 +486,8 @@ impl DexProgram {
         let matrix_key = map_identity_key(&invocation.arguments[0]);
         self.runtime
             .borrow_mut()
+            .framework
+            .graphics
             .matrix_values
             .insert(matrix_key, AndroidMatrixState::identity());
 
@@ -498,6 +509,7 @@ impl DexProgram {
         let source = self
             .runtime
             .borrow()
+            .heap
             .array_entries
             .get_by_value(&invocation.arguments[1])?
             .to_dex_values();
@@ -517,6 +529,8 @@ impl DexProgram {
         let matrix_key = map_identity_key(&invocation.arguments[0]);
         self.runtime
             .borrow_mut()
+            .framework
+            .graphics
             .matrix_values
             .insert(matrix_key, AndroidMatrixState { values });
 
@@ -539,6 +553,8 @@ impl DexProgram {
         let matrix = self
             .runtime
             .borrow()
+            .framework
+            .graphics
             .matrix_values
             .get(&matrix_key)
             .cloned()
@@ -547,7 +563,7 @@ impl DexProgram {
 
         let path_key = map_identity_key(&invocation.arguments[0]);
         let mut runtime = self.runtime.borrow_mut();
-        let Some(ops) = runtime.path_ops.get_mut(&path_key) else {
+        let Some(ops) = runtime.framework.graphics.path_ops.get_mut(&path_key) else {
             return Some(());
         };
         for op in ops.iter_mut() {
@@ -574,6 +590,8 @@ impl DexProgram {
         let values = self
             .runtime
             .borrow()
+            .framework
+            .graphics
             .matrix_values
             .get(&matrix_key)
             .cloned()
@@ -581,6 +599,7 @@ impl DexProgram {
             .values;
         let mut runtime = self.runtime.borrow_mut();
         let target_len = runtime
+            .heap
             .array_entries
             .get_by_value(&invocation.arguments[1])?
             .len();
@@ -589,7 +608,7 @@ impl DexProgram {
         }
 
         for (index, value) in values.iter().copied().enumerate() {
-            if !runtime.array_entries.set_value_for_array(
+            if !runtime.heap.array_entries.set_value_for_array(
                 &invocation.arguments[1],
                 index,
                 DexValue::Float(value),
@@ -640,7 +659,14 @@ impl DexProgram {
             visited.push(key.clone());
             dx = dx.saturating_add(self.read_view_bound(&value, "left"));
             dy = dy.saturating_add(self.read_view_bound(&value, "top"));
-            current = self.runtime.borrow().view_parents.get(&key).cloned();
+            current = self
+                .runtime
+                .borrow()
+                .framework
+                .view
+                .view_parents
+                .get(&key)
+                .cloned();
         }
 
         (dx, dy)
@@ -650,6 +676,8 @@ impl DexProgram {
         let matrix_key = map_identity_key(matrix);
         let mut runtime = self.runtime.borrow_mut();
         let matrix = runtime
+            .framework
+            .graphics
             .matrix_values
             .entry(matrix_key)
             .or_insert_with(AndroidMatrixState::identity);
@@ -717,6 +745,8 @@ impl DexProgram {
         let ops = self
             .runtime
             .borrow()
+            .framework
+            .graphics
             .path_ops
             .get(&map_identity_key(&invocation.arguments[0]))
             .cloned()
@@ -839,6 +869,8 @@ impl DexProgram {
         let is_empty = self
             .runtime
             .borrow()
+            .framework
+            .graphics
             .path_ops
             .get(&map_identity_key(&invocation.arguments[0]))
             .is_none_or(Vec::is_empty);
@@ -857,6 +889,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .graphics
             .path_ops
             .remove(&map_identity_key(&invocation.arguments[0]));
 
@@ -876,6 +910,8 @@ impl DexProgram {
         let y = canvas_float_argument(&invocation.arguments[2])?;
         self.runtime
             .borrow_mut()
+            .framework
+            .graphics
             .path_ops
             .entry(map_identity_key(&invocation.arguments[0]))
             .or_default()
@@ -897,6 +933,8 @@ impl DexProgram {
         let y = canvas_float_argument(&invocation.arguments[2])?;
         self.runtime
             .borrow_mut()
+            .framework
+            .graphics
             .path_ops
             .entry(map_identity_key(&invocation.arguments[0]))
             .or_default()
@@ -918,6 +956,8 @@ impl DexProgram {
         let dy = canvas_float_argument(&invocation.arguments[2])?;
         self.runtime
             .borrow_mut()
+            .framework
+            .graphics
             .path_ops
             .entry(map_identity_key(&invocation.arguments[0]))
             .or_default()
@@ -941,6 +981,8 @@ impl DexProgram {
         let y2 = canvas_float_argument(&invocation.arguments[4])?;
         self.runtime
             .borrow_mut()
+            .framework
+            .graphics
             .path_ops
             .entry(map_identity_key(&invocation.arguments[0]))
             .or_default()
@@ -988,6 +1030,8 @@ impl DexProgram {
         };
         self.runtime
             .borrow_mut()
+            .framework
+            .graphics
             .path_ops
             .entry(map_identity_key(&invocation.arguments[0]))
             .or_default()
@@ -1012,6 +1056,8 @@ impl DexProgram {
         let [left, top, right, bottom] = self.rectf_components(&invocation.arguments[1])?;
         self.runtime
             .borrow_mut()
+            .framework
+            .graphics
             .path_ops
             .entry(map_identity_key(&invocation.arguments[0]))
             .or_default()
@@ -1060,8 +1106,16 @@ impl DexProgram {
         let (left, right) = {
             let runtime = self.runtime.borrow();
             (
-                runtime.path_ops.get(&left_key).cloned().unwrap_or_default(),
                 runtime
+                    .framework
+                    .graphics
+                    .path_ops
+                    .get(&left_key)
+                    .cloned()
+                    .unwrap_or_default(),
+                runtime
+                    .framework
+                    .graphics
                     .path_ops
                     .get(&right_key)
                     .cloned()
@@ -1069,10 +1123,15 @@ impl DexProgram {
             )
         };
 
-        self.runtime.borrow_mut().path_ops.insert(
-            map_identity_key(&invocation.arguments[0]),
-            vec![PathOp::BooleanOp { left, right, op }],
-        );
+        self.runtime
+            .borrow_mut()
+            .framework
+            .graphics
+            .path_ops
+            .insert(
+                map_identity_key(&invocation.arguments[0]),
+                vec![PathOp::BooleanOp { left, right, op }],
+            );
 
         Some(1)
     }
@@ -1093,6 +1152,7 @@ impl DexProgram {
         let radii_values = self
             .runtime
             .borrow()
+            .heap
             .array_entries
             .get_by_value(&invocation.arguments[2])?
             .to_dex_values();
@@ -1109,6 +1169,8 @@ impl DexProgram {
         let [left, top, right, bottom] = self.rectf_components(&invocation.arguments[1])?;
         self.runtime
             .borrow_mut()
+            .framework
+            .graphics
             .path_ops
             .entry(map_identity_key(&invocation.arguments[0]))
             .or_default()
@@ -1135,6 +1197,8 @@ impl DexProgram {
 
         self.runtime
             .borrow_mut()
+            .framework
+            .graphics
             .path_ops
             .entry(map_identity_key(&invocation.arguments[0]))
             .or_default()
@@ -1294,6 +1358,8 @@ impl DexProgram {
         let draw_ops = self
             .runtime
             .borrow()
+            .framework
+            .graphics
             .canvas_draw_ops
             .get_value(&canvas)
             .cloned()
@@ -1302,9 +1368,13 @@ impl DexProgram {
         {
             let mut runtime = self.runtime.borrow_mut();
             runtime
+                .framework
+                .graphics
                 .render_node_draw_ops
                 .insert_value(&invocation.arguments[0], draw_ops);
             *runtime
+                .framework
+                .graphics
                 .render_node_generations
                 .entry_or_insert_value(&invocation.arguments[0], 0) += 1;
         }
@@ -1331,9 +1401,13 @@ impl DexProgram {
 
         let mut runtime = self.runtime.borrow_mut();
         runtime
+            .framework
+            .graphics
             .render_node_draw_ops
             .remove_value(&invocation.arguments[0]);
         runtime
+            .framework
+            .graphics
             .render_node_generations
             .remove_value(&invocation.arguments[0]);
 
@@ -1356,6 +1430,8 @@ impl DexProgram {
         Some(i32::from(
             self.runtime
                 .borrow()
+                .framework
+                .graphics
                 .render_node_draw_ops
                 .contains_value(&invocation.arguments[0]),
         ))
@@ -1461,6 +1537,8 @@ impl DexProgram {
         let matrix_key = map_identity_key(&invocation.arguments[1]);
         self.runtime
             .borrow_mut()
+            .framework
+            .graphics
             .matrix_values
             .insert(matrix_key, AndroidMatrixState::identity());
 
@@ -2195,12 +2273,22 @@ impl DexProgram {
             return None;
         }
 
-        self.write_stored_instance_field(
+        if !self.write_stored_instance_field(
             &invocation.arguments[0],
             &canvas_bitmap_field(),
             invocation.arguments[1].clone(),
-        )
-        .then_some(())
+        ) {
+            return None;
+        }
+        let bitmap_key = map_identity_key(&invocation.arguments[1]);
+        let owner_key = map_identity_key(&invocation.arguments[0]);
+        self.runtime
+            .borrow_mut()
+            .framework
+            .graphics
+            .bitmap_canvas_owners
+            .insert(bitmap_key, owner_key);
+        Some(())
     }
 
     pub(in crate::dex_run) fn canvas_scale(&self, invocation: &DexInvocation) -> Option<()> {
@@ -2441,6 +2529,8 @@ impl DexProgram {
     fn current_path_ops(&self, path: &DexValue) -> Vec<PathOp> {
         self.runtime
             .borrow()
+            .framework
+            .graphics
             .path_ops
             .get(&map_identity_key(path))
             .cloned()
@@ -2715,8 +2805,10 @@ impl DexProgram {
         let op = self.snapshot_canvas_draw_op_paint(op);
         let canvas_key = map_identity_key(canvas);
         let mut runtime = self.runtime.borrow_mut();
-        runtime.active_canvas_key = Some(canvas_key);
+        runtime.framework.graphics.active_canvas_key = Some(canvas_key);
         runtime
+            .framework
+            .graphics
             .canvas_draw_ops
             .entry_or_default_value(canvas)
             .push(op);
@@ -3128,6 +3220,8 @@ impl DexProgram {
         let ops = self
             .runtime
             .borrow()
+            .framework
+            .graphics
             .path_ops
             .get(&map_identity_key(&invocation.arguments[1]))
             .cloned()
@@ -3141,6 +3235,8 @@ impl DexProgram {
         let path_copy = self.allocate_object("Landroid/graphics/Path;".to_owned());
         self.runtime
             .borrow_mut()
+            .framework
+            .graphics
             .path_ops
             .insert(map_identity_key(&path_copy), ops);
 

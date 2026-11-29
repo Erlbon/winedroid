@@ -1,3 +1,5 @@
+use crate::framework::{FrameworkNewInstanceKind, FrameworkRegistry};
+
 use super::{JAVA_ACC_ABSTRACT, JAVA_ACC_FINAL, JAVA_ACC_INTERFACE, JAVA_ACC_PUBLIC};
 
 pub(super) fn bootstrap_method_return_descriptor(
@@ -13,21 +15,30 @@ pub(super) fn bootstrap_method_return_descriptor(
     }
 }
 
-pub(super) fn is_bootstrap_class_descriptor(class_descriptor: &str) -> bool {
-    class_descriptor == "Ljava/lang/Object;"
-        || class_descriptor.starts_with('[')
-        || bootstrap_superclass_descriptor(class_descriptor).is_some()
-        || is_bootstrap_interface_descriptor(class_descriptor)
-        || bootstrap_new_instance_kind(class_descriptor).is_some()
+pub(super) fn is_legacy_bootstrap_class_descriptor(class_descriptor: &str) -> bool {
+    legacy_bootstrap_superclass_descriptor(class_descriptor).is_some()
+        || legacy_is_bootstrap_interface_descriptor(class_descriptor)
+        || legacy_bootstrap_new_instance_kind(class_descriptor).is_some()
         || matches!(
             class_descriptor,
             "Landroid/os/Build$VERSION;" | "Lsun/misc/Unsafe;"
         )
 }
 
+pub(super) fn is_bootstrap_class_descriptor(class_descriptor: &str) -> bool {
+    class_descriptor == "Ljava/lang/Object;"
+        || class_descriptor.starts_with('[')
+        || FrameworkRegistry::global().is_framework_class(class_descriptor)
+        || is_legacy_bootstrap_class_descriptor(class_descriptor)
+}
+
 pub(super) fn bootstrap_class_modifiers(class_descriptor: &str) -> u32 {
     if class_descriptor.starts_with('[') || is_primitive_descriptor(class_descriptor) {
         return JAVA_ACC_PUBLIC | JAVA_ACC_FINAL | JAVA_ACC_ABSTRACT;
+    }
+
+    if let Some(modifiers) = FrameworkRegistry::global().modifiers(class_descriptor) {
+        return modifiers;
     }
 
     if is_bootstrap_interface_descriptor(class_descriptor) {
@@ -51,10 +62,31 @@ pub(super) enum BootstrapNewInstanceKind {
     PublicZeroArgumentConstructor,
 }
 
+impl From<FrameworkNewInstanceKind> for BootstrapNewInstanceKind {
+    fn from(kind: FrameworkNewInstanceKind) -> Self {
+        match kind {
+            FrameworkNewInstanceKind::Abstract => Self::Abstract,
+            FrameworkNewInstanceKind::MissingZeroArgumentConstructor => {
+                Self::MissingZeroArgumentConstructor
+            }
+            FrameworkNewInstanceKind::PublicZeroArgumentConstructor => {
+                Self::PublicZeroArgumentConstructor
+            }
+        }
+    }
+}
+
 pub(super) fn bootstrap_new_instance_kind(
     class_descriptor: &str,
 ) -> Option<BootstrapNewInstanceKind> {
-    if is_bootstrap_interface_descriptor(class_descriptor) {
+    if let Some(kind) = FrameworkRegistry::global().new_instance_kind(class_descriptor) {
+        return Some(kind.into());
+    }
+    legacy_bootstrap_new_instance_kind(class_descriptor)
+}
+
+fn legacy_bootstrap_new_instance_kind(class_descriptor: &str) -> Option<BootstrapNewInstanceKind> {
+    if legacy_is_bootstrap_interface_descriptor(class_descriptor) {
         return Some(BootstrapNewInstanceKind::Abstract);
     }
 
@@ -66,9 +98,6 @@ pub(super) fn bootstrap_new_instance_kind(
     // cite: libcore AbstractSet.java#AbstractSet
     // cite: libcore AbstractMap.java#AbstractMap
     // cite: libcore AbstractQueue.java#AbstractQueue
-    // cite: frameworks-base CharacterStyle.java#CharacterStyle
-    // cite: frameworks-base MetricAffectingSpan.java#MetricAffectingSpan
-    // cite: frameworks-base ReplacementSpan.java#ReplacementSpan
     // cite: frameworks-base AutofillManager.java#AutofillCallback
     if matches!(
         class_descriptor,
@@ -80,9 +109,6 @@ pub(super) fn bootstrap_new_instance_kind(
             | "Ljava/util/AbstractSet;"
             | "Ljava/util/AbstractMap;"
             | "Ljava/util/AbstractQueue;"
-            | "Landroid/text/style/CharacterStyle;"
-            | "Landroid/text/style/MetricAffectingSpan;"
-            | "Landroid/text/style/ReplacementSpan;"
             | "Landroid/view/autofill/AutofillManager$AutofillCallback;"
     ) {
         return Some(BootstrapNewInstanceKind::Abstract);
@@ -138,11 +164,6 @@ pub(super) fn bootstrap_new_instance_kind(
             | "Ljava/util/concurrent/atomic/AtomicBoolean;"
             | "Ljava/util/concurrent/atomic/AtomicInteger;"
             | "Ljava/util/concurrent/atomic/AtomicReference;"
-            | "Landroid/graphics/Rect;"
-            | "Landroid/graphics/RectF;"
-            | "Landroid/graphics/Matrix;"
-            | "Landroid/graphics/Paint;"
-            | "Landroid/graphics/Point;"
             | "Lorg/xml/sax/helpers/DefaultHandler;"
     ) {
         return Some(BootstrapNewInstanceKind::PublicZeroArgumentConstructor);
@@ -156,6 +177,14 @@ pub(super) fn bootstrap_superclass_descriptor(class_descriptor: &str) -> Option<
         return Some("Ljava/lang/Object;");
     }
 
+    if let Some(spec) = FrameworkRegistry::global().class(class_descriptor) {
+        return spec.superclass;
+    }
+
+    legacy_bootstrap_superclass_descriptor(class_descriptor)
+}
+
+fn legacy_bootstrap_superclass_descriptor(class_descriptor: &str) -> Option<&'static str> {
     match class_descriptor {
         "Ljava/lang/Object;" => None,
         // cite: frameworks-base AutofillManager.java#AutofillCallback
@@ -174,21 +203,11 @@ pub(super) fn bootstrap_superclass_descriptor(class_descriptor: &str) -> Option<
         // cite: libcore Date.java#Date
         // cite: libcore Random.java#Random
         // cite: libcore AtomicReference.java#AtomicReference
-        // cite: frameworks-base Matrix.java#Matrix
-        // cite: frameworks-base Paint.java#Paint
-        // cite: frameworks-base Point.java#Point
-        // cite: frameworks-base Rect.java#Rect
-        // cite: frameworks-base RectF.java#RectF
         // cite: libcore DefaultHandler.java#DefaultHandler
         "Ljava/lang/ThreadLocal;"
         | "Ljava/util/Date;"
         | "Ljava/util/Random;"
         | "Ljava/util/concurrent/atomic/AtomicReference;"
-        | "Landroid/graphics/Matrix;"
-        | "Landroid/graphics/Paint;"
-        | "Landroid/graphics/Point;"
-        | "Landroid/graphics/Rect;"
-        | "Landroid/graphics/RectF;"
         | "Lorg/xml/sax/helpers/DefaultHandler;" => Some("Ljava/lang/Object;"),
         // cite: libcore ByteArrayOutputStream.java#ByteArrayOutputStream
         "Ljava/io/ByteArrayOutputStream;" => Some("Ljava/io/OutputStream;"),
@@ -219,18 +238,6 @@ pub(super) fn bootstrap_superclass_descriptor(class_descriptor: &str) -> Option<
         "Ljava/lang/IllegalArgumentException;" => Some("Ljava/lang/RuntimeException;"),
         // cite: libcore UnsupportedOperationException.java#UnsupportedOperationException
         "Ljava/lang/UnsupportedOperationException;" => Some("Ljava/lang/RuntimeException;"),
-        // cite: frameworks-base SQLiteException.java#SQLiteException
-        "Landroid/database/sqlite/SQLiteException;" => Some("Landroid/database/SQLException;"),
-        // cite: frameworks-base SQLException.java#SQLException
-        "Landroid/database/SQLException;" => Some("Ljava/lang/RuntimeException;"),
-        // cite: frameworks-base SQLiteCursor.java#SQLiteCursor
-        "Landroid/database/sqlite/SQLiteCursor;" => {
-            Some("Landroid/database/AbstractWindowedCursor;")
-        }
-        // cite: frameworks-base AbstractWindowedCursor.java#AbstractWindowedCursor
-        "Landroid/database/AbstractWindowedCursor;" => Some("Landroid/database/AbstractCursor;"),
-        // cite: frameworks-base AbstractCursor.java#AbstractCursor
-        "Landroid/database/AbstractCursor;" => Some("Ljava/lang/Object;"),
         "Ljava/util/concurrent/CancellationException;" => Some("Ljava/lang/IllegalStateException;"),
         // cite: libcore ExecutionException.java#ExecutionException
         "Ljava/util/concurrent/ExecutionException;" => Some("Ljava/lang/Exception;"),
@@ -259,19 +266,10 @@ pub(super) fn bootstrap_superclass_descriptor(class_descriptor: &str) -> Option<
         "Landroid/content/ClipboardManager;" => Some("Landroid/text/ClipboardManager;"),
         // cite: frameworks-base ClipboardManager.java#ClipboardManager
         "Landroid/text/ClipboardManager;" => Some("Ljava/lang/Object;"),
-        "Landroid/graphics/RecordingCanvas;" => Some("Landroid/graphics/Canvas;"),
-        "Landroid/graphics/Canvas;" => Some("Ljava/lang/Object;"),
         // cite: frameworks-base WindowManagerImpl.java#WindowManagerImpl
         "Landroid/view/WindowManagerImpl;" => Some("Ljava/lang/Object;"),
-        // cite: frameworks-base BoringLayout.java#BoringLayout
-        "Landroid/text/BoringLayout;" => Some("Landroid/text/Layout;"),
-        // cite: frameworks-base Layout.java#Layout
-        "Landroid/text/Layout;" => Some("Ljava/lang/Object;"),
         // cite: frameworks-base DecorView.java#DecorView
         "Lcom/android/internal/policy/DecorView;" => Some("Landroid/widget/FrameLayout;"),
-        "Landroid/text/style/BackgroundColorSpan;" => Some("Landroid/text/style/CharacterStyle;"),
-        "Landroid/text/style/ForegroundColorSpan;" => Some("Landroid/text/style/CharacterStyle;"),
-        "Landroid/text/style/CharacterStyle;" => Some("Ljava/lang/Object;"),
         "Landroid/view/ContextThemeWrapper;" => Some("Landroid/content/ContextWrapper;"),
         "Landroid/view/View;" => Some("Ljava/lang/Object;"),
         "Landroid/view/ViewGroup;" => Some("Landroid/view/View;"),
@@ -287,12 +285,8 @@ pub(super) fn bootstrap_superclass_descriptor(class_descriptor: &str) -> Option<
         "Landroid/widget/HorizontalScrollView;" | "Landroid/widget/ScrollView;" => {
             Some("Landroid/widget/FrameLayout;")
         }
-        "Landroid/widget/TextView;" => Some("Landroid/view/View;"),
-        "Landroid/widget/Button;" | "Landroid/widget/EditText;" => {
-            Some("Landroid/widget/TextView;")
-        }
-        "Landroid/widget/ImageView;" | "Landroid/widget/Space;" => Some("Landroid/view/View;"),
-        "Landroid/widget/ImageButton;" => Some("Landroid/widget/ImageView;"),
+        "Landroid/widget/Button;" => Some("Landroid/widget/TextView;"),
+        "Landroid/widget/Space;" => Some("Landroid/view/View;"),
         "Ljava/util/ArrayList;" | "Ljava/util/Arrays$ArrayList;" => {
             Some("Ljava/util/AbstractList;")
         }
@@ -348,6 +342,9 @@ pub(super) fn bootstrap_direct_interface_descriptors(
     // cite: libcore Class.java#getInterfaces
     if class_descriptor.starts_with('[') {
         return &["Ljava/lang/Cloneable;", "Ljava/io/Serializable;"];
+    }
+    if let Some(interfaces) = FrameworkRegistry::global().direct_interfaces(class_descriptor) {
+        return interfaces;
     }
     match class_descriptor {
         // cite: libcore Class.java#Class
@@ -411,10 +408,6 @@ pub(super) fn bootstrap_direct_interface_descriptors(
         // cite: frameworks-base WindowManagerImpl.java#WindowManagerImpl
         "Landroid/view/WindowManagerImpl;" => &["Landroid/view/WindowManager;"],
         "Landroid/os/Bundle;" => &["Ljava/lang/Cloneable;", "Landroid/os/Parcelable;"],
-        // cite: frameworks-base AbstractCursor.java#AbstractCursor
-        "Landroid/database/AbstractCursor;" => &["Landroid/database/CrossProcessCursor;"],
-        // cite: frameworks-base CrossProcessCursor.java#CrossProcessCursor
-        "Landroid/database/CrossProcessCursor;" => &["Landroid/database/Cursor;"],
         // cite: frameworks-base OnBackAnimationCallback.java#OnBackAnimationCallback
         "Landroid/window/OnBackAnimationCallback;" => &["Landroid/window/OnBackInvokedCallback;"],
         _ => &[],
@@ -422,9 +415,24 @@ pub(super) fn bootstrap_direct_interface_descriptors(
 }
 
 pub(super) fn is_bootstrap_interface_descriptor(class_descriptor: &str) -> bool {
+    if FrameworkRegistry::global().is_framework_class(class_descriptor) {
+        return FrameworkRegistry::global().is_interface(class_descriptor);
+    }
+    legacy_is_bootstrap_interface_descriptor(class_descriptor)
+}
+
+fn legacy_is_bootstrap_interface_descriptor(class_descriptor: &str) -> bool {
     matches!(
         class_descriptor,
-        "Ljava/lang/CharSequence;"
+        // cite: libcore Appendable.java#Appendable
+        // cite: libcore AutoCloseable.java#AutoCloseable
+        // cite: libcore Closeable.java#Closeable
+        // cite: libcore Comparable.java#Comparable
+        "Ljava/lang/Appendable;"
+            | "Ljava/lang/AutoCloseable;"
+            | "Ljava/io/Closeable;"
+            | "Ljava/lang/Comparable;"
+            | "Ljava/lang/CharSequence;"
             | "Ljava/lang/Cloneable;"
             | "Ljava/io/Serializable;"
             | "Ljava/lang/Iterable;"
@@ -453,10 +461,6 @@ pub(super) fn is_bootstrap_interface_descriptor(class_descriptor: &str) -> bool 
             // cite: frameworks-base WindowManager.java#WindowManager
             | "Landroid/view/WindowManager;"
             | "Ljava/util/concurrent/locks/Lock;"
-            // cite: frameworks-base Cursor.java#Cursor
-            | "Landroid/database/Cursor;"
-            // cite: frameworks-base CrossProcessCursor.java#CrossProcessCursor
-            | "Landroid/database/CrossProcessCursor;"
             | "Landroid/os/Parcelable;"
     )
 }

@@ -1,0 +1,31 @@
+0    waittext "AC" 8000
+0    assert notext "Calculator"
+0    assert notext "com.darkempire78"
+300  tap 390:30
+300  waittext "Settings" 4000
+0    assert text "About"
+0    assert text "Clear History"
+300  tap 58:507
+300  assert notext "Settings"
+300  tap 58:406
+300  tap 361:608
+300  tap 159:406
+300  tap 361:709
+0    waitidle 3000
+0    assert text "15"
+300  tap text "AC"
+300  tap text "6"
+300  tap text "×"
+300  tap text "7"
+300  tap text "="
+0    waitidle 3000
+0    assert text "42"
+300  tap id menuButton
+300  waittext "About" 4000
+300  tap text "About"
+500  waittext "GitHub" 5000
+0    assert text "Version 3.2.0 (53)"
+0    assert notext "AC"
+300  tap id about_back_button
+500  waittext "AC" 5000
+0    assert notext "GitHub"

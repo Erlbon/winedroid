@@ -106,6 +106,8 @@ fn builtin_activity_lifecycle_callback_registration_returns_void() {
         program
             .runtime
             .borrow()
+            .framework
+            .app
             .activity_lifecycle_callbacks
             .get(&map_identity_key(&activity))
             .cloned(),
@@ -1982,6 +1984,8 @@ fn builtin_dialog_find_view_by_id_returns_registered_inflated_child() {
     program
         .runtime
         .borrow_mut()
+        .framework
+        .view
         .inflated_view_children
         .insert((map_identity_key(&dialog), 16908310), child.clone());
 
@@ -2036,6 +2040,8 @@ fn builtin_dialog_find_view_by_id_resolves_through_unshown_content_view() {
     program
         .runtime
         .borrow_mut()
+        .framework
+        .view
         .inflated_view_children
         .insert((map_identity_key(&root), 2131034134), child.clone());
 

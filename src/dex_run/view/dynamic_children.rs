@@ -42,6 +42,8 @@ impl DexProgram {
         let entries: Vec<(String, Vec<DexValue>)> = self
             .runtime
             .borrow()
+            .framework
+            .view
             .view_group_children
             .iter_other()
             .filter(|(_, children)| !children.is_empty())
@@ -126,6 +128,8 @@ impl DexProgram {
                 let click_id = dynamic_view_click_id(object.id);
                 self.runtime
                     .borrow_mut()
+                    .framework
+                    .view
                     .dynamic_view_click_targets
                     .insert(click_id, view.clone());
                 Some(click_id)
@@ -136,6 +140,8 @@ impl DexProgram {
         let child_refs = self
             .runtime
             .borrow()
+            .framework
+            .view
             .view_group_children
             .get(&map_identity_key(view))
             .cloned()
@@ -162,6 +168,8 @@ impl DexProgram {
     pub(in crate::dex_run) fn dynamic_view_click_target(&self, click_id: i32) -> Option<DexValue> {
         self.runtime
             .borrow()
+            .framework
+            .view
             .dynamic_view_click_targets
             .get(&click_id)
             .cloned()
