@@ -97,8 +97,11 @@ pub(super) struct DexRuntimeCaches {
     pub(super) field_inline_caches: Vec<Vec<Option<(u32, u16)>>>,
     pub(super) resolved_instance_fields: Vec<Vec<Option<Rc<ResolvedInstanceField>>>>,
     pub(super) resolved_static_fields: Vec<Vec<Option<Rc<ResolvedStaticField>>>>,
-    pub(super) strings: BTreeMap<StringIdKey, String>,
-    pub(super) type_descriptors: BTreeMap<TypeIdKey, String>,
+    pub(super) strings: Vec<Vec<Option<Rc<str>>>>,
+    pub(super) type_descriptors: Vec<Vec<Option<Rc<str>>>>,
+    pub(super) class_references: Vec<Vec<Option<Rc<str>>>>,
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    pub(super) type_layouts: Vec<Vec<Option<u32>>>,
     pub(super) resource_values: BTreeMap<u32, Option<ResourceValue>>,
     pub(super) resource_files: BTreeMap<u32, Option<ResourceFile>>,
     pub(super) exact_methods: BTreeMap<MethodLookupKey, Option<Rc<ResolvedMethod>>>,
@@ -114,6 +117,8 @@ pub(super) struct DexRuntimeCaches {
     pub(super) virtual_code_methods:
         crate::fxhash::FxHashMap<u64, crate::fxhash::FxHashSet<String>>,
     pub(super) direct_resolved_methods:
+        crate::fxhash::FxHashMap<u64, std::rc::Rc<super::ResolvedMethod>>,
+    pub(super) super_resolved_methods:
         crate::fxhash::FxHashMap<u64, std::rc::Rc<super::ResolvedMethod>>,
     pub(super) virtual_resolved_methods: crate::fxhash::FxHashMap<
         u64,
@@ -136,18 +141,6 @@ pub(super) struct DexRuntimeCaches {
 pub(super) struct CodeItemKey {
     pub(super) dex_file_index: usize,
     pub(super) code_offset: u32,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct StringIdKey {
-    pub(super) dex_file_index: usize,
-    pub(super) string_index: u32,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct TypeIdKey {
-    pub(super) dex_file_index: usize,
-    pub(super) type_index: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]

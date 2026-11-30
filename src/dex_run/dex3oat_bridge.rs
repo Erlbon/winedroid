@@ -315,15 +315,13 @@ impl<'a> Dex3oatBridge<'a> {
         kind: crate::dex_interpreter::DexInvokeKind,
         method_index: u32,
     ) -> bool {
-        if matches!(kind, crate::dex_interpreter::DexInvokeKind::Super) {
-            return false;
-        }
         let Ok(id) = self.program.method_id(self.dex_file_index, method_index) else {
             return false;
         };
         match kind {
             crate::dex_interpreter::DexInvokeKind::Static
-            | crate::dex_interpreter::DexInvokeKind::Direct => {
+            | crate::dex_interpreter::DexInvokeKind::Direct
+            | crate::dex_interpreter::DexInvokeKind::Super => {
                 if crate::framework::bootstrap::is_bootstrap_class_descriptor(&id.class_descriptor)
                 {
                     return false;
@@ -364,7 +362,6 @@ impl<'a> Dex3oatBridge<'a> {
                     | "Ljava/util/Arrays;"
                     | "Ljava/util/Collections;"
             ),
-            crate::dex_interpreter::DexInvokeKind::Super => false,
         }
     }
 

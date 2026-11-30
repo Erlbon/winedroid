@@ -570,12 +570,15 @@ fn resolve_fast_frame_builtin(method: &DexMethodId) -> CachedFastBuiltin {
         | ("Ljava/util/AbstractCollection;", "<init>", "()V")
         | ("Ljava/util/AbstractList;", "<init>", "()V")
         | ("Ljava/util/AbstractSet;", "<init>", "()V")
-        | ("Ljava/util/concurrent/locks/ReentrantLock;", "<init>", "()V" | "(Z)V")
-        | (
+        | ("Ljava/util/concurrent/locks/ReentrantLock;", "<init>", "()V" | "(Z)V") => {
+            CachedFastBuiltin::NoopVoid
+        }
+        // cite: libcore ReentrantLock.java#lock, unlock
+        (
             "Ljava/util/concurrent/locks/Lock;" | "Ljava/util/concurrent/locks/ReentrantLock;",
             "lock" | "unlock",
             "()V",
-        ) => CachedFastBuiltin::NoopVoid,
+        ) => CachedFastBuiltin::Func(fast_reentrant_lock_noop),
 
         // cite: libcore Object.java#equals
         ("Ljava/lang/Object;", "equals", "(Ljava/lang/Object;)Z") => {
@@ -1029,6 +1032,40 @@ fn resolve_fast_frame_builtin(method: &DexMethodId) -> CachedFastBuiltin {
         ) => CachedFastBuiltin::Func(fast_map_remove),
 
         _ => CachedFastBuiltin::None,
+    }
+}
+
+// cite: libcore ReentrantLock.java#lock, unlock
+fn fast_reentrant_lock_noop(
+    handler: &mut DexRunInvocationHandler<'_>,
+    frame: &DexFrame,
+    args: &[u16],
+    _kind: DexInvokeKind,
+) -> Result<Option<DexInvocationResult>> {
+    if args.len() != 1 {
+        return Ok(None);
+    }
+    let Some((tag, word)) = frame.read_tag_word(args[0]) else {
+        return Ok(None);
+    };
+    let is_reentrant_lock = match tag {
+        RegTag::Object => handler
+            .program
+            .runtime
+            .heap
+            .borrow()
+            .instance_fields
+            .object_class_rc(word)
+            .is_some_and(|desc| desc.as_ref() == "Ljava/util/concurrent/locks/ReentrantLock;"),
+        RegTag::Reference => frame
+            .read_boxed_str(args[0])
+            .is_some_and(|r| r.starts_with("Ljava/util/concurrent/locks/ReentrantLock;")),
+        _ => false,
+    };
+    if is_reentrant_lock {
+        Ok(Some(DexInvocationResult::Void))
+    } else {
+        Ok(None)
     }
 }
 

@@ -112,7 +112,24 @@ impl DexRunInvocationHandler<'_> {
                 return Ok(invocation_result_from_execution(result));
             }
         }
-        if !direct_kind {
+        if invocation.kind == DexInvokeKind::Super {
+            let cached = self
+                .program
+                .caches
+                .borrow()
+                .super_resolved_methods
+                .get(&method_key)
+                .cloned();
+            if let Some(resolved) = cached {
+                let result = self.program.execute_method(
+                    None,
+                    &resolved,
+                    Some(&invocation.arguments),
+                    self.depth + 1,
+                )?;
+                return Ok(invocation_result_from_execution(result));
+            }
+        } else if !direct_kind {
             let cached =
                 object_receiver_dispatch_descriptor(invocation).and_then(|receiver_descriptor| {
                     self.program
@@ -284,6 +301,13 @@ impl DexRunInvocationHandler<'_> {
                 .program
                 .resolve_exact_method_in_class_hierarchy(&method.class_descriptor, method)?
             {
+                if resolved.encoded_method.code_offset != 0 {
+                    self.program
+                        .caches
+                        .borrow_mut()
+                        .super_resolved_methods
+                        .insert(method_key, resolved.clone());
+                }
                 let result = self.program.execute_method(
                     None,
                     &resolved,
@@ -356,6 +380,27 @@ impl DexRunInvocationHandler<'_> {
                     if null_assert_shortcut_applies(&invocation, &resolved, arg_index)? {
                         return Ok(DexInvocationResult::Void);
                     }
+                }
+                let result = self.program.execute_method_from_invocation_frame(
+                    &resolved,
+                    &invocation,
+                    self.depth + 1,
+                )?;
+                return Ok(invocation_result_from_execution(result));
+            }
+        }
+
+        if invocation.kind() == DexInvokeKind::Super {
+            let cached = self
+                .program
+                .caches
+                .borrow()
+                .super_resolved_methods
+                .get(&method_key)
+                .cloned();
+            if let Some(resolved) = cached {
+                if resolved.encoded_method.code_offset == 0 || resolved.has_host_observer {
+                    return self.invoke(invocation.materialize()?);
                 }
                 let result = self.program.execute_method_from_invocation_frame(
                     &resolved,

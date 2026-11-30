@@ -6677,8 +6677,6 @@ fn build_object_function_ir(
                     let status = fb.inst_results(call)[0];
                     check_status(&mut fb, status, exit_block);
                 }
-                bb_objects_view = None;
-                bb_obj_hdr.clear();
             }
             ObjectOp::IputInt {
                 val,
@@ -6794,8 +6792,6 @@ fn build_object_function_ir(
                     let status = fb.inst_results(call)[0];
                     check_status(&mut fb, status, exit_block);
                 }
-                bb_objects_view = None;
-                bb_obj_hdr.clear();
             }
             ObjectOp::SgetInt {
                 dst, field_index, ..
@@ -7020,9 +7016,6 @@ fn build_object_function_ir(
                 let call = fb.ins().call(const_string_ref, &[env, d, sidx, pcv]);
                 let status = fb.inst_results(call)[0];
                 check_status(&mut fb, status, exit_block);
-                bb_objects_view = None;
-                bb_arrays_view = None;
-                bb_obj_hdr.clear();
             }
             ObjectOp::ConstClass {
                 dst, type_index, ..
@@ -7033,9 +7026,6 @@ fn build_object_function_ir(
                 let call = fb.ins().call(const_class_ref, &[env, d, t, pcv]);
                 let status = fb.inst_results(call)[0];
                 check_status(&mut fb, status, exit_block);
-                bb_objects_view = None;
-                bb_arrays_view = None;
-                bb_obj_hdr.clear();
             }
             ObjectOp::InstanceOf {
                 dst,

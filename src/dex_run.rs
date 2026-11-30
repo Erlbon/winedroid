@@ -1368,43 +1368,129 @@ impl DexProgram {
         None
     }
 
-    fn string_value(&self, dex_file_index: usize, string_index: u32) -> Result<String> {
-        let key = StringIdKey {
-            dex_file_index,
-            string_index,
-        };
-
-        if let Some(value) = self.caches.borrow().strings.get(&key).cloned() {
+    fn string_value(&self, dex_file_index: usize, string_index: u32) -> Result<Rc<str>> {
+        let index = string_index as usize;
+        if let Some(value) = self
+            .caches
+            .borrow()
+            .strings
+            .get(dex_file_index)
+            .and_then(|dex_strings| dex_strings.get(index))
+            .and_then(|entry| entry.as_ref())
+            .cloned()
+        {
             return Ok(value);
         }
 
-        let value = self.dex_files[dex_file_index]
-            .string(string_index)?
-            .to_owned();
-        self.caches.borrow_mut().strings.insert(key, value.clone());
+        let value: Rc<str> = Rc::from(self.dex_files[dex_file_index].string(string_index)?);
+        let mut caches = self.caches.borrow_mut();
+        if caches.strings.len() <= dex_file_index {
+            caches.strings.resize_with(dex_file_index + 1, Vec::new);
+        }
+        let dex_strings = &mut caches.strings[dex_file_index];
+        if dex_strings.len() <= index {
+            dex_strings.resize(index + 1, None);
+        }
+        dex_strings[index] = Some(Rc::clone(&value));
 
         Ok(value)
     }
 
-    fn type_descriptor_value(&self, dex_file_index: usize, type_index: u32) -> Result<String> {
-        let key = TypeIdKey {
-            dex_file_index,
-            type_index,
-        };
-
-        if let Some(value) = self.caches.borrow().type_descriptors.get(&key).cloned() {
+    fn type_descriptor_value(&self, dex_file_index: usize, type_index: u32) -> Result<Rc<str>> {
+        let index = type_index as usize;
+        if let Some(value) = self
+            .caches
+            .borrow()
+            .type_descriptors
+            .get(dex_file_index)
+            .and_then(|dex_types| dex_types.get(index))
+            .and_then(|entry| entry.as_ref())
+            .cloned()
+        {
             return Ok(value);
         }
 
-        let value = self.dex_files[dex_file_index]
-            .type_descriptor(type_index)?
-            .to_owned();
-        self.caches
-            .borrow_mut()
-            .type_descriptors
-            .insert(key, value.clone());
+        let value: Rc<str> = Rc::from(self.dex_files[dex_file_index].type_descriptor(type_index)?);
+        let mut caches = self.caches.borrow_mut();
+        if caches.type_descriptors.len() <= dex_file_index {
+            caches
+                .type_descriptors
+                .resize_with(dex_file_index + 1, Vec::new);
+        }
+        let dex_types = &mut caches.type_descriptors[dex_file_index];
+        if dex_types.len() <= index {
+            dex_types.resize(index + 1, None);
+        }
+        dex_types[index] = Some(Rc::clone(&value));
 
         Ok(value)
+    }
+
+    fn class_reference_value(&self, dex_file_index: usize, type_index: u32) -> Result<Rc<str>> {
+        let index = type_index as usize;
+        if let Some(value) = self
+            .caches
+            .borrow()
+            .class_references
+            .get(dex_file_index)
+            .and_then(|dex_classes| dex_classes.get(index))
+            .and_then(|entry| entry.as_ref())
+            .cloned()
+        {
+            return Ok(value);
+        }
+
+        let descriptor = self.type_descriptor_value(dex_file_index, type_index)?;
+        let value: Rc<str> = Rc::from(format!("Ljava/lang/Class;:{descriptor}"));
+        let mut caches = self.caches.borrow_mut();
+        if caches.class_references.len() <= dex_file_index {
+            caches
+                .class_references
+                .resize_with(dex_file_index + 1, Vec::new);
+        }
+        let dex_classes = &mut caches.class_references[dex_file_index];
+        if dex_classes.len() <= index {
+            dex_classes.resize(index + 1, None);
+        }
+        dex_classes[index] = Some(Rc::clone(&value));
+
+        Ok(value)
+    }
+
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    fn type_layout_index(&self, dex_file_index: usize, type_index: u32) -> Result<u32> {
+        let index = type_index as usize;
+        if let Some(layout) = self
+            .caches
+            .borrow()
+            .type_layouts
+            .get(dex_file_index)
+            .and_then(|dex_layouts| dex_layouts.get(index))
+            .and_then(|entry| *entry)
+        {
+            return Ok(layout);
+        }
+
+        let descriptor = self.type_descriptor_value(dex_file_index, type_index)?;
+        let layout = self
+            .runtime
+            .heap
+            .borrow_mut()
+            .instance_fields
+            .layout_index_for_class(&descriptor);
+        let mut caches = self.caches.borrow_mut();
+        if caches.type_layouts.len() <= dex_file_index {
+            caches
+                .type_layouts
+                .resize_with(dex_file_index + 1, Vec::new);
+        }
+        let dex_layouts = &mut caches.type_layouts[dex_file_index];
+        if dex_layouts.len() <= index {
+            dex_layouts.resize(index + 1, None);
+        }
+        dex_layouts[index] = Some(layout);
+
+        Ok(layout)
     }
 
     // cite: frameworks-base Resources.java#getIdentifier
@@ -1911,6 +1997,16 @@ impl DexProgram {
         if self.jit_cache.borrow().has_ready() {
             self.drain_background_jit_completions();
         }
+        if jit_sync_enabled() || jit_cgdiff_enabled() {
+            if let Some((compiled, meta)) = self.compile_object_for_code(resolved, code) {
+                *code.jit_obj.borrow_mut() = Some((compiled, meta));
+                code.jit_state.set(JIT_STATE_COMPILED_OBJ);
+                return self.execute_compiled_object_from_frame(resolved, code, invocation, depth);
+            }
+        } else if self.submit_object_for_code(resolved, code) {
+            code.jit_state.set(JIT_STATE_COMPILING);
+            return None;
+        }
         let all_int_args = invocation.argument_count() == code.ins_size as usize
             && (0..usize::from(code.ins_size))
                 .all(|index| invocation.read_int_argument(index).is_some());
@@ -1928,20 +2024,7 @@ impl DexProgram {
                     .map(Ok);
             }
         }
-        if jit_sync_enabled() || jit_cgdiff_enabled() {
-            if let Some((compiled, meta)) = self.compile_object_for_code(resolved, code) {
-                *code.jit_obj.borrow_mut() = Some((compiled, meta));
-                code.jit_state.set(JIT_STATE_COMPILED_OBJ);
-                return self.execute_compiled_object_from_frame(resolved, code, invocation, depth);
-            }
-            code.jit_state.set(JIT_STATE_UNSUPPORTED);
-            return None;
-        }
-        if self.submit_object_for_code(resolved, code) {
-            code.jit_state.set(JIT_STATE_COMPILING);
-        } else {
-            code.jit_state.set(JIT_STATE_UNSUPPORTED);
-        }
+        code.jit_state.set(JIT_STATE_UNSUPPORTED);
         None
     }
 
@@ -1957,6 +2040,24 @@ impl DexProgram {
     ) -> Option<Result<DexExecutionResult>> {
         if self.jit_cache.borrow().has_ready() {
             self.drain_background_jit_completions();
+        }
+        if crate::trace::enabled("dex3oat") {
+            dex3oat_bridge::probe_coverage(self, resolved, code, initial_arguments);
+        }
+        if jit_sync_enabled() || jit_cgdiff_enabled() {
+            if let Some((compiled, meta)) = self.compile_object_for_code(resolved, code) {
+                *code.jit_obj.borrow_mut() = Some((compiled, meta));
+                code.jit_state.set(JIT_STATE_COMPILED_OBJ);
+                return self.execute_compiled_object_values(
+                    resolved,
+                    code,
+                    initial_arguments,
+                    depth,
+                );
+            }
+        } else if self.submit_object_for_code(resolved, code) {
+            code.jit_state.set(JIT_STATE_COMPILING);
+            return None;
         }
         let all_int_args = match initial_arguments {
             Some(arguments) => {
@@ -1981,28 +2082,7 @@ impl DexProgram {
                     .map(Ok);
             }
         }
-        if crate::trace::enabled("dex3oat") {
-            dex3oat_bridge::probe_coverage(self, resolved, code, initial_arguments);
-        }
-        if jit_sync_enabled() || jit_cgdiff_enabled() {
-            if let Some((compiled, meta)) = self.compile_object_for_code(resolved, code) {
-                *code.jit_obj.borrow_mut() = Some((compiled, meta));
-                code.jit_state.set(JIT_STATE_COMPILED_OBJ);
-                return self.execute_compiled_object_values(
-                    resolved,
-                    code,
-                    initial_arguments,
-                    depth,
-                );
-            }
-            code.jit_state.set(JIT_STATE_UNSUPPORTED);
-            return None;
-        }
-        if self.submit_object_for_code(resolved, code) {
-            code.jit_state.set(JIT_STATE_COMPILING);
-        } else {
-            code.jit_state.set(JIT_STATE_UNSUPPORTED);
-        }
+        code.jit_state.set(JIT_STATE_UNSUPPORTED);
         None
     }
 
@@ -4279,7 +4359,13 @@ fn invoke_uncached_code_from_frame(
     if let Some(result) = invoke_frame_runtime_contract(handler, invocation, &method)? {
         return Ok(Some(result));
     }
-    if frame_invocation_requires_materialized_runtime_contract(&method.class_descriptor) {
+    let allow_guest_virtual_override = matches!(
+        invocation.kind(),
+        DexInvokeKind::Virtual | DexInvokeKind::Interface
+    ) && frame_virtual_call_may_dispatch_guest_dex(&method);
+    if frame_invocation_requires_materialized_runtime_contract(&method.class_descriptor)
+        && !allow_guest_virtual_override
+    {
         return Ok(None);
     }
 
@@ -4303,6 +4389,24 @@ fn invoke_uncached_code_from_frame(
             let Some(receiver_descriptor) = invocation.argument_class_descriptor(0)? else {
                 return Ok(None);
             };
+            if allow_guest_virtual_override {
+                if is_bootstrap_class_descriptor(receiver_descriptor) {
+                    return Ok(None);
+                }
+                if method.class_descriptor == "Ljava/lang/Object;" && method.name == "equals" {
+                    if let Some(&arg0) = invocation.argument_registers().first() {
+                        if let Some(obj_id) = invocation.frame().read_object_id(arg0) {
+                            let collections =
+                                handler.program.runtime.framework.collections.borrow();
+                            if collections.map_entries.contains_id(obj_id)
+                                || collections.list_entries.contains_id(obj_id)
+                            {
+                                return Ok(None);
+                            }
+                        }
+                    }
+                }
+            }
             let resolved = handler
                 .program
                 .resolve_exact_method_in_class_hierarchy(receiver_descriptor, &method)?;
@@ -4359,7 +4463,7 @@ fn invoke_resolved_code_from_frame(
                 receiver_descriptor,
                 &resolved,
                 Some(arg_index),
-                direct_kind,
+                invocation.kind(),
             );
             return Ok(Some(DexInvocationResult::Void));
         }
@@ -4371,7 +4475,7 @@ fn invoke_resolved_code_from_frame(
         receiver_descriptor,
         &resolved,
         null_assert_arg,
-        direct_kind,
+        invocation.kind(),
     );
     let result = handler.program.execute_method_from_invocation_frame(
         &resolved,
@@ -4387,30 +4491,40 @@ fn cache_resolved_frame_code_method(
     receiver_descriptor: Option<&str>,
     resolved: &Rc<ResolvedMethod>,
     null_assert_arg: Option<usize>,
-    direct_kind: bool,
+    kind: DexInvokeKind,
 ) {
-    if direct_kind {
-        let mut caches = handler.program.caches.borrow_mut();
-        caches.direct_code_methods.insert(method_key);
-        caches
-            .direct_resolved_methods
-            .insert(method_key, resolved.clone());
-        caches.null_assert_args.insert(method_key, null_assert_arg);
-        return;
-    }
-
-    if let Some(receiver_descriptor) = receiver_descriptor {
-        let mut caches = handler.program.caches.borrow_mut();
-        caches
-            .virtual_resolved_methods
-            .entry(method_key)
-            .or_default()
-            .insert(receiver_descriptor.to_owned(), resolved.clone());
-        caches
-            .virtual_code_methods
-            .entry(method_key)
-            .or_default()
-            .insert(receiver_descriptor.to_owned());
+    match kind {
+        DexInvokeKind::Static | DexInvokeKind::Direct => {
+            let mut caches = handler.program.caches.borrow_mut();
+            caches.direct_code_methods.insert(method_key);
+            caches
+                .direct_resolved_methods
+                .insert(method_key, resolved.clone());
+            caches.null_assert_args.insert(method_key, null_assert_arg);
+        }
+        DexInvokeKind::Super => {
+            handler
+                .program
+                .caches
+                .borrow_mut()
+                .super_resolved_methods
+                .insert(method_key, resolved.clone());
+        }
+        DexInvokeKind::Virtual | DexInvokeKind::Interface => {
+            if let Some(receiver_descriptor) = receiver_descriptor {
+                let mut caches = handler.program.caches.borrow_mut();
+                caches
+                    .virtual_resolved_methods
+                    .entry(method_key)
+                    .or_default()
+                    .insert(receiver_descriptor.to_owned(), resolved.clone());
+                caches
+                    .virtual_code_methods
+                    .entry(method_key)
+                    .or_default()
+                    .insert(receiver_descriptor.to_owned());
+            }
+        }
     }
 }
 
@@ -4478,6 +4592,19 @@ fn invoke_frame_runtime_contract(
     }
 
     Ok(None)
+}
+
+fn frame_virtual_call_may_dispatch_guest_dex(method: &DexMethodId) -> bool {
+    java_lang_object_virtual_method(method)
+        || java_collection_interface_method(method)
+        || matches!(
+            method.class_descriptor.as_str(),
+            "Ljava/lang/CharSequence;"
+                | "Ljava/lang/Comparable;"
+                | "Ljava/util/Comparator;"
+                | "Ljava/lang/Runnable;"
+                | "Ljava/util/concurrent/locks/Lock;"
+        )
 }
 
 fn frame_invocation_requires_materialized_runtime_contract(class_descriptor: &str) -> bool {
@@ -4611,6 +4738,37 @@ impl DexInvocationHandler for DexRunInvocationHandler<'_> {
             .and_then(|resolved| resolved.default_value.clone())
             .or_else(|| default_field_value(&field))
         {
+            if let DexValue::Object(obj) = &access.object {
+                let layout_and_class = {
+                    let heap = self.program.runtime.heap.borrow();
+                    heap.instance_fields
+                        .object_layout(obj.id)
+                        .zip(heap.instance_fields.object_class_rc(obj.id))
+                };
+                if let Some((layout, class_desc)) = layout_and_class {
+                    let slot = match &resolved {
+                        Some(resolved) => {
+                            self.program.resolved_slot_for_class(resolved, &class_desc)
+                        }
+                        None => self
+                            .program
+                            .runtime
+                            .heap
+                            .borrow()
+                            .instance_fields
+                            .class_field_slot(&class_desc, &signature)
+                            .map(|(_, slot)| slot),
+                    };
+                    if let Some(slot) = slot {
+                        self.program
+                            .runtime
+                            .heap
+                            .borrow_mut()
+                            .instance_fields
+                            .seed_unset_object_field_if_layout(obj.id, layout, slot, value.clone());
+                    }
+                }
+            }
             trace_instance_field_read(self.depth, &access, &field, &value, "default");
             return Ok(value);
         }
@@ -4814,17 +4972,15 @@ impl DexInvocationHandler for DexRunInvocationHandler<'_> {
             .program
             .string_value(self.current_dex_file_index, access.string_index)?;
 
-        Ok(DexValue::String(std::rc::Rc::from(value)))
+        Ok(DexValue::String(value))
     }
 
     fn load_class(&mut self, access: DexClassAccess) -> Result<DexValue> {
-        let descriptor = self
+        let reference = self
             .program
-            .type_descriptor_value(self.current_dex_file_index, access.type_index)?;
+            .class_reference_value(self.current_dex_file_index, access.type_index)?;
 
-        Ok(DexValue::Reference(std::rc::Rc::from(format!(
-            "Ljava/lang/Class;:{descriptor}"
-        ))))
+        Ok(DexValue::Reference(reference))
     }
 
     fn allocate_object(&mut self, instance: DexNewInstance) -> Result<DexValue> {
@@ -4832,7 +4988,7 @@ impl DexInvocationHandler for DexRunInvocationHandler<'_> {
             .program
             .type_descriptor_value(self.current_dex_file_index, instance.type_index)?;
 
-        Ok(self.program.allocate_object(descriptor))
+        Ok(self.program.allocate_object_descriptor(&descriptor))
     }
 
     fn allocate_array(&mut self, array: DexNewArray) -> Result<DexValue> {
@@ -4842,7 +4998,7 @@ impl DexInvocationHandler for DexRunInvocationHandler<'_> {
         let size = array.size;
 
         self.program
-            .allocate_array(descriptor, size)
+            .allocate_array(descriptor.to_string(), size)
             .ok_or_else(|| {
                 WinedroidError::new(format!(
                     "DEX new-array allocation failed\nsize register: v{}\nsize: {}",
@@ -5044,7 +5200,9 @@ impl DexInvocationHandler for DexRunInvocationHandler<'_> {
             .program
             .type_descriptor_value(self.current_dex_file_index, array.type_index)?;
 
-        Ok(self.program.allocate_filled_array(descriptor, array.values))
+        Ok(self
+            .program
+            .allocate_filled_array(descriptor.to_string(), array.values))
     }
 
     fn check_cast(&mut self, check: DexTypeCheck) -> Result<DexCheckCastResult> {
@@ -5052,7 +5210,7 @@ impl DexInvocationHandler for DexRunInvocationHandler<'_> {
             .program
             .type_descriptor_value(self.current_dex_file_index, check.type_index)?;
         // cite: art method_verifier.cc#CodeFlowVerifyInstruction
-        if reference_descriptor(&target_descriptor) != Some(target_descriptor.as_str()) {
+        if reference_descriptor(&target_descriptor) != Some(target_descriptor.as_ref()) {
             return Err(WinedroidError::new(format!(
                 "DEX check-cast target is not a reference type\ntype index: {}\ntarget: {}",
                 check.type_index, target_descriptor
@@ -5141,7 +5299,9 @@ trait NullAssertResolver {
 
 impl NullAssertResolver for DexProgram {
     fn resolve_null_assert_type(&self, dex_file_index: usize, type_index: u32) -> Option<String> {
-        self.type_descriptor_value(dex_file_index, type_index).ok()
+        self.type_descriptor_value(dex_file_index, type_index)
+            .ok()
+            .map(|descriptor| descriptor.to_string())
     }
 
     fn resolve_null_assert_method(

@@ -1466,13 +1466,27 @@ impl InstanceFieldStore {
         }
     }
 
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    pub(in crate::dex_run) fn layout_index_for_class(&mut self, class_descriptor: &str) -> u32 {
+        self.layout_index(class_descriptor)
+    }
+
     pub(in crate::dex_run) fn register_object_id(
         &mut self,
         id: u64,
         class_descriptor: &str,
     ) -> Rc<str> {
         let layout = self.layout_index(class_descriptor);
+        self.register_object_id_with_layout(id, layout)
+    }
+
+    pub(in crate::dex_run) fn register_object_id_with_layout(
+        &mut self,
+        id: u64,
+        layout: u32,
+    ) -> Rc<str> {
         let class_rc = Rc::clone(&self.layouts[layout as usize].class_descriptor);
+        let layout_slots = self.layouts[layout as usize].signatures.len();
         let index = id as usize;
         let mut grew = false;
         if self.objects.len() <= index {
@@ -1483,14 +1497,38 @@ impl InstanceFieldStore {
         }
         self.object_classes[index] = Some(Rc::clone(&class_rc));
         match &mut self.objects[index] {
-            Some(data) => data.class_descriptor = Some(Rc::clone(&class_rc)),
+            Some(data) => {
+                data.class_descriptor = Some(Rc::clone(&class_rc));
+                if let FieldStorage::Slots {
+                    layout: slot_layout,
+                    tags,
+                    words,
+                    ..
+                } = &mut data.storage
+                {
+                    if self.headers[index].layout == u32::MAX {
+                        self.headers[index] = slot_header(*slot_layout, tags, words);
+                    }
+                }
+            }
             slot @ None => {
+                let mut tags = if layout_slots > 0 {
+                    vec![FIELD_TAG_UNSET; layout_slots]
+                } else {
+                    Vec::new()
+                };
+                let mut words = if layout_slots > 0 {
+                    vec![0u64; layout_slots]
+                } else {
+                    Vec::new()
+                };
+                self.headers[index] = slot_header(layout, &mut tags, &mut words);
                 *slot = Some(ObjectData {
                     class_descriptor: Some(Rc::clone(&class_rc)),
                     storage: FieldStorage::Slots {
                         layout,
-                        tags: Vec::new(),
-                        words: Vec::new(),
+                        tags,
+                        words,
                         boxed: Vec::new(),
                     },
                 });
@@ -1568,6 +1606,51 @@ impl InstanceFieldStore {
                 Some((tag, *words.get(idx)?))
             }
             _ => None,
+        }
+    }
+
+    #[inline]
+    pub(in crate::dex_run) fn seed_unset_object_field_if_layout(
+        &mut self,
+        id: u64,
+        expected_layout: u32,
+        slot: u16,
+        value: DexValue,
+    ) {
+        let index = id as usize;
+        let Some(Some(data)) = self.objects.get_mut(index) else {
+            return;
+        };
+        let FieldStorage::Slots {
+            layout,
+            tags,
+            words,
+            boxed,
+        } = &mut data.storage
+        else {
+            return;
+        };
+        if *layout != expected_layout {
+            return;
+        }
+        let slot_index = slot as usize;
+        if tags.get(slot_index).copied().unwrap_or(FIELD_TAG_UNSET) != FIELD_TAG_UNSET {
+            return;
+        }
+        let layout_slots = self
+            .layouts
+            .get(*layout as usize)
+            .map_or(0, |entry| entry.signatures.len());
+        if write_slot_value(
+            tags,
+            words,
+            boxed,
+            &self.object_classes,
+            slot_index,
+            layout_slots,
+            value,
+        ) {
+            self.headers[index] = slot_header(*layout, tags, words);
         }
     }
 
@@ -2060,5 +2143,43 @@ impl RuntimeClassStaticFields {
         let old = self.get_slot(slot).cloned();
         self.set_slot(slot, value);
         old
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // cite: art object.h#Object
+    #[test]
+    fn register_object_id_populates_jit_header_layout_for_fieldless_and_slotted_objects() {
+        let mut store = InstanceFieldStore::default();
+        store.register_object_id(1, "Lexample/StatelessLambda;");
+        let lambda_layout = store.object_layout(1).expect("lambda layout");
+        assert_eq!(store.headers[1].layout, lambda_layout);
+        assert_eq!(store.headers[1].len, 0);
+
+        let sigs = [
+            Rc::from("Lexample/Point;.x:I"),
+            Rc::from("Lexample/Point;.y:I"),
+        ];
+        store.define_class_layout("Lexample/Point;", &sigs);
+        store.register_object_id(2, "Lexample/Point;");
+        let point_layout = store.object_layout(2).expect("point layout");
+        assert_eq!(store.headers[2].layout, point_layout);
+        assert_eq!(store.headers[2].len, 2);
+        assert_eq!(store.object_field(2, "Lexample/Point;.x:I"), None);
+
+        store.seed_unset_object_field_if_layout(2, point_layout, 0, DexValue::Int(0));
+        assert_eq!(
+            store.object_field_tag_word_if_layout(2, point_layout, 0),
+            Some((FIELD_TAG_INT, 0))
+        );
+        store.set_object_field_if_layout(2, point_layout, 0, DexValue::Int(7));
+        store.seed_unset_object_field_if_layout(2, point_layout, 0, DexValue::Int(0));
+        assert_eq!(
+            store.object_field(2, "Lexample/Point;.x:I"),
+            Some(DexValue::Int(7))
+        );
     }
 }

@@ -11,18 +11,36 @@ pub(super) enum ClassInitializationStart {
 
 impl DexProgram {
     pub(in crate::dex_run) fn allocate_object(&self, class_descriptor: String) -> DexValue {
+        self.allocate_object_descriptor(&class_descriptor)
+    }
+
+    pub(in crate::dex_run) fn allocate_object_descriptor(
+        &self,
+        class_descriptor: &str,
+    ) -> DexValue {
         let mut runtime = self.runtime.heap.borrow_mut();
         let id = runtime.next_object_id;
         runtime.next_object_id += 1;
 
         let class_descriptor = runtime
             .instance_fields
-            .register_object_id(id, &class_descriptor);
+            .register_object_id(id, class_descriptor);
 
         DexValue::Object(DexObjectRef {
             id,
             class_descriptor,
         })
+    }
+
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    pub(in crate::dex_run) fn allocate_object_id_by_layout(&self, layout: u32) -> u64 {
+        let mut runtime = self.runtime.heap.borrow_mut();
+        let id = runtime.next_object_id;
+        runtime.next_object_id += 1;
+        runtime
+            .instance_fields
+            .register_object_id_with_layout(id, layout);
+        id
     }
 
     pub(super) fn allocate_generated_exception(
@@ -357,6 +375,15 @@ impl DexProgram {
         class_descriptor: &str,
         depth: usize,
     ) -> Result<ClassInitializationResult> {
+        if self
+            .runtime
+            .vm
+            .borrow()
+            .initialized_classes
+            .contains(class_descriptor)
+        {
+            return Ok(ClassInitializationResult::Complete);
+        }
         self.ensure_class_initialized_inner(class_descriptor, depth, &mut HashSet::new())
     }
 

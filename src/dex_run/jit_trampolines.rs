@@ -1198,7 +1198,7 @@ pub(super) extern "C" fn jit_rt_instance_of(
                 let dex = env.handler.current_dex_file_index;
                 let program = env.handler.program;
                 if let Ok(target_desc) = program.type_descriptor_value(dex, type_index) {
-                    if reference_descriptor(&target_desc) == Some(target_desc.as_str()) {
+                    if reference_descriptor(&target_desc) == Some(target_desc.as_ref()) {
                         let matched =
                             i32::from(program.descriptor_matches_type(src_desc, &target_desc));
                         if let Some(object_id) = env.frame.read_object_id(src_reg) {
@@ -1537,7 +1537,7 @@ pub(super) extern "C" fn jit_rt_check_cast(
                 let dex = env.handler.current_dex_file_index;
                 let program = env.handler.program;
                 if let Ok(target_desc) = program.type_descriptor_value(dex, type_index) {
-                    if reference_descriptor(&target_desc) == Some(target_desc.as_str())
+                    if reference_descriptor(&target_desc) == Some(target_desc.as_ref())
                         && program.descriptor_matches_type(src_desc, &target_desc)
                     {
                         if let Some(object_id) = env.frame.read_object_id(register) {
@@ -1718,8 +1718,13 @@ pub(super) fn jit_seed_invoke_cache(
     let current_slot = unsafe { *slot_cell.get() };
     if matches!(
         current_slot.expected_layout,
-        INVOKE_CACHE_NOOP_VOID | INVOKE_CACHE_NULL_ASSERT | INVOKE_CACHE_FAST_BUILTIN
+        INVOKE_CACHE_NOOP_VOID | INVOKE_CACHE_NULL_ASSERT
     ) {
+        return;
+    }
+    if current_slot.expected_layout == INVOKE_CACHE_FAST_BUILTIN
+        && matches!(invoke.kind, DexInvokeKind::Static | DexInvokeKind::Direct)
+    {
         return;
     }
 
@@ -1754,7 +1759,9 @@ pub(super) fn jit_seed_invoke_cache(
         }
         DexInvokeKind::Virtual | DexInvokeKind::Interface => {
             let (Some(receiver), Some(layout)) = (receiver_descriptor, receiver_layout) else {
-                if unsafe { (*target_cell.get())[0].is_none() } {
+                if current_slot.expected_layout == INVOKE_CACHE_EMPTY
+                    && unsafe { (*target_cell.get())[0].is_none() }
+                {
                     if let Ok(cached_fast) =
                         program.fast_builtin_for_method(dex, invoke.method_index)
                     {
@@ -1805,10 +1812,25 @@ pub(super) fn jit_seed_invoke_cache(
                 layout,
             )
         }
-        DexInvokeKind::Super => (None, INVOKE_CACHE_EMPTY),
+        DexInvokeKind::Super => {
+            if unsafe { (*target_cell.get())[0].is_some() } {
+                return;
+            }
+            (
+                program
+                    .caches
+                    .borrow()
+                    .super_resolved_methods
+                    .get(&method_key)
+                    .cloned(),
+                INVOKE_CACHE_DIRECT,
+            )
+        }
     };
     let Some(resolved) = resolved else {
-        if unsafe { (*target_cell.get())[0].is_none() } {
+        if current_slot.expected_layout == INVOKE_CACHE_EMPTY
+            && unsafe { (*target_cell.get())[0].is_none() }
+        {
             if let Ok(cached_fast) = program.fast_builtin_for_method(dex, invoke.method_index) {
                 match cached_fast {
                     fast_builtins::CachedFastBuiltin::NoopVoid => unsafe {
@@ -2362,13 +2384,21 @@ pub(super) extern "C" fn jit_rt_new_instance(
 ) -> i32 {
     with_jit_env(env, |env| {
         env.invoked = 1;
-        match env
-            .handler
-            .allocate_object(dex_interpreter::DexNewInstance {
-                type_index,
-                destination_register: dst as u16,
-            }) {
-            Ok(value) => jit_store_or_bail(env, dst, value, pc),
+        let dex = env.handler.current_dex_file_index;
+        let Ok(dst_reg) = u16::try_from(dst) else {
+            env.resume_pc = Some(pc);
+            return 1;
+        };
+        match env.handler.program.type_layout_index(dex, type_index) {
+            Ok(layout) => {
+                let id = env.handler.program.allocate_object_id_by_layout(layout);
+                if env.frame.set_object_id(dst_reg, id).is_ok() {
+                    0
+                } else {
+                    env.resume_pc = Some(pc);
+                    1
+                }
+            }
             Err(_) => {
                 env.resume_pc = Some(pc);
                 1
