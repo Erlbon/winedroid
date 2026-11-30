@@ -44,11 +44,10 @@ pub(super) fn compute_dex_aot_checksum(dex_files: &[DexFile]) -> u64 {
 // cite: art oat_file_assistant.cc#OatFileAssistant
 #[cfg(all(feature = "jit", not(target_family = "wasm")))]
 pub(super) fn aot_cache_dir(
-    apk_path: Option<&Path>,
+    runtime_dir: Option<&Path>,
     app_data_dir: Option<&Path>,
 ) -> Option<PathBuf> {
-    if let Some(app_dir) = apk_path
-        .filter(|path| path.file_name().and_then(|name| name.to_str()) == Some("source.apk"))
+    if let Some(app_dir) = runtime_dir
         .and_then(Path::parent)
         .filter(|parent| !parent.as_os_str().is_empty())
     {

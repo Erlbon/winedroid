@@ -1,6 +1,3 @@
-use std::path::Path;
-
-use crate::config::WinedroidConfig;
 use crate::dex_run;
 use crate::error::Result;
 use crate::input::InputKey;
@@ -24,23 +21,15 @@ pub(crate) struct ActivitySurfaceSnapshot {
     pub(crate) preference_snapshot: Vec<dex_run::DexPreferenceSnapshot>,
 }
 
+pub(crate) struct LayoutRegistrationBatch {
+    pub(crate) texts: Vec<(i32, String)>,
+    pub(crate) visibilities: Vec<(i32, i32)>,
+    pub(crate) on_click_handlers: Vec<(i32, String)>,
+}
+
 impl ActivityRuntimeWorker {
-    pub(crate) fn start(
-        apk_path: &Path,
-        activity_name: &str,
-        app_data_dir: Option<&Path>,
-        app_device_data_dir: Option<&Path>,
-        shared_storage_dir: Option<&Path>,
-        config: WinedroidConfig,
-    ) -> Result<Self> {
-        let runtime = dex_run::start_activity_on_create_runtime_with_app_data_and_config(
-            apk_path,
-            activity_name,
-            app_data_dir,
-            app_device_data_dir,
-            shared_storage_dir,
-            config,
-        )?;
+    pub(crate) fn start(spec: dex_run::ActivityRuntimeLaunchSpec) -> Result<Self> {
+        let runtime = dex_run::start_activity_on_create_runtime(spec)?;
 
         Ok(Self { runtime })
     }
@@ -148,25 +137,26 @@ impl ActivityRuntimeWorker {
         Ok(self.runtime.take_host_actions())
     }
 
-    pub(crate) fn register_view_text(&self, view_id: i32, text: &str) -> Result<()> {
-        self.runtime.register_view_text(view_id, text)
+    pub(crate) fn register_layout_state(&self, batch: LayoutRegistrationBatch) -> Result<()> {
+        for (view_id, text) in &batch.texts {
+            self.runtime.register_view_text(*view_id, text)?;
+        }
+        for (view_id, visibility) in &batch.visibilities {
+            self.runtime
+                .register_view_visibility(*view_id, *visibility)?;
+        }
+        for (view_id, method_name) in &batch.on_click_handlers {
+            self.runtime
+                .register_declared_on_click_handler(*view_id, method_name)?;
+        }
+        Ok(())
     }
 
-    pub(crate) fn register_view_visibility(&self, view_id: i32, visibility: i32) -> Result<()> {
-        self.runtime.register_view_visibility(view_id, visibility)
-    }
-
-    pub(crate) fn register_declared_on_click_handler(
-        &self,
-        view_id: i32,
-        method_name: &str,
-    ) -> Result<()> {
-        self.runtime
-            .register_declared_on_click_handler(view_id, method_name)
-    }
-
-    pub(crate) fn view_text(&self, view_id: i32) -> Result<Option<String>> {
-        self.runtime.view_text(view_id)
+    pub(crate) fn view_texts(&self, view_ids: Vec<i32>) -> Result<Vec<Option<String>>> {
+        view_ids
+            .into_iter()
+            .map(|view_id| self.runtime.view_text(view_id))
+            .collect()
     }
 
     pub(crate) fn finish_driven_frame_status(&self) -> Result<DrivenFrameStatus> {

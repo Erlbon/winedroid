@@ -1,5 +1,4 @@
 use crate::android_framework;
-use crate::apk::ApkArchive;
 use crate::binary_xml::{self, XmlEvent};
 use crate::resource_table;
 use std::collections::{HashMap, HashSet};
@@ -1564,8 +1563,8 @@ impl dyn FrameworkVm + '_ {
             )));
         }
 
-        let apk_path = self.apk_path().ok_or_else(|| {
-            WinedroidError::new("XML parser requested but APK path is unavailable")
+        let apk = self.cached_apk().ok_or_else(|| {
+            WinedroidError::new("XML parser requested but APK archive is unavailable")
         })?;
         let resource_id = resource_id as u32;
         let resource = self.resolve_resource_file(resource_id)?.ok_or_else(|| {
@@ -1573,17 +1572,7 @@ impl dyn FrameworkVm + '_ {
                 "XML parser resource 0x{resource_id:08x} was not found in resources.arsc"
             ))
         })?;
-        let mut apk = ApkArchive::open(apk_path)?;
-        let data = apk.read_required_file(&resource.path)?;
-        let events = binary_xml::parse_binary_xml(&data).map_err(|error| {
-            WinedroidError::with_source(
-                format!(
-                    "failed to parse XML resource 0x{resource_id:08x} at `{}`",
-                    resource.path
-                ),
-                error,
-            )
-        })?;
+        let events = apk.read_xml_events(&resource.path)?.to_vec();
 
         Ok(XmlParserState {
             resource_id: resource_id as i32,
@@ -1623,8 +1612,8 @@ impl dyn FrameworkVm + '_ {
                 "openRawResource id must be positive\nresource id: {resource_id}"
             )));
         }
-        let apk_path = self.apk_path().ok_or_else(|| {
-            WinedroidError::new("openRawResource requested but APK path is unavailable")
+        let apk = self.cached_apk().ok_or_else(|| {
+            WinedroidError::new("openRawResource requested but APK archive is unavailable")
         })?;
         let resource = self
             .resolve_resource_file(resource_id as u32)?
@@ -1634,8 +1623,7 @@ impl dyn FrameworkVm + '_ {
                     resource_id as u32
                 ))
             })?;
-        let mut apk = ApkArchive::open(apk_path)?;
-        apk.read_required_file(&resource.path)
+        Ok(apk.read_required_file(&resource.path)?.to_vec())
     }
 
     pub(crate) fn xml_new_pull_parser(&self) -> DexValue {
@@ -1750,6 +1738,7 @@ impl dyn FrameworkVm + '_ {
             resource_id,
             &events,
             resources,
+            self.resource_table().map(std::sync::Arc::as_ref),
             self.resource_resolution_config(),
         )?;
 
@@ -1767,8 +1756,8 @@ impl dyn FrameworkVm + '_ {
             )));
         }
 
-        let apk_path = self.apk_path().ok_or_else(|| {
-            WinedroidError::new("XML resource requested but APK path is unavailable")
+        let apk = self.cached_apk().ok_or_else(|| {
+            WinedroidError::new("XML resource requested but APK archive is unavailable")
         })?;
         let resource_id_u32 = resource_id as u32;
         let resource = self
@@ -1786,17 +1775,7 @@ impl dyn FrameworkVm + '_ {
             )));
         }
 
-        let mut apk = ApkArchive::open(apk_path)?;
-        let data = apk.read_required_file(&resource.path)?;
-        binary_xml::parse_binary_xml(&data).map_err(|error| {
-            WinedroidError::with_source(
-                format!(
-                    "failed to parse XML resource 0x{resource_id_u32:08x} at `{}`",
-                    resource.path
-                ),
-                error,
-            )
-        })
+        Ok(apk.read_xml_events(&resource.path)?.to_vec())
     }
 
     pub(crate) fn menu_item_values_for_menu(&self, menu_key: &str) -> Vec<DexValue> {
@@ -2382,6 +2361,7 @@ pub(crate) fn runtime_menu_items_from_events(
         resource_id,
         events,
         resources,
+        None,
         resource_table::ResourceResolutionConfig::default(),
     )
 }
@@ -2390,6 +2370,7 @@ fn runtime_menu_items_from_events_for_config(
     resource_id: i32,
     events: &[XmlEvent],
     resources: &[u8],
+    table: Option<&resource_table::ResourceTable>,
     config: resource_table::ResourceResolutionConfig,
 ) -> Result<Vec<RuntimeMenuItem>> {
     let mut items = Vec::new();
@@ -2405,7 +2386,7 @@ fn runtime_menu_items_from_events_for_config(
         let position = items.len();
         let item_id =
             menu_item_id(element).unwrap_or_else(|| synthetic_menu_item_id(resource_id, position));
-        let title = menu_item_title_for_config(element, resources, config)?;
+        let title = menu_item_title_for_config(element, resources, table, config)?;
         let enabled = menu_item_bool_attribute(element, "enabled").unwrap_or(true);
         let visible = menu_item_bool_attribute(element, "visible").unwrap_or(true);
         let on_click = menu_item_on_click(element)?;
@@ -2450,6 +2431,7 @@ pub(crate) fn synthetic_menu_item_id(resource_id: i32, position: usize) -> i32 {
 fn menu_item_title_for_config(
     element: &binary_xml::XmlStartElement,
     resources: &[u8],
+    table: Option<&resource_table::ResourceTable>,
     config: resource_table::ResourceResolutionConfig,
 ) -> Result<String> {
     let Some(attribute) = element.attribute("title") else {
@@ -2460,7 +2442,7 @@ fn menu_item_title_for_config(
         binary_xml::XmlValue::String(value) => Ok(value.clone()),
         binary_xml::XmlValue::Reference(resource_id) => {
             // cite: frameworks-base MenuInflater.java#readItem
-            resolve_menu_string_resource_for_config(resources, *resource_id, config)
+            resolve_menu_string_resource_for_config(resources, table, *resource_id, config)
         }
         binary_xml::XmlValue::Null => Ok(String::new()),
         value => Err(WinedroidError::new(format!(
@@ -2471,16 +2453,20 @@ fn menu_item_title_for_config(
 
 fn resolve_menu_string_resource_for_config(
     resources: &[u8],
+    table: Option<&resource_table::ResourceTable>,
     resource_id: u32,
     config: resource_table::ResourceResolutionConfig,
 ) -> Result<String> {
     // cite: frameworks-base ResourceTypes.cpp#ResTable::getResource, ResTable::resolveReference
-    let Some(resource) = resource_table::resolve_resource_value_references_for_config(
-        resources,
-        resource_id,
-        config,
-    )?
-    else {
+    let resource = match table {
+        Some(table) => table.resolve_value_references_for_config(resource_id, config)?,
+        None => resource_table::resolve_resource_value_references_for_config(
+            resources,
+            resource_id,
+            config,
+        )?,
+    };
+    let Some(resource) = resource else {
         return Err(WinedroidError::new(format!(
             "menu title string resource 0x{resource_id:08x} was not found"
         )));

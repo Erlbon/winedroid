@@ -1,10 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
-use crate::apk::ApkArchive;
+use crate::apk::CachedApk;
 #[cfg(test)]
 use crate::binary_xml::XmlEndElement;
-use crate::binary_xml::{self, XmlAttribute, XmlEvent, XmlStartElement, XmlValue};
+use crate::binary_xml::{XmlAttribute, XmlEvent, XmlStartElement, XmlValue};
 use crate::dex_run::DexViewSnapshot;
 use crate::error::{Result, WinedroidError};
 use crate::resource_table::{self, ResourceFile};
@@ -22,7 +21,7 @@ const ANDROID_VIEW_VISIBLE: i32 = 0;
 const ANDROID_VIEW_INVISIBLE: i32 = 4;
 const ANDROID_VIEW_GONE: i32 = 8;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct LayoutRenderSummary {
     pub lines: Vec<String>,
     pub text_elements: Vec<LayoutTextElement>,
@@ -30,7 +29,7 @@ pub struct LayoutRenderSummary {
     pub scrollable_view_ids: BTreeSet<u32>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct LayoutTextElement {
     pub text: String,
     pub kind: LayoutTextKind,
@@ -56,13 +55,11 @@ pub struct LayoutTextElement {
     pub clip: Option<LayoutFrame>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct LayoutDrawable {
     pub resource_id: u32,
     pub path: String,
-    pub data: Vec<u8>,
-    pub resources: Vec<u8>,
-    pub theme: LayoutTheme,
+    pub content: crate::ui::ActivityImageContent,
     pub tint_color: Option<u32>,
 }
 
@@ -103,6 +100,7 @@ pub struct LayoutFrame {
 }
 
 mod content;
+mod drawable;
 mod measure;
 mod projection;
 mod resource;
@@ -2525,7 +2523,7 @@ pub(crate) mod tests {
         data: u32,
     }
 
-    fn empty_test_apk(label: &str) -> (std::path::PathBuf, ApkArchive) {
+    fn empty_test_apk(label: &str) -> (std::path::PathBuf, std::sync::Arc<CachedApk>) {
         let unique = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .expect("system clock should be after Unix epoch")
@@ -2538,7 +2536,7 @@ pub(crate) mod tests {
         zip::ZipWriter::new(file)
             .finish()
             .expect("test APK should finish");
-        let apk = ApkArchive::open(&path).expect("test APK should open");
+        let apk = CachedApk::open(&path).expect("test APK should open");
         (path, apk)
     }
 
@@ -3155,10 +3153,15 @@ pub(crate) mod tests {
 
         let resources = configured_test_resource_table(
             "drawable",
-            &["icon"],
-            &["res/drawable/icon.xml", "res/drawable-land/icon.xml"],
-            &[(0x03, 0)],
-            &[(0x03, 1)],
+            &["icon", "bad_shape"],
+            &[
+                "res/drawable/icon.png",
+                "res/drawable-land/icon.png",
+                "res/drawable/bad_shape.xml",
+                "res/drawable-land/bad_shape.xml",
+            ],
+            &[(0x03, 0), (0x03, 2)],
+            &[(0x03, 1), (0x03, 3)],
         );
         let config =
             resource_table::ResourceResolutionConfig::android_with_display(35, 0, 1000, 600);
@@ -3177,27 +3180,41 @@ pub(crate) mod tests {
         let apk_file = std::fs::File::create(&apk_path).expect("test APK should be created");
         let mut zip = zip::ZipWriter::new(apk_file);
         let options = zip::write::SimpleFileOptions::default();
-        zip.start_file("res/drawable/icon.xml", options)
+        zip.start_file("res/drawable/icon.png", options)
             .expect("default drawable entry should start");
         zip.write_all(b"default")
             .expect("default drawable should write");
-        zip.start_file("res/drawable-land/icon.xml", options)
+        zip.start_file("res/drawable-land/icon.png", options)
             .expect("configured drawable entry should start");
         zip.write_all(b"configured")
             .expect("configured drawable should write");
+        zip.start_file("res/drawable/bad_shape.xml", options)
+            .expect("default shape entry should start");
+        zip.write_all(b"default")
+            .expect("default shape should write");
+        zip.start_file("res/drawable-land/bad_shape.xml", options)
+            .expect("configured shape entry should start");
+        zip.write_all(b"configured")
+            .expect("configured shape should write");
         zip.finish().expect("test APK should finish");
 
-        let mut apk = ApkArchive::open(&apk_path).expect("test APK should open");
-        let drawable = load_drawable_resource_from_apk(&mut apk, &resources, 0x7f01_0000, &theme)
+        let apk = CachedApk::open(&apk_path).expect("test APK should open");
+        let drawable = load_drawable_resource_from_apk(&apk, &resources, 0x7f01_0000, &theme)
             .expect("configured drawable should load");
-        drop(apk);
 
-        assert_eq!(drawable.path, "res/drawable-land/icon.xml");
-        assert_eq!(drawable.data, b"configured");
-        assert_eq!(drawable.theme, theme);
+        assert_eq!(drawable.path, "res/drawable-land/icon.png");
+        assert_eq!(
+            drawable.content,
+            crate::ui::ActivityImageContent::Raster(std::sync::Arc::from(b"configured".as_slice()))
+        );
 
-        let mut apk = ApkArchive::open(&apk_path).expect("test APK should reopen");
-        let error = test_shape_drawable_style(&mut apk, &resources, 0x7f01_0000, &theme)
+        let xml_error = load_drawable_resource_from_apk(&apk, &resources, 0x7f01_0001, &theme)
+            .expect_err("malformed configured xml drawable should propagate");
+        assert!(xml_error
+            .to_string()
+            .contains("res/drawable-land/bad_shape.xml"));
+
+        let error = test_shape_drawable_style(&apk, &resources, 0x7f01_0001, &theme)
             .expect_err("malformed configured shape drawable should propagate");
         drop(apk);
         std::fs::remove_file(&apk_path).expect("test APK should be removed");
@@ -3258,8 +3275,8 @@ pub(crate) mod tests {
             styles: Vec::new(),
             config,
         };
-        let mut apk = ApkArchive::open(&apk_path).expect("test APK should open");
-        let error = test_shape_drawable_style(&mut apk, &resources, 0x7f01_0000, &theme)
+        let apk = CachedApk::open(&apk_path).expect("test APK should open");
+        let error = test_shape_drawable_style(&apk, &resources, 0x7f01_0000, &theme)
             .expect_err("aliased malformed configured shape should propagate");
         drop(apk);
         std::fs::remove_file(&apk_path).expect("test APK should be removed");

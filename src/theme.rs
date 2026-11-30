@@ -21,9 +21,19 @@ pub struct LayoutThemeStyle {
 
 #[derive(Default)]
 pub(crate) struct ThemeResolutionCache {
+    pub(crate) table: Option<std::sync::Arc<resource_table::ResourceTable>>,
     pub(crate) attr_resource_ids: BTreeMap<String, Option<u32>>,
     pub(crate) resource_values: BTreeMap<u32, Option<resource_table::ResourceValue>>,
     pub(crate) style_attributes: BTreeMap<(u32, u32), Option<resource_table::ResourcePrimitive>>,
+}
+
+impl ThemeResolutionCache {
+    pub(crate) fn with_table(table: std::sync::Arc<resource_table::ResourceTable>) -> Self {
+        Self {
+            table: Some(table),
+            ..Self::default()
+        }
+    }
 }
 
 // cite: androidx AppCompatDelegateImpl.java#createSubDecor
@@ -31,18 +41,33 @@ pub(crate) struct ThemeResolutionCache {
 // cite: frameworks-base themes.xml#windowActionBar, windowNoTitle
 pub(crate) fn theme_has_decor_action_bar(resources: &[u8], theme: &LayoutTheme) -> bool {
     let mut cache = ThemeResolutionCache::default();
+    theme_has_decor_action_bar_cached(resources, theme, &mut cache)
+}
 
+pub(crate) fn theme_has_decor_action_bar_from_table(
+    table: &std::sync::Arc<resource_table::ResourceTable>,
+    theme: &LayoutTheme,
+) -> bool {
+    let mut cache = ThemeResolutionCache::with_table(std::sync::Arc::clone(table));
+    theme_has_decor_action_bar_cached(table.bytes(), theme, &mut cache)
+}
+
+fn theme_has_decor_action_bar_cached(
+    resources: &[u8],
+    theme: &LayoutTheme,
+    cache: &mut ThemeResolutionCache,
+) -> bool {
     let framework_default = theme.styles.iter().find_map(|style| {
-        theme_parent_chain(resources, theme, &mut cache, style.resource_id)
+        theme_parent_chain(resources, theme, cache, style.resource_id)
             .into_iter()
             .find_map(android_framework::framework_theme_has_decor_action_bar)
     });
 
-    let window_action_bar = theme_bool_attribute(resources, theme, &mut cache, "windowActionBar")
+    let window_action_bar = theme_bool_attribute(resources, theme, cache, "windowActionBar")
         .or(framework_default)
         .unwrap_or(false);
     let window_no_title =
-        theme_bool_attribute(resources, theme, &mut cache, "windowNoTitle").unwrap_or(false);
+        theme_bool_attribute(resources, theme, cache, "windowNoTitle").unwrap_or(false);
 
     window_action_bar && !window_no_title
 }
@@ -116,7 +141,12 @@ pub(crate) fn resolve_layout_resource_value_cached(
         return Ok(value.clone());
     }
 
-    let value = resolve_layout_resource_value(resources, theme, resource_id)?;
+    let value = if let Some(table) = cache.table.as_deref() {
+        let config = theme.map(|theme| theme.config).unwrap_or_default();
+        table.resolve_value_for_config(resource_id, config)?
+    } else {
+        resolve_layout_resource_value(resources, theme, resource_id)?
+    };
     cache.resource_values.insert(resource_id, value.clone());
 
     Ok(value)
@@ -129,6 +159,15 @@ pub(crate) fn resolve_layout_theme_color_attribute(
 ) -> Result<u32> {
     let mut cache = ThemeResolutionCache::default();
     resolve_layout_theme_color_attribute_cached(resources, theme, &mut cache, attribute_id)
+}
+
+pub(crate) fn resolve_layout_theme_color_attribute_from_table(
+    table: &std::sync::Arc<resource_table::ResourceTable>,
+    theme: Option<&LayoutTheme>,
+    attribute_id: u32,
+) -> Result<u32> {
+    let mut cache = ThemeResolutionCache::with_table(std::sync::Arc::clone(table));
+    resolve_layout_theme_color_attribute_cached(table.bytes(), theme, &mut cache, attribute_id)
 }
 
 pub(crate) fn resolve_layout_theme_color_attribute_cached(
@@ -203,7 +242,12 @@ pub(crate) fn resolve_layout_color_resource_inner(
     resource_id: u32,
 ) -> Result<u32> {
     let config = theme.map(|theme| theme.config).unwrap_or_default();
-    match resolve_layout_color_resource_primitive(resources, resource_id, config)? {
+    match resolve_layout_color_resource_primitive(
+        resources,
+        cache.table.as_deref(),
+        resource_id,
+        config,
+    )? {
         resource_table::ResourcePrimitive::Color(value)
         | resource_table::ResourcePrimitive::Hex(value) => Ok(value),
         resource_table::ResourcePrimitive::Integer(value) => Ok(value as u32),
@@ -218,6 +262,7 @@ pub(crate) fn resolve_layout_color_resource_inner(
 
 fn resolve_layout_color_resource_primitive(
     resources: &[u8],
+    table: Option<&resource_table::ResourceTable>,
     resource_id: u32,
     config: resource_table::ResourceResolutionConfig,
 ) -> Result<resource_table::ResourcePrimitive> {
@@ -236,9 +281,13 @@ fn resolve_layout_color_resource_primitive(
         }
 
         // cite: frameworks-base ResourceTypes.cpp#ResTable::getResource, ResTable::resolveReference
-        let Some(resource) =
-            resource_table::resolve_resource_value_for_config(resources, current_id, config)?
-        else {
+        let resource = match table {
+            Some(table) => table.resolve_value_for_config(current_id, config)?,
+            None => {
+                resource_table::resolve_resource_value_for_config(resources, current_id, config)?
+            }
+        };
+        let Some(resource) = resource else {
             if reference_count == 0 {
                 return Err(WinedroidError::new(format!(
                     "layout color resource 0x{resource_id:08x} was not found"
@@ -361,7 +410,11 @@ pub(crate) fn layout_attr_resource_id_cached(
         return Ok(*resource_id);
     }
 
-    let resource_id = resource_table::find_resource_id(resources, "attr", name)?;
+    let resource_id = if let Some(table) = cache.table.as_deref() {
+        table.find_resource_id("attr", name)?
+    } else {
+        resource_table::find_resource_id(resources, "attr", name)?
+    };
     cache.attr_resource_ids.insert(name.to_owned(), resource_id);
 
     Ok(resource_id)

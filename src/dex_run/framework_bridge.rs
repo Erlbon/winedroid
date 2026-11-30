@@ -1021,8 +1021,8 @@ impl crate::framework::vm::FrameworkVm for DexProgram {
         &self.config
     }
 
-    fn apk_path(&self) -> Option<&std::path::Path> {
-        self.apk_path.as_deref()
+    fn cached_apk(&self) -> Option<&std::sync::Arc<crate::apk::CachedApk>> {
+        self.apk.as_ref()
     }
 
     fn package_name(&self) -> Option<&str> {
@@ -1046,7 +1046,13 @@ impl crate::framework::vm::FrameworkVm for DexProgram {
     }
 
     fn resources(&self) -> Option<&[u8]> {
-        self.resources.as_deref()
+        self.resources
+            .as_deref()
+            .map(crate::resource_table::ResourceTable::bytes)
+    }
+
+    fn resource_table(&self) -> Option<&std::sync::Arc<crate::resource_table::ResourceTable>> {
+        self.resources.as_ref()
     }
 
     fn dex_files(&self) -> &[crate::dex::DexFile] {

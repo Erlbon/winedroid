@@ -316,7 +316,7 @@ impl dyn FrameworkVm + '_ {
             return Ok(None);
         }
 
-        let Some(apk_path) = self.apk_path() else {
+        let Some(apk) = self.cached_apk() else {
             return Ok(None);
         };
 
@@ -328,18 +328,7 @@ impl dyn FrameworkVm + '_ {
             return Ok(None);
         }
 
-        let mut apk = ApkArchive::open(apk_path)?;
-        let data = apk.read_required_file(&resource.path)?;
-        let events = binary_xml::parse_binary_xml(&data).map_err(|error| {
-            WinedroidError::with_source(
-                format!(
-                    "failed to parse layout XML resource 0x{resource_id:08x} at `{}`",
-                    resource.path
-                ),
-                error,
-            )
-        })?;
-
+        let events = apk.read_xml_events(&resource.path)?.to_vec();
         Ok(Some(events))
     }
 

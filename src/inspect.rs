@@ -99,8 +99,9 @@ fn read_resource_table(apk: &mut ApkArchive) -> Result<Option<ResourceTableInspe
         return Ok(None);
     };
 
-    let summary = resource_table::summarize_resource_table(&data)?;
-    let files = resource_table::resource_file_index(&data)?;
+    let table = resource_table::ResourceTable::parse(data)?;
+    let summary = table.summary();
+    let files = table.resource_file_index()?;
 
     Ok(Some(ResourceTableInspection { summary, files }))
 }
@@ -387,6 +388,10 @@ impl InspectionReport {
 
     pub fn package_name(&self) -> Option<&str> {
         self.manifest.package_name.as_deref()
+    }
+
+    pub fn manifest(&self) -> &AndroidManifest {
+        &self.manifest
     }
 
     pub fn launchable_activities(&self) -> Vec<String> {

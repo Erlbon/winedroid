@@ -229,8 +229,8 @@ pub(crate) fn activity_surface_bound_lines(
             display_optional_i32(" id", element.view_id),
             display_optional_string(" preference", element.preference_key.as_deref()),
             display_quoted_text(&element.text),
-            display_text_element_screen_frame(element, height),
-            display_optional_rect(" clip", element.clip, height),
+            display_text_element_screen_frame(element),
+            display_optional_rect(" clip", element.clip),
             display_optional_u32_hex(" textColor", element.text_color),
             display_optional_u32_hex(" backgroundColor", element.background_color),
             display_activity_image(element.image.as_ref()),
@@ -243,7 +243,7 @@ pub(crate) fn activity_surface_bound_lines(
         lines.push(format!(
             "{label} overlay #{overlay_index}{} frame={} items={}",
             display_optional_i32(" anchor", overlay.anchor_view_id),
-            display_activity_rect_screen_frame(frame, height),
+            display_activity_rect_screen_frame(frame),
             overlay.items.len()
         ));
 
@@ -255,7 +255,7 @@ pub(crate) fn activity_surface_bound_lines(
                 item_frame.item.item_id,
                 item_frame.item.enabled,
                 display_quoted_text(&item_frame.item.text),
-                display_activity_rect_screen_frame(item_frame.frame, height)
+                display_activity_rect_screen_frame(item_frame.frame)
             ));
         }
     }
@@ -270,8 +270,8 @@ pub(crate) fn activity_surface_bound_lines(
                 .as_deref()
                 .map(display_quoted_text)
                 .unwrap_or_else(|| "none".to_owned()),
-            display_activity_rect_screen_frame(frame, height),
-            display_activity_rect_screen_frame(content, height),
+            display_activity_rect_screen_frame(frame),
+            display_activity_rect_screen_frame(content),
             dialog.text_elements.len(),
             dialog.items.len(),
             dialog.buttons.len()
@@ -284,7 +284,7 @@ pub(crate) fn activity_surface_bound_lines(
                 element.kind,
                 display_optional_i32(" id", element.view_id),
                 display_quoted_text(&element.text),
-                display_text_element_screen_frame(&absolute, height),
+                display_text_element_screen_frame(&absolute),
                 display_text_element_local_frame(element),
                 display_optional_u32_hex(" textColor", element.text_color),
                 display_optional_u32_hex(" backgroundColor", element.background_color),
@@ -299,7 +299,7 @@ pub(crate) fn activity_surface_bound_lines(
                 item_frame.item.enabled,
                 item_frame.item.selected,
                 display_quoted_text(&item_frame.item.text),
-                display_activity_rect_screen_frame(item_frame.frame, height)
+                display_activity_rect_screen_frame(item_frame.frame)
             ));
         }
 
@@ -309,7 +309,7 @@ pub(crate) fn activity_surface_bound_lines(
                 button_frame.button_index,
                 button_frame.button.enabled,
                 display_quoted_text(&button_frame.button.text),
-                display_activity_rect_screen_frame(button_frame.frame, height)
+                display_activity_rect_screen_frame(button_frame.frame)
             ));
         }
     }
@@ -363,8 +363,7 @@ pub(crate) fn build_activity_surface_dump_tree(
     }
 
     for element in &surface.text_elements {
-        root.children
-            .push(text_element_dump_node(element, height, names));
+        root.children.push(text_element_dump_node(element, names));
     }
 
     root
@@ -502,10 +501,9 @@ fn dump_resource_id_name(
 
 fn text_element_dump_node(
     element: &ActivityTextElement,
-    surface_height: u32,
     names: &std::collections::BTreeMap<i32, String>,
 ) -> UiDumpNode {
-    let top = text_element_screen_top(element, surface_height);
+    let top = text_element_screen_top(element);
     let class_name = if element.editable {
         "android.widget.EditText"
     } else {
@@ -629,7 +627,7 @@ fn overlay_dump_node(
     let mut list = UiDumpNode::new("android.widget.ListView", 0, 0, 0, 0);
 
     for item_frame in &frames {
-        let top = activity_rect_screen_top(item_frame.frame, height);
+        let top = item_frame.frame.y;
         let mut item = UiDumpNode::new(
             "android.widget.TextView",
             item_frame.frame.x,
@@ -663,7 +661,7 @@ fn dialog_dump_node(
 ) -> UiDumpNode {
     let frame = activity_dialog_frame(width, height, dialog);
     let content = activity_dialog_content_rect(width, height, dialog);
-    let top = activity_rect_screen_top(frame, height);
+    let top = frame.y;
     let mut node = UiDumpNode::new(
         "android.widget.FrameLayout",
         frame.x,
@@ -674,12 +672,11 @@ fn dialog_dump_node(
 
     for element in &dialog.text_elements {
         let offset = offset_dialog_element(element, content.x, content.y);
-        node.children
-            .push(text_element_dump_node(&offset, height, names));
+        node.children.push(text_element_dump_node(&offset, names));
     }
 
     for item_frame in activity_dialog_item_frames(width, height, dialog_index, dialog) {
-        let item_top = activity_rect_screen_top(item_frame.frame, height);
+        let item_top = item_frame.frame.y;
         let mut item = UiDumpNode::new(
             "android.widget.TextView",
             item_frame.frame.x,
@@ -696,7 +693,7 @@ fn dialog_dump_node(
     }
 
     for button_frame in activity_dialog_button_frames(width, height, dialog_index, dialog) {
-        let button_top = activity_rect_screen_top(button_frame.frame, height);
+        let button_top = button_frame.frame.y;
         let mut button = UiDumpNode::new(
             "android.widget.Button",
             button_frame.frame.x,
@@ -717,8 +714,8 @@ fn dialog_dump_node(
     node
 }
 
-fn display_text_element_screen_frame(element: &ActivityTextElement, surface_height: u32) -> String {
-    let top = text_element_screen_top(element, surface_height);
+fn display_text_element_screen_frame(element: &ActivityTextElement) -> String {
+    let top = text_element_screen_top(element);
     format!("{}x{}+{}+{}", element.width, element.height, element.x, top)
 }
 
@@ -729,35 +726,17 @@ fn display_text_element_local_frame(element: &ActivityTextElement) -> String {
     )
 }
 
-fn display_activity_rect_screen_frame(rect: ActivityRect, surface_height: u32) -> String {
-    let top = activity_rect_screen_top(rect, surface_height);
-    format!("{}x{}+{}+{}", rect.width, rect.height, rect.x, top)
+fn display_activity_rect_screen_frame(rect: ActivityRect) -> String {
+    format!("{}x{}+{}+{}", rect.width, rect.height, rect.x, rect.y)
 }
 
-fn display_optional_rect(prefix: &str, rect: Option<ActivityRect>, surface_height: u32) -> String {
-    rect.map(|rect| {
-        format!(
-            "{prefix}={}",
-            display_activity_rect_screen_frame(rect, surface_height)
-        )
-    })
-    .unwrap_or_default()
+fn display_optional_rect(prefix: &str, rect: Option<ActivityRect>) -> String {
+    rect.map(|rect| format!("{prefix}={}", display_activity_rect_screen_frame(rect)))
+        .unwrap_or_default()
 }
 
-fn text_element_screen_top(element: &ActivityTextElement, surface_height: u32) -> u32 {
-    let top = i64::from(surface_height)
-        .saturating_sub(i64::from(element.y))
-        .saturating_sub(i64::from(element.height));
-
-    if top <= 0 {
-        return 0;
-    }
-
-    u32::try_from(top).unwrap_or(u32::MAX)
-}
-
-fn activity_rect_screen_top(rect: ActivityRect, surface_height: u32) -> u32 {
-    surface_height.saturating_sub(rect.y.saturating_add(rect.height))
+fn text_element_screen_top(element: &ActivityTextElement) -> u32 {
+    u32::try_from(element.y.max(0)).unwrap_or(0)
 }
 
 fn display_optional_i32(prefix: &str, value: Option<i32>) -> String {
@@ -783,13 +762,21 @@ fn display_activity_image(image: Option<&ActivityImage>) -> String {
         return String::new();
     };
 
+    let content = match &image.content {
+        ActivityImageContent::Raster(bytes) => format!("bytes={}", bytes.len()),
+        ActivityImageContent::Vector(vector) => format!(
+            "vector={}x{} paths={}",
+            vector.viewport_width,
+            vector.viewport_height,
+            vector.paths.len()
+        ),
+        ActivityImageContent::Shape(shape) => format!("shape=0x{:08x}", shape.solid_color),
+        ActivityImageContent::MissingFrameworkDrawable => "missing-framework".to_owned(),
+    };
     let tint = display_optional_u32_hex(" tint", image.tint_color);
     format!(
-        " image={:?} bytes={}{} paddingAfter={}",
-        image.source,
-        image.data.len(),
-        tint,
-        image.padding_after
+        " image={:?} {}{} paddingAfter={}",
+        image.source, content, tint, image.padding_after
     )
 }
 

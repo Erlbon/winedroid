@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use crate::apk::ApkArchive;
+use crate::apk::{ApkArchive, CachedApk};
 #[cfg(test)]
 use crate::binary_xml::{self, XmlEvent};
 use crate::config::{DisplaySize, WinedroidConfig};
@@ -26,7 +26,7 @@ use crate::error::{Result, WinedroidError};
 use crate::external_storage::ExternalStoragePolicy;
 use crate::input::InputKey;
 use crate::manifest;
-use crate::resource_table::{self, ResourceFile, ResourceValue};
+use crate::resource_table::{self, ResourceFile, ResourceTable, ResourceValue};
 use crate::trace;
 
 mod bootstrap_fields;
@@ -122,25 +122,37 @@ pub fn run_dex_method(apk_path: &Path, class_name: &str, method_name: &str) -> R
     Ok(())
 }
 
-pub(crate) fn start_activity_on_create_runtime_with_app_data_and_config(
-    apk_path: &Path,
-    activity_name: &str,
-    app_data_dir: Option<&Path>,
-    app_device_data_dir: Option<&Path>,
-    shared_storage_dir: Option<&Path>,
-    config: WinedroidConfig,
+pub(crate) struct ActivityRuntimeLaunchSpec {
+    pub(crate) apk_path: PathBuf,
+    pub(crate) apk: Option<std::sync::Arc<CachedApk>>,
+    pub(crate) activity_name: String,
+    pub(crate) runtime_dir: Option<PathBuf>,
+    pub(crate) app_data_dir: Option<PathBuf>,
+    pub(crate) app_device_data_dir: Option<PathBuf>,
+    pub(crate) shared_storage_dir: Option<PathBuf>,
+    pub(crate) manifest: Option<manifest::AndroidManifest>,
+    pub(crate) resources: Option<std::sync::Arc<ResourceTable>>,
+    pub(crate) config: WinedroidConfig,
+}
+
+pub(crate) fn start_activity_on_create_runtime(
+    spec: ActivityRuntimeLaunchSpec,
 ) -> Result<DexActivityRuntime> {
     let program = {
         let _span = trace::span("runtime", "load DEX program");
-        DexProgram::load_with_app_data_dir_and_config(
-            apk_path,
-            app_data_dir,
-            app_device_data_dir,
-            shared_storage_dir,
-            config,
+        DexProgram::load_from_launch_spec(
+            &spec.apk_path,
+            spec.apk,
+            spec.runtime_dir.as_deref(),
+            spec.app_data_dir.as_deref(),
+            spec.app_device_data_dir.as_deref(),
+            spec.shared_storage_dir.as_deref(),
+            spec.manifest,
+            spec.resources,
+            spec.config,
         )?
     };
-    let class_descriptor = normalize_class_name(activity_name);
+    let class_descriptor = normalize_class_name(&spec.activity_name);
     let started = {
         let _span = trace::span("runtime", "run Activity.onCreate lifecycle");
         program
@@ -379,14 +391,14 @@ struct DexProgram {
     application_theme: Option<u32>,
     activity_labels: HashMap<String, u32>,
     application_label: Option<u32>,
-    apk_path: Option<PathBuf>,
+    apk: Option<std::sync::Arc<CachedApk>>,
     #[cfg(test)]
     _test_app_data_dir: Option<PathBuf>,
     #[cfg(test)]
     app_device_data_dir: Option<PathBuf>,
     default_private_storage: crate::guest_filesystem::PrivateStorageKind,
     guest_filesystem: Option<crate::guest_filesystem::GuestFilesystem>,
-    resources: Option<Vec<u8>>,
+    resources: Option<std::sync::Arc<ResourceTable>>,
     config: WinedroidConfig,
     caches: RefCell<DexRuntimeCaches>,
     runtime: DexRuntimeState,
@@ -565,6 +577,7 @@ impl DexProgram {
         )
     }
 
+    #[cfg(test)]
     fn with_resource_context_and_config(
         dex_files: Vec<DexFile>,
         package_name: Option<String>,
@@ -574,13 +587,44 @@ impl DexProgram {
         resources: Option<Vec<u8>>,
         config: WinedroidConfig,
     ) -> Self {
+        let resources = resources.map(|bytes| {
+            std::sync::Arc::new(
+                ResourceTable::parse(bytes).expect("test resources.arsc should parse"),
+            )
+        });
+        let apk = apk_path
+            .as_deref()
+            .and_then(|path| CachedApk::open_with_resources(path, resources.clone()).ok());
+        Self::with_resource_table_and_config(
+            dex_files,
+            package_name,
+            application_class_descriptor,
+            apk,
+            None,
+            app_data_dir,
+            resources,
+            config,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn with_resource_table_and_config(
+        dex_files: Vec<DexFile>,
+        package_name: Option<String>,
+        application_class_descriptor: Option<String>,
+        apk: Option<std::sync::Arc<CachedApk>>,
+        runtime_dir: Option<&Path>,
+        app_data_dir: Option<PathBuf>,
+        resources: Option<std::sync::Arc<ResourceTable>>,
+        config: WinedroidConfig,
+    ) -> Self {
         #[cfg(all(feature = "jit", not(target_family = "wasm")))]
         let (aot_cache_path, aot_dex_checksum) = if jit_dispatch_enabled()
             && !jit_cgdiff_enabled()
             && std::env::var_os("WD_NO_AOT_CACHE").is_none()
         {
             let checksum = compute_dex_aot_checksum(&dex_files);
-            let path = aot_cache_dir(apk_path.as_deref(), app_data_dir.as_deref())
+            let path = aot_cache_dir(runtime_dir, app_data_dir.as_deref())
                 .map(|dir| dir.join(format!("dex3oat_native_{checksum:016x}.wart")));
             (path, checksum)
         } else {
@@ -605,7 +649,7 @@ impl DexProgram {
             application_theme: None,
             activity_labels: HashMap::new(),
             application_label: None,
-            apk_path,
+            apk,
             #[cfg(test)]
             _test_app_data_dir: app_data_dir,
             #[cfg(test)]
@@ -1414,7 +1458,8 @@ impl DexProgram {
         let Some(resources) = self.resources.as_ref() else {
             return 0;
         };
-        resource_table::find_resource_id(resources, type_name, entry_name)
+        resources
+            .find_resource_id(type_name, entry_name)
             .ok()
             .flatten()
             .and_then(|id| i32::try_from(id).ok())
@@ -1436,8 +1481,7 @@ impl DexProgram {
             return Ok(None);
         };
         let config = self.resource_resolution_config();
-        let value =
-            resource_table::resolve_resource_value_for_config(resources, resource_id, config)?;
+        let value = resources.resolve_value_for_config(resource_id, config)?;
         self.caches
             .borrow_mut()
             .resource_values
@@ -1460,11 +1504,8 @@ impl DexProgram {
         let Some(resources) = self.resources.as_ref() else {
             return Ok(None);
         };
-        let file = resource_table::resolve_resource_file_for_config(
-            resources,
-            resource_id,
-            self.resource_resolution_config(),
-        )?;
+        let file =
+            resources.resolve_file_for_config(resource_id, self.resource_resolution_config())?;
         self.caches
             .borrow_mut()
             .resource_files
@@ -1478,20 +1519,29 @@ impl DexProgram {
     }
 
     fn load_with_app_data_dir(apk_path: &Path, app_data_dir: Option<&Path>) -> Result<Self> {
-        Self::load_with_app_data_dir_and_config(
+        Self::load_from_launch_spec(
             apk_path,
+            None,
+            None,
             app_data_dir,
+            None,
+            None,
             None,
             None,
             WinedroidConfig::default(),
         )
     }
 
-    fn load_with_app_data_dir_and_config(
+    #[allow(clippy::too_many_arguments)]
+    fn load_from_launch_spec(
         apk_path: &Path,
+        preopened_apk: Option<std::sync::Arc<CachedApk>>,
+        runtime_dir: Option<&Path>,
         app_data_dir: Option<&Path>,
         app_device_data_dir: Option<&Path>,
         shared_storage_dir: Option<&Path>,
+        preparsed_manifest: Option<manifest::AndroidManifest>,
+        preparsed_resources: Option<std::sync::Arc<ResourceTable>>,
         config: WinedroidConfig,
     ) -> Result<Self> {
         #[cfg(not(all(feature = "jit", not(target_family = "wasm"))))]
@@ -1500,24 +1550,42 @@ impl DexProgram {
                 "compiled DEX execution requested by `{flag}`, but this build is interpreter-only\nunset `{flag}` or use a native build with the `jit` feature"
             )));
         }
-        let manifest_context = {
-            let _span = trace::span("runtime", "load manifest context");
-            load_apk_manifest_context(apk_path)?
+        let manifest_context = match preparsed_manifest {
+            Some(manifest) => ApkManifestContext::from_manifest(manifest)?,
+            None => {
+                let _span = trace::span("runtime", "load manifest context");
+                load_apk_manifest_context(apk_path, runtime_dir)?
+            }
         };
         let dex_files = {
             let _span = trace::span("runtime", "load full DEX files");
-            load_dex_files(apk_path)?
+            load_dex_files(apk_path, runtime_dir)?
         };
         trace::event("runtime", format!("loaded {} DEX files", dex_files.len()));
-        let resources = {
-            let _span = trace::span("runtime", "load resources.arsc");
-            load_apk_resources(apk_path)?
+        let resources = match preparsed_resources {
+            Some(resources) => Some(resources),
+            None => {
+                let _span = trace::span("runtime", "load resources.arsc");
+                if let Some(apk) = preopened_apk.as_ref() {
+                    apk.resources()?
+                } else {
+                    load_apk_resources(apk_path, runtime_dir)?
+                        .map(ResourceTable::parse)
+                        .transpose()?
+                        .map(std::sync::Arc::new)
+                }
+            }
         };
-        let mut program = Self::with_resource_context_and_config(
+        let apk = match preopened_apk {
+            Some(apk) => Some(apk),
+            None => Some(CachedApk::open_with_resources(apk_path, resources.clone())?),
+        };
+        let mut program = Self::with_resource_table_and_config(
             dex_files,
             manifest_context.package_name.clone(),
             manifest_context.application_class_descriptor.clone(),
-            Some(apk_path.to_path_buf()),
+            apk,
+            runtime_dir,
             app_data_dir.map(Path::to_path_buf),
             resources,
             config,
@@ -6068,10 +6136,11 @@ impl ApkManifestContext {
     }
 }
 
-fn load_apk_manifest_context(apk_path: &Path) -> Result<ApkManifestContext> {
-    let manifest_data = if let Some(path) =
-        installed_runtime_dir(apk_path).map(|dir| dir.join("AndroidManifest.xml"))
-    {
+fn load_apk_manifest_context(
+    apk_path: &Path,
+    runtime_dir: Option<&Path>,
+) -> Result<ApkManifestContext> {
+    let manifest_data = if let Some(path) = runtime_dir.map(|dir| dir.join("AndroidManifest.xml")) {
         if path.exists() {
             fs::read(&path).map_err(|error| {
                 WinedroidError::with_source(
@@ -6093,16 +6162,16 @@ fn load_apk_manifest_context(apk_path: &Path) -> Result<ApkManifestContext> {
     ApkManifestContext::from_manifest(manifest::parse_manifest(&manifest_data)?)
 }
 
-fn load_dex_files(apk_path: &Path) -> Result<Vec<DexFile>> {
-    if let Some(files) = load_installed_dex_files(apk_path)? {
+fn load_dex_files(apk_path: &Path, runtime_dir: Option<&Path>) -> Result<Vec<DexFile>> {
+    if let Some(files) = load_installed_dex_files(runtime_dir)? {
         return Ok(files);
     }
 
     load_dex_files_from_apk(apk_path)
 }
 
-fn load_installed_dex_files(apk_path: &Path) -> Result<Option<Vec<DexFile>>> {
-    let Some(dex_dir) = installed_runtime_dir(apk_path).map(|dir| dir.join("dex")) else {
+fn load_installed_dex_files(runtime_dir: Option<&Path>) -> Result<Option<Vec<DexFile>>> {
+    let Some(dex_dir) = runtime_dir.map(|dir| dir.join("dex")) else {
         return Ok(None);
     };
     if !dex_dir.exists() {
@@ -6234,8 +6303,8 @@ fn load_dex_files_from_apk(apk_path: &Path) -> Result<Vec<DexFile>> {
     Ok(files)
 }
 
-fn load_apk_resources(apk_path: &Path) -> Result<Option<Vec<u8>>> {
-    if let Some(path) = installed_runtime_dir(apk_path).map(|dir| dir.join("resources.arsc")) {
+fn load_apk_resources(apk_path: &Path, runtime_dir: Option<&Path>) -> Result<Option<Vec<u8>>> {
+    if let Some(path) = runtime_dir.map(|dir| dir.join("resources.arsc")) {
         if path.exists() {
             return fs::read(&path).map(Some).map_err(|error| {
                 WinedroidError::with_source(
@@ -6252,19 +6321,6 @@ fn load_apk_resources(apk_path: &Path) -> Result<Option<Vec<u8>>> {
     let mut apk = ApkArchive::open(apk_path)?;
 
     apk.read_optional_file("resources.arsc")
-}
-
-fn installed_runtime_dir(apk_path: &Path) -> Option<PathBuf> {
-    if apk_path.file_name().and_then(|name| name.to_str()) != Some("source.apk") {
-        return None;
-    }
-
-    let parent = apk_path.parent()?;
-    if parent.as_os_str().is_empty() {
-        return None;
-    }
-
-    Some(parent.join("runtime"))
 }
 
 fn collect_method_matches(

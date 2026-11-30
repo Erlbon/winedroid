@@ -1,5 +1,3 @@
-use crate::theme::LayoutTheme;
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct ActivitySurfaceState {
     pub message: String,
@@ -288,7 +286,7 @@ pub enum ActivityRuntimeCanvasOp {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ActivityTextElement {
     pub text: String,
     pub kind: ActivityTextKind,
@@ -322,12 +320,47 @@ pub struct ActivityTextCursor {
     pub visible: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
+pub enum ActivityImageContent {
+    Raster(std::sync::Arc<[u8]>),
+    Vector(ResolvedVectorDrawable),
+    Shape(ResolvedShapeDrawable),
+    MissingFrameworkDrawable,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResolvedVectorDrawable {
+    pub viewport_width: f32,
+    pub viewport_height: f32,
+    pub tint_color: Option<u32>,
+    pub paths: Vec<ResolvedVectorPath>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResolvedVectorPath {
+    pub data: String,
+    pub fill_color: u32,
+    pub fill_alpha: f32,
+    pub groups: Vec<ResolvedVectorGroup>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ResolvedVectorGroup {
+    pub scale_x: f32,
+    pub scale_y: f32,
+    pub translate_x: f32,
+    pub translate_y: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResolvedShapeDrawable {
+    pub solid_color: u32,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct ActivityImage {
     pub source: String,
-    pub data: Vec<u8>,
-    pub resources: Vec<u8>,
-    pub theme: LayoutTheme,
+    pub content: ActivityImageContent,
     pub tint_color: Option<u32>,
     pub padding_after: u32,
 }
@@ -353,7 +386,7 @@ pub struct ActivityOverlayItemFrame {
     pub frame: ActivityRect,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ActivityDialogOverlay {
     pub title: Option<String>,
     pub content_layouts: Vec<i32>,
@@ -424,14 +457,14 @@ pub enum ActivityTextAlignment {
 impl ActivityTextElement {
     pub(crate) fn contains_host_point(&self, x: u32, y: u32) -> bool {
         let element_left = i64::from(self.x);
-        let element_top = i64::from(self.y).saturating_add(i64::from(self.height));
+        let element_bottom = i64::from(self.y).saturating_add(i64::from(self.height));
         let point_x = i64::from(x);
         let point_y = i64::from(y);
 
         if point_x < element_left
             || point_x >= element_left.saturating_add(i64::from(self.width))
             || point_y < i64::from(self.y)
-            || point_y >= element_top
+            || point_y >= element_bottom
         {
             return false;
         }

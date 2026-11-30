@@ -561,7 +561,7 @@ pub(in crate::host_window) fn scrolled_render_surface(
             continue;
         }
 
-        element.y = element.y.saturating_add(scroll_y);
+        element.y = element.y.saturating_sub(scroll_y);
     }
 
     if let Some(dialog) = scrolled.dialogs.last_mut() {
@@ -761,8 +761,7 @@ fn reconcile_active_render_scroll(surface_height: u32) {
     });
 }
 
-fn max_render_scroll_y(surface: &ActivitySurfaceState, surface_height: u32) -> i32 {
-    let surface_height = i32::try_from(surface_height).unwrap_or(i32::MAX);
+fn max_render_scroll_y(surface: &ActivitySurfaceState, _surface_height: u32) -> i32 {
     let mut max_scroll_y = 0;
 
     for element in &surface.text_elements {
@@ -772,8 +771,10 @@ fn max_render_scroll_y(surface: &ActivitySurfaceState, surface_height: u32) -> i
         let Some(clip) = element.clip else {
             continue;
         };
-        let content_bottom = surface_height.saturating_sub(element.y);
-        let clip_bottom = surface_height.saturating_sub(i32::try_from(clip.y).unwrap_or(i32::MAX));
+        let content_bottom = element
+            .y
+            .saturating_add(i32::try_from(element.height).unwrap_or(i32::MAX));
+        let clip_bottom = i32::try_from(clip.y.saturating_add(clip.height)).unwrap_or(i32::MAX);
         max_scroll_y = max_scroll_y.max(content_bottom.saturating_sub(clip_bottom));
     }
 
@@ -806,8 +807,6 @@ pub(in crate::host_window) fn rendered_click_target_at(
         return None;
     }
 
-    let hit_y = surface_height.saturating_sub(y);
-
     SessionState::with_active_render_surface(|surface| {
         let surface = surface.borrow();
         let surface = surface.as_ref()?;
@@ -824,7 +823,7 @@ pub(in crate::host_window) fn rendered_click_target_at(
             if let Some(frame) = frames
                 .iter()
                 .rev()
-                .find(|frame| frame.button.enabled && frame.frame.contains_host_point(x, hit_y))
+                .find(|frame| frame.button.enabled && frame.frame.contains_host_point(x, y))
             {
                 return Some(RenderedClickTarget::DialogButton {
                     dialog_index: frame.dialog_index,
@@ -840,8 +839,8 @@ pub(in crate::host_window) fn rendered_click_target_at(
             );
             if let Some(frame) = frames.iter().rev().find(|frame| {
                 frame.item.enabled
-                    && content.contains_host_point(x, hit_y)
-                    && frame.frame.contains_host_point(x, hit_y)
+                    && content.contains_host_point(x, y)
+                    && frame.frame.contains_host_point(x, y)
             }) {
                 return Some(RenderedClickTarget::DialogItem {
                     dialog_index: frame.dialog_index,
@@ -862,7 +861,7 @@ pub(in crate::host_window) fn rendered_click_target_at(
             if let Some(frame) = frames
                 .iter()
                 .rev()
-                .find(|frame| frame.item.enabled && frame.frame.contains_host_point(x, hit_y))
+                .find(|frame| frame.item.enabled && frame.frame.contains_host_point(x, y))
             {
                 return Some(RenderedClickTarget::View(frame.item.item_id));
             }
@@ -877,8 +876,7 @@ pub(in crate::host_window) fn rendered_click_target_at(
         }
 
         if let Some(action_bar) = &surface.action_bar {
-            let bar_top = surface_height.saturating_sub(crate::ui::ACTION_BAR_HEIGHT);
-            if hit_y >= bar_top {
+            if y < crate::ui::ACTION_BAR_HEIGHT {
                 let layout = crate::ui::activity_action_bar_layout(surface_width, action_bar);
                 if layout
                     .home_rect
@@ -910,7 +908,7 @@ pub(in crate::host_window) fn rendered_click_target_at(
             .find(|element| {
                 element.kind == ActivityTextKind::ListItem
                     && element.preference_key.is_some()
-                    && element.contains_host_point(x, hit_y)
+                    && element.contains_host_point(x, y)
             })
             .and_then(|element| element.preference_key.clone())
             .map(RenderedClickTarget::Preference)
@@ -921,7 +919,7 @@ pub(in crate::host_window) fn rendered_click_target_at(
                     .rev()
                     .find(|element| {
                         text_element_view_click_target(element).is_some()
-                            && element.contains_host_point(x, hit_y)
+                            && element.contains_host_point(x, y)
                     })
                     .and_then(|element| {
                         let view_id = text_element_view_click_target(element)?;
@@ -943,7 +941,7 @@ pub(in crate::host_window) fn rendered_click_target_at(
                     .rev()
                     .find(|element| {
                         element.kind == ActivityTextKind::RuntimeViewRoot
-                            && element.contains_host_point(x, hit_y)
+                            && element.contains_host_point(x, y)
                     })
                     .map(|_| RenderedClickTarget::Point { x, y })
             })
@@ -1143,24 +1141,22 @@ fn action_bar_view_bounds(
 
 fn activity_rect_pointer_bounds(
     rect: crate::host_window::ActivityRect,
-    surface_height: u32,
+    _surface_height: u32,
 ) -> RenderedPointerBounds {
     RenderedPointerBounds {
         left: f64::from(rect.x),
-        top: f64::from(surface_height.saturating_sub(rect.y.saturating_add(rect.height))),
+        top: f64::from(rect.y),
         right: f64::from(rect.x.saturating_add(rect.width)),
-        bottom: f64::from(surface_height.saturating_sub(rect.y)),
+        bottom: f64::from(rect.y.saturating_add(rect.height)),
     }
 }
 
 fn text_element_pointer_bounds(
     element: &ActivityTextElement,
-    surface_height: u32,
+    _surface_height: u32,
 ) -> RenderedPointerBounds {
-    let top = i64::from(surface_height)
-        .saturating_sub(i64::from(element.y))
-        .saturating_sub(i64::from(element.height));
-    let bottom = i64::from(surface_height).saturating_sub(i64::from(element.y));
+    let top = i64::from(element.y);
+    let bottom = top.saturating_add(i64::from(element.height));
     RenderedPointerBounds {
         left: f64::from(element.x),
         top: top as f64,
@@ -1304,7 +1300,7 @@ fn render_hit_point(
     if x >= surface_width || y >= surface_height {
         return None;
     }
-    Some((x, surface_height.saturating_sub(y)))
+    Some((x, y))
 }
 
 pub(in crate::host_window) fn click_rendered_view(
@@ -1342,7 +1338,7 @@ pub(in crate::host_window) fn click_rendered_target(
     label: &str,
 ) {
     let result = SessionState::with_active_click_handler(|handler| {
-        let Some(handler) = *handler.borrow() else {
+        let Some(handler) = handler.borrow().clone() else {
             return Err(WinedroidError::new(
                 "renderer click has no active Activity click handler",
             ));
@@ -1368,7 +1364,7 @@ pub(in crate::host_window) fn click_rendered_target(
         let post_input_refresh = post_input_refresh_for_target(&target);
         let mut refresh = NativeRefreshResult::default();
         if handled != 0 {
-            refresh = refresh_after_click(host, handler, post_input_refresh)?;
+            refresh = refresh_after_click(host, &handler, post_input_refresh)?;
         }
 
         Ok((handled, post_input_refresh, refresh))
@@ -1412,12 +1408,12 @@ pub(in crate::host_window) fn session_key_input(
     characters: &str,
     key: InputKey,
 ) -> Result<()> {
-    let handler = SessionState::with_active_click_handler(|handler| *handler.borrow())
+    let handler = SessionState::with_active_click_handler(|handler| handler.borrow().clone())
         .ok_or_else(|| WinedroidError::new("key event has no active Activity click handler"))?;
 
     let handled = handler.key_input(characters, key)?;
     if handled != 0 {
-        refresh_after_click(host, handler, PostInputRefresh::DeferToScheduledFrame)?;
+        refresh_after_click(host, &handler, PostInputRefresh::DeferToScheduledFrame)?;
     }
 
     Ok(())
@@ -1457,13 +1453,16 @@ fn session_touch_hold(host: &dyn SessionSurfaceHost, x: u32, y: u32, hold_ms: u6
     let target = rendered_click_target_at((x as f64, y as f64), width, height);
     match target {
         Some(RenderedClickTarget::Point { x, y }) => {
-            let handler = SessionState::with_active_click_handler(|handler| *handler.borrow()).ok_or_else(
-                || WinedroidError::new("tap hold has no active Activity click handler"),
-            )?;
+            let handler =
+                SessionState::with_active_click_handler(|handler| handler.borrow().clone())
+                    .ok_or_else(|| {
+                        WinedroidError::new("tap hold has no active Activity click handler")
+                    })?;
             let handled = handler.touch_hold(x, y, hold_ms)?;
             let mut refresh = NativeRefreshResult::default();
             if handled != 0 {
-                refresh = refresh_after_click(host, handler, PostInputRefresh::DeferToScheduledFrame)?;
+                refresh =
+                    refresh_after_click(host, &handler, PostInputRefresh::DeferToScheduledFrame)?;
             }
             if crate::trace::enabled("click") {
                 println!("Host automation tap hold");
@@ -1490,13 +1489,13 @@ pub(in crate::host_window) fn session_touch_swipe(
     duration_ms: u64,
     steps: Option<u32>,
 ) -> Result<()> {
-    let handler = SessionState::with_active_click_handler(|handler| *handler.borrow())
+    let handler = SessionState::with_active_click_handler(|handler| handler.borrow().clone())
         .ok_or_else(|| WinedroidError::new("swipe has no active Activity click handler"))?;
 
     let handled = handler.touch_swipe(start, end, duration_ms, steps)?;
     let mut refresh = NativeRefreshResult::default();
     if handled != 0 {
-        refresh = refresh_after_click(host, handler, PostInputRefresh::DeferToScheduledFrame)?;
+        refresh = refresh_after_click(host, &handler, PostInputRefresh::DeferToScheduledFrame)?;
     }
     if crate::trace::enabled("click") {
         println!("Host automation swipe");
@@ -1576,7 +1575,7 @@ pub(in crate::host_window) fn print_click_target_error(target: RenderedClickTarg
 
 pub(in crate::host_window) fn refresh_after_click(
     _host: &dyn SessionSurfaceHost,
-    handler: ActivityClickHandler,
+    handler: &ActivityClickHandler,
     post_input_refresh: PostInputRefresh,
 ) -> Result<NativeRefreshResult> {
     // cite: frameworks-base ViewRootImpl.java#scheduleTraversals, doTraversal
@@ -1846,7 +1845,8 @@ pub(in crate::host_window) fn display_active_cursors() -> Option<String> {
 }
 
 pub(in crate::host_window) fn apply_runtime_frame_interval(interval_nanos: i64) -> Result<()> {
-    let Some(handler) = SessionState::with_active_click_handler(|handler| *handler.borrow()) else {
+    let Some(handler) = SessionState::with_active_click_handler(|handler| handler.borrow().clone())
+    else {
         return Ok(());
     };
     handler.set_frame_interval(interval_nanos)
@@ -1881,7 +1881,8 @@ pub(in crate::host_window) fn drive_session_frame(
     host: &dyn SessionSurfaceHost,
     skipped_intervals: i64,
 ) -> Result<bool> {
-    let Some(handler) = SessionState::with_active_click_handler(|handler| *handler.borrow()) else {
+    let Some(handler) = SessionState::with_active_click_handler(|handler| handler.borrow().clone())
+    else {
         return Ok(false);
     };
 
@@ -2621,9 +2622,10 @@ fn parse_view_id(value: &str) -> std::result::Result<i32, std::num::ParseIntErro
 
 #[cfg(test)]
 mod scheduled_surface_tests {
+    use std::rc::Rc;
+
     use super::*;
-    use crate::host_window::FrameDriveOutcome;
-    use std::ffi::c_void;
+    use crate::host_window::{ActivityHostBridge, FrameDriveOutcome};
 
     struct TestHost {
         redraws: Cell<usize>,
@@ -2640,19 +2642,84 @@ mod scheduled_surface_tests {
         }
     }
 
+    impl ActivityHostBridge for TestCallbacks {
+        fn click_view_id(&self, _view_id: i32) -> Result<i32> {
+            Ok(1)
+        }
+
+        fn click_preference(&self, _key: &str) -> Result<i32> {
+            Ok(1)
+        }
+
+        fn click_touch(&self, _x: u32, _y: u32) -> Result<i32> {
+            Ok(1)
+        }
+
+        fn touch_hold(&self, _x: u32, _y: u32, _hold_ms: u64) -> Result<i32> {
+            Ok(1)
+        }
+
+        fn touch_swipe(
+            &self,
+            _start: (u32, u32),
+            _end: (u32, u32),
+            _duration_ms: u64,
+            _steps: Option<u32>,
+        ) -> Result<i32> {
+            Ok(1)
+        }
+
+        fn click_dialog_button(&self, _dialog_index: usize, _button_index: usize) -> Result<i32> {
+            Ok(1)
+        }
+
+        fn click_dialog_item(&self, _dialog_index: usize, _item_index: usize) -> Result<i32> {
+            Ok(1)
+        }
+
+        fn focus_view(&self, _view_id: i32) -> Result<i32> {
+            Ok(1)
+        }
+
+        fn key_input(&self, _characters: &str, _key: InputKey) -> Result<i32> {
+            Ok(1)
+        }
+
+        fn read_surface(&self) -> Result<ActivitySurfaceState> {
+            self.read_surface_calls
+                .set(self.read_surface_calls.get() + 1);
+            Ok(test_surface("read"))
+        }
+
+        fn set_frame_interval(&self, _frame_interval_nanos: i64) -> Result<()> {
+            Ok(())
+        }
+
+        fn drive_frame(&self, _skipped_intervals: i64) -> Result<FrameDriveOutcome> {
+            self.drive_frame_calls.set(self.drive_frame_calls.get() + 1);
+            Ok(FrameDriveOutcome {
+                surface: Some(test_surface("driven")),
+                wants_more_frames: false,
+                main_thread_idle: true,
+                next_wake_delay_millis: None,
+            })
+        }
+    }
+
     #[test]
     fn aosp_viewroot_scheduletraversals_refresh_after_click_defers_surface_read_to_frame() {
         reset_scheduled_surface_test_state();
         let host = TestHost {
             redraws: Cell::new(0),
         };
-        let callbacks = TestCallbacks {
+        let callbacks = Rc::new(TestCallbacks {
             read_surface_calls: Cell::new(0),
             drive_frame_calls: Cell::new(0),
-        };
-        let handler = test_click_handler(&callbacks);
+        });
+        let handler =
+            ActivityClickHandler::new(Rc::clone(&callbacks) as Rc<dyn ActivityHostBridge>);
 
-        let refresh = refresh_after_click(&host, handler, PostInputRefresh::DeferToScheduledFrame)
+        let refresh = refresh_after_click(&host, &handler, PostInputRefresh::DeferToScheduledFrame)
             .expect("post-click refresh should defer");
 
         assert_eq!(callbacks.read_surface_calls.get(), 0);
@@ -2674,16 +2741,17 @@ mod scheduled_surface_tests {
         let host = TestHost {
             redraws: Cell::new(0),
         };
-        let callbacks = TestCallbacks {
+        let callbacks = Rc::new(TestCallbacks {
             read_surface_calls: Cell::new(0),
             drive_frame_calls: Cell::new(0),
-        };
-        let handler = test_click_handler(&callbacks);
+        });
+        let handler =
+            ActivityClickHandler::new(Rc::clone(&callbacks) as Rc<dyn ActivityHostBridge>);
         SessionState::with_active_render_surface(|surface| {
             *surface.borrow_mut() = Some(test_surface("old"));
         });
 
-        let refresh = refresh_after_click(&host, handler, PostInputRefresh::ReadCommittedSurface)
+        let refresh = refresh_after_click(&host, &handler, PostInputRefresh::ReadCommittedSurface)
             .expect("post-click refresh should read");
 
         assert_eq!(callbacks.read_surface_calls.get(), 1);
@@ -2725,11 +2793,12 @@ mod scheduled_surface_tests {
         let host = TestHost {
             redraws: Cell::new(0),
         };
-        let callbacks = TestCallbacks {
+        let callbacks = Rc::new(TestCallbacks {
             read_surface_calls: Cell::new(0),
             drive_frame_calls: Cell::new(0),
-        };
-        let handler = test_click_handler(&callbacks);
+        });
+        let handler =
+            ActivityClickHandler::new(Rc::clone(&callbacks) as Rc<dyn ActivityHostBridge>);
         let _guard = ActiveClickHandlerGuard::install(Some(handler));
 
         let wants_more = drive_session_frame(&host, 0).expect("frame drive should commit surface");
@@ -2758,116 +2827,6 @@ mod scheduled_surface_tests {
         });
         SessionState::with_next_wake_delay_ms(|cell| cell.set(None));
         SessionState::with_main_thread_idle(|cell| cell.set(false));
-    }
-
-    fn test_click_handler(callbacks: &TestCallbacks) -> ActivityClickHandler {
-        unsafe {
-            ActivityClickHandler::new(
-                (callbacks as *const TestCallbacks).cast(),
-                test_click_view_id,
-                test_click_preference,
-                test_click_touch,
-                test_touch_hold,
-                test_touch_swipe,
-                test_click_dialog_button,
-                test_click_dialog_item,
-                test_focus_view,
-                test_key_input,
-                test_read_surface,
-                test_set_frame_interval,
-                test_drive_frame,
-            )
-        }
-    }
-
-    unsafe fn test_click_view_id(_context: *const c_void, _view_id: i32) -> Result<i32> {
-        Ok(1)
-    }
-
-    unsafe fn test_click_preference(_context: *const c_void, _key: &str) -> Result<i32> {
-        Ok(1)
-    }
-
-    unsafe fn test_click_touch(_context: *const c_void, _x: u32, _y: u32) -> Result<i32> {
-        Ok(1)
-    }
-
-    unsafe fn test_touch_hold(
-        _context: *const c_void,
-        _x: u32,
-        _y: u32,
-        _hold_ms: u64,
-    ) -> Result<i32> {
-        Ok(1)
-    }
-
-    unsafe fn test_touch_swipe(
-        _context: *const c_void,
-        _start: (u32, u32),
-        _end: (u32, u32),
-        _duration_ms: u64,
-        _steps: Option<u32>,
-    ) -> Result<i32> {
-        Ok(1)
-    }
-
-    unsafe fn test_click_dialog_button(
-        _context: *const c_void,
-        _dialog_index: usize,
-        _button_index: usize,
-    ) -> Result<i32> {
-        Ok(1)
-    }
-
-    unsafe fn test_click_dialog_item(
-        _context: *const c_void,
-        _dialog_index: usize,
-        _item_index: usize,
-    ) -> Result<i32> {
-        Ok(1)
-    }
-
-    unsafe fn test_focus_view(_context: *const c_void, _view_id: i32) -> Result<i32> {
-        Ok(1)
-    }
-
-    unsafe fn test_key_input(
-        _context: *const c_void,
-        _characters: &str,
-        _key: InputKey,
-    ) -> Result<i32> {
-        Ok(1)
-    }
-
-    unsafe fn test_read_surface(context: *const c_void) -> Result<ActivitySurfaceState> {
-        let callbacks = &*(context as *const TestCallbacks);
-        callbacks
-            .read_surface_calls
-            .set(callbacks.read_surface_calls.get() + 1);
-        Ok(test_surface("read"))
-    }
-
-    unsafe fn test_set_frame_interval(
-        _context: *const c_void,
-        _frame_interval_nanos: i64,
-    ) -> Result<()> {
-        Ok(())
-    }
-
-    unsafe fn test_drive_frame(
-        context: *const c_void,
-        _skipped_intervals: i64,
-    ) -> Result<FrameDriveOutcome> {
-        let callbacks = &*(context as *const TestCallbacks);
-        callbacks
-            .drive_frame_calls
-            .set(callbacks.drive_frame_calls.get() + 1);
-        Ok(FrameDriveOutcome {
-            surface: Some(test_surface("driven")),
-            wants_more_frames: false,
-            main_thread_idle: true,
-            next_wake_delay_millis: None,
-        })
     }
 
     fn test_surface(message: &str) -> ActivitySurfaceState {
@@ -2910,8 +2869,8 @@ mod render_scroll_tests {
 
         let scrolled = scrolled_render_surface(&surface, 200, 200);
 
-        assert_eq!(scrolled.text_elements[0].y, 170);
-        assert_eq!(scrolled.text_elements[1].y, 20);
+        assert_eq!(scrolled.text_elements[0].y, 0);
+        assert_eq!(scrolled.text_elements[1].y, 150);
         assert_eq!(scrolled.text_elements[2].y, 40);
         reset_render_scroll_state();
     }
@@ -3043,7 +3002,7 @@ mod render_scroll_tests {
                         editable: false,
                         cursor: None,
                         x: 8,
-                        y: 356,
+                        y: 303,
                         width: 101,
                         height: 101,
                         clip: None,
@@ -3068,7 +3027,7 @@ mod render_scroll_tests {
                         editable: false,
                         cursor: None,
                         x: 0,
-                        y: 198,
+                        y: 51,
                         width: 420,
                         height: 511,
                         clip: None,
@@ -3126,8 +3085,8 @@ mod render_scroll_tests {
             *surface.borrow_mut() = Some(ActivitySurfaceState {
                 message: "Calculator".to_owned(),
                 text_elements: vec![
-                    stacked_button("(", 2131296676, 404),
-                    stacked_button("8", 2131296466, 303),
+                    stacked_button("(", 2131296676, 255),
+                    stacked_button("8", 2131296466, 356),
                 ],
                 runtime_canvas_frames: Vec::new(),
                 overlays: Vec::new(),
@@ -3203,7 +3162,7 @@ mod render_scroll_tests {
     #[test]
     fn aosp_view_on_touch_event_move_inside_projected_button_still_clicks() {
         reset_render_scroll_state();
-        let mut button = text_element(ActivityTextKind::Button, 20, None);
+        let mut button = text_element(ActivityTextKind::Button, 150, None);
         button.view_id = Some(7);
         SessionState::with_active_render_surface(|active_surface| {
             *active_surface.borrow_mut() = Some(ActivitySurfaceState {
@@ -3375,11 +3334,11 @@ mod render_scroll_tests {
     #[test]
     fn aosp_view_on_touch_event_motion_state_keeps_slop_and_target_cancellation_sticky() {
         reset_render_scroll_state();
-        let mut seven = text_element(ActivityTextKind::Button, 20, None);
+        let mut seven = text_element(ActivityTextKind::Button, 150, None);
         seven.view_id = Some(1);
         seven.x = 8;
         seven.width = 101;
-        let mut eight = text_element(ActivityTextKind::Button, 20, None);
+        let mut eight = text_element(ActivityTextKind::Button, 150, None);
         eight.view_id = Some(2);
         eight.x = 109;
         eight.width = 101;
@@ -3530,8 +3489,8 @@ mod render_scroll_tests {
         ActivitySurfaceState {
             message: "Settings".to_owned(),
             text_elements: vec![
-                text_element(ActivityTextKind::ListItem, 110, Some(scroll_clip())),
-                text_element(ActivityTextKind::ListItem, -40, Some(scroll_clip())),
+                text_element(ActivityTextKind::ListItem, 60, Some(scroll_clip())),
+                text_element(ActivityTextKind::ListItem, 210, Some(scroll_clip())),
                 text_element(ActivityTextKind::Label, 40, None),
             ],
             runtime_canvas_frames: Vec::new(),
@@ -3590,7 +3549,7 @@ mod render_scroll_tests {
     fn scroll_clip() -> ActivityRect {
         ActivityRect {
             x: 0,
-            y: 20,
+            y: 80,
             width: 100,
             height: 100,
         }

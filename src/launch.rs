@@ -116,6 +116,7 @@ struct LaunchMetadata {
     launch_activity: String,
     native_plan: NativeRuntimePlan,
     native_dependency_plan: NativeDependencyPlan,
+    manifest: Option<crate::manifest::AndroidManifest>,
 }
 
 impl LaunchMetadata {
@@ -133,6 +134,7 @@ impl LaunchMetadata {
             launch_activity,
             native_plan,
             native_dependency_plan,
+            manifest: Some(report.manifest().clone()),
         })
     }
 
@@ -146,6 +148,7 @@ impl LaunchMetadata {
             launch_activity: artifact.launch_activity.clone(),
             native_plan,
             native_dependency_plan,
+            manifest: None,
         }
     }
 }
@@ -183,16 +186,42 @@ fn run_installed(
     let frame_interval_nanos = configured_frame_interval_nanos(&config);
     let display_size = config.display_size();
     let shared_storage_dir = prefix.storage_root();
+    let cached_apk = {
+        let _span = trace::span("launch", "open cached APK and resources");
+        let installed_arsc = installed_app.runtime_dir.join("resources.arsc");
+        let preloaded_resources = if installed_arsc.exists() {
+            let data = std::fs::read(&installed_arsc).map_err(|error| {
+                WinedroidError::with_source(
+                    format!(
+                        "failed to read installed resources.arsc `{}`",
+                        installed_arsc.display()
+                    ),
+                    error,
+                )
+            })?;
+            Some(std::sync::Arc::new(
+                crate::resource_table::ResourceTable::parse(data)?,
+            ))
+        } else {
+            None
+        };
+        crate::apk::CachedApk::open_with_resources(&installed_app.source_apk, preloaded_resources)?
+    };
+    let preloaded_resources = cached_apk.resources()?;
     let activity_runtime = {
         let _span = trace::span("runtime", "start activity runtime worker");
-        ActivityRuntimeWorker::start(
-            &installed_app.source_apk,
-            &installed_app.launch_activity,
-            Some(&installed_app.data_dir),
-            Some(&installed_app.device_data_dir),
-            Some(&shared_storage_dir),
+        ActivityRuntimeWorker::start(dex_run::ActivityRuntimeLaunchSpec {
+            apk_path: installed_app.source_apk.clone(),
+            apk: Some(std::sync::Arc::clone(&cached_apk)),
+            activity_name: installed_app.launch_activity.clone(),
+            runtime_dir: Some(installed_app.runtime_dir.clone()),
+            app_data_dir: Some(installed_app.data_dir.clone()),
+            app_device_data_dir: Some(installed_app.device_data_dir.clone()),
+            shared_storage_dir: Some(shared_storage_dir),
+            manifest: metadata.manifest,
+            resources: preloaded_resources,
             config,
-        )?
+        })?
     };
     let mut window_request = host_window::ActivityWindowRequest::new(
         &installed_app.package_name,
@@ -218,7 +247,7 @@ fn run_installed(
     let layout_summary = {
         let _span = trace::span("render", "summarize activity layouts");
         layout_render::summarize_activity_layouts(
-            &installed_app.source_apk,
+            &cached_apk,
             &activity_start.view_snapshot,
             window_request.width,
             window_request.height,
@@ -226,19 +255,15 @@ fn run_installed(
     };
     {
         let _span = trace::span("ui", "register layout state into runtime");
-        register_layout_text_values(&activity_runtime, &layout_summary)?;
-        register_layout_view_visibilities(&activity_runtime, &layout_summary)?;
-        register_declared_on_click_handlers(&activity_runtime, &layout_summary)?;
+        register_layout_state(&activity_runtime, &layout_summary)?;
     }
     let surface_snapshot = {
         let _span = trace::span("runtime", "read registered activity snapshot");
         activity_runtime.surface_snapshot()?
     };
-    let initial_resources = surface_snapshot.activity_start.resources.clone();
     let (activity_start, layout_summary, initial_surface) = project_activity_surface(
         &activity_runtime,
-        &installed_app.source_apk,
-        initial_resources.as_deref(),
+        &cached_apk,
         &installed_app.package_name,
         window_request.width,
         window_request.height,
@@ -257,36 +282,14 @@ fn run_installed(
         .with_runtime_canvas_frames(initial_surface.runtime_canvas_frames)
         .with_action_bar(initial_surface.action_bar)
         .with_resource_id_names(initial_surface.resource_id_names);
-    let host_context = Box::new(ActivityHostContext {
+    let host_context = std::rc::Rc::new(ActivityHostContext {
         activity_runtime,
-        apk_path: installed_app.source_apk.clone(),
-        resources: activity_start.resources.clone(),
+        apk: cached_apk,
         package_name: installed_app.package_name.clone(),
         width: window_request.width,
         height: window_request.height,
     });
-    #[cfg(target_os = "emscripten")]
-    let host_context_pointer = Box::into_raw(host_context);
-    #[cfg(not(target_os = "emscripten"))]
-    let host_context_pointer =
-        Box::as_ref(&host_context) as *const ActivityHostContext as *mut ActivityHostContext;
-    let click_handler = unsafe {
-        host_window::ActivityClickHandler::new(
-            host_context_pointer.cast(),
-            click_activity_runtime,
-            click_activity_preference,
-            click_activity_touch,
-            touch_activity_hold,
-            touch_activity_swipe,
-            click_activity_dialog_button,
-            click_activity_dialog_item,
-            focus_activity_view,
-            key_activity_input,
-            read_activity_surface,
-            set_activity_frame_interval,
-            drive_activity_frame,
-        )
-    };
+    let click_handler = host_window::ActivityClickHandler::new(host_context);
     trace::event(
         "window",
         format!(
@@ -295,14 +298,7 @@ fn run_installed(
         ),
     );
     trace::report_stats();
-    let result = host_window::open_activity_window(&window_request, Some(click_handler));
-    #[cfg(target_os = "emscripten")]
-    unsafe {
-        drop(Box::from_raw(host_context_pointer));
-    }
-    #[cfg(not(target_os = "emscripten"))]
-    drop(host_context);
-    result
+    host_window::open_activity_window(&window_request, Some(click_handler))
 }
 
 fn configured_frame_interval_nanos(config: &WinedroidConfig) -> Option<i64> {
@@ -684,7 +680,7 @@ mod tests {
                     editable: true,
                     cursor: None,
                     x: 24,
-                    y: 630,
+                    y: 100,
                     width: 200,
                     height: 30,
                     clip: None,
@@ -709,7 +705,7 @@ mod tests {
                     editable: false,
                     cursor: None,
                     x: 32,
-                    y: 648,
+                    y: 86,
                     width: 364,
                     height: 26,
                     clip: None,
@@ -779,7 +775,7 @@ mod tests {
                 editable: true,
                 cursor: None,
                 x: 40,
-                y: 682,
+                y: 52,
                 width: 356,
                 height: 26,
                 clip: None,
@@ -810,7 +806,7 @@ mod tests {
             editable: false,
             cursor: None,
             x: 8,
-            y: 732,
+            y: 0,
             width: 404,
             height: 28,
             clip: None,
@@ -848,7 +844,7 @@ mod tests {
             editable: false,
             cursor: None,
             x: 8,
-            y: 732,
+            y: 0,
             width: 404,
             height: 28,
             clip: None,
@@ -893,7 +889,7 @@ mod tests {
         append_preference_text_elements(
             &mut elements,
             &preferences,
-            Path::new("/unused.apk"),
+            None,
             &test_layout_theme(),
             420,
             760,
@@ -919,12 +915,12 @@ mod tests {
                     editable: false,
                     cursor: None,
                     x: 0,
-                    y: 710,
+                    y: 8,
                     width: 420,
                     height: 42,
                     clip: Some(host_window::ActivityRect {
                         x: 0,
-                        y: 28,
+                        y: 8,
                         width: 420,
                         height: 724,
                     }),
@@ -949,12 +945,12 @@ mod tests {
                     editable: false,
                     cursor: None,
                     x: 0,
-                    y: 652,
+                    y: 50,
                     width: 420,
                     height: 58,
                     clip: Some(host_window::ActivityRect {
                         x: 0,
-                        y: 28,
+                        y: 8,
                         width: 420,
                         height: 724,
                     }),
@@ -1035,7 +1031,7 @@ mod tests {
         append_preference_text_elements(
             &mut elements,
             &preferences,
-            Path::new("/unused.apk"),
+            None,
             &test_layout_theme(),
             420,
             760,
@@ -1067,7 +1063,7 @@ mod tests {
                 editable: false,
                 cursor: None,
                 x: 52,
-                y: 704,
+                y: 0,
                 width: 320,
                 height: 56,
                 clip: None,
@@ -1092,7 +1088,7 @@ mod tests {
                 editable: false,
                 cursor: None,
                 x: 48,
-                y: 580,
+                y: 154,
                 width: 348,
                 height: 26,
                 clip: None,
@@ -1116,7 +1112,7 @@ mod tests {
         append_preference_text_elements(
             &mut elements,
             &preferences,
-            Path::new("/unused.apk"),
+            None,
             &test_layout_theme(),
             420,
             760,
@@ -1125,12 +1121,12 @@ mod tests {
 
         let row = elements.last().expect("preference row should append");
         assert_eq!(row.text, "General");
-        assert_eq!(row.y, 654);
+        assert_eq!(row.y, 64);
         assert_eq!(
             row.clip,
             Some(host_window::ActivityRect {
                 x: 0,
-                y: 28,
+                y: 64,
                 width: 420,
                 height: 668,
             })
@@ -1156,7 +1152,7 @@ mod tests {
         append_preference_text_elements(
             &mut elements,
             &preferences,
-            Path::new("/unused.apk"),
+            None,
             &test_layout_theme(),
             420,
             760,
@@ -1164,18 +1160,15 @@ mod tests {
         .expect("preference rows without icons should append");
 
         assert_eq!(elements.len(), 20);
+        let last_row = elements.last().expect("last row should exist");
         assert!(
-            elements
-                .last()
-                .expect("last row should exist")
-                .y
-                .is_negative(),
+            last_row.y + last_row.height as i32 > 760,
             "last row should be below the unscrolled viewport"
         );
         assert!(elements.iter().all(|element| element.clip
             == Some(host_window::ActivityRect {
                 x: 0,
-                y: 28,
+                y: 8,
                 width: 420,
                 height: 724,
             })));

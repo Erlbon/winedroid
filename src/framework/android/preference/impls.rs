@@ -1,4 +1,4 @@
-use crate::binary_xml::{self, XmlEvent, XmlStartElement, XmlValue};
+use crate::binary_xml::{XmlEvent, XmlStartElement, XmlValue};
 use crate::framework::model::{DexPreferenceKind, DexPreferenceSnapshot};
 use crate::framework::prelude::*;
 use crate::framework::state::InflatedPreference;
@@ -31,21 +31,19 @@ impl dyn FrameworkVm + '_ {
                 "preference XML resource ID must be positive\nresource id: {resource_id}"
             )));
         }
-        let Some(apk_path) = self.apk_path() else {
+        let Some(apk) = self.cached_apk() else {
             return Ok(None);
         };
         let resource = self
             .resolve_resource_file(resource_id as u32)?
             .ok_or_else(|| preference_resource_error("XML", resource_id as u32))?;
-        let mut apk = ApkArchive::open(apk_path)?;
-        let data = apk.read_required_file(&resource.path)?;
-        let events = binary_xml::parse_binary_xml(&data)?;
+        let events = apk.read_xml_events(&resource.path)?;
 
         let mut preferences = Vec::new();
         let mut depth = 0usize;
         let mut first = true;
 
-        for event in events {
+        for event in events.iter() {
             match event {
                 XmlEvent::Start(element) => {
                     if first {
@@ -53,7 +51,7 @@ impl dyn FrameworkVm + '_ {
                         depth += 1;
                         continue;
                     }
-                    if let Some(preference) = self.inflate_preference_element(&element, depth)? {
+                    if let Some(preference) = self.inflate_preference_element(element, depth)? {
                         preferences.push(preference);
                     }
                     depth += 1;

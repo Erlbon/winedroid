@@ -147,9 +147,7 @@ pub fn activity_overlay_frame(
         let x = surface_width
             .saturating_sub(width)
             .saturating_sub(ACTIVITY_OVERLAY_MARGIN);
-        let y = surface_height
-            .saturating_sub(ACTION_BAR_HEIGHT)
-            .saturating_sub(height);
+        let y = ACTION_BAR_HEIGHT.min(surface_height.saturating_sub(height));
         return ActivityRect {
             x,
             y,
@@ -160,9 +158,7 @@ pub fn activity_overlay_frame(
 
     if overlay.anchor_view_id == Some(ANDROID_R_ID_HOME) {
         let x = ACTIVITY_OVERLAY_MARGIN.min(surface_width.saturating_sub(width));
-        let y = surface_height
-            .saturating_sub(ACTION_BAR_HEIGHT)
-            .saturating_sub(height);
+        let y = ACTION_BAR_HEIGHT.min(surface_height.saturating_sub(height));
         return ActivityRect {
             x,
             y,
@@ -184,9 +180,9 @@ pub fn activity_overlay_frame(
     let mut y = fallback_y;
 
     if let Some(anchor) = anchor {
-        let anchor_y = u32::try_from(anchor.y.max(0)).unwrap_or(0);
+        let anchor_top = u32::try_from(anchor.y.max(0)).unwrap_or(0);
         x = anchor.x.saturating_add(anchor.width).saturating_sub(width);
-        y = anchor_y
+        y = anchor_top
             .saturating_add(anchor.height)
             .saturating_add(ACTIVITY_OVERLAY_MARGIN / 2);
     }
@@ -197,8 +193,8 @@ pub fn activity_overlay_frame(
 
     if y > max_y && anchor.is_some() {
         if let Some(anchor) = anchor {
-            let anchor_y = u32::try_from(anchor.y.max(0)).unwrap_or(0);
-            y = anchor_y.saturating_sub(height.saturating_add(ACTIVITY_OVERLAY_MARGIN / 2));
+            let anchor_top = u32::try_from(anchor.y.max(0)).unwrap_or(0);
+            y = anchor_top.saturating_sub(height.saturating_add(ACTIVITY_OVERLAY_MARGIN / 2));
         }
     }
     y = y.min(max_y);
@@ -253,7 +249,9 @@ pub fn activity_dialog_button_frames(
         .saturating_sub(ACTIVITY_DIALOG_BUTTON_RIGHT_MARGIN);
     let y = dialog_frame
         .y
-        .saturating_add(ACTIVITY_DIALOG_BUTTON_BOTTOM_MARGIN);
+        .saturating_add(dialog_frame.height)
+        .saturating_sub(ACTIVITY_DIALOG_BUTTON_BOTTOM_MARGIN)
+        .saturating_sub(ACTIVITY_DIALOG_BUTTON_HEIGHT);
     let mut frames = Vec::new();
 
     for (button_index, button) in dialog.buttons.iter().enumerate().rev() {
@@ -313,11 +311,7 @@ pub fn activity_dialog_item_frames(
         }
         let available_height = content.height.saturating_sub(offset_from_top);
         let height = ACTIVITY_DIALOG_ITEM_HEIGHT.min(available_height);
-        let y = content
-            .y
-            .saturating_add(content.height)
-            .saturating_sub(offset_from_top)
-            .saturating_sub(height);
+        let y = content.y.saturating_add(offset_from_top);
 
         frames.push(ActivityDialogItemFrame {
             dialog_index,
@@ -343,16 +337,21 @@ pub fn activity_dialog_content_rect(
     let frame = activity_dialog_frame(surface_width, surface_height, dialog);
     let title_height = if dialog.title.is_some() { 56 } else { 22 };
     let button_height = if dialog.buttons.is_empty() { 24 } else { 64 };
+    let content_height = frame
+        .height
+        .saturating_sub(title_height)
+        .saturating_sub(button_height)
+        .saturating_sub(12);
 
     ActivityRect {
         x: frame.x.saturating_add(20),
-        y: frame.y.saturating_add(button_height),
-        width: frame.width.saturating_sub(40),
-        height: frame
-            .height
-            .saturating_sub(title_height)
+        y: frame
+            .y
+            .saturating_add(frame.height)
             .saturating_sub(button_height)
-            .saturating_sub(12),
+            .saturating_sub(content_height),
+        width: frame.width.saturating_sub(40),
+        height: content_height,
     }
 }
 

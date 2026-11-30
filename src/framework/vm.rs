@@ -285,13 +285,14 @@ pub(crate) trait FrameworkVm {
 
     fn display_size(&self) -> DisplaySize;
     fn config(&self) -> &WinedroidConfig;
-    fn apk_path(&self) -> Option<&Path>;
+    fn cached_apk(&self) -> Option<&std::sync::Arc<crate::apk::CachedApk>>;
     fn package_name(&self) -> Option<&str>;
     fn bootstrap_process_name(&self) -> String;
     fn guest_filesystem(&self) -> Option<&GuestFilesystem>;
     fn external_storage_policy(&self) -> &ExternalStoragePolicy;
     fn default_private_storage(&self) -> PrivateStorageKind;
     fn resources(&self) -> Option<&[u8]>;
+    fn resource_table(&self) -> Option<&std::sync::Arc<crate::resource_table::ResourceTable>>;
     fn dex_files(&self) -> &[DexFile];
     fn application_theme(&self) -> Option<u32>;
     fn application_label(&self) -> Option<u32>;

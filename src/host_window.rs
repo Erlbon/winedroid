@@ -1,4 +1,4 @@
-use std::ffi::c_void;
+use std::rc::Rc;
 
 use crate::error::Result;
 use crate::input::InputKey;
@@ -34,77 +34,51 @@ pub struct FrameDriveOutcome {
     pub next_wake_delay_millis: Option<i64>,
 }
 
-#[derive(Clone, Copy)]
+pub trait ActivityHostBridge {
+    fn click_view_id(&self, view_id: i32) -> Result<i32>;
+    fn click_preference(&self, preference_key: &str) -> Result<i32>;
+    fn click_touch(&self, x: u32, y: u32) -> Result<i32>;
+    fn touch_hold(&self, x: u32, y: u32, hold_ms: u64) -> Result<i32>;
+    fn touch_swipe(
+        &self,
+        start: (u32, u32),
+        end: (u32, u32),
+        duration_ms: u64,
+        steps: Option<u32>,
+    ) -> Result<i32>;
+    fn click_dialog_button(&self, dialog_index: usize, button_index: usize) -> Result<i32>;
+    fn click_dialog_item(&self, dialog_index: usize, item_index: usize) -> Result<i32>;
+    fn focus_view(&self, view_id: i32) -> Result<i32>;
+    fn key_input(&self, characters: &str, key: InputKey) -> Result<i32>;
+    fn read_surface(&self) -> Result<ActivitySurfaceState>;
+    fn set_frame_interval(&self, frame_interval_nanos: i64) -> Result<()>;
+    fn drive_frame(&self, skipped_intervals: i64) -> Result<FrameDriveOutcome>;
+}
+
+#[derive(Clone)]
 pub struct ActivityClickHandler {
-    context: *const c_void,
-    click_view_id: unsafe fn(*const c_void, i32) -> Result<i32>,
-    click_preference: unsafe fn(*const c_void, &str) -> Result<i32>,
-    click_touch: unsafe fn(*const c_void, u32, u32) -> Result<i32>,
-    touch_hold: unsafe fn(*const c_void, u32, u32, u64) -> Result<i32>,
-    touch_swipe: unsafe fn(*const c_void, (u32, u32), (u32, u32), u64, Option<u32>) -> Result<i32>,
-    click_dialog_button: unsafe fn(*const c_void, usize, usize) -> Result<i32>,
-    click_dialog_item: unsafe fn(*const c_void, usize, usize) -> Result<i32>,
-    focus_view: unsafe fn(*const c_void, i32) -> Result<i32>,
-    key_input: unsafe fn(*const c_void, &str, InputKey) -> Result<i32>,
-    read_surface: unsafe fn(*const c_void) -> Result<ActivitySurfaceState>,
-    set_frame_interval: unsafe fn(*const c_void, i64) -> Result<()>,
-    drive_frame: unsafe fn(*const c_void, i64) -> Result<FrameDriveOutcome>,
+    bridge: Rc<dyn ActivityHostBridge>,
 }
 
 impl ActivityClickHandler {
-    #[allow(clippy::too_many_arguments)]
-    pub unsafe fn new(
-        context: *const c_void,
-        click_view_id: unsafe fn(*const c_void, i32) -> Result<i32>,
-        click_preference: unsafe fn(*const c_void, &str) -> Result<i32>,
-        click_touch: unsafe fn(*const c_void, u32, u32) -> Result<i32>,
-        touch_hold: unsafe fn(*const c_void, u32, u32, u64) -> Result<i32>,
-        touch_swipe: unsafe fn(
-            *const c_void,
-            (u32, u32),
-            (u32, u32),
-            u64,
-            Option<u32>,
-        ) -> Result<i32>,
-        click_dialog_button: unsafe fn(*const c_void, usize, usize) -> Result<i32>,
-        click_dialog_item: unsafe fn(*const c_void, usize, usize) -> Result<i32>,
-        focus_view: unsafe fn(*const c_void, i32) -> Result<i32>,
-        key_input: unsafe fn(*const c_void, &str, InputKey) -> Result<i32>,
-        read_surface: unsafe fn(*const c_void) -> Result<ActivitySurfaceState>,
-        set_frame_interval: unsafe fn(*const c_void, i64) -> Result<()>,
-        drive_frame: unsafe fn(*const c_void, i64) -> Result<FrameDriveOutcome>,
-    ) -> Self {
-        Self {
-            context,
-            click_view_id,
-            click_preference,
-            click_touch,
-            touch_hold,
-            touch_swipe,
-            click_dialog_button,
-            click_dialog_item,
-            focus_view,
-            key_input,
-            read_surface,
-            set_frame_interval,
-            drive_frame,
-        }
+    pub fn new(bridge: Rc<dyn ActivityHostBridge>) -> Self {
+        Self { bridge }
     }
 
     fn click_view_id(&self, view_id: i32) -> Result<i32> {
-        unsafe { (self.click_view_id)(self.context, view_id) }
+        self.bridge.click_view_id(view_id)
     }
 
     fn click_preference(&self, preference_key: &str) -> Result<i32> {
-        unsafe { (self.click_preference)(self.context, preference_key) }
+        self.bridge.click_preference(preference_key)
     }
 
     fn click_touch(&self, x: u32, y: u32) -> Result<i32> {
-        unsafe { (self.click_touch)(self.context, x, y) }
+        self.bridge.click_touch(x, y)
     }
 
     fn touch_hold(&self, x: u32, y: u32, hold_ms: u64) -> Result<i32> {
-        unsafe { (self.touch_hold)(self.context, x, y, hold_ms) }
+        self.bridge.touch_hold(x, y, hold_ms)
     }
 
     fn touch_swipe(
@@ -114,35 +88,35 @@ impl ActivityClickHandler {
         duration_ms: u64,
         steps: Option<u32>,
     ) -> Result<i32> {
-        unsafe { (self.touch_swipe)(self.context, start, end, duration_ms, steps) }
+        self.bridge.touch_swipe(start, end, duration_ms, steps)
     }
 
     fn click_dialog_button(&self, dialog_index: usize, button_index: usize) -> Result<i32> {
-        unsafe { (self.click_dialog_button)(self.context, dialog_index, button_index) }
+        self.bridge.click_dialog_button(dialog_index, button_index)
     }
 
     fn click_dialog_item(&self, dialog_index: usize, item_index: usize) -> Result<i32> {
-        unsafe { (self.click_dialog_item)(self.context, dialog_index, item_index) }
+        self.bridge.click_dialog_item(dialog_index, item_index)
     }
 
     fn focus_view(&self, view_id: i32) -> Result<i32> {
-        unsafe { (self.focus_view)(self.context, view_id) }
+        self.bridge.focus_view(view_id)
     }
 
     fn key_input(&self, characters: &str, key: InputKey) -> Result<i32> {
-        unsafe { (self.key_input)(self.context, characters, key) }
+        self.bridge.key_input(characters, key)
     }
 
     fn read_surface(&self) -> Result<ActivitySurfaceState> {
-        unsafe { (self.read_surface)(self.context) }
+        self.bridge.read_surface()
     }
 
     fn set_frame_interval(&self, frame_interval_nanos: i64) -> Result<()> {
-        unsafe { (self.set_frame_interval)(self.context, frame_interval_nanos) }
+        self.bridge.set_frame_interval(frame_interval_nanos)
     }
 
     fn drive_frame(&self, skipped_intervals: i64) -> Result<FrameDriveOutcome> {
-        unsafe { (self.drive_frame)(self.context, skipped_intervals) }
+        self.bridge.drive_frame(skipped_intervals)
     }
 }
 
@@ -258,7 +232,7 @@ mod tests {
             editable: false,
             cursor: None,
             x: 8,
-            y: 303,
+            y: 356,
             width: 101,
             height: 101,
             clip: None,
@@ -304,7 +278,7 @@ mod tests {
              bounds=\"[8,356][109,457]\" drawing-order=\"1\" hint=\"\"/>"
         ));
         assert!(dump.ends_with("</hierarchy>\n"));
-        assert!(surface.text_elements[0].contains_host_point(58, 760 - 406));
+        assert!(surface.text_elements[0].contains_host_point(58, 406));
     }
 
     #[test]
@@ -320,7 +294,7 @@ mod tests {
         let frame = activity_overlay_frame(420, 760, &[], &overlay);
 
         assert_eq!(frame.x + frame.width, 420 - ACTIVITY_OVERLAY_MARGIN);
-        assert_eq!(frame.y + frame.height, 760 - ACTION_BAR_HEIGHT);
+        assert_eq!(frame.y, ACTION_BAR_HEIGHT);
     }
 
     #[test]
@@ -343,7 +317,7 @@ mod tests {
         let frame = activity_overlay_frame(420, 760, &[], &overlay);
 
         assert_eq!(frame.x, ACTIVITY_OVERLAY_MARGIN);
-        assert_eq!(frame.y + frame.height, 760 - ACTION_BAR_HEIGHT);
+        assert_eq!(frame.y, ACTION_BAR_HEIGHT);
     }
 
     #[test]
@@ -626,13 +600,10 @@ mod tests {
         assert_eq!(frames[0].frame.x, content.x);
         assert_eq!(frames[0].frame.width, content.width);
         assert_eq!(frames[0].frame.height, ACTIVITY_DIALOG_ITEM_HEIGHT);
+        assert_eq!(frames[0].frame.y, content.y);
         assert_eq!(
-            frames[0].frame.y.saturating_add(frames[0].frame.height),
-            content.y.saturating_add(content.height)
-        );
-        assert_eq!(
-            frames[1].frame.y.saturating_add(frames[1].frame.height),
-            frames[0].frame.y
+            frames[1].frame.y,
+            frames[0].frame.y.saturating_add(frames[0].frame.height)
         );
     }
 
@@ -851,7 +822,7 @@ mod tests {
                 editable: false,
                 cursor: None,
                 x: 8,
-                y: 156,
+                y: 40,
                 width: 80,
                 height: 44,
                 clip: None,

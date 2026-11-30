@@ -1,10 +1,14 @@
+use std::sync::Arc;
+
+use crate::resource_table::ResourceTable;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct DexActivityStart {
     pub class_descriptor: String,
     pub method_signature: String,
     pub result: String,
     pub view_snapshot: DexViewSnapshot,
-    pub resources: Option<Vec<u8>>,
+    pub resources: Option<Arc<ResourceTable>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,246 +132,19 @@ pub struct DexRuntimeCanvasFrame {
     pub ops: Vec<DexRuntimeCanvasOp>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum DexRuntimeCanvasPathOp {
-    MoveTo {
-        x: f32,
-        y: f32,
-    },
-    LineTo {
-        x: f32,
-        y: f32,
-    },
-    RLineTo {
-        dx: f32,
-        dy: f32,
-    },
-    QuadTo {
-        x1: f32,
-        y1: f32,
-        x2: f32,
-        y2: f32,
-    },
-    CubicTo {
-        x1: f32,
-        y1: f32,
-        x2: f32,
-        y2: f32,
-        x3: f32,
-        y3: f32,
-    },
-    RCubicTo {
-        dx1: f32,
-        dy1: f32,
-        dx2: f32,
-        dy2: f32,
-        dx3: f32,
-        dy3: f32,
-    },
-    BooleanOp {
-        left: Vec<DexRuntimeCanvasPathOp>,
-        right: Vec<DexRuntimeCanvasPathOp>,
-        op: DexRuntimeCanvasPathBooleanOp,
-    },
-    Rect {
-        left: f32,
-        top: f32,
-        right: f32,
-        bottom: f32,
-        clockwise: bool,
-    },
-    RoundRect {
-        left: f32,
-        top: f32,
-        right: f32,
-        bottom: f32,
-        radii: Vec<f32>,
-        clockwise: bool,
-    },
-    Close,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DexRuntimeCanvasPathBooleanOp {
-    Difference,
-    Intersect,
-    Union,
-    Xor,
-    ReverseDifference,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DexRuntimeCanvasClipOp {
-    Intersect,
-    Difference,
-}
-
-// cite: frameworks-base BlendMode.java#CLEAR, SRC, DST, SRC_OVER, DST_OVER, SRC_IN, DST_IN, SRC_OUT, DST_OUT, SRC_ATOP, DST_ATOP, XOR, PLUS, MODULATE, SCREEN, OVERLAY, DARKEN, LIGHTEN, COLOR_DODGE, COLOR_BURN, HARD_LIGHT, SOFT_LIGHT, DIFFERENCE, EXCLUSION, MULTIPLY, HUE, SATURATION, COLOR, LUMINOSITY
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DexRuntimeCanvasBlendMode {
-    Clear,
-    Src,
-    Dst,
-    SrcOver,
-    DstOver,
-    SrcIn,
-    DstIn,
-    SrcOut,
-    DstOut,
-    SrcAtop,
-    DstAtop,
-    Xor,
-    Plus,
-    Modulate,
-    Screen,
-    Overlay,
-    Darken,
-    Lighten,
-    ColorDodge,
-    ColorBurn,
-    HardLight,
-    SoftLight,
-    Difference,
-    Exclusion,
-    Multiply,
-    Hue,
-    Saturation,
-    Color,
-    Luminosity,
-}
-
-// cite: frameworks-base BlendModeColorFilter.java#BlendModeColorFilter
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DexRuntimeCanvasColorFilter {
-    pub color: u32,
-    pub blend_mode: DexRuntimeCanvasBlendMode,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DexRuntimeCanvasPaintStyle {
-    Fill,
-    Stroke,
-    FillAndStroke,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DexRuntimeCanvasStrokeCap {
-    Butt,
-    Round,
-    Square,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum DexRuntimeCanvasOp {
-    Save,
-    Restore,
-    Translate {
-        dx: f32,
-        dy: f32,
-    },
-    Scale {
-        sx: f32,
-        sy: f32,
-    },
-    Rotate {
-        degrees: f32,
-    },
-    ConcatMatrix {
-        values: [f32; 9],
-    },
-    ClipRect {
-        left: f32,
-        top: f32,
-        right: f32,
-        bottom: f32,
-        op: DexRuntimeCanvasClipOp,
-    },
-    ClipPath {
-        ops: Vec<DexRuntimeCanvasPathOp>,
-        op: DexRuntimeCanvasClipOp,
-    },
-    Line {
-        x1: f32,
-        y1: f32,
-        x2: f32,
-        y2: f32,
-        color: u32,
-        blend_mode: DexRuntimeCanvasBlendMode,
-        stroke_width: f32,
-        stroke_cap: DexRuntimeCanvasStrokeCap,
-    },
-    Rect {
-        left: f32,
-        top: f32,
-        right: f32,
-        bottom: f32,
-        color: u32,
-        blend_mode: DexRuntimeCanvasBlendMode,
-        paint_style: DexRuntimeCanvasPaintStyle,
-    },
-    Circle {
-        cx: f32,
-        cy: f32,
-        radius: f32,
-        color: u32,
-        blend_mode: DexRuntimeCanvasBlendMode,
-        paint_style: DexRuntimeCanvasPaintStyle,
-        stroke_width: f32,
-    },
-    RoundRect {
-        left: f32,
-        top: f32,
-        right: f32,
-        bottom: f32,
-        rx: f32,
-        ry: f32,
-        color: u32,
-        blend_mode: DexRuntimeCanvasBlendMode,
-        paint_style: DexRuntimeCanvasPaintStyle,
-    },
-    Path {
-        ops: Vec<DexRuntimeCanvasPathOp>,
-        color: u32,
-        blend_mode: DexRuntimeCanvasBlendMode,
-        paint_style: DexRuntimeCanvasPaintStyle,
-    },
-    Text {
-        text: String,
-        x: f32,
-        y: f32,
-        color: u32,
-        text_size: f32,
-    },
-    Bitmap {
-        left: f32,
-        top: f32,
-        right: f32,
-        bottom: f32,
-        source_left: f32,
-        source_top: f32,
-        source_right: f32,
-        source_bottom: f32,
-        bitmap_width: u32,
-        bitmap_height: u32,
-        color: u32,
-        blend_mode: DexRuntimeCanvasBlendMode,
-        color_filter: Option<DexRuntimeCanvasColorFilter>,
-        alpha_mask: bool,
-        encoded_image: Option<Vec<u8>>,
-        ops: Vec<DexRuntimeCanvasOp>,
-    },
-    RenderNode {
-        left: f32,
-        top: f32,
-        right: f32,
-        bottom: f32,
-        alpha: f32,
-        scale_x: f32,
-        scale_y: f32,
-        clip_to_bounds: bool,
-        ops: Vec<DexRuntimeCanvasOp>,
-    },
-}
+pub use crate::ui::{
+    ActivityRuntimeCanvasBlendMode as DexRuntimeCanvasBlendMode,
+    ActivityRuntimeCanvasClipOp as DexRuntimeCanvasClipOp,
+    ActivityRuntimeCanvasColorFilter as DexRuntimeCanvasColorFilter,
+    ActivityRuntimeCanvasOp as DexRuntimeCanvasOp,
+    ActivityRuntimeCanvasPaintStyle as DexRuntimeCanvasPaintStyle,
+    ActivityRuntimeCanvasStrokeCap as DexRuntimeCanvasStrokeCap,
+};
+#[cfg(test)]
+pub use crate::ui::{
+    ActivityRuntimeCanvasPathBooleanOp as DexRuntimeCanvasPathBooleanOp,
+    ActivityRuntimeCanvasPathOp as DexRuntimeCanvasPathOp,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DexViewText {

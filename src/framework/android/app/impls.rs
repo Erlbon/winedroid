@@ -1251,24 +1251,9 @@ impl dyn FrameworkVm + '_ {
     }
 
     pub(crate) fn resolve_activity_title(&self, class_descriptor: &str) -> Result<Option<String>> {
-        let Some(apk_path) = self.apk_path() else {
-            return Ok(None);
-        };
-        let mut apk = ApkArchive::open(apk_path)?;
-        let manifest_bytes = apk.read_required_file("AndroidManifest.xml")?;
-        let manifest = crate::manifest::parse_manifest(&manifest_bytes)?;
-
-        let dotted_name = class_descriptor
-            .strip_prefix('L')
-            .and_then(|name| name.strip_suffix(';'))
-            .unwrap_or(class_descriptor)
-            .replace('/', ".");
-        let Some(label) = manifest
-            .activities
-            .iter()
-            .find(|activity| activity.name == dotted_name)
-            .and_then(|activity| activity.label)
-            .or(manifest.application_label)
+        let Some(label) = self
+            .activity_label(class_descriptor)
+            .or_else(|| self.application_label())
         else {
             return Ok(None);
         };
@@ -3110,7 +3095,7 @@ fn runtime_canvas_op_snapshot(
             op: runtime_canvas_clip_op_snapshot(op),
         }),
         CanvasDrawOp::ClipPath { ops, op } => Some(DexRuntimeCanvasOp::ClipPath {
-            ops: runtime_canvas_path_elements_snapshot(ops)?,
+            ops: ops.clone(),
             op: runtime_canvas_clip_op_snapshot(op),
         }),
         CanvasDrawOp::Line {
@@ -3189,7 +3174,7 @@ fn runtime_canvas_op_snapshot(
             })
         }
         CanvasDrawOp::Path { ops, paint } => Some(DexRuntimeCanvasOp::Path {
-            ops: runtime_canvas_path_elements_snapshot(ops)?,
+            ops: ops.clone(),
             color: runtime_paint_color(runtime, paint),
             blend_mode: runtime_paint_blend_mode(runtime, paint),
             paint_style: runtime_paint_style(runtime, paint),
@@ -3258,103 +3243,6 @@ fn runtime_canvas_op_snapshot(
                 ops,
             })
         }
-    }
-}
-
-fn runtime_canvas_path_elements_snapshot(
-    path_ops: &[PathOp],
-) -> Option<Vec<DexRuntimeCanvasPathOp>> {
-    path_ops
-        .iter()
-        .map(runtime_canvas_path_element_snapshot)
-        .collect()
-}
-
-fn runtime_canvas_path_element_snapshot(op: &PathOp) -> Option<DexRuntimeCanvasPathOp> {
-    match op {
-        PathOp::MoveTo { x, y } => Some(DexRuntimeCanvasPathOp::MoveTo { x: *x, y: *y }),
-        PathOp::LineTo { x, y } => Some(DexRuntimeCanvasPathOp::LineTo { x: *x, y: *y }),
-        PathOp::RLineTo { dx, dy } => Some(DexRuntimeCanvasPathOp::RLineTo { dx: *dx, dy: *dy }),
-        PathOp::QuadTo { x1, y1, x2, y2 } => Some(DexRuntimeCanvasPathOp::QuadTo {
-            x1: *x1,
-            y1: *y1,
-            x2: *x2,
-            y2: *y2,
-        }),
-        PathOp::CubicTo {
-            x1,
-            y1,
-            x2,
-            y2,
-            x3,
-            y3,
-        } => Some(DexRuntimeCanvasPathOp::CubicTo {
-            x1: *x1,
-            y1: *y1,
-            x2: *x2,
-            y2: *y2,
-            x3: *x3,
-            y3: *y3,
-        }),
-        PathOp::RCubicTo {
-            dx1,
-            dy1,
-            dx2,
-            dy2,
-            dx3,
-            dy3,
-        } => Some(DexRuntimeCanvasPathOp::RCubicTo {
-            dx1: *dx1,
-            dy1: *dy1,
-            dx2: *dx2,
-            dy2: *dy2,
-            dx3: *dx3,
-            dy3: *dy3,
-        }),
-        PathOp::BooleanOp { left, right, op } => Some(DexRuntimeCanvasPathOp::BooleanOp {
-            left: runtime_canvas_path_elements_snapshot(left)?,
-            right: runtime_canvas_path_elements_snapshot(right)?,
-            op: runtime_canvas_path_boolean_op_snapshot(*op),
-        }),
-        PathOp::Rect {
-            left,
-            top,
-            right,
-            bottom,
-            clockwise,
-        } => Some(DexRuntimeCanvasPathOp::Rect {
-            left: *left,
-            top: *top,
-            right: *right,
-            bottom: *bottom,
-            clockwise: *clockwise,
-        }),
-        PathOp::RoundRect {
-            left,
-            top,
-            right,
-            bottom,
-            radii,
-            clockwise,
-        } => Some(DexRuntimeCanvasPathOp::RoundRect {
-            left: *left,
-            top: *top,
-            right: *right,
-            bottom: *bottom,
-            radii: radii.clone(),
-            clockwise: *clockwise,
-        }),
-        PathOp::Close => Some(DexRuntimeCanvasPathOp::Close),
-    }
-}
-
-fn runtime_canvas_path_boolean_op_snapshot(op: PathBooleanOp) -> DexRuntimeCanvasPathBooleanOp {
-    match op {
-        PathBooleanOp::Difference => DexRuntimeCanvasPathBooleanOp::Difference,
-        PathBooleanOp::Intersect => DexRuntimeCanvasPathBooleanOp::Intersect,
-        PathBooleanOp::Union => DexRuntimeCanvasPathBooleanOp::Union,
-        PathBooleanOp::Xor => DexRuntimeCanvasPathBooleanOp::Xor,
-        PathBooleanOp::ReverseDifference => DexRuntimeCanvasPathBooleanOp::ReverseDifference,
     }
 }
 
