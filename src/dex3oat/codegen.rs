@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use crate::dex3oat::deopt::ResumePoint;
 use crate::dex3oat::reg_type::RegType;
@@ -241,6 +242,8 @@ pub fn wir_to_object_ops(
     wir_to_object_ops_with_intrinsics(wir, &intrinsics, None)
 }
 
+pub type InlinedVerifiedMap = HashMap<(u32, Rc<str>), Rc<Vec<Option<RegisterLine>>>>;
+
 // cite: art optimizing_compiler.cc#TryCompile
 // cite: art intrinsics_list.h#INTRINSICS_LIST
 pub fn wir_to_object_ops_with_intrinsics(
@@ -252,17 +255,58 @@ pub fn wir_to_object_ops_with_intrinsics(
         u16,
     )>,
 ) -> Option<Vec<ObjectOp>> {
+    wir_to_object_ops_with_inlined_verified(wir, intrinsics, verified, None)
+}
+
+// cite: art optimizing_compiler.cc#TryCompile
+// cite: art intrinsics_list.h#INTRINSICS_LIST
+// cite: art method_verifier.cc#CodeFlowVerifyInstruction
+pub fn wir_to_object_ops_with_inlined_verified(
+    wir: &[(usize, WirOp)],
+    intrinsics: &HashMap<u32, NativeIntrinsic>,
+    verified: Option<(
+        &[Option<RegisterLine>],
+        &HashMap<u32, Vec<ResumePoint>>,
+        u16,
+    )>,
+    inlined_verified: Option<&InlinedVerifiedMap>,
+) -> Option<Vec<ObjectOp>> {
     let lookup_verified = |pc: usize, reg: u16| -> Option<RegType> {
         let (lines, deopt, orig_regs) = verified?;
-        if reg >= orig_regs {
-            return None;
+        match deopt.get(&(pc as u32)) {
+            Some(stack) if stack.len() > 1 => {
+                let top = stack.last()?;
+                if reg < top.reg_base || reg >= top.reg_base.saturating_add(top.reg_count) {
+                    return None;
+                }
+                let callee_reg = (reg - top.reg_base) as usize;
+                let class_desc = top.declaring_class_descriptor.as_ref()?;
+                let callee_lines =
+                    inlined_verified?.get(&(top.method_index, Rc::clone(class_desc)))?;
+                callee_lines
+                    .get(top.dex_pc)?
+                    .as_ref()?
+                    .get(callee_reg)
+                    .copied()
+            }
+            Some(stack) if stack.len() == 1 => {
+                if reg >= orig_regs {
+                    return None;
+                }
+                lines
+                    .get(stack[0].dex_pc)?
+                    .as_ref()?
+                    .get(reg as usize)
+                    .copied()
+            }
+            Some(_) => None,
+            None => {
+                if reg >= orig_regs {
+                    return None;
+                }
+                lines.get(pc)?.as_ref()?.get(reg as usize).copied()
+            }
         }
-        let dex_pc = match deopt.get(&(pc as u32)) {
-            Some(stack) if stack.len() == 1 => stack[0].dex_pc,
-            Some(_) => return None,
-            None => pc,
-        };
-        lines.get(dex_pc)?.as_ref()?.get(reg as usize).copied()
     };
     let mut op_index_of_pc: HashMap<usize, usize> = HashMap::with_capacity(wir.len());
     let mut pending_targets: Vec<(usize, usize)> = Vec::new();
@@ -690,6 +734,16 @@ pub fn wir_to_object_ops_with_intrinsics(
                     return None;
                 }
             }
+            WirOp::StaticPut {
+                src,
+                field_index,
+                wide,
+            } => ObjectOp::SputField {
+                val: *src,
+                field_index: *field_index,
+                wide: *wide,
+                pc,
+            },
             WirOp::NewInstance { dst, type_index } => ObjectOp::NewInstance {
                 dst: *dst,
                 type_index: *type_index,
@@ -825,41 +879,79 @@ pub fn wir_to_object_ops_with_intrinsics(
                 dst: *dst,
                 value: *value,
             },
-            WirOp::LongBinOp { dst, a, b, kind } => {
-                let kind = match kind {
-                    LongBinKind::Add => JitLongBinOp::Add,
-                    LongBinKind::Sub => JitLongBinOp::Sub,
-                    LongBinKind::Mul => JitLongBinOp::Mul,
-                    LongBinKind::And => JitLongBinOp::And,
-                    LongBinKind::Or => JitLongBinOp::Or,
-                    LongBinKind::Xor => JitLongBinOp::Xor,
-                    LongBinKind::Div | LongBinKind::Rem => return None,
-                };
-                ObjectOp::LongBinOp {
+            WirOp::LongBinOp { dst, a, b, kind } => match kind {
+                LongBinKind::Div => ObjectOp::LongDivRem {
                     dst: *dst,
                     a: *a,
                     b: *b,
-                    kind,
-                }
-            }
-            WirOp::FloatBinOp { dst, a, b, kind } => {
-                let kind = match kind {
+                    is_rem: false,
+                    pc,
+                },
+                LongBinKind::Rem => ObjectOp::LongDivRem {
+                    dst: *dst,
+                    a: *a,
+                    b: *b,
+                    is_rem: true,
+                    pc,
+                },
+                _ => ObjectOp::LongBinOp {
+                    dst: *dst,
+                    a: *a,
+                    b: *b,
+                    kind: match kind {
+                        LongBinKind::Add => JitLongBinOp::Add,
+                        LongBinKind::Sub => JitLongBinOp::Sub,
+                        LongBinKind::Mul => JitLongBinOp::Mul,
+                        LongBinKind::And => JitLongBinOp::And,
+                        LongBinKind::Or => JitLongBinOp::Or,
+                        LongBinKind::Xor => JitLongBinOp::Xor,
+                        LongBinKind::Div | LongBinKind::Rem => unreachable!(),
+                    },
+                },
+            },
+            WirOp::FloatBinOp { dst, a, b, kind } => ObjectOp::FloatBinOp {
+                dst: *dst,
+                a: *a,
+                b: *b,
+                kind: match kind {
                     FloatBinKind::Add => JitFloatOp::Add,
                     FloatBinKind::Sub => JitFloatOp::Sub,
                     FloatBinKind::Mul => JitFloatOp::Mul,
                     FloatBinKind::Div => JitFloatOp::Div,
-                    FloatBinKind::Rem => return None,
-                };
-                ObjectOp::FloatBinOp {
-                    dst: *dst,
-                    a: *a,
-                    b: *b,
-                    kind,
-                    pc,
-                }
-            }
+                    FloatBinKind::Rem => JitFloatOp::Rem,
+                },
+                pc,
+            },
+            // cite: art interpreter_switch_impl-inl.h#ADD_DOUBLE, SUB_DOUBLE, MUL_DOUBLE, DIV_DOUBLE, REM_DOUBLE
+            WirOp::DoubleBinOp { dst, a, b, kind } => ObjectOp::DoubleBinOp {
+                dst: *dst,
+                a: *a,
+                b: *b,
+                kind: match kind {
+                    FloatBinKind::Add => JitFloatOp::Add,
+                    FloatBinKind::Sub => JitFloatOp::Sub,
+                    FloatBinKind::Mul => JitFloatOp::Mul,
+                    FloatBinKind::Div => JitFloatOp::Div,
+                    FloatBinKind::Rem => JitFloatOp::Rem,
+                },
+                pc,
+            },
+            // cite: art interpreter_switch_impl-inl.h#NEG_DOUBLE
+            WirOp::DoubleNeg { dst, src } => ObjectOp::DoubleNeg {
+                dst: *dst,
+                src: *src,
+                pc,
+            },
             // cite: art interpreter_switch_impl-inl.h#CMPL_FLOAT, CMPG_FLOAT
             WirOp::CmpFloat { dst, a, b, bias } => ObjectOp::CmpFloat {
+                dst: *dst,
+                a: *a,
+                b: *b,
+                bias: float_cmp_bias(*bias),
+                pc,
+            },
+            // cite: art interpreter_switch_impl-inl.h#CMPL_DOUBLE, CMPG_DOUBLE
+            WirOp::CmpDouble { dst, a, b, bias } => ObjectOp::CmpDouble {
                 dst: *dst,
                 a: *a,
                 b: *b,
@@ -899,11 +991,19 @@ pub fn wir_to_object_ops_with_intrinsics(
             WirOp::Convert { dst, src, kind } => {
                 let kind = match kind {
                     ConvKind::IntToFloat => JitConvKind::IntToFloat,
+                    ConvKind::IntToDouble => JitConvKind::IntToDouble,
+                    ConvKind::LongToFloat => JitConvKind::LongToFloat,
+                    ConvKind::LongToDouble => JitConvKind::LongToDouble,
                     ConvKind::FloatToInt => JitConvKind::FloatToInt,
+                    ConvKind::FloatToLong => JitConvKind::FloatToLong,
+                    ConvKind::FloatToDouble => JitConvKind::FloatToDouble,
+                    ConvKind::DoubleToInt => JitConvKind::DoubleToInt,
+                    ConvKind::DoubleToLong => JitConvKind::DoubleToLong,
+                    ConvKind::DoubleToFloat => JitConvKind::DoubleToFloat,
                     ConvKind::IntToByte => JitConvKind::IntToByte,
                     ConvKind::IntToChar => JitConvKind::IntToChar,
                     ConvKind::IntToShort => JitConvKind::IntToShort,
-                    _ => return None,
+                    ConvKind::LongToInt => unreachable!(),
                 };
                 ObjectOp::Convert {
                     dst: *dst,
@@ -1007,6 +1107,11 @@ pub fn wir_to_object_ops_with_intrinsics(
                 type_index: *type_index,
                 pc,
             },
+            WirOp::FilledNewArray { args, .. } => ObjectOp::FilledNewArray {
+                args: args.clone(),
+                pc,
+            },
+            WirOp::FillArrayData { array } => ObjectOp::FillArrayData { array: *array, pc },
             _ => return None,
         });
         i += 1;
@@ -1612,6 +1717,160 @@ mod tests {
                     eq: false,
                     target: 2,
                     pc: 2,
+                },
+                ObjectOp::ReturnVoid,
+            ]
+        );
+    }
+
+    // cite: art interpreter_switch_impl-inl.h#SPUT, FILLED_NEW_ARRAY, FILL_ARRAY_DATA, DIV_LONG, ADD_DOUBLE
+    #[test]
+    fn object_codegen_lowers_double_sput_filled_array_and_long_div() {
+        let intrinsics = HashMap::new();
+        let wir = [
+            (
+                0,
+                WirOp::DoubleBinOp {
+                    dst: 0,
+                    a: 0,
+                    b: 2,
+                    kind: FloatBinKind::Rem,
+                },
+            ),
+            (
+                2,
+                WirOp::LongBinOp {
+                    dst: 0,
+                    a: 0,
+                    b: 2,
+                    kind: LongBinKind::Div,
+                },
+            ),
+            (
+                4,
+                WirOp::StaticPut {
+                    src: 0,
+                    field_index: 7,
+                    wide: true,
+                },
+            ),
+            (
+                6,
+                WirOp::FilledNewArray {
+                    type_index: 3,
+                    args: vec![4, 5],
+                },
+            ),
+            (
+                9,
+                WirOp::MoveResult {
+                    dst: 4,
+                    ty: RegType::Reference,
+                },
+            ),
+            (10, WirOp::FillArrayData { array: 4 }),
+            (13, WirOp::ReturnVoid),
+        ];
+
+        let ops = wir_to_object_ops_with_intrinsics(&wir, &intrinsics, None).expect("ops");
+        assert_eq!(
+            ops,
+            vec![
+                ObjectOp::DoubleBinOp {
+                    dst: 0,
+                    a: 0,
+                    b: 2,
+                    kind: JitFloatOp::Rem,
+                    pc: 0,
+                },
+                ObjectOp::LongDivRem {
+                    dst: 0,
+                    a: 0,
+                    b: 2,
+                    is_rem: false,
+                    pc: 2,
+                },
+                ObjectOp::SputField {
+                    val: 0,
+                    field_index: 7,
+                    wide: true,
+                    pc: 4,
+                },
+                ObjectOp::FilledNewArray {
+                    args: vec![4, 5],
+                    pc: 6,
+                },
+                ObjectOp::MoveResult {
+                    dst: 4,
+                    wide: false,
+                    pc: 9,
+                },
+                ObjectOp::FillArrayData { array: 4, pc: 10 },
+                ObjectOp::ReturnVoid,
+            ]
+        );
+    }
+
+    // cite: art method_verifier.cc#CodeFlowVerifyInstruction
+    #[test]
+    fn object_codegen_preserves_verified_types_for_inlined_callees() {
+        let intrinsics = HashMap::new();
+        let outer_lines = vec![Some(vec![RegType::Reference, RegType::Int32])];
+        let callee_class: Rc<str> = Rc::from("Lcom/example/Callee;");
+        let callee_lines = Rc::new(vec![
+            Some(vec![RegType::Int32, RegType::Reference]),
+            None,
+            Some(vec![RegType::Int32, RegType::Reference]),
+        ]);
+        let mut inlined_verified = InlinedVerifiedMap::new();
+        inlined_verified.insert((9, Rc::clone(&callee_class)), callee_lines);
+        let mut deopt = HashMap::new();
+        deopt.insert(
+            10,
+            vec![
+                ResumePoint {
+                    method_index: 0,
+                    declaring_class_descriptor: None,
+                    dex_pc: 0,
+                    reg_base: 0,
+                    reg_count: 2,
+                },
+                ResumePoint {
+                    method_index: 9,
+                    declaring_class_descriptor: Some(callee_class),
+                    dex_pc: 0,
+                    reg_base: 2,
+                    reg_count: 2,
+                },
+            ],
+        );
+        let wir = [
+            (
+                10,
+                WirOp::IfZero {
+                    a: 2,
+                    cmp: IfCmp::Eq,
+                    target: 12,
+                },
+            ),
+            (12, WirOp::ReturnVoid),
+        ];
+
+        let ops = wir_to_object_ops_with_inlined_verified(
+            &wir,
+            &intrinsics,
+            Some((&outer_lines, &deopt, 2)),
+            Some(&inlined_verified),
+        )
+        .expect("ops");
+        assert_eq!(
+            ops,
+            vec![
+                ObjectOp::IfZeroInt {
+                    a: 2,
+                    cmp: JitCmp::Eq,
+                    target: 1,
+                    pc: 10,
                 },
                 ObjectOp::ReturnVoid,
             ]

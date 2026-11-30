@@ -480,11 +480,7 @@ impl dyn FrameworkVm + '_ {
 
         let mut values = [0.0f32; 9];
         for (index, slot) in values.iter_mut().enumerate() {
-            *slot = match source[index] {
-                DexValue::Float(value) => value,
-                DexValue::Int(value) => value as f32,
-                _ => return None,
-            };
+            *slot = canvas_float_argument(&source[index])?;
         }
 
         let matrix_key = map_identity_key(&invocation.arguments[0]);

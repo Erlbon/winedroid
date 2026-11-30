@@ -278,6 +278,10 @@ impl crate::framework::vm::FrameworkVm for DexProgram {
                 slice[from..to].fill(*v);
                 return true;
             }
+            (super::vm_heap::RuntimeArray::Int(slice), DexValue::Float(v)) => {
+                slice[from..to].fill(v.to_bits() as i32);
+                return true;
+            }
             (super::vm_heap::RuntimeArray::Long(slice), DexValue::Long(v)) => {
                 slice[from..to].fill(*v);
                 return true;

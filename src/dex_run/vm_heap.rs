@@ -7,8 +7,8 @@ use crate::dex_interpreter::{DexObjectRef, DexValue, ObjectClassView};
 use crate::framework::helpers::map_identity_key;
 
 pub(crate) use crate::vm_abi::{
-    JitArrayHeader, JitFieldCacheSlot, JitHeapView, JitInvokeCacheSlot, JitObjectHeader,
-    ARRAY_KIND_INT, ARRAY_KIND_LONG, ARRAY_KIND_OBJECT, DIRECT_INVOKE_MAX_ARGS,
+    JitArrayHeader, JitFieldCacheSlot, JitHeapView, JitInvokeCacheSlot, JitInvokeCacheTarget,
+    JitObjectHeader, ARRAY_KIND_INT, ARRAY_KIND_LONG, ARRAY_KIND_OBJECT, DIRECT_INVOKE_MAX_ARGS,
     INVOKE_CACHE_DIRECT, INVOKE_CACHE_EMPTY, INVOKE_CACHE_FAST_BUILTIN, INVOKE_CACHE_NOOP_VOID,
     INVOKE_CACHE_NULL_ASSERT,
 };
@@ -185,8 +185,8 @@ impl RuntimeArray {
 
     pub(in crate::dex_run) fn from_descriptor_and_size(descriptor: &str, size: usize) -> Self {
         match descriptor {
-            "[Z" | "[B" | "[C" | "[S" | "[I" => Self::Int(vec![0; size]),
-            "[J" => Self::Long(vec![0; size]),
+            "[Z" | "[B" | "[C" | "[S" | "[I" | "[F" => Self::Int(vec![0; size]),
+            "[J" | "[D" => Self::Long(vec![0; size]),
             _ => match super::bootstrap_fields::default_array_value(descriptor) {
                 DexValue::Null => Self::Object {
                     tags: vec![FIELD_TAG_NULL; size],
@@ -222,12 +222,16 @@ impl RuntimeArray {
         values: Vec<DexValue>,
     ) -> Self {
         match descriptor {
-            "[Z" | "[B" | "[C" | "[S" | "[I" => {
-                if values.iter().all(|v| matches!(v, DexValue::Int(_))) {
+            "[Z" | "[B" | "[C" | "[S" | "[I" | "[F" => {
+                if values
+                    .iter()
+                    .all(|v| matches!(v, DexValue::Int(_) | DexValue::Float(_)))
+                {
                     let ints = values
                         .into_iter()
                         .map(|v| match v {
                             DexValue::Int(i) => i,
+                            DexValue::Float(f) => f.to_bits() as i32,
                             _ => unreachable!(),
                         })
                         .collect();
@@ -236,7 +240,7 @@ impl RuntimeArray {
                     Self::object_from_values(values, std::ptr::null())
                 }
             }
-            "[J" => {
+            "[J" | "[D" => {
                 if values.iter().all(|v| matches!(v, DexValue::Long(_))) {
                     let longs = values
                         .into_iter()

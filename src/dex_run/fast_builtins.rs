@@ -1031,8 +1031,127 @@ fn resolve_fast_frame_builtin(method: &DexMethodId) -> CachedFastBuiltin {
             "(Ljava/lang/Object;)Ljava/lang/Object;",
         ) => CachedFastBuiltin::Func(fast_map_remove),
 
+        ("Ljava/util/Random;", "nextInt", "()I") => {
+            CachedFastBuiltin::Func(fast_random_next_unbounded_int)
+        }
+        ("Ljava/util/Random;", "nextInt", "(I)I") => CachedFastBuiltin::Func(fast_random_next_int),
+        ("Ljava/util/ArrayDeque;", "offer" | "offerLast" | "add", "(Ljava/lang/Object;)Z") => {
+            CachedFastBuiltin::Func(fast_array_deque_add_last_bool)
+        }
+        ("Ljava/util/ArrayDeque;", "addLast", "(Ljava/lang/Object;)V") => {
+            CachedFastBuiltin::Func(fast_array_deque_add_last_void)
+        }
+
         _ => CachedFastBuiltin::None,
     }
+}
+
+fn receiver_has_exact_class(
+    handler: &DexRunInvocationHandler<'_>,
+    frame: &DexFrame,
+    reg: u16,
+    expected: &str,
+) -> bool {
+    let Some((tag, word)) = frame.read_tag_word(reg) else {
+        return false;
+    };
+    match tag {
+        RegTag::Object => handler
+            .program
+            .runtime
+            .heap
+            .borrow()
+            .instance_fields
+            .object_class_rc(word)
+            .is_some_and(|desc| desc.as_ref() == expected),
+        RegTag::Reference => frame
+            .read_boxed_str(reg)
+            .is_some_and(|reference| reference.starts_with(expected)),
+        _ => false,
+    }
+}
+
+// cite: libcore Random.java#nextInt, next
+fn fast_random_next_unbounded_int(
+    handler: &mut DexRunInvocationHandler<'_>,
+    frame: &DexFrame,
+    args: &[u16],
+    kind: DexInvokeKind,
+) -> Result<Option<DexInvocationResult>> {
+    if args.len() != 1 || !receiver_has_exact_class(handler, frame, args[0], "Ljava/util/Random;") {
+        return Ok(None);
+    }
+    let mut regs = DexInvocationRegisters::new();
+    regs.push(args[0]);
+    let sub_inv = DexInvocationFrame::new(kind, false, 0, regs, frame);
+    let Some(value) = handler.program.fw().random_next_unbounded_int(&sub_inv)? else {
+        return Ok(None);
+    };
+    raw_int(value)
+}
+
+// cite: libcore Random.java#nextInt, next
+fn fast_random_next_int(
+    handler: &mut DexRunInvocationHandler<'_>,
+    frame: &DexFrame,
+    args: &[u16],
+    kind: DexInvokeKind,
+) -> Result<Option<DexInvocationResult>> {
+    if args.len() != 2 || !receiver_has_exact_class(handler, frame, args[0], "Ljava/util/Random;") {
+        return Ok(None);
+    }
+    let mut regs = DexInvocationRegisters::new();
+    regs.push(args[0]);
+    regs.push(args[1]);
+    let sub_inv = DexInvocationFrame::new(kind, false, 0, regs, frame);
+    let Some(value) = handler.program.fw().random_next_int(&sub_inv)? else {
+        return Ok(None);
+    };
+    raw_int(value)
+}
+
+// cite: libcore ArrayDeque.java#offer, offerLast, add, addLast
+fn fast_array_deque_add_last_bool(
+    handler: &mut DexRunInvocationHandler<'_>,
+    frame: &DexFrame,
+    args: &[u16],
+    kind: DexInvokeKind,
+) -> Result<Option<DexInvocationResult>> {
+    if args.len() != 2
+        || !receiver_has_exact_class(handler, frame, args[0], "Ljava/util/ArrayDeque;")
+    {
+        return Ok(None);
+    }
+    let mut regs = DexInvocationRegisters::new();
+    regs.push(args[0]);
+    regs.push(args[1]);
+    let sub_inv = DexInvocationFrame::new(kind, false, 0, regs, frame);
+    let Some(()) = handler.program.fw().array_deque_add_last(&sub_inv)? else {
+        return Ok(None);
+    };
+    raw_int(1)
+}
+
+// cite: libcore ArrayDeque.java#addLast
+fn fast_array_deque_add_last_void(
+    handler: &mut DexRunInvocationHandler<'_>,
+    frame: &DexFrame,
+    args: &[u16],
+    kind: DexInvokeKind,
+) -> Result<Option<DexInvocationResult>> {
+    if args.len() != 2
+        || !receiver_has_exact_class(handler, frame, args[0], "Ljava/util/ArrayDeque;")
+    {
+        return Ok(None);
+    }
+    let mut regs = DexInvocationRegisters::new();
+    regs.push(args[0]);
+    regs.push(args[1]);
+    let sub_inv = DexInvocationFrame::new(kind, false, 0, regs, frame);
+    let Some(()) = handler.program.fw().array_deque_add_last(&sub_inv)? else {
+        return Ok(None);
+    };
+    Ok(Some(DexInvocationResult::Void))
 }
 
 // cite: libcore ReentrantLock.java#lock, unlock

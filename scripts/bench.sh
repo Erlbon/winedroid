@@ -108,6 +108,12 @@ WINEDROID_ENV_RESET=(
   -u WINEDROID_UI_DUMP
   -u WINEDROID_MISSING_PRIMITIVE_LOG
   -u WD_CGDIFF
+  -u WD_NO_JIT
+  -u WINEDROID_DEX3OAT_GRAPH
+  -u WINEDROID_DEX3OAT_JIT
+  -u WD_JIT_SYNC
+  -u WD_NO_AOT_CACHE
+  -u WD_JIT_THRESHOLD
 )
 
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/winedroid-bench.XXXXXX")"
@@ -285,7 +291,41 @@ run_scenario() {
     "$BIN" install "$apk" >"$WORK_DIR/$name.install.log" 2>&1 \
     || { cat "$WORK_DIR/$name.install.log" >&2; fail "$name install failed"; }
 
-  echo "bench: $name ($BENCH_RUNS runs, $strict_mode)"
+  echo "bench: $name (1 cold + $BENCH_RUNS warm-AOT runs, $strict_mode)"
+  local cold_status=0
+  local cold_prefix="$WORK_DIR/prefix-$name-cold"
+  rm -rf "$cold_prefix"
+  cp -R "$template_prefix" "$cold_prefix"
+
+  run_timed_launch \
+    "$BENCH_DEADLINE_SECONDS" \
+    "$WORK_DIR/$name.cold.wall" \
+    "$WORK_DIR/$name.cold.time" \
+    "$WORK_DIR/$name.cold.log" \
+    env "${WINEDROID_ENV_RESET[@]}" \
+    "${strict_env[@]}" \
+    WINEDROID_HEADLESS=1 \
+    WINEDROID_PREFIX="$cold_prefix" \
+    WINEDROID_AUTOMATION_SCRIPT="$script" \
+    WINEDROID_AUTOMATION_LOG="$WORK_DIR/$name.cold.csv" \
+    WINEDROID_AUTOMATION_RENDER_LOG="$WORK_DIR/$name.cold.render.csv" \
+    WINEDROID_AUTOMATION_USAGE_LOG="$WORK_DIR/$name.cold.usage.csv" \
+    WINEDROID_WINDOW_AUTOCLOSE_MS=0 \
+    "$BIN" launch "$pkg" || cold_status=$?
+
+  if [ "$cold_status" -ne 0 ]; then
+    cat "$WORK_DIR/$name.cold.log" >&2
+    cat "$WORK_DIR/$name.cold.time" >&2
+    rm -rf "$cold_prefix"
+    fail "$name cold run exited with status $cold_status"
+  fi
+
+  if [ -d "$cold_prefix/apps/$pkg/oat" ]; then
+    mkdir -p "$template_prefix/apps/$pkg/oat"
+    cp "$cold_prefix/apps/$pkg/oat/"*.wart "$template_prefix/apps/$pkg/oat/" 2>/dev/null || true
+  fi
+  rm -rf "$cold_prefix"
+
   local run
   for run in $(seq 1 "$BENCH_RUNS"); do
     local status=0
@@ -362,13 +402,13 @@ def parse_peak_rss_mb(path: Path) -> float:
     return 0.0
 
 
-def parse_run(app: str, run: int) -> dict:
-    wall_ms = float((work / f"{app}.{run}.wall").read_text().strip())
+def parse_run(app: str, tag) -> dict:
+    wall_ms = float((work / f"{app}.{tag}.wall").read_text().strip())
 
-    with open(work / f"{app}.{run}.csv") as fh:
+    with open(work / f"{app}.{tag}.csv") as fh:
         rows = list(csv.DictReader(fh))
     if not rows:
-        raise RuntimeError(f"empty automation log for {app} run {run}")
+        raise RuntimeError(f"empty automation log for {app} run {tag}")
     first_wait_ms = float(rows[0]["latency_ms"])
     automation_span_ms = float(rows[-1]["t_inject_ms"]) + float(rows[-1]["latency_ms"])
     launch_ms = max(0.0, wall_ms - automation_span_ms + first_wait_ms)
@@ -378,20 +418,20 @@ def parse_run(app: str, run: int) -> dict:
         if not r["action"].startswith(("waitidle", "assert", "dump", "screenshot"))
     )
 
-    with open(work / f"{app}.{run}.render.csv") as fh:
+    with open(work / f"{app}.{tag}.render.csv") as fh:
         render_rows = list(csv.DictReader(fh))
     surface_read_ms = sum(int(r["surface_read_us"]) for r in render_rows) / 1000.0
     surface_present_ms = sum(int(r["surface_present_us"]) for r in render_rows) / 1000.0
     draw_ms = sum(int(r["draw_us"]) for r in render_rows) / 1000.0
     frame_max_ms = max((int(r["frame_max_us"]) for r in render_rows), default=0) / 1000.0
 
-    with open(work / f"{app}.{run}.usage.csv") as fh:
+    with open(work / f"{app}.{tag}.usage.csv") as fh:
         usage_rows = list(csv.DictReader(fh))
     cpu_user_ms = sum(int(r["user_us"]) for r in usage_rows) / 1000.0
     cpu_sys_ms = sum(int(r["system_us"]) for r in usage_rows) / 1000.0
     instructions = sum(int(r["instructions"]) for r in usage_rows)
 
-    peak_rss_mb = parse_peak_rss_mb(work / f"{app}.{run}.time")
+    peak_rss_mb = parse_peak_rss_mb(work / f"{app}.{tag}.time")
 
     return {
         "wall_ms": round(wall_ms, 2),
@@ -420,15 +460,31 @@ METRIC_ORDER = [
     ("cpu_sys_ms", "ms"),
     ("instructions", ""),
     ("peak_rss_mb", "MB"),
+    ("cold_wall_ms", "ms"),
+    ("cold_cpu_user_ms", "ms"),
+    ("cold_instructions", ""),
+    ("cold_frame_max_ms", "ms"),
 ]
+
+COLD_METRIC_MAP = {
+    "cold_wall_ms": "wall_ms",
+    "cold_cpu_user_ms": "cpu_user_ms",
+    "cold_instructions": "instructions",
+    "cold_frame_max_ms": "frame_max_ms",
+}
 
 CHECK_METRICS = {"wall_ms", "interaction_ms"}
 
 results = {"schema": 2, "runs": runs, "apps": {}}
 for app in apps:
+    cold_run = parse_run(app, "cold")
     per_run = [parse_run(app, r) for r in range(1, runs + 1)]
     app_summary = {}
     for key, _unit in METRIC_ORDER:
+        if key in COLD_METRIC_MAP:
+            val = cold_run[COLD_METRIC_MAP[key]]
+            app_summary[key] = {"median": val, "samples": [val]}
+            continue
         samples = [r[key] for r in per_run]
         med = statistics.median(samples)
         if key == "instructions":
@@ -452,7 +508,7 @@ if Path(baseline_path).exists():
 
 
 def fmt_val(key: str, val) -> str:
-    if key == "instructions":
+    if key in ("instructions", "cold_instructions"):
         return f"{val / 1_000_000.0:>7.1f}M"
     return f"{val:>8.1f}"
 
@@ -466,7 +522,7 @@ def fmt_delta(cur, base) -> str:
     return f"  (base {base:>7.1f}, {sign}{pct:>5.1f}%, {speedup:.2f}x)"
 
 
-print(f"\nbench: medians over {runs} launch-only runs (Skia paint ON, strictness matching validate.sh)")
+print(f"\nbench: medians over {runs} warm-AOT runs + 1 cold first-launch (Skia paint ON, strictness matching validate.sh)")
 regressed = []
 ratios_by_metric = {k: [] for k, _ in METRIC_ORDER}
 
@@ -480,7 +536,7 @@ for app in apps:
         if base and base > 0:
             ratio = cur / base
             ratios_by_metric[key].append(ratio)
-            if key == "instructions":
+            if key in ("instructions", "cold_instructions"):
                 pct = ((cur - base) / base) * 100.0
                 speedup = base / cur if cur > 0 else 0.0
                 sign = "+" if pct >= 0 else ""

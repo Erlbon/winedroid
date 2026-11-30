@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-pub const DIRECT_CALL_MAX_REGS: u16 = 48;
+pub const DIRECT_CALL_MAX_REGS: u16 = 80;
 
 pub(crate) const ARRAY_KIND_NONE: u8 = 0;
 pub(crate) const ARRAY_KIND_INT: u8 = 1;
@@ -12,7 +12,7 @@ pub(crate) const INVOKE_CACHE_DIRECT: u32 = u32::MAX;
 pub(crate) const INVOKE_CACHE_FAST_BUILTIN: u32 = u32::MAX - 2;
 pub(crate) const INVOKE_CACHE_NULL_ASSERT: u32 = u32::MAX - 3;
 pub(crate) const INVOKE_CACHE_NOOP_VOID: u32 = u32::MAX - 4;
-pub(crate) const DIRECT_INVOKE_MAX_ARGS: usize = 6;
+pub(crate) const DIRECT_INVOKE_MAX_ARGS: usize = 12;
 
 // cite: art stack_map.h#StackMap, InlineInfo
 // cite: art code_generator.cc#RecordPcInfo, EmitEnvironment
@@ -90,6 +90,20 @@ impl Default for JitHeapView {
 pub(crate) struct JitFieldCacheSlot {
     pub(crate) layout: u32,
     pub(crate) slot: u32,
+    pub(crate) layout2: u32,
+    pub(crate) slot2: u32,
+}
+
+impl JitFieldCacheSlot {
+    #[allow(dead_code)]
+    pub(crate) const fn mono(layout: u32, slot: u32) -> Self {
+        Self {
+            layout,
+            slot,
+            layout2: u32::MAX - 1,
+            slot2: u32::MAX,
+        }
+    }
 }
 
 impl Default for JitFieldCacheSlot {
@@ -97,26 +111,57 @@ impl Default for JitFieldCacheSlot {
         Self {
             layout: u32::MAX - 1,
             slot: u32::MAX,
+            layout2: u32::MAX - 1,
+            slot2: u32::MAX,
         }
     }
 }
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct JitInvokeCacheSlot {
+pub(crate) struct JitInvokeCacheTarget {
     pub(crate) expected_layout: u32,
     pub(crate) register_count: u16,
     pub(crate) first_param_reg: u16,
     pub(crate) direct_safe: u8,
-    pub(crate) arg_count: u8,
-    pub(crate) is_virtual: u8,
-    pub(crate) _pad: u8,
-    pub(crate) pc: u32,
-    pub(crate) arg_regs: [u16; DIRECT_INVOKE_MAX_ARGS],
+    pub(crate) _pad: [u8; 7],
     pub(crate) entry: *const u8,
     pub(crate) callee_field_caches: *const JitFieldCacheSlot,
     pub(crate) callee_invoke_caches: *const JitInvokeCacheSlot,
     pub(crate) target: *const std::ffi::c_void,
+}
+
+impl JitInvokeCacheTarget {
+    pub(crate) const fn empty() -> Self {
+        Self {
+            expected_layout: INVOKE_CACHE_EMPTY,
+            register_count: 0,
+            first_param_reg: 0,
+            direct_safe: 0,
+            _pad: [0; 7],
+            entry: std::ptr::null(),
+            callee_field_caches: std::ptr::null(),
+            callee_invoke_caches: std::ptr::null(),
+            target: std::ptr::null(),
+        }
+    }
+}
+
+impl Default for JitInvokeCacheTarget {
+    fn default() -> Self {
+        Self::empty()
+    }
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct JitInvokeCacheSlot {
+    pub(crate) arg_count: u8,
+    pub(crate) is_virtual: u8,
+    pub(crate) _pad: [u8; 2],
+    pub(crate) pc: u32,
+    pub(crate) arg_regs: [u16; DIRECT_INVOKE_MAX_ARGS],
+    pub(crate) entries: [JitInvokeCacheTarget; 2],
 }
 
 impl JitInvokeCacheSlot {
@@ -126,19 +171,12 @@ impl JitInvokeCacheSlot {
         let count = args.len().min(DIRECT_INVOKE_MAX_ARGS);
         arg_regs[..count].copy_from_slice(&args[..count]);
         Self {
-            expected_layout: INVOKE_CACHE_EMPTY,
-            register_count: 0,
-            first_param_reg: 0,
-            direct_safe: 0,
             arg_count: u8::try_from(args.len()).unwrap_or(u8::MAX),
             is_virtual: u8::from(is_virtual),
-            _pad: 0,
+            _pad: [0; 2],
             pc,
             arg_regs,
-            entry: std::ptr::null(),
-            callee_field_caches: std::ptr::null(),
-            callee_invoke_caches: std::ptr::null(),
-            target: std::ptr::null(),
+            entries: [JitInvokeCacheTarget::empty(); 2],
         }
     }
 }
@@ -146,19 +184,12 @@ impl JitInvokeCacheSlot {
 impl Default for JitInvokeCacheSlot {
     fn default() -> Self {
         Self {
-            expected_layout: INVOKE_CACHE_EMPTY,
-            register_count: 0,
-            first_param_reg: 0,
-            direct_safe: 0,
             arg_count: 0,
             is_virtual: 0,
-            _pad: 0,
+            _pad: [0; 2],
             pc: 0,
             arg_regs: [0; DIRECT_INVOKE_MAX_ARGS],
-            entry: std::ptr::null(),
-            callee_field_caches: std::ptr::null(),
-            callee_invoke_caches: std::ptr::null(),
-            target: std::ptr::null(),
+            entries: [JitInvokeCacheTarget::empty(); 2],
         }
     }
 }

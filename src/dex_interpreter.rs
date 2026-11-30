@@ -2306,6 +2306,16 @@ pub fn park_caller_from_registers(
     registers: Vec<DexValue>,
     pc: usize,
 ) {
+    let opcode = code
+        .instructions
+        .get(pc)
+        .map(|word| (*word & 0x00ff) as u8)
+        .unwrap_or(0);
+    let resume_kind = if (0x60..=0x6d).contains(&opcode) {
+        DexParkedFrameResumeKind::RetryInstruction
+    } else {
+        DexParkedFrameResumeKind::Invocation
+    };
     execution.push_caller(DexParkedFrame {
         dex_file_index,
         current_class_descriptor: current_class_descriptor.map(str::to_owned),
@@ -2314,8 +2324,37 @@ pub fn park_caller_from_registers(
         pending_result: None,
         pending_exception: None,
         pc,
-        resume_kind: DexParkedFrameResumeKind::Invocation,
+        resume_kind,
     });
+}
+
+#[cfg(all(feature = "jit", not(target_family = "wasm")))]
+// cite: art interpreter_switch_impl-inl.h#FILLED_NEW_ARRAY, FILLED_NEW_ARRAY_RANGE
+pub(crate) fn read_filled_new_array_at_pc(
+    code: &DexCodeItem,
+    frame: &DexFrame,
+    pc: usize,
+) -> Result<DexFilledNewArray> {
+    let instruction = read_code_unit(code, pc)?;
+    match (instruction & 0x00ff) as u8 {
+        0x24 => read_filled_new_array(code, frame, pc, instruction),
+        0x25 => read_filled_new_array_range(code, frame, pc, instruction),
+        opcode => Err(WinedroidError::new(format!(
+            "opcode 0x{opcode:02x} at instruction {pc} is not filled-new-array"
+        ))),
+    }
+}
+
+#[cfg(all(feature = "jit", not(target_family = "wasm")))]
+// cite: art interpreter_switch_impl-inl.h#FILL_ARRAY_DATA
+pub(crate) fn fill_array_data_at_pc(
+    code: &DexCodeItem,
+    frame: &DexFrame,
+    pc: usize,
+    invocation_handler: &mut dyn DexInvocationHandler,
+) -> Result<()> {
+    let instruction = read_code_unit(code, pc)?;
+    fill_array_data(code, frame, pc, instruction, invocation_handler)
 }
 
 pub fn resume_parked_frame(

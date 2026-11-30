@@ -232,20 +232,21 @@ impl DexRunInvocationHandler<'_> {
                     .get(&method_key)
                     .is_some_and(|classes| classes.contains(receiver_class))
             });
-        if !known_direct_code && !known_virtual_code {
+        let guest_virtual_override_first = !direct_kind
+            && matches!(
+                invocation.kind,
+                DexInvokeKind::Virtual | DexInvokeKind::Interface
+            )
+            && frame_virtual_call_may_dispatch_guest_dex(method)
+            && object_receiver_dispatch_descriptor(invocation)
+                .is_some_and(|receiver_class| receiver_class != method.class_descriptor);
+        if !known_direct_code && !known_virtual_code && !guest_virtual_override_first {
             if let Some(result) = self.program.invoke_registered_framework_method(
                 method,
                 Some(invocation),
                 self.depth,
                 self.current_class_descriptor.as_deref(),
             )? {
-                return Ok(invocation_result_from_execution(result));
-            }
-            if let Some(result) = self.program.invoke_builtin_method_hinted(
-                Some(Rc::as_ptr(method) as usize),
-                method,
-                Some(invocation),
-            ) {
                 return Ok(invocation_result_from_execution(result));
             }
         }
@@ -270,6 +271,17 @@ impl DexRunInvocationHandler<'_> {
                     .insert(receiver_class.to_owned());
             }
             return Ok(result);
+        }
+
+        if guest_virtual_override_first {
+            if let Some(result) = self.program.invoke_registered_framework_method(
+                method,
+                Some(invocation),
+                self.depth,
+                self.current_class_descriptor.as_deref(),
+            )? {
+                return Ok(invocation_result_from_execution(result));
+            }
         }
 
         if let Some(resolved) = self.program.resolve_exact_method(method)? {
@@ -316,6 +328,14 @@ impl DexRunInvocationHandler<'_> {
                 )?;
                 return Ok(invocation_result_from_execution(result));
             }
+        }
+
+        if let Some(result) = self.program.invoke_third_party_runtime_builtin_hinted(
+            Some(Rc::as_ptr(method) as usize),
+            method,
+            Some(invocation),
+        ) {
+            return Ok(invocation_result_from_execution(result));
         }
 
         if let Some(result) = self.program.invoke_builtin_method_in_hierarchy_at_depth(

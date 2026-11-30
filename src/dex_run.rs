@@ -43,9 +43,9 @@ mod jit_trampolines;
 mod legacy_r8_fields;
 #[cfg(all(feature = "jit", not(target_family = "wasm")))]
 use vm_heap::{
-    JitFieldCacheSlot, JitHeapView, JitInvokeCacheSlot, DIRECT_INVOKE_MAX_ARGS,
-    INVOKE_CACHE_DIRECT, INVOKE_CACHE_EMPTY, INVOKE_CACHE_FAST_BUILTIN, INVOKE_CACHE_NOOP_VOID,
-    INVOKE_CACHE_NULL_ASSERT,
+    JitFieldCacheSlot, JitHeapView, JitInvokeCacheSlot, JitInvokeCacheTarget,
+    DIRECT_INVOKE_MAX_ARGS, INVOKE_CACHE_DIRECT, INVOKE_CACHE_EMPTY, INVOKE_CACHE_FAST_BUILTIN,
+    INVOKE_CACHE_NOOP_VOID, INVOKE_CACHE_NULL_ASSERT,
 };
 mod method_filters;
 mod missing_support;
@@ -2161,6 +2161,12 @@ impl DexProgram {
             sget_int: jit_rt_sget_int,
             sget_object: jit_rt_sget_object,
             sget_long: jit_rt_sget_long,
+            sput_field: jit_rt_sput_field,
+            frem: jit_rt_frem,
+            drem: jit_rt_drem,
+            filled_new_array: jit_rt_filled_new_array,
+            fill_array_data: jit_rt_fill_array_data,
+            values_eq: jit_rt_values_eq,
             invoke: jit_rt_invoke,
             move_result: jit_rt_move_result,
             return_int: jit_rt_return_int,
@@ -2355,6 +2361,7 @@ impl DexProgram {
             hard_error: None,
             direct_boxed_return: None,
             direct_stop_result: None,
+            code,
         };
         let status = unsafe {
             compiled.call_direct(
@@ -4253,6 +4260,15 @@ impl DexRunInvocationHandler<'_> {
             .program
             .resolve_interface_method_in_class_hierarchy(receiver_descriptor, method)?
         {
+            if let Some(cache_receiver) = object_receiver_dispatch_descriptor(invocation) {
+                self.program
+                    .caches
+                    .borrow_mut()
+                    .virtual_resolved_methods
+                    .entry(method_key)
+                    .or_default()
+                    .insert(cache_receiver.to_owned(), resolved.clone());
+            }
             let result = self.program.execute_method(
                 None,
                 &resolved,
@@ -4356,14 +4372,11 @@ fn invoke_uncached_code_from_frame(
     if crate::framework::method_has_host_observer(&method) {
         return Ok(None);
     }
-    if let Some(result) = invoke_frame_runtime_contract(handler, invocation, &method)? {
-        return Ok(Some(result));
-    }
     let allow_guest_virtual_override = matches!(
         invocation.kind(),
         DexInvokeKind::Virtual | DexInvokeKind::Interface
     ) && frame_virtual_call_may_dispatch_guest_dex(&method);
-    if frame_invocation_requires_materialized_runtime_contract(&method.class_descriptor)
+    if frame_invocation_requires_materialized_runtime_contract(&method)
         && !allow_guest_virtual_override
     {
         return Ok(None);
@@ -4528,72 +4541,6 @@ fn cache_resolved_frame_code_method(
     }
 }
 
-fn invoke_frame_runtime_contract(
-    handler: &mut DexRunInvocationHandler<'_>,
-    invocation: &DexInvocationFrame<'_>,
-    method: &DexMethodId,
-) -> Result<Option<DexInvocationResult>> {
-    if method.class_descriptor == "Ljava/util/Random;" && method.name == "nextInt" {
-        if method.proto.descriptor_is("()I") {
-            // cite: libcore Random.java#nextInt, next
-            let Some(value) = handler.program.fw().random_next_unbounded_int(invocation)? else {
-                return Ok(None);
-            };
-            return Ok(Some(DexInvocationResult::RawValue(
-                DexPendingResult::from_value(DexValue::Int(value)),
-            )));
-        }
-        if method.proto.descriptor_is("(I)I") {
-            // cite: libcore Random.java#nextInt, next
-            let Some(value) = handler.program.fw().random_next_int(invocation)? else {
-                return Ok(None);
-            };
-            return Ok(Some(DexInvocationResult::RawValue(
-                DexPendingResult::from_value(DexValue::Int(value)),
-            )));
-        }
-    }
-
-    if method.class_descriptor == "Ljava/util/ArrayDeque;" {
-        if method.name == "offer" && method.proto.descriptor_is("(Ljava/lang/Object;)Z") {
-            // cite: libcore ArrayDeque.java#offer, offerLast, addLast
-            let Some(()) = handler.program.fw().array_deque_add_last(invocation)? else {
-                return Ok(None);
-            };
-            return Ok(Some(DexInvocationResult::RawValue(
-                DexPendingResult::from_value(DexValue::Int(1)),
-            )));
-        }
-        if method.name == "offerLast" && method.proto.descriptor_is("(Ljava/lang/Object;)Z") {
-            // cite: libcore ArrayDeque.java#offerLast, addLast
-            let Some(()) = handler.program.fw().array_deque_add_last(invocation)? else {
-                return Ok(None);
-            };
-            return Ok(Some(DexInvocationResult::RawValue(
-                DexPendingResult::from_value(DexValue::Int(1)),
-            )));
-        }
-        if method.name == "add" && method.proto.descriptor_is("(Ljava/lang/Object;)Z") {
-            // cite: libcore ArrayDeque.java#add, addLast
-            let Some(()) = handler.program.fw().array_deque_add_last(invocation)? else {
-                return Ok(None);
-            };
-            return Ok(Some(DexInvocationResult::RawValue(
-                DexPendingResult::from_value(DexValue::Int(1)),
-            )));
-        }
-        if method.name == "addLast" && method.proto.descriptor_is("(Ljava/lang/Object;)V") {
-            // cite: libcore ArrayDeque.java#addLast
-            let Some(()) = handler.program.fw().array_deque_add_last(invocation)? else {
-                return Ok(None);
-            };
-            return Ok(Some(DexInvocationResult::Void));
-        }
-    }
-
-    Ok(None)
-}
-
 fn frame_virtual_call_may_dispatch_guest_dex(method: &DexMethodId) -> bool {
     java_lang_object_virtual_method(method)
         || java_collection_interface_method(method)
@@ -4607,27 +4554,16 @@ fn frame_virtual_call_may_dispatch_guest_dex(method: &DexMethodId) -> bool {
         )
 }
 
-fn frame_invocation_requires_materialized_runtime_contract(class_descriptor: &str) -> bool {
+fn frame_invocation_requires_materialized_runtime_contract(method: &DexMethodId) -> bool {
+    let class_descriptor = method.class_descriptor.as_str();
     class_descriptor.starts_with("Ljava/")
         || class_descriptor.starts_with("Ljavax/")
         || class_descriptor.starts_with("Landroid/")
         || class_descriptor.starts_with("Ldalvik/")
         || class_descriptor.starts_with("Lorg/xml/")
         || class_descriptor.starts_with("Lorg/w3c/")
-        || frame_invocation_androidx_runtime_contract(class_descriptor)
-}
-
-fn frame_invocation_androidx_runtime_contract(class_descriptor: &str) -> bool {
-    let Some(rest) = class_descriptor.strip_prefix("Landroidx/") else {
-        return false;
-    };
-
-    rest.starts_with("fragment/")
-        || rest.starts_with("appcompat/")
-        || rest.starts_with("lifecycle/")
-        || rest.starts_with("preference/")
-        || rest.starts_with("recyclerview/")
-        || rest.starts_with("work/")
+        || (class_descriptor.starts_with("Landroidx/")
+            && crate::framework::FrameworkRegistry::global().is_framework_class(class_descriptor))
 }
 
 impl DexInvocationHandler for DexRunInvocationHandler<'_> {
@@ -5620,6 +5556,7 @@ fn null_assert_invocation(
     Some((method_index, argument_registers))
 }
 
+#[cfg(not(all(feature = "jit", not(target_family = "wasm"))))]
 fn requested_compiled_runtime_flag() -> Option<&'static str> {
     if std::env::var_os("WD_NO_JIT").is_some() {
         return None;
@@ -5636,7 +5573,7 @@ fn requested_compiled_runtime_flag() -> Option<&'static str> {
 #[cfg(all(feature = "jit", not(target_family = "wasm")))]
 fn jit_dispatch_enabled() -> bool {
     static JIT_ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *JIT_ENABLED.get_or_init(|| requested_compiled_runtime_flag().is_some())
+    *JIT_ENABLED.get_or_init(|| std::env::var_os("WD_NO_JIT").is_none())
 }
 
 fn record_method_count_histogram(resolved: &ResolvedMethod) {

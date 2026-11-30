@@ -324,7 +324,7 @@ pub(in crate::dex_run) fn default_array_value(class_descriptor: &str) -> DexValu
         .and_then(|descriptor| descriptor.chars().next())
     {
         Some('Z' | 'B' | 'C' | 'S' | 'I') => DexValue::Int(0),
-        Some('J') => DexValue::Long(0),
+        Some('J' | 'D') => DexValue::Long(0),
         Some('F') => DexValue::Int(0),
         Some('L' | '[') => DexValue::Null,
         _ => DexValue::Uninitialized,

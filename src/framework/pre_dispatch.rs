@@ -173,6 +173,11 @@ impl dyn FrameworkVm + '_ {
                 proto_descriptor,
                 "(Landroid/content/Intent;)V" | "(Landroid/content/Intent;Landroid/os/Bundle;)V"
             )
+            && (self.descriptor_matches_type(&method.class_descriptor, "Landroid/content/Context;")
+                || self.descriptor_matches_type(
+                    &method.class_descriptor,
+                    "Landroidx/fragment/app/Fragment;",
+                ))
         {
             self.start_activity_from_intent(invocation, depth)?;
             return Ok(Some(DexExecutionResult::Void));
@@ -183,6 +188,11 @@ impl dyn FrameworkVm + '_ {
                 proto_descriptor,
                 "(Landroid/content/Intent;I)V" | "(Landroid/content/Intent;ILandroid/os/Bundle;)V"
             )
+            && (self.descriptor_matches_type(&method.class_descriptor, "Landroid/content/Context;")
+                || self.descriptor_matches_type(
+                    &method.class_descriptor,
+                    "Landroidx/fragment/app/Fragment;",
+                ))
         {
             let request_code = match invocation.arguments.get(2) {
                 Some(DexValue::Int(code)) => *code,

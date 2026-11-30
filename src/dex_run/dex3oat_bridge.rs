@@ -24,6 +24,7 @@ pub(super) const INLINE_REGISTER_BUDGET: u16 = 48;
 
 struct CachedCallee {
     wir: Vec<(usize, WirOp)>,
+    verified: Rc<Vec<Option<crate::dex3oat::verifier::RegisterLine>>>,
     param_types: Vec<RegType>,
     register_count: u16,
     ins_size: u16,
@@ -499,12 +500,13 @@ impl<'a> Dex3oatBridge<'a> {
     fn inlinable_graph_callee(
         &self,
         method_index: u32,
+        inlined_verified: &RefCell<crate::dex3oat::codegen::InlinedVerifiedMap>,
     ) -> Option<crate::dex3oat::graph_inline::GraphCallee> {
         let id = self
             .program
             .method_id(self.dex_file_index, method_index)
             .ok()?;
-        self.inlinable_graph_callee_in(method_index, &id.class_descriptor)
+        self.inlinable_graph_callee_in(method_index, &id.class_descriptor, inlined_verified)
     }
 
     // cite: art inliner.cc#TryInlineMonomorphicCall
@@ -512,6 +514,7 @@ impl<'a> Dex3oatBridge<'a> {
         &self,
         method_index: u32,
         class_descriptor: &str,
+        inlined_verified: &RefCell<crate::dex3oat::codegen::InlinedVerifiedMap>,
     ) -> Option<crate::dex3oat::graph_inline::GraphCallee> {
         let id = self
             .program
@@ -538,6 +541,10 @@ impl<'a> Dex3oatBridge<'a> {
 
         let mut graph = crate::dex3oat::graph::build(&cached.wir, cached.register_count)?;
         let declaring_class_descriptor = Rc::from(resolved.class_descriptor.as_str());
+        inlined_verified.borrow_mut().insert(
+            (method_index, Rc::clone(&declaring_class_descriptor)),
+            Rc::clone(&cached.verified),
+        );
         crate::dex3oat::deopt::annotate_environments(
             &mut graph,
             method_index,
@@ -577,13 +584,18 @@ impl<'a> Dex3oatBridge<'a> {
         for (_, op) in &wir {
             if matches!(
                 op,
-                WirOp::Switch { .. } | WirOp::Throw { .. } | WirOp::MoveException { .. }
+                WirOp::Switch { .. }
+                    | WirOp::Throw { .. }
+                    | WirOp::MoveException { .. }
+                    | WirOp::FilledNewArray { .. }
+                    | WirOp::FillArrayData { .. }
             ) {
                 return None;
             }
         }
         Some(std::rc::Rc::new(CachedCallee {
             wir,
+            verified: Rc::new(verified),
             param_types: parameter_types,
             register_count: code.registers_size,
             ins_size: code.ins_size,
@@ -592,7 +604,12 @@ impl<'a> Dex3oatBridge<'a> {
 
     // cite: art inliner.cc#TryInlineMonomorphicCall
     // cite: art reference_type_propagation.cc#VisitInvoke
-    fn run_devirt_inline(&self, graph: &mut crate::dex3oat::graph::Graph, register_ceiling: u16) {
+    fn run_devirt_inline(
+        &self,
+        graph: &mut crate::dex3oat::graph::Graph,
+        register_ceiling: u16,
+        inlined_verified: &RefCell<crate::dex3oat::codegen::InlinedVerifiedMap>,
+    ) {
         for _ in 0..10 {
             let mut inlined = false;
             for (block, index, type_index) in crate::dex3oat::rtp::devirtualizable_receivers(graph)
@@ -614,7 +631,9 @@ impl<'a> Dex3oatBridge<'a> {
                 else {
                     continue;
                 };
-                let Some(callee) = self.inlinable_graph_callee_in(method_index, &descriptor) else {
+                let Some(callee) =
+                    self.inlinable_graph_callee_in(method_index, &descriptor, inlined_verified)
+                else {
                     continue;
                 };
                 if graph
@@ -695,11 +714,19 @@ impl<'a> Dex3oatBridge<'a> {
             0,
             Rc::from(resolved.class_descriptor.as_str()),
         );
+        let inlined_verified = RefCell::new(crate::dex3oat::codegen::InlinedVerifiedMap::new());
         if std::env::var_os("WD_NO_INLINE").is_none() {
-            let ceiling = code.registers_size.saturating_add(INLINE_REGISTER_BUDGET);
-            let resolve = |method_index: u32| self.inlinable_graph_callee(method_index);
+            let ceiling = if code.registers_size <= crate::jit::DIRECT_CALL_MAX_REGS {
+                code.registers_size
+                    .saturating_add(INLINE_REGISTER_BUDGET)
+                    .min(crate::jit::DIRECT_CALL_MAX_REGS)
+            } else {
+                code.registers_size.saturating_add(INLINE_REGISTER_BUDGET)
+            };
+            let resolve =
+                |method_index: u32| self.inlinable_graph_callee(method_index, &inlined_verified);
             crate::dex3oat::graph_inline::run_inliner(&mut graph, &resolve, 80, ceiling);
-            self.run_devirt_inline(&mut graph, ceiling);
+            self.run_devirt_inline(&mut graph, ceiling, &inlined_verified);
         }
         crate::dex3oat::graph_opt::constant_fold(&mut graph);
         crate::dex3oat::graph_opt::global_value_numbering(&mut graph);
@@ -712,10 +739,12 @@ impl<'a> Dex3oatBridge<'a> {
                 .map(|(codegen, stack)| (codegen as u32, stack))
                 .collect();
         let intrinsics = self.native_intrinsic_map(&flat);
-        let ops = crate::dex3oat::codegen::wir_to_object_ops_with_intrinsics(
+        let inlined_verified = inlined_verified.into_inner();
+        let ops = crate::dex3oat::codegen::wir_to_object_ops_with_inlined_verified(
             &flat,
             &intrinsics,
             Some((&verified, &deopt, code.registers_size)),
+            Some(&inlined_verified),
         )?;
         let invokes = self.compiled_invokes(&flat, &deopt, &intrinsics);
         let meta = crate::jit::CompiledMeta::new(deopt, invokes, graph.register_count)
@@ -749,11 +778,19 @@ impl<'a> Dex3oatBridge<'a> {
             0,
             Rc::from(resolved.class_descriptor.as_str()),
         );
+        let inlined_verified = RefCell::new(crate::dex3oat::codegen::InlinedVerifiedMap::new());
         if std::env::var_os("WD_NO_INLINE").is_none() {
-            let ceiling = code.registers_size.saturating_add(INLINE_REGISTER_BUDGET);
-            let resolve = |method_index: u32| self.inlinable_graph_callee(method_index);
+            let ceiling = if code.registers_size <= crate::jit::DIRECT_CALL_MAX_REGS {
+                code.registers_size
+                    .saturating_add(INLINE_REGISTER_BUDGET)
+                    .min(crate::jit::DIRECT_CALL_MAX_REGS)
+            } else {
+                code.registers_size.saturating_add(INLINE_REGISTER_BUDGET)
+            };
+            let resolve =
+                |method_index: u32| self.inlinable_graph_callee(method_index, &inlined_verified);
             crate::dex3oat::graph_inline::run_inliner(&mut graph, &resolve, 80, ceiling);
-            self.run_devirt_inline(&mut graph, ceiling);
+            self.run_devirt_inline(&mut graph, ceiling, &inlined_verified);
         }
         crate::dex3oat::graph_opt::constant_fold(&mut graph);
         crate::dex3oat::graph_opt::global_value_numbering(&mut graph);
@@ -766,10 +803,12 @@ impl<'a> Dex3oatBridge<'a> {
                 .map(|(codegen, stack)| (codegen as u32, stack))
                 .collect();
         let intrinsics = self.native_intrinsic_map(&flat);
-        let ops = crate::dex3oat::codegen::wir_to_object_ops_with_intrinsics(
+        let inlined_verified = inlined_verified.into_inner();
+        let ops = crate::dex3oat::codegen::wir_to_object_ops_with_inlined_verified(
             &flat,
             &intrinsics,
             Some((&verified, &deopt, code.registers_size)),
+            Some(&inlined_verified),
         )
         .ok_or_else(|| {
             let reason = crate::dex3oat::codegen::object_codegen_reject_reason_with_intrinsics(
