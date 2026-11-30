@@ -1566,8 +1566,8 @@ fn measured_cubic_cut_intrinsic_allocates_recorded_graphics_shapes_objects() {
         let key = map_identity_key(&array);
         program
             .runtime
-            .borrow()
             .heap
+            .borrow()
             .array_entries
             .get_values(&key)
             .expect("array entries")
@@ -1666,9 +1666,9 @@ fn feature_distance_squared_intrinsic_matches_androidx_feature_mapping() {
         let list = program.allocate_object("Ljava/util/ArrayList;".to_owned());
         program
             .runtime
-            .borrow_mut()
             .framework
             .collections
+            .borrow_mut()
             .list_entries
             .insert(map_identity_key(&list), cubics);
         assert!(program.write_stored_instance_field(&feature, &cubics_field, list));
@@ -1816,8 +1816,8 @@ fn object_array_gap_insert_intrinsic_grows_and_shifts_entries() {
     assert_eq!(
         program
             .runtime
-            .borrow()
             .heap
+            .borrow()
             .array_entries
             .get_values(&stored_key),
         Some(vec![first, second.clone(), second])
@@ -1904,8 +1904,8 @@ fn object_array_append_intrinsic_grows_writes_size_and_mod_count() {
     assert_eq!(
         program
             .runtime
-            .borrow()
             .heap
+            .borrow()
             .array_entries
             .get_values(&stored_key),
         Some(vec![first, second])
@@ -2045,14 +2045,12 @@ fn slot_object_gap_ensure_intrinsic_moves_grows_and_updates_anchor_fields() {
         .expect("stored group array");
     let object_key = map_identity_key(&stored_object_array);
     let group_key = map_identity_key(&stored_group_array);
-    let runtime = program.runtime.borrow();
+    let runtime = program.runtime.heap.borrow();
     let object_values = runtime
-        .heap
         .array_entries
         .get_values(&object_key)
         .expect("object array values");
     let group_values = runtime
-        .heap
         .array_entries
         .get_values(&group_key)
         .expect("group array values");
@@ -2183,8 +2181,8 @@ fn slot_object_update_intrinsic_replaces_current_slot_and_returns_previous_value
     assert_eq!(
         program
             .runtime
-            .borrow()
             .heap
+            .borrow()
             .array_entries
             .get_values(&object_key),
         Some(vec![first, new, third])
@@ -2315,9 +2313,8 @@ fn slot_object_update_intrinsic_inserts_grows_gap_and_writes_new_slot() {
         .read_stored_instance_field(&receiver, &object_array_field)
         .expect("stored object array");
     let object_key = map_identity_key(&stored_object_array);
-    let runtime = program.runtime.borrow();
+    let runtime = program.runtime.heap.borrow();
     let object_values = runtime
-        .heap
         .array_entries
         .get_values(&object_key)
         .expect("object array values");
@@ -3234,9 +3231,11 @@ fn art_app_class_loader_ignores_duplicate_boot_class_in_apk_dex() {
 
     assert!(program.load_class(descriptor).is_none());
     assert_eq!(
-        program.class_get_class_loader(&test_invocation(vec![DexValue::Reference(
-            std::rc::Rc::from(format!("Ljava/lang/Class;:{descriptor}")),
-        )])),
+        program
+            .fw()
+            .class_get_class_loader(&test_invocation(vec![DexValue::Reference(
+                std::rc::Rc::from(format!("Ljava/lang/Class;:{descriptor}")),
+            )])),
         Some(DexValue::Reference(std::rc::Rc::from(
             "Ljava/lang/ClassLoader;.bootstrap"
         )))
@@ -3258,9 +3257,11 @@ fn art_app_class_loader_loads_apk_class_absent_from_boot_class_path() {
         .expect("APK class should load");
     assert_eq!(loaded.class_def.descriptor, descriptor);
     assert_eq!(
-        program.class_get_class_loader(&test_invocation(vec![DexValue::Reference(
-            std::rc::Rc::from(format!("Ljava/lang/Class;:{descriptor}")),
-        )])),
+        program
+            .fw()
+            .class_get_class_loader(&test_invocation(vec![DexValue::Reference(
+                std::rc::Rc::from(format!("Ljava/lang/Class;:{descriptor}")),
+            )])),
         Some(DexValue::Reference(std::rc::Rc::from(
             "Ljava/lang/ClassLoader;.app"
         )))
@@ -3306,8 +3307,8 @@ fn stores_filled_array_values_by_allocated_array_identity() {
     assert_eq!(
         program
             .runtime
-            .borrow()
             .heap
+            .borrow()
             .array_entries
             .get_values(&array_key),
         Some(vec![
@@ -3316,7 +3317,7 @@ fn stores_filled_array_values_by_allocated_array_identity() {
         ])
     );
     assert_eq!(
-        program.read_array_value(&array, 1),
+        program.fw().read_array_value(&array, 1),
         Some(DexValue::String(std::rc::Rc::from("right")))
     );
 }
@@ -3339,13 +3340,13 @@ fn stores_new_array_length_by_allocated_array_identity() {
     assert_eq!(
         program
             .runtime
-            .borrow()
             .heap
+            .borrow()
             .array_entries
             .get_values(&array_key),
         Some(vec![DexValue::Null, DexValue::Null, DexValue::Null])
     );
-    assert_eq!(program.array_length(&array), Some(3));
+    assert_eq!(program.fw().array_length(&array), Some(3));
 }
 
 #[test]
@@ -3363,8 +3364,8 @@ fn stores_new_primitive_array_with_zero_values() {
     assert_eq!(
         program
             .runtime
-            .borrow()
             .heap
+            .borrow()
             .array_entries
             .get_values(&array_key),
         Some(vec![DexValue::Int(0), DexValue::Int(0)])
@@ -3372,14 +3373,14 @@ fn stores_new_primitive_array_with_zero_values() {
     assert_eq!(
         program
             .runtime
-            .borrow()
             .heap
+            .borrow()
             .array_entries
             .get_values(&float_array_key),
         Some(vec![DexValue::Int(0), DexValue::Int(0)])
     );
-    assert_eq!(program.array_length(&array), Some(2));
-    assert_eq!(program.array_length(&float_array), Some(2));
+    assert_eq!(program.fw().array_length(&array), Some(2));
+    assert_eq!(program.fw().array_length(&float_array), Some(2));
 }
 
 #[test]
@@ -3391,10 +3392,10 @@ fn stores_array_writes_by_allocated_array_identity() {
     let value = DexValue::String(std::rc::Rc::from("stored"));
 
     assert_eq!(
-        program.write_array_value(&array, 1, value.clone()),
+        program.fw().write_array_value(&array, 1, value.clone()),
         Some(())
     );
-    assert_eq!(program.read_array_value(&array, 1), Some(value));
+    assert_eq!(program.fw().read_array_value(&array, 1), Some(value));
 }
 
 #[test]
@@ -3405,11 +3406,13 @@ fn stores_float_array_writes_as_raw_bits() {
         .expect("array should allocate");
 
     assert_eq!(
-        program.write_array_value(&array, 1, DexValue::Float(1.5)),
+        program
+            .fw()
+            .write_array_value(&array, 1, DexValue::Float(1.5)),
         Some(())
     );
     assert_eq!(
-        program.read_array_value(&array, 1),
+        program.fw().read_array_value(&array, 1),
         Some(DexValue::Int(1.5_f32.to_bits() as i32))
     );
 }
@@ -3453,9 +3456,9 @@ fn builtin_array_clone_copies_values_to_distinct_array() {
 
     assert_ne!(cloned, array);
     assert_ne!(object_cloned, array);
-    assert_eq!(program.array_length(&cloned), Some(1));
-    assert_eq!(program.array_length(&object_cloned), Some(1));
-    assert_eq!(program.read_array_value(&cloned, 0), Some(value));
+    assert_eq!(program.fw().array_length(&cloned), Some(1));
+    assert_eq!(program.fw().array_length(&object_cloned), Some(1));
+    assert_eq!(program.fw().read_array_value(&cloned, 0), Some(value));
 }
 
 // cite: art object.cc#Clone
@@ -3488,8 +3491,8 @@ fn art_array_clone_preserves_receiver_runtime_class() {
     assert_ne!(cloned, array);
     assert_eq!(value_class_descriptor(&cloned), Some("[Lexample/Kind;"));
     assert_eq!(
-        program.read_array_value(&cloned, 0),
-        program.read_array_value(&array, 0)
+        program.fw().read_array_value(&cloned, 0),
+        program.fw().read_array_value(&array, 0)
     );
 }
 
@@ -3524,10 +3527,9 @@ fn art_object_inl_reference_fields_stay_out_of_allocated_object_store() {
 
     assert!(program.write_stored_instance_field(&object, &field, DexValue::Int(1)));
 
-    let runtime = program.runtime.borrow();
+    let runtime = program.runtime.heap.borrow();
     assert_eq!(
         runtime
-            .heap
             .reference_fields
             .reference_field("Lexample/Object;.bootstrap", &signature),
         Some(&DexValue::Int(1))
@@ -3537,14 +3539,10 @@ fn art_object_inl_reference_fields_stay_out_of_allocated_object_store() {
         Some(DexValue::Int(1))
     );
     assert_eq!(
-        runtime
-            .heap
-            .instance_fields
-            .get_field(&owner_key, &signature),
+        runtime.instance_fields.get_field(&owner_key, &signature),
         None
     );
     assert!(runtime
-        .heap
         .instance_fields
         .iter_objects()
         .all(|(owner, _)| !owner.matches_key(&owner_key)));
@@ -3668,9 +3666,8 @@ fn art_inherited_field_iteration_skips_unset_shadow_slot_without_hiding_later_fi
     let DexValue::Object(object) = object else {
         panic!("allocated child should be an object");
     };
-    let runtime = program.runtime.borrow();
+    let runtime = program.runtime.heap.borrow();
     let fields = runtime
-        .heap
         .instance_fields
         .fields_of_object(object.id)
         .expect("allocated child should have fields");

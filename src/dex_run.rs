@@ -11,8 +11,7 @@ use crate::apk::ApkArchive;
 use crate::binary_xml::{self, XmlEvent};
 use crate::config::{DisplaySize, WinedroidConfig};
 use crate::dex::{
-    self, DexAnnotation, DexAnnotationValue, DexClassDef, DexCodeItem, DexEncodedMethod,
-    DexFieldId, DexFile, DexMethodId, DEX_VISIBILITY_RUNTIME,
+    self, DexClassDef, DexCodeItem, DexEncodedMethod, DexFieldId, DexFile, DexMethodId,
 };
 use crate::dex_interpreter::{
     self, DexArrayLength, DexArrayRead, DexArrayWrite, DexCheckCastResult, DexClassAccess,
@@ -30,112 +29,56 @@ use crate::manifest;
 use crate::resource_table::{self, ResourceFile, ResourceValue};
 use crate::trace;
 
-mod android;
-mod bootstrap;
 mod bootstrap_fields;
 mod builtins;
-mod collections;
 #[cfg(all(feature = "jit", not(target_family = "wasm")))]
 mod dex3oat_bridge;
 mod fast_builtins;
 mod framework_bridge;
 mod heap;
-mod helpers;
 mod host_actions;
 mod intrinsics;
 mod invocation;
 #[cfg(all(feature = "jit", not(target_family = "wasm")))]
 mod jit_trampolines;
+mod legacy_r8_fields;
 #[cfg(all(feature = "jit", not(target_family = "wasm")))]
-pub(crate) use vm_heap::{
-    JitArrayHeader, JitFieldCacheSlot, JitHeapView, JitInvokeCacheSlot, JitObjectHeader,
-    ARRAY_KIND_INT, ARRAY_KIND_LONG, ARRAY_KIND_NONE, ARRAY_KIND_OBJECT, DIRECT_INVOKE_MAX_ARGS,
+use vm_heap::{
+    JitFieldCacheSlot, JitHeapView, JitInvokeCacheSlot, DIRECT_INVOKE_MAX_ARGS,
     INVOKE_CACHE_DIRECT, INVOKE_CACHE_EMPTY, INVOKE_CACHE_FAST_BUILTIN, INVOKE_CACHE_NOOP_VOID,
     INVOKE_CACHE_NULL_ASSERT,
 };
-mod java_big_decimal;
-pub(crate) mod java_core;
-mod java_io;
-pub(crate) mod java_primitives;
-pub(crate) mod java_text;
 mod method_filters;
 mod missing_support;
 mod model;
-pub(crate) mod reflection;
-pub(crate) mod runtime;
-mod sqlite;
-mod storage;
-mod view;
+mod runtime;
 mod vm;
 mod vm_heap;
 
-use android::content_res::*;
-use android::os::*;
-use bootstrap::*;
+#[cfg(test)]
+use crate::framework::android::content::res::impls::*;
+use crate::framework::android::os::impls::*;
+#[cfg(test)]
+use crate::framework::android::view::impls::helpers::*;
+use crate::framework::bootstrap::*;
+use crate::framework::constants::*;
+use crate::framework::helpers::*;
+use crate::framework::java::lang::primitives_impl::*;
+#[cfg(test)]
+use crate::framework::java::lang::reflect_impl::*;
+#[cfg(test)]
+use crate::framework::java::text::impls::*;
+use crate::framework::java::util::impls::*;
+use crate::framework::vm::{FrameworkVm, MainLoopDispatchResult};
 use bootstrap_fields::*;
-use collections::*;
-pub(crate) use framework_bridge::{
-    fw_value_class_descriptor, fw_value_identity_key, fw_value_is_object_like,
-};
 use heap::*;
-use helpers::*;
 use intrinsics::*;
-use java_big_decimal::*;
-use java_primitives::*;
-use java_text::*;
 #[cfg(all(feature = "jit", not(target_family = "wasm")))]
 use jit_trampolines::*;
 use method_filters::*;
 pub use model::*;
-use reflection::*;
 use runtime::*;
-use sqlite::{SqliteSessionKey, SqliteTransactionError, SqliteTransactionState};
-use view::*;
 use vm::*;
-
-const MAX_INVOCATION_DEPTH: usize = 512;
-const DEX_ACC_STATIC: u32 = 0x0008;
-// cite: art modifiers.h#kAccFinal
-const DEX_ACC_FINAL: u32 = 0x0010;
-const DEX_ACC_VOLATILE: u32 = 0x0040;
-const JAVA_ACC_PUBLIC: u32 = 0x0001;
-const JAVA_ACC_PRIVATE: u32 = 0x0002;
-#[cfg(test)]
-const JAVA_ACC_PROTECTED: u32 = 0x0004;
-const JAVA_ACC_FINAL: u32 = 0x0010;
-#[cfg(test)]
-const JAVA_ACC_TRANSIENT: u32 = 0x0080;
-const JAVA_ACC_INTERFACE: u32 = 0x0200;
-const JAVA_ACC_ABSTRACT: u32 = 0x0400;
-const JAVA_ACC_SYNTHETIC: u32 = 0x1000;
-#[cfg(test)]
-const ANDROID_CALENDAR_HOUR_OF_DAY: i32 = 11;
-#[cfg(test)]
-const BOOTSTRAP_HOUR_OF_DAY: i32 = 12;
-const BOOTSTRAP_ANDROID_SDK_INT: i32 = 35;
-const ANDROID_PERMISSION_GRANTED: i32 = 0;
-const ANDROID_PERMISSION_DENIED: i32 = -1;
-const BOOTSTRAP_PROCESS_NAME: &str = "winedroid.bootstrap";
-const BOOTSTRAP_PROCESS_ID: i32 = 1000;
-const BOOTSTRAP_PROCESS_UID: i32 = 10000;
-#[cfg(test)]
-const BOOTSTRAP_DISPLAY_WIDTH: i32 = 420;
-#[cfg(test)]
-const BOOTSTRAP_DISPLAY_HEIGHT: i32 = 760;
-#[cfg(test)]
-const BOOTSTRAP_DISPLAY_DENSITY: f32 = 1.0;
-const BOOTSTRAP_DISPLAY_DENSITY_DPI: i32 = 160;
-const BOOTSTRAP_FONT_SCALE: f32 = 1.0;
-const ANDROID_CONTENT_VIEW_ID: i32 = 16908290;
-// cite: frameworks-base screen_toolbar.xml#action_bar
-const ANDROID_ACTION_BAR_VIEW_ID: i32 = 0x01ff_0001;
-const XML_PULL_START_DOCUMENT: i32 = 0;
-const XML_PULL_END_DOCUMENT: i32 = 1;
-const XML_PULL_START_TAG: i32 = 2;
-const XML_PULL_END_TAG: i32 = 3;
-const ANDROID_INTENT_ACTION_VIEW: &str = "android.intent.action.VIEW";
-const MAX_UI_THREAD_PUMP_PASSES: usize = 8;
-const FRAME_INTERVAL_NANOS: i64 = 16_666_666;
 
 type MethodCacheKey = u64;
 
@@ -200,7 +143,9 @@ pub(crate) fn start_activity_on_create_runtime_with_app_data_and_config(
     let class_descriptor = normalize_class_name(activity_name);
     let started = {
         let _span = trace::span("runtime", "run Activity.onCreate lifecycle");
-        program.start_activity_on_create(&class_descriptor, 0)?
+        program
+            .fw()
+            .start_activity_on_create(&class_descriptor, 0)?
     };
 
     Ok(DexActivityRuntime {
@@ -212,34 +157,9 @@ pub(crate) fn start_activity_on_create_runtime_with_app_data_and_config(
     })
 }
 
-fn activity_receiver_argument(initial_arguments: &Option<Vec<DexValue>>) -> Result<DexValue> {
-    let Some(arguments) = initial_arguments else {
-        return Err(WinedroidError::new(
-            "Activity onCreate did not receive an Activity receiver argument",
-        ));
-    };
-    let Some(receiver) = arguments.first() else {
-        return Err(WinedroidError::new(
-            "Activity onCreate argument list is empty",
-        ));
-    };
-
-    match receiver {
-        DexValue::Object(_) | DexValue::Reference(_) => Ok(receiver.clone()),
-        DexValue::Uninitialized
-        | DexValue::Null
-        | DexValue::Int(_)
-        | DexValue::Long(_)
-        | DexValue::Float(_)
-        | DexValue::String(_) => Err(WinedroidError::new(format!(
-            "Activity onCreate receiver is not object-backed\nreceiver: {receiver}"
-        ))),
-    }
-}
-
 impl DexActivityRuntime {
     pub fn activity_start(&self) -> DexActivityStart {
-        let active = self.program.active_activity_start();
+        let active = self.program.fw().active_activity_start();
 
         DexActivityStart {
             class_descriptor: active
@@ -253,30 +173,35 @@ impl DexActivityRuntime {
             result: active
                 .map(|activity| activity.result)
                 .unwrap_or_else(|| self.result.clone()),
-            view_snapshot: self.view_snapshot(),
+            view_snapshot: self.program.fw().view_snapshot(),
             resources: self.program.resources.clone(),
         }
     }
 
+    #[cfg(test)]
     pub fn view_snapshot(&self) -> DexViewSnapshot {
-        self.program.view_snapshot()
+        self.program.fw().view_snapshot()
     }
 
     pub fn click_view_id(&self, view_id: i32) -> Result<i32> {
-        self.program.perform_view_click_by_id(view_id, 0)
+        self.program.fw().perform_view_click_by_id(view_id, 0)
     }
 
     pub fn click_preference(&self, preference_key: &str) -> Result<i32> {
-        self.program.perform_preference_click(preference_key, 0)
+        self.program
+            .fw()
+            .perform_preference_click(preference_key, 0)
     }
 
     pub fn click_touch(&self, x: u32, y: u32) -> Result<i32> {
         self.program
+            .fw()
             .perform_runtime_view_touch(x as f32, y as f32, 0)
     }
 
     pub fn touch_hold(&self, x: u32, y: u32, hold_ms: u64) -> Result<i32> {
         self.program
+            .fw()
             .perform_runtime_view_touch_hold(x as f32, y as f32, hold_ms, 0)
     }
 
@@ -287,7 +212,7 @@ impl DexActivityRuntime {
         duration_ms: u64,
         steps: Option<u32>,
     ) -> Result<i32> {
-        self.program.perform_runtime_view_swipe(
+        self.program.fw().perform_runtime_view_swipe(
             start.0 as f32,
             start.1 as f32,
             end.0 as f32,
@@ -299,19 +224,23 @@ impl DexActivityRuntime {
     }
 
     pub fn focus_view(&self, view_id: i32) -> Result<i32> {
-        self.program.focus_view_by_id(view_id)
+        self.program.fw().focus_view_by_id(view_id)
     }
 
     pub fn key_input(&self, characters: &str, key: InputKey) -> Result<i32> {
-        self.program.handle_key_input(characters, key, 0)
+        self.program.fw().handle_key_input(characters, key, 0)
     }
 
     pub fn click_dialog_button(&self, dialog_index: usize, button_index: usize) -> Result<i32> {
-        self.program.click_dialog_button(dialog_index, button_index)
+        self.program
+            .fw()
+            .click_dialog_button(dialog_index, button_index)
     }
 
     pub fn click_dialog_item(&self, dialog_index: usize, item_index: usize) -> Result<i32> {
-        self.program.click_dialog_item(dialog_index, item_index, 0)
+        self.program
+            .fw()
+            .click_dialog_item(dialog_index, item_index, 0)
     }
 
     pub fn take_host_actions(&self) -> Vec<DexHostAction> {
@@ -320,42 +249,43 @@ impl DexActivityRuntime {
 
     pub fn register_view_text(&self, view_id: i32, text: &str) -> Result<()> {
         // cite: frameworks-base TextView.java#TextView_text
-        if self.program.view_text(view_id)?.is_some() {
+        if self.program.fw().view_text(view_id)?.is_some() {
             return Ok(());
         }
 
-        self.program.write_view_text(view_id, text)
+        self.program.fw().write_view_text(view_id, text)
     }
 
     pub fn register_view_visibility(&self, view_id: i32, visibility: i32) -> Result<()> {
         self.program
+            .fw()
             .write_view_visibility_value(view_id, visibility)
     }
 
     pub fn view_text(&self, view_id: i32) -> Result<Option<String>> {
-        self.program.view_text(view_id)
+        self.program.fw().view_text(view_id)
     }
 
     #[cfg_attr(not(target_os = "emscripten"), allow(dead_code))]
     pub fn activity_overlays(&self) -> Vec<DexActivityOverlay> {
-        self.program.activity_overlays()
+        self.program.fw().activity_overlays()
     }
 
     #[cfg_attr(not(target_os = "emscripten"), allow(dead_code))]
     pub fn dialog_overlays(&self) -> Vec<DexDialogOverlay> {
-        self.program.dialog_overlays()
+        self.program.fw().dialog_overlays()
     }
 
     pub fn dialog_content_layouts(&self) -> Vec<i32> {
-        self.program.dialog_content_layouts()
+        self.program.fw().dialog_content_layouts()
     }
 
     pub fn preference_snapshot(&self) -> Vec<DexPreferenceSnapshot> {
-        self.program.preference_snapshot()
+        self.program.fw().preference_snapshot()
     }
 
     pub fn dispatch_view_tree_draw_listeners(&self) -> Result<usize> {
-        self.program.dispatch_view_tree_draw_listeners(0)
+        self.program.fw().dispatch_view_tree_draw_listeners(0)
     }
 
     pub fn pump_ui_thread(&self, width: u32, height: u32) -> Result<DexUiPumpResult> {
@@ -382,12 +312,12 @@ impl DexActivityRuntime {
             *self.last_view_snapshot.borrow_mut() = before;
             false
         } else {
-            let after = self.view_snapshot();
+            let after = self.program.fw().view_snapshot();
             let changed = before.as_ref().map_or(true, |before| before != &after);
             *self.last_view_snapshot.borrow_mut() = Some(after);
             changed
         };
-        let runtime = self.program.runtime.borrow();
+        let runtime = &self.program.runtime;
         let pending_non_frame_work = runtime.has_pending_non_frame_main_work();
         let pending_main_work = runtime.has_pending_main_work();
 
@@ -406,42 +336,39 @@ impl DexActivityRuntime {
         method_name: &str,
     ) -> Result<()> {
         self.program
+            .fw()
             .write_declared_on_click_handler(view_id, method_name)
     }
 
     pub fn set_frame_interval_nanos(&self, frame_interval_nanos: i64) {
         self.program
             .runtime
-            .borrow_mut()
             .set_frame_interval_nanos(frame_interval_nanos);
     }
 
     pub fn advance_frame_clock(&self, skipped_intervals: i64) {
-        self.program
-            .runtime
-            .borrow_mut()
-            .begin_driven_frame(skipped_intervals);
+        self.program.runtime.begin_driven_frame(skipped_intervals);
     }
 
     pub fn finish_driven_frame(&self) {
-        self.program.runtime.borrow_mut().finish_driven_frame();
+        self.program.runtime.finish_driven_frame();
     }
 
     pub fn wants_frames(&self) -> bool {
-        let runtime = self.program.runtime.borrow();
+        let runtime = &self.program.runtime;
         runtime.has_pending_main_work() || runtime.has_delayed_handler_posts()
     }
 
     pub fn main_thread_idle(&self) -> bool {
-        self.program.runtime.borrow().main_thread_is_idle()
+        self.program.runtime.main_thread_is_idle()
     }
 
     pub fn next_wake_delay_millis(&self) -> Option<i64> {
-        self.program.runtime.borrow().next_wake_delay_millis()
+        self.program.runtime.next_wake_delay_millis()
     }
 }
 
-pub(crate) struct DexProgram {
+struct DexProgram {
     strict_missing: bool,
     dex_files: Vec<DexFile>,
     package_name: Option<String>,
@@ -462,11 +389,8 @@ pub(crate) struct DexProgram {
     resources: Option<Vec<u8>>,
     config: WinedroidConfig,
     caches: RefCell<DexRuntimeCaches>,
-    runtime: RefCell<DexRuntimeState>,
+    runtime: DexRuntimeState,
     object_class_view: Box<std::cell::UnsafeCell<crate::dex_interpreter::ObjectClassView>>,
-    sqlite_guest_database_paths:
-        RefCell<HashMap<String, crate::guest_filesystem::ResolvedGuestPath>>,
-    sqlite_sessions: RefCell<HashMap<SqliteSessionKey, RuntimeSqliteSession>>,
     #[cfg(all(feature = "jit", not(target_family = "wasm")))]
     jit_cache: RefCell<crate::jit::JitCache>,
     #[cfg(all(feature = "jit", not(target_family = "wasm")))]
@@ -490,83 +414,30 @@ impl Drop for DexProgram {
     }
 }
 
-enum RuntimeSqliteConnection {
-    #[cfg(not(target_os = "emscripten"))]
-    Guest(crate::capability_sqlite::CapabilityConnection),
-    #[cfg(target_os = "emscripten")]
-    Browser {
-        connection: std::mem::ManuallyDrop<rusqlite::Connection>,
-        path: BrowserSqlitePath,
-    },
-    #[cfg(test)]
-    Host(rusqlite::Connection),
-}
-
-#[cfg(target_os = "emscripten")]
-struct BrowserSqlitePath {
-    host_path: PathBuf,
-    _resolved: crate::guest_filesystem::ResolvedGuestPath,
-    parent: crate::capability_fs::Directory,
-    leaf: std::ffi::CString,
-    parent_identity: crate::capability_fs::FileIdentity,
-    database_identity: crate::capability_fs::FileIdentity,
-}
-
-impl RuntimeSqliteConnection {
-    fn connection(&self) -> &rusqlite::Connection {
-        match self {
-            #[cfg(not(target_os = "emscripten"))]
-            Self::Guest(connection) => connection.connection(),
-            #[cfg(target_os = "emscripten")]
-            Self::Browser { connection, .. } => connection,
-            #[cfg(test)]
-            Self::Host(connection) => connection,
-        }
-    }
-
-    #[cfg(target_os = "emscripten")]
-    fn validate_path(&self) -> std::io::Result<()> {
-        match self {
-            Self::Browser { path, .. } => path.validate(),
-            #[cfg(test)]
-            Self::Host(_) => Ok(()),
-        }
-    }
-
-    #[cfg(not(target_os = "emscripten"))]
-    fn validate_path(&self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-impl Drop for RuntimeSqliteConnection {
-    fn drop(&mut self) {
-        #[cfg(target_os = "emscripten")]
-        match self {
-            Self::Browser { connection, path } => match path.validate() {
-                Ok(()) => unsafe { std::mem::ManuallyDrop::drop(connection) },
-                Err(error) => {
-                    eprintln!("SQLite browser connection retained after capability validation failed\n  error: {error}");
-                }
-            },
-            #[cfg(test)]
-            Self::Host(_) => {}
-        }
-    }
-}
-
-struct RuntimeSqliteSession {
-    connection: RuntimeSqliteConnection,
-    transaction: Option<SqliteTransactionState>,
-}
-
-struct MainLoopDispatchResult {
-    dispatched: usize,
-    work_budget_exhausted: bool,
-}
-
 impl DexProgram {
-    pub(crate) fn display_size(&self) -> DisplaySize {
+    #[allow(dead_code)]
+    pub(in crate::dex_run) fn fw(&self) -> &dyn crate::framework::vm::FrameworkVm {
+        self
+    }
+
+    pub(in crate::dex_run) fn descriptor_matches_type(
+        &self,
+        value_descriptor: &str,
+        target_descriptor: &str,
+    ) -> bool {
+        self.fw()
+            .descriptor_matches_type(value_descriptor, target_descriptor)
+    }
+
+    pub(in crate::dex_run) fn value_matches_type(
+        &self,
+        value: &DexValue,
+        target_descriptor: &str,
+    ) -> bool {
+        self.fw().value_matches_type(value, target_descriptor)
+    }
+
+    pub(in crate::dex_run) fn display_size(&self) -> DisplaySize {
         self.config.display_size()
     }
 
@@ -614,7 +485,7 @@ impl DexProgram {
     fn with_app_data_dir(dex_files: Vec<DexFile>, app_data_dir: PathBuf) -> Result<Self> {
         let program =
             Self::with_resource_context(dex_files, None, None, None, Some(app_data_dir), None);
-        program.load_persisted_shared_preferences()?;
+        program.fw().load_persisted_shared_preferences()?;
 
         Ok(program)
     }
@@ -654,7 +525,7 @@ impl DexProgram {
             app_device_data_dir,
             shared_storage_dir,
         )?);
-        program.load_persisted_shared_preferences()?;
+        program.fw().load_persisted_shared_preferences()?;
 
         Ok(program)
     }
@@ -753,34 +624,26 @@ impl DexProgram {
             aot_cache_path,
             #[cfg(all(feature = "jit", not(target_family = "wasm")))]
             aot_dex_checksum,
-            runtime: RefCell::new(DexRuntimeState::new()),
+            runtime: DexRuntimeState::new(),
             object_class_view: Box::new(std::cell::UnsafeCell::new(
                 crate::dex_interpreter::ObjectClassView::default(),
             )),
-            sqlite_guest_database_paths: RefCell::new(HashMap::new()),
-            sqlite_sessions: RefCell::new(HashMap::new()),
         };
 
         {
-            let mut runtime = program.runtime.borrow_mut();
+            let mut heap = program.runtime.heap.borrow_mut();
             let class_view = program.object_class_view.get();
-            runtime
-                .heap
-                .instance_fields
-                .attach_object_class_view(class_view);
-            runtime
-                .heap
-                .array_entries
-                .attach_object_class_view(class_view);
+            heap.instance_fields.attach_object_class_view(class_view);
+            heap.array_entries.attach_object_class_view(class_view);
             #[cfg(all(feature = "jit", not(target_family = "wasm")))]
             {
                 let view = program.jit_heap_view.get();
-                runtime.heap.instance_fields.attach_jit_heap_view(view);
-                runtime.heap.array_entries.attach_jit_heap_view(view);
+                heap.instance_fields.attach_jit_heap_view(view);
+                heap.array_entries.attach_jit_heap_view(view);
             }
         }
         program.apply_configured_frame_interval();
-        program.write_bootstrap_configuration_fields();
+        program.fw().write_bootstrap_configuration_fields();
 
         program
     }
@@ -791,9 +654,7 @@ impl DexProgram {
         {
             let interval_nanos =
                 crate::frame_clock::frame_interval_nanos_for_fps(frames_per_second);
-            self.runtime
-                .borrow_mut()
-                .set_frame_interval_nanos(interval_nanos);
+            self.runtime.set_frame_interval_nanos(interval_nanos);
         }
     }
 
@@ -1020,8 +881,8 @@ impl DexProgram {
         let before = cache;
         let value = self
             .runtime
-            .borrow()
             .heap
+            .borrow()
             .instance_fields
             .object_field_cached(object_ref.id, signature, &mut cache);
         if cache != before {
@@ -1040,8 +901,8 @@ impl DexProgram {
         };
         let Some(class_descriptor) = self
             .runtime
-            .borrow()
             .heap
+            .borrow()
             .instance_fields
             .object_class_rc(object_ref.id)
         else {
@@ -1051,15 +912,15 @@ impl DexProgram {
         let Some(slot) = self.resolved_slot_for_class(resolved, &class_descriptor) else {
             return Ok(self
                 .runtime
-                .borrow()
                 .heap
+                .borrow()
                 .instance_fields
                 .object_field(object_ref.id, &resolved.signature));
         };
         Ok(self
             .runtime
-            .borrow()
             .heap
+            .borrow()
             .instance_fields
             .object_field_slot(object_ref.id, slot))
     }
@@ -1078,8 +939,8 @@ impl DexProgram {
         let mut cache = self.field_inline_cache(dex_file_index, field_index);
         let before = cache;
         self.runtime
-            .borrow_mut()
             .heap
+            .borrow_mut()
             .instance_fields
             .set_object_field_cached(object_ref.id, signature, value, &mut cache);
         if cache != before {
@@ -1103,8 +964,8 @@ impl DexProgram {
         };
         let Some(class_descriptor) = self
             .runtime
-            .borrow()
             .heap
+            .borrow()
             .instance_fields
             .object_class_rc(object_ref.id)
         else {
@@ -1114,16 +975,16 @@ impl DexProgram {
         let Some(slot) = self.resolved_slot_for_class(resolved, &class_descriptor) else {
             let mut cache = None;
             self.runtime
-                .borrow_mut()
                 .heap
+                .borrow_mut()
                 .instance_fields
                 .set_object_field_cached(object_ref.id, &resolved.signature, value, &mut cache);
             return Ok(true);
         };
         Ok(self
             .runtime
-            .borrow_mut()
             .heap
+            .borrow_mut()
             .instance_fields
             .set_object_field_slot(object_ref.id, slot, value))
     }
@@ -1137,8 +998,8 @@ impl DexProgram {
             return Some(resolved.slot);
         }
         self.runtime
-            .borrow()
             .heap
+            .borrow()
             .instance_fields
             .class_field_slot(class_descriptor, &resolved.signature)
             .map(|(_layout, slot)| slot)
@@ -1244,8 +1105,8 @@ impl DexProgram {
         self.ensure_instance_class_layout(&field.class_descriptor)?;
         let Some((_layout, slot)) = self
             .runtime
-            .borrow()
             .heap
+            .borrow()
             .instance_fields
             .class_field_slot(&field.class_descriptor, &signature)
         else {
@@ -1304,8 +1165,8 @@ impl DexProgram {
         self.ensure_static_class_layout(&field.class_descriptor)?;
         let Some(slot) = self
             .runtime
-            .borrow()
             .heap
+            .borrow()
             .static_fields
             .class_field_slot(&field.class_descriptor, &signature)
         else {
@@ -1348,8 +1209,8 @@ impl DexProgram {
     fn ensure_instance_class_layout(&self, class_descriptor: &str) -> Result<()> {
         if self
             .runtime
-            .borrow()
             .heap
+            .borrow()
             .instance_fields
             .class_layout_defined(class_descriptor)
         {
@@ -1359,14 +1220,12 @@ impl DexProgram {
         let mut signatures = Vec::new();
         let mut visited = HashSet::new();
         self.collect_instance_layout_signatures(class_descriptor, &mut visited, &mut signatures)?;
-        let mut runtime = self.runtime.borrow_mut();
+        let mut runtime = self.runtime.heap.borrow_mut();
         if !runtime
-            .heap
             .instance_fields
             .class_layout_defined(class_descriptor)
         {
             runtime
-                .heap
                 .instance_fields
                 .define_class_layout(class_descriptor, &signatures);
         }
@@ -1415,8 +1274,8 @@ impl DexProgram {
         resolved: &ResolvedStaticField,
     ) -> Option<DexValue> {
         self.runtime
-            .borrow()
             .heap
+            .borrow()
             .static_fields
             .get_slot(&resolved.declaring_class, resolved.slot)
             .cloned()
@@ -1427,7 +1286,7 @@ impl DexProgram {
         resolved: &ResolvedStaticField,
         value: DexValue,
     ) -> bool {
-        self.runtime.borrow_mut().heap.static_fields.set_slot(
+        self.runtime.heap.borrow_mut().static_fields.set_slot(
             &resolved.declaring_class,
             resolved.slot,
             value,
@@ -1437,8 +1296,8 @@ impl DexProgram {
     fn ensure_static_class_layout(&self, class_descriptor: &str) -> Result<()> {
         if self
             .runtime
-            .borrow()
             .heap
+            .borrow()
             .static_fields
             .class_layout_defined(class_descriptor)
         {
@@ -1463,14 +1322,9 @@ impl DexProgram {
             .into_iter()
             .map(|(_order, _index, signature)| signature)
             .collect::<Vec<_>>();
-        let mut runtime = self.runtime.borrow_mut();
-        if !runtime
-            .heap
-            .static_fields
-            .class_layout_defined(class_descriptor)
-        {
+        let mut runtime = self.runtime.heap.borrow_mut();
+        if !runtime.static_fields.class_layout_defined(class_descriptor) {
             runtime
-                .heap
                 .static_fields
                 .define_class_layout(class_descriptor, &signatures);
         }
@@ -1532,7 +1386,12 @@ impl DexProgram {
     }
 
     // cite: frameworks-base Resources.java#getIdentifier
-    pub(crate) fn resource_identifier(&self, name: &str, def_type: &str, def_package: &str) -> i32 {
+    pub(in crate::dex_run) fn resource_identifier(
+        &self,
+        name: &str,
+        def_type: &str,
+        def_package: &str,
+    ) -> i32 {
         let (package, rest) = name
             .split_once(':')
             .map_or((def_package, name), |(package, rest)| (package, rest));
@@ -1690,7 +1549,7 @@ impl DexProgram {
         };
         {
             let _span = trace::span("runtime", "load persisted shared preferences");
-            program.load_persisted_shared_preferences()?;
+            program.fw().load_persisted_shared_preferences()?;
         }
 
         Ok(program)
@@ -2803,18 +2662,18 @@ impl DexProgram {
         .map_err(|error| method_execution_error(resolved, error))
     }
 
-    pub(crate) fn bootstrap_process_name(&self) -> String {
+    pub(in crate::dex_run) fn bootstrap_process_name(&self) -> String {
         self.package_name
             .clone()
             .unwrap_or_else(|| BOOTSTRAP_PROCESS_NAME.to_owned())
     }
 
-    pub(crate) fn application_value(&self) -> DexValue {
+    pub(in crate::dex_run) fn application_value(&self) -> DexValue {
         if let Some(application) = self
             .runtime
-            .borrow()
             .framework
             .app
+            .borrow()
             .application_instance
             .clone()
         {
@@ -2829,16 +2688,16 @@ impl DexProgram {
         DexValue::Reference(std::rc::Rc::from(format!("{descriptor}.bootstrap")))
     }
 
-    pub(crate) fn active_context_value(&self) -> DexValue {
-        if let Some(activity) = self.active_activity_receiver() {
+    pub(in crate::dex_run) fn active_context_value(&self) -> DexValue {
+        if let Some(activity) = self.fw().active_activity_receiver() {
             return activity;
         }
 
         if let Some(application) = self
             .runtime
-            .borrow()
             .framework
             .app
+            .borrow()
             .application_instance
             .clone()
         {
@@ -2851,9 +2710,9 @@ impl DexProgram {
     fn ensure_application_initialized(&self, depth: usize) -> Result<()> {
         if self
             .runtime
-            .borrow()
             .framework
             .app
+            .borrow()
             .application_instance
             .is_some()
         {
@@ -2865,7 +2724,7 @@ impl DexProgram {
         };
 
         let application = self.allocate_object(class_descriptor.clone());
-        self.runtime.borrow_mut().framework.app.application_instance = Some(application.clone());
+        self.runtime.framework.app.borrow_mut().application_instance = Some(application.clone());
 
         self.execute_optional_void_method(
             &class_descriptor,
@@ -2960,7 +2819,6 @@ impl DexProgram {
         for pass in 0..max_passes {
             let work = self
                 .runtime
-                .borrow_mut()
                 .take_main_thread_work_with_limit(!dispatched_frame_batch, max_work_items_per_pass);
             let work_items = work.tasks.len()
                 + work.handler_posts.len()
@@ -2969,7 +2827,7 @@ impl DexProgram {
                 + work.thread_resumes.len();
             let has_frame_callbacks =
                 !work.choreographer_callbacks.is_empty() || !work.frame_callbacks.is_empty();
-            let traversal_pending = self.runtime.borrow().has_dispatchable_traversal_request();
+            let traversal_pending = self.runtime.has_dispatchable_traversal_request();
 
             if work.tasks.is_empty()
                 && work.handler_posts.is_empty()
@@ -2978,13 +2836,12 @@ impl DexProgram {
                 && work.thread_resumes.is_empty()
                 && !traversal_pending
             {
-                let frame_interval_millis_ceil = self.runtime.borrow().frame_interval_millis_ceil();
+                let frame_interval_millis_ceil = self.runtime.frame_interval_millis_ceil();
                 let advanced_to_timed_event = self
                     .runtime
-                    .borrow_mut()
                     .advance_main_thread_uptime_to_next_timed_event(frame_interval_millis_ceil);
                 if advanced_to_timed_event {
-                    self.runtime.borrow_mut().resume_expired_parked_threads();
+                    self.runtime.resume_expired_parked_threads();
                     trace::event(
                         "runtime",
                         format!("main loop pass {pass} advanced uptime to the next timed event"),
@@ -3040,7 +2897,7 @@ impl DexProgram {
 
             if has_frame_callbacks {
                 let frame_time_nanos = {
-                    let mut runtime = self.runtime.borrow_mut();
+                    let runtime = &self.runtime;
                     let frame_time_nanos = runtime.take_frame_time_nanos();
                     runtime.advance_main_thread_uptime_to_frame(frame_time_nanos);
                     frame_time_nanos
@@ -3104,7 +2961,7 @@ impl DexProgram {
                 dispatched += 1;
             }
 
-            if self.runtime.borrow().has_dispatchable_traversal_request() {
+            if self.runtime.has_dispatchable_traversal_request() {
                 trace::event(
                     "runtime",
                     format!("main loop pass {pass} dispatch ViewRoot traversal"),
@@ -3112,7 +2969,7 @@ impl DexProgram {
                 // cite: frameworks-base ViewRootImpl.java#performTraversals
                 let cancel_draw = {
                     let _span = trace::span("runtime", "dispatch ViewTreeObserver pre-draw");
-                    self.dispatch_view_tree_pre_draw_listeners(depth + 1)?
+                    self.fw().dispatch_view_tree_pre_draw_listeners(depth + 1)?
                 };
                 if cancel_draw {
                     trace::event(
@@ -3123,7 +2980,8 @@ impl DexProgram {
                     let render_metric_start = crate::render_metrics::start_timing();
                     let frames = {
                         let _span = trace::span("runtime", "dispatch ViewRoot traversal");
-                        self.dispatch_runtime_view_frames(width, height, depth + 1)?
+                        self.fw()
+                            .dispatch_runtime_view_frames(width, height, depth + 1)?
                     };
                     crate::render_metrics::record_traversal_elapsed(render_metric_start);
                     dispatched += frames;
@@ -3131,7 +2989,8 @@ impl DexProgram {
                         let listeners = {
                             let _span =
                                 trace::span("runtime", "dispatch ViewTreeObserver global layout");
-                            self.dispatch_view_tree_global_layout_listeners(depth + 1)?
+                            self.fw()
+                                .dispatch_view_tree_global_layout_listeners(depth + 1)?
                         };
                         dispatched += listeners;
                     }
@@ -3144,7 +3003,7 @@ impl DexProgram {
             );
 
             if let Some(max_work_items) = max_work_items_per_pass {
-                if work_items >= max_work_items && self.runtime.borrow().has_pending_main_work() {
+                if work_items >= max_work_items && self.runtime.has_pending_main_work() {
                     work_budget_exhausted = true;
                 }
             }
@@ -3159,7 +3018,8 @@ impl DexProgram {
     fn dispatch_main_thread_task(&self, task: MainThreadTask, depth: usize) -> Result<()> {
         match task {
             MainThreadTask::LaunchActivity { class_descriptor } => {
-                self.dispatch_activity_launch(&class_descriptor, depth)?;
+                self.fw()
+                    .dispatch_activity_launch(&class_descriptor, depth)?;
             }
             MainThreadTask::InvalidateOptionsMenu { activity } => {
                 let Some(class_descriptor) = value_class_descriptor(&activity).map(str::to_owned)
@@ -3168,7 +3028,8 @@ impl DexProgram {
                         "invalidateOptionsMenu requires an object-backed activity\nactivity: {activity}"
                     )));
                 };
-                self.capture_options_menu(&class_descriptor, &activity, depth)?;
+                self.fw()
+                    .capture_options_menu(&class_descriptor, &activity, depth)?;
             }
             MainThreadTask::StartThread { thread } => {
                 self.run_started_thread(&thread, depth)?;
@@ -3209,7 +3070,7 @@ impl DexProgram {
             return self.finish_started_thread(thread, result, &class_descriptor);
         }
 
-        if let Some(target) = self.thread_target(thread) {
+        if let Some(target) = self.fw().thread_target(thread) {
             if target != DexValue::Null {
                 let Some(target_descriptor) = value_class_descriptor(&target).map(str::to_owned)
                 else {
@@ -3255,7 +3116,6 @@ impl DexProgram {
                 let cleanup_execution = execution.clone();
                 if self
                     .runtime
-                    .borrow_mut()
                     .store_parked_thread(thread, execution)
                     .is_some()
                 {
@@ -3423,7 +3283,7 @@ impl DexProgram {
     }
 
     // cite: libcore FutureTask.java#get, report
-    pub(crate) fn future_task_get(
+    pub(in crate::dex_run) fn future_task_get(
         &self,
         invocation: &DexInvocation,
         depth: usize,
@@ -3498,16 +3358,16 @@ impl DexProgram {
     }
 
     fn current_guest_thread_is_main(&self) -> bool {
-        self.runtime.borrow().vm.current_guest_thread == main_guest_thread_reference()
+        self.runtime.vm.borrow().current_guest_thread == main_guest_thread_reference()
     }
 
     fn with_current_guest_thread<T>(&self, thread: DexValue, operation: impl FnOnce() -> T) -> T {
         let previous_thread = {
-            let mut runtime = self.runtime.borrow_mut();
-            std::mem::replace(&mut runtime.vm.current_guest_thread, thread)
+            let mut runtime = self.runtime.vm.borrow_mut();
+            std::mem::replace(&mut runtime.current_guest_thread, thread)
         };
         let result = operation();
-        self.runtime.borrow_mut().vm.current_guest_thread = previous_thread;
+        self.runtime.vm.borrow_mut().current_guest_thread = previous_thread;
         result
     }
 
@@ -3568,7 +3428,6 @@ impl DexProgram {
                         std::mem::replace(&mut invocation_result, DexInvocationResult::Void);
                     let action = self
                         .runtime
-                        .borrow_mut()
                         .take_parked_runtime_action(action_id)
                         .ok_or_else(|| {
                             WinedroidError::new(format!(
@@ -3587,9 +3446,7 @@ impl DexProgram {
                 Ok(Some(result)) => result,
                 Ok(None) => continue,
                 Err(error) => {
-                    self.runtime
-                        .borrow_mut()
-                        .discard_parked_runtime_actions(&execution);
+                    self.runtime.discard_parked_runtime_actions(&execution);
                     return Err(error);
                 }
             };
@@ -3608,12 +3465,10 @@ impl DexProgram {
                     let cleanup_execution = resumed_execution.clone();
                     if self
                         .runtime
-                        .borrow_mut()
                         .store_parked_thread(&thread, resumed_execution)
                         .is_none()
                     {
                         self.runtime
-                            .borrow_mut()
                             .discard_parked_runtime_actions(&cleanup_execution);
                         return Err(WinedroidError::new(format!(
                             "parked Java thread could not be stored\nthread: {thread}"
@@ -3818,44 +3673,6 @@ impl DexProgram {
         }
     }
 
-    fn dispatch_optional_object_void_method(
-        &self,
-        receiver: &DexValue,
-        method_name: &str,
-        proto: dex::DexProto,
-        arguments: Vec<DexValue>,
-        depth: usize,
-    ) -> Result<()> {
-        let Some(class_descriptor) = value_class_descriptor(receiver) else {
-            return Ok(());
-        };
-        let method = DexMethodId {
-            class_descriptor: class_descriptor.to_owned(),
-            name: method_name.to_owned(),
-            proto,
-        };
-        let Some(resolved) =
-            self.resolve_exact_method_in_class_hierarchy(class_descriptor, &method)?
-        else {
-            return Ok(());
-        };
-        let mut initial_arguments = Vec::with_capacity(arguments.len() + 1);
-        initial_arguments.push(receiver.clone());
-        initial_arguments.extend(arguments);
-        match self.execute_method(None, &resolved, Some(&initial_arguments), depth + 1)? {
-            DexExecutionResult::Void => Ok(()),
-            DexExecutionResult::Parked(execution) => {
-                self.discard_parked_execution(&execution);
-                Err(WinedroidError::new(format!(
-                    "optional callback `{method_name}` parked without a guest-thread scheduler"
-                )))
-            }
-            result => Err(WinedroidError::new(format!(
-                "optional callback `{method_name}` did not complete normally\nresult: {result}"
-            ))),
-        }
-    }
-
     fn describe_uncaught_throw(&self, exception: &DexValue) -> String {
         let class_descriptor = value_class_descriptor(exception).unwrap_or("unknown class");
         let field = DexFieldId {
@@ -3867,117 +3684,6 @@ impl DexProgram {
             Some(DexValue::String(message)) => format!("{class_descriptor}: {message}"),
             _ => class_descriptor.to_owned(),
         }
-    }
-
-    fn new_sax_attributes(&self, attributes: &[crate::binary_xml::XmlAttribute]) -> DexValue {
-        let id = {
-            let mut runtime = self.runtime.borrow_mut();
-            let id = runtime.heap.next_object_id;
-            runtime.heap.next_object_id += 1;
-            id
-        };
-        let reference =
-            DexValue::Reference(std::rc::Rc::from(format!("Lorg/xml/sax/Attributes;:{id}")));
-        let entries = attributes
-            .iter()
-            .map(|attribute| (attribute.name.clone(), attribute.value.as_text()))
-            .collect();
-        self.runtime
-            .borrow_mut()
-            .framework
-            .io_net
-            .sax_attributes
-            .insert(map_identity_key(&reference), entries);
-        reference
-    }
-
-    pub(crate) fn sax_parse(&self, invocation: &DexInvocation, depth: usize) -> Result<()> {
-        let stream = invocation
-            .arguments
-            .first()
-            .ok_or_else(|| WinedroidError::new("Xml.parse requires an InputStream argument"))?;
-        let handler = invocation
-            .arguments
-            .get(2)
-            .ok_or_else(|| WinedroidError::new("Xml.parse requires a ContentHandler argument"))?
-            .clone();
-
-        let stream_key = map_identity_key(stream);
-        let bytes = self
-            .runtime
-            .borrow()
-            .framework
-            .io_net
-            .input_stream_values
-            .get(&stream_key)
-            .map(|stream| stream.bytes[stream.position.min(stream.bytes.len())..].to_vec())
-            .ok_or_else(|| WinedroidError::new("Xml.parse stream has no readable bytes"))?;
-        let events = crate::binary_xml::parse_plain_xml(&bytes)?;
-
-        let string_param = || "Ljava/lang/String;".to_owned();
-        let void = |parameters: Vec<String>| dex::DexProto {
-            shorty: format!("V{}", "L".repeat(parameters.len())),
-            return_type: "V".to_owned(),
-            parameters,
-        };
-
-        self.dispatch_optional_object_void_method(
-            &handler,
-            "startDocument",
-            void(Vec::new()),
-            Vec::new(),
-            depth,
-        )?;
-
-        for event in &events {
-            match event {
-                crate::binary_xml::XmlEvent::Start(element) => {
-                    let attributes = self.new_sax_attributes(&element.attributes);
-                    self.dispatch_optional_object_void_method(
-                        &handler,
-                        "startElement",
-                        void(vec![
-                            string_param(),
-                            string_param(),
-                            string_param(),
-                            "Lorg/xml/sax/Attributes;".to_owned(),
-                        ]),
-                        vec![
-                            DexValue::String(std::rc::Rc::from(String::new())),
-                            DexValue::String(std::rc::Rc::from(
-                                crate::binary_xml::local_name(&element.name).to_owned(),
-                            )),
-                            DexValue::String(std::rc::Rc::from(element.name.clone())),
-                            attributes,
-                        ],
-                        depth,
-                    )?;
-                }
-                crate::binary_xml::XmlEvent::End(element) => {
-                    self.dispatch_optional_object_void_method(
-                        &handler,
-                        "endElement",
-                        void(vec![string_param(), string_param(), string_param()]),
-                        vec![
-                            DexValue::String(std::rc::Rc::from(String::new())),
-                            DexValue::String(std::rc::Rc::from(
-                                crate::binary_xml::local_name(&element.name).to_owned(),
-                            )),
-                            DexValue::String(std::rc::Rc::from(element.name.clone())),
-                        ],
-                        depth,
-                    )?;
-                }
-            }
-        }
-
-        self.dispatch_optional_object_void_method(
-            &handler,
-            "endDocument",
-            void(Vec::new()),
-            Vec::new(),
-            depth,
-        )
     }
 
     fn resolve_named_method(
@@ -4353,452 +4059,6 @@ impl DexProgram {
 
         Some(arguments)
     }
-
-    pub(crate) fn initialize_intent_for_class(&self, invocation: &DexInvocation) -> Option<()> {
-        if invocation.arguments.len() != 3 {
-            return None;
-        }
-
-        match &invocation.arguments[0] {
-            DexValue::Object(_) | DexValue::Reference(_) => {}
-            DexValue::Uninitialized
-            | DexValue::Null
-            | DexValue::Int(_)
-            | DexValue::Long(_)
-            | DexValue::Float(_)
-            | DexValue::String(_) => return None,
-        }
-        match &invocation.arguments[1] {
-            DexValue::Object(_) | DexValue::Reference(_) => {}
-            DexValue::Uninitialized
-            | DexValue::Null
-            | DexValue::Int(_)
-            | DexValue::Long(_)
-            | DexValue::Float(_)
-            | DexValue::String(_) => return None,
-        }
-
-        class_reference_descriptor_from_value(&invocation.arguments[2])?;
-        self.write_stored_instance_field(
-            &invocation.arguments[0],
-            &intent_target_class_field(),
-            invocation.arguments[2].clone(),
-        )
-        .then_some(())
-    }
-
-    pub(crate) fn initialize_intent_for_action(&self, invocation: &DexInvocation) -> Option<()> {
-        if invocation.arguments.len() != 2 {
-            return None;
-        }
-
-        instance_field_owner_key(&invocation.arguments[0])?;
-        let DexValue::String(action) = &invocation.arguments[1] else {
-            return None;
-        };
-
-        self.set_intent_action_value(&invocation.arguments[0], action)
-    }
-
-    pub(crate) fn initialize_intent_for_action_and_uri(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
-        if invocation.arguments.len() != 3 {
-            return None;
-        }
-
-        let DexValue::String(action) = &invocation.arguments[1] else {
-            return None;
-        };
-
-        self.set_intent_action_value(&invocation.arguments[0], action)?;
-        self.set_intent_data_value(&invocation.arguments[0], &invocation.arguments[2])
-    }
-
-    fn set_intent_action_value(&self, intent: &DexValue, action: &str) -> Option<()> {
-        instance_field_owner_key(intent)?;
-
-        self.write_stored_instance_field(
-            intent,
-            &intent_action_field(),
-            DexValue::String(std::rc::Rc::from(action.to_owned())),
-        )
-        .then_some(())
-    }
-
-    pub(crate) fn set_intent_data(&self, invocation: &DexInvocation) -> Option<DexValue> {
-        if invocation.arguments.len() != 2 {
-            return None;
-        }
-
-        self.set_intent_data_value(&invocation.arguments[0], &invocation.arguments[1])?;
-        Some(invocation.arguments[0].clone())
-    }
-
-    // cite: frameworks-base Intent.java#setDataAndType
-    pub(crate) fn set_intent_data_and_type(&self, invocation: &DexInvocation) -> Option<DexValue> {
-        if invocation.arguments.len() != 3 {
-            return None;
-        }
-
-        self.set_intent_data_value(&invocation.arguments[0], &invocation.arguments[1])?;
-        let mime_type = match &invocation.arguments[2] {
-            DexValue::String(_) | DexValue::Null => invocation.arguments[2].clone(),
-            DexValue::Int(0) => DexValue::Null,
-            DexValue::Uninitialized
-            | DexValue::Int(_)
-            | DexValue::Long(_)
-            | DexValue::Float(_)
-            | DexValue::Object(_)
-            | DexValue::Reference(_) => return None,
-        };
-        self.write_stored_instance_field(
-            &invocation.arguments[0],
-            &DexFieldId {
-                class_descriptor: "Landroid/content/Intent;".to_owned(),
-                type_descriptor: "Ljava/lang/String;".to_owned(),
-                name: "mType".to_owned(),
-            },
-            mime_type,
-        );
-
-        Some(invocation.arguments[0].clone())
-    }
-
-    fn set_intent_data_value(&self, intent: &DexValue, data: &DexValue) -> Option<()> {
-        instance_field_owner_key(intent)?;
-
-        match data {
-            DexValue::Object(_) | DexValue::Reference(_) => self
-                .write_stored_instance_field(intent, &intent_data_uri_field(), data.clone())
-                .then_some(()),
-            DexValue::Null => {
-                self.remove_stored_instance_field(intent, &intent_data_uri_field());
-                Some(())
-            }
-            DexValue::Uninitialized
-            | DexValue::Int(_)
-            | DexValue::Long(_)
-            | DexValue::Float(_)
-            | DexValue::String(_) => None,
-        }
-    }
-
-    pub(crate) fn intent_data(&self, invocation: &DexInvocation) -> Option<DexValue> {
-        if invocation.arguments.len() != 1 {
-            return None;
-        }
-
-        instance_field_owner_key(&invocation.arguments[0])?;
-
-        Some(
-            self.read_stored_instance_field(&invocation.arguments[0], &intent_data_uri_field())
-                .unwrap_or(DexValue::Null),
-        )
-    }
-
-    // cite: frameworks-base Intent.java#setAction
-    pub(crate) fn set_intent_action(&self, invocation: &DexInvocation) -> Option<DexValue> {
-        if invocation.arguments.len() != 2 {
-            return None;
-        }
-
-        let value = match &invocation.arguments[1] {
-            DexValue::String(_) => invocation.arguments[1].clone(),
-            DexValue::Null | DexValue::Int(0) => DexValue::Null,
-            DexValue::Uninitialized
-            | DexValue::Int(_)
-            | DexValue::Long(_)
-            | DexValue::Float(_)
-            | DexValue::Object(_)
-            | DexValue::Reference(_) => return None,
-        };
-
-        self.write_stored_instance_field(&invocation.arguments[0], &intent_action_field(), value)
-            .then_some(invocation.arguments[0].clone())
-    }
-
-    pub(crate) fn intent_action(&self, invocation: &DexInvocation) -> Option<DexValue> {
-        if invocation.arguments.len() != 1 {
-            return None;
-        }
-
-        instance_field_owner_key(&invocation.arguments[0])?;
-
-        Some(
-            self.read_stored_instance_field(&invocation.arguments[0], &intent_action_field())
-                .unwrap_or(DexValue::Null),
-        )
-    }
-
-    pub(crate) fn parse_uri(&self, invocation: &DexInvocation) -> Option<DexValue> {
-        if invocation.arguments.len() != 1 {
-            return None;
-        }
-
-        let DexValue::String(uri_string) = &invocation.arguments[0] else {
-            return None;
-        };
-
-        let uri = self.allocate_object("Landroid/net/Uri;".to_owned());
-        self.write_stored_instance_field(
-            &uri,
-            &uri_string_field(),
-            DexValue::String(uri_string.clone()),
-        )
-        .then_some(uri)
-    }
-
-    fn uri_text(&self, value: &DexValue) -> Option<String> {
-        match self.read_stored_instance_field(value, &uri_string_field())? {
-            DexValue::String(text) => Some(text.to_string()),
-            _ => None,
-        }
-    }
-
-    // cite: frameworks-base Uri.java#getScheme, getQuery, getFragment, getHost, getPath
-    fn uri_component(&self, invocation: &DexInvocation, component: &str) -> Option<DexValue> {
-        let text = self.uri_text(invocation.arguments.first()?)?;
-        let (without_fragment, fragment) = match text.split_once('#') {
-            Some((rest, fragment)) => (rest, Some(fragment)),
-            None => (text.as_str(), None),
-        };
-        let (without_query, query) = match without_fragment.split_once('?') {
-            Some((rest, query)) => (rest, Some(query)),
-            None => (without_fragment, None),
-        };
-        let (scheme, after_scheme) = match without_query.split_once(':') {
-            Some((scheme, rest)) => (Some(scheme), rest),
-            None => (None, without_query),
-        };
-        let (authority, path) = if let Some(rest) = after_scheme.strip_prefix("//") {
-            match rest.find('/') {
-                Some(index) => (Some(&rest[..index]), &rest[index..]),
-                None => (Some(rest), ""),
-            }
-        } else {
-            (None, after_scheme)
-        };
-
-        let value = match component {
-            "scheme" => scheme.map(str::to_owned),
-            "query" => query.map(str::to_owned),
-            "fragment" => fragment.map(str::to_owned),
-            "authority" | "host" => authority.map(str::to_owned),
-            "path" => Some(path.to_owned()),
-            "lastPathSegment" => path
-                .split('/')
-                .filter(|segment| !segment.is_empty())
-                .next_back()
-                .map(str::to_owned),
-            _ => return None,
-        };
-
-        Some(match value {
-            Some(text) => DexValue::String(std::rc::Rc::from(text)),
-            None => DexValue::Null,
-        })
-    }
-
-    // cite: frameworks-base Uri.java#getPathSegments
-    fn uri_path_segments(&self, invocation: &DexInvocation) -> Option<DexValue> {
-        let DexValue::String(path) = self.uri_component(invocation, "path")? else {
-            return Some(self.allocate_tracked_list(Vec::new()));
-        };
-        let segments: Vec<DexValue> = path
-            .split('/')
-            .filter(|segment| !segment.is_empty())
-            .map(|segment| DexValue::String(std::rc::Rc::from(segment.to_owned())))
-            .collect();
-
-        Some(self.allocate_tracked_list(segments))
-    }
-
-    fn allocate_tracked_list(&self, values: Vec<DexValue>) -> DexValue {
-        let list = self.allocate_object("Ljava/util/ArrayList;".to_owned());
-        self.runtime
-            .borrow_mut()
-            .framework
-            .collections
-            .list_entries
-            .insert(map_identity_key(&list), values);
-
-        list
-    }
-
-    // cite: frameworks-base Uri.java#getQueryParameterNames, getQueryParameters
-    fn uri_query_pairs(&self, invocation: &DexInvocation) -> Option<Vec<(String, String)>> {
-        let query = match self.uri_component(invocation, "query")? {
-            DexValue::String(query) => query,
-            _ => return Some(Vec::new()),
-        };
-
-        Some(
-            query
-                .split('&')
-                .filter(|pair| !pair.is_empty())
-                .map(|pair| match pair.split_once('=') {
-                    Some((name, value)) => (name.to_owned(), value.to_owned()),
-                    None => (pair.to_owned(), String::new()),
-                })
-                .collect(),
-        )
-    }
-
-    fn uri_to_string(&self, invocation: &DexInvocation) -> Option<DexValue> {
-        if invocation.arguments.len() != 1 {
-            return None;
-        }
-
-        let value =
-            self.read_stored_instance_field(&invocation.arguments[0], &uri_string_field())?;
-
-        match value {
-            DexValue::String(_) => Some(value),
-            DexValue::Uninitialized
-            | DexValue::Null
-            | DexValue::Int(_)
-            | DexValue::Long(_)
-            | DexValue::Float(_)
-            | DexValue::Object(_)
-            | DexValue::Reference(_) => None,
-        }
-    }
-
-    fn start_activity_target_class(&self, invocation: &DexInvocation) -> Option<String> {
-        if invocation.arguments.len() < 2 {
-            return None;
-        }
-
-        let target_class = self
-            .read_stored_instance_field(&invocation.arguments[1], &intent_target_class_field())?;
-        class_reference_descriptor_from_value(&target_class).map(ToOwned::to_owned)
-    }
-
-    fn start_activity_from_intent(&self, invocation: &DexInvocation, depth: usize) -> Result<()> {
-        if let Some(target) = self.start_activity_target_class(invocation) {
-            self.start_activity_on_create(&target, depth + 1)?;
-            return Ok(());
-        }
-
-        self.enqueue_host_action_for_implicit_intent(invocation)
-    }
-
-    fn enqueue_host_action_for_implicit_intent(&self, invocation: &DexInvocation) -> Result<()> {
-        let Some(intent) = invocation.arguments.get(1) else {
-            return Err(WinedroidError::new(
-                "Context.startActivity expected an Intent argument",
-            ));
-        };
-        let Some(DexValue::String(action)) =
-            self.read_stored_instance_field(intent, &intent_action_field())
-        else {
-            return Err(WinedroidError::new(
-                "Context.startActivity only supports explicit class Intents or ACTION_VIEW web Intents right now\nnext missing primitive: Android implicit Intent activity resolution",
-            ));
-        };
-
-        if action != std::rc::Rc::from(ANDROID_INTENT_ACTION_VIEW) {
-            return Err(WinedroidError::new(format!(
-                "Context.startActivity implicit Intent action is not implemented\naction: {action}\nnext missing primitive: Android implicit Intent activity resolution"
-            )));
-        }
-
-        let Some(uri) = self.read_stored_instance_field(intent, &intent_data_uri_field()) else {
-            return Err(WinedroidError::new(
-                "ACTION_VIEW Intent is missing a data Uri\nnext missing primitive: Android implicit Intent activity resolution",
-            ));
-        };
-        let Some(DexValue::String(url)) =
-            self.read_stored_instance_field(&uri, &uri_string_field())
-        else {
-            return Err(WinedroidError::new(
-                "ACTION_VIEW Intent data Uri has no parsed string\nnext missing primitive: Android Uri runtime storage",
-            ));
-        };
-
-        if !is_host_browser_url(&url) {
-            return Err(WinedroidError::new(format!(
-                "ACTION_VIEW Intent data is not a web URL\nurl: {url}\nnext missing primitive: Android non-browser ACTION_VIEW handling"
-            )));
-        }
-
-        self.enqueue_host_action(DexHostAction::OpenBrowser {
-            url: url.to_string(),
-        });
-        Ok(())
-    }
-
-    pub(crate) fn add_intent_filter_action(&self, invocation: &DexInvocation) -> Option<()> {
-        if invocation.arguments.len() != 2 {
-            return None;
-        }
-
-        let filter_key = map_identity_key(&invocation.arguments[0]);
-        let DexValue::String(action) = &invocation.arguments[1] else {
-            return None;
-        };
-
-        self.runtime
-            .borrow_mut()
-            .framework
-            .app
-            .intent_filter_actions
-            .entry(filter_key)
-            .or_default()
-            .push(action.clone().to_string());
-
-        Some(())
-    }
-
-    pub(crate) fn intent_filter_action_count(&self, invocation: &DexInvocation) -> Option<i32> {
-        if invocation.arguments.len() != 1 {
-            return None;
-        }
-
-        let filter_key = map_identity_key(&invocation.arguments[0]);
-        let count = self
-            .runtime
-            .borrow()
-            .framework
-            .app
-            .intent_filter_actions
-            .get(&filter_key)
-            .map(Vec::len)
-            .unwrap_or(0);
-
-        i32::try_from(count).ok()
-    }
-
-    pub(crate) fn recycler_view_set_adapter(&self, invocation: &DexInvocation) -> Option<()> {
-        if invocation.arguments.len() != 2 {
-            return None;
-        }
-
-        let field = DexFieldId {
-            class_descriptor: "Landroidx/recyclerview/widget/RecyclerView;".to_owned(),
-            type_descriptor: "Landroidx/recyclerview/widget/RecyclerView$Adapter;".to_owned(),
-            name: "mAdapter".to_owned(),
-        };
-
-        self.write_stored_instance_field(
-            &invocation.arguments[0],
-            &field,
-            invocation.arguments[1].clone(),
-        )
-        .then_some(())
-    }
-
-    pub(crate) fn tab_layout_new_tab(&self) -> DexValue {
-        let mut runtime = self.runtime.borrow_mut();
-        let id = runtime.heap.next_object_id;
-        runtime.heap.next_object_id += 1;
-
-        DexValue::Reference(std::rc::Rc::from(format!(
-            "Lcom/google/android/material/tabs/TabLayout$Tab;:{id}"
-        )))
-    }
 }
 
 struct DexRunInvocationHandler<'a> {
@@ -4809,88 +4069,6 @@ struct DexRunInvocationHandler<'a> {
 }
 
 impl DexRunInvocationHandler<'_> {
-    fn materialize_adapter_view(&self, adapter_view: &DexValue, adapter: &DexValue) -> Result<()> {
-        let proto = |return_type: &str, parameters: &[&str]| {
-            let shorty: String = std::iter::once(type_shorty(return_type))
-                .chain(parameters.iter().map(|parameter| type_shorty(parameter)))
-                .collect();
-            dex::DexProto {
-                shorty,
-                return_type: return_type.to_owned(),
-                parameters: parameters
-                    .iter()
-                    .map(|parameter| (*parameter).to_owned())
-                    .collect(),
-            }
-        };
-
-        let count = match self.program.dispatch_object_value_method(
-            adapter,
-            "getCount",
-            proto("I", &[]),
-            Vec::new(),
-            "AdapterView row count",
-            self.depth,
-        )? {
-            DexValue::Int(count) => count.max(0),
-            _ => 0,
-        };
-
-        self.program.clear_view_group_children(adapter_view);
-        let adapter_view_id = self.program.view_id_from_value(adapter_view);
-        if let Some(adapter_view_id) = adapter_view_id {
-            self.program.clear_adapter_item_clicks(adapter_view_id);
-        }
-        let mut captured_rows = Vec::new();
-        let mut item_layout_id = None;
-        for position in 0..count {
-            let view = self.program.dispatch_object_value_method(
-                adapter,
-                "getView",
-                proto(
-                    "Landroid/view/View;",
-                    &["I", "Landroid/view/View;", "Landroid/view/ViewGroup;"],
-                ),
-                vec![
-                    DexValue::Int(position),
-                    DexValue::Null,
-                    adapter_view.clone(),
-                ],
-                "AdapterView row view",
-                self.depth,
-            )?;
-            if dex_value_is_object_like(&view) {
-                if let Some(layout_id) = self.program.row_view_layout_id(&view) {
-                    item_layout_id.get_or_insert(layout_id);
-                    let mut row = self.program.capture_adapter_row(&view, layout_id)?;
-                    if let Some(adapter_view_id) = adapter_view_id {
-                        row.click_id = self.program.register_adapter_item_click(
-                            adapter_view,
-                            adapter_view_id,
-                            position,
-                        );
-                    }
-                    captured_rows.push(row);
-                }
-                self.program.append_view_child(adapter_view, &view);
-            }
-        }
-
-        match (adapter_view_id, item_layout_id) {
-            (Some(adapter_view_id), Some(item_layout_id)) if !captured_rows.is_empty() => {
-                self.program.store_adapter_rows(DexAdapterRows {
-                    adapter_view_id,
-                    item_layout_id,
-                    rows: captured_rows,
-                });
-            }
-            (Some(adapter_view_id), _) => self.program.clear_adapter_rows(adapter_view_id),
-            _ => {}
-        }
-
-        Ok(())
-    }
-
     fn invoke_receiver_dispatched_method(
         &self,
         method: &DexMethodId,
@@ -4935,7 +4113,7 @@ impl DexRunInvocationHandler<'_> {
         if let Some(resolved) = resolved {
             if let Some(result) = self.invoke_resolved_intrinsic(&resolved, invocation)? {
                 if records_menu_inflate {
-                    self.program.sync_inflated_menu_items(invocation)?;
+                    self.program.fw().sync_inflated_menu_items(invocation)?;
                 }
                 return Ok(Some(result));
             }
@@ -4946,7 +4124,7 @@ impl DexRunInvocationHandler<'_> {
                 self.depth + 1,
             )?;
             if records_menu_inflate {
-                self.program.sync_inflated_menu_items(invocation)?;
+                self.program.fw().sync_inflated_menu_items(invocation)?;
             }
             return Ok(Some(invocation_result_from_execution(result)));
         }
@@ -4961,7 +4139,7 @@ impl DexRunInvocationHandler<'_> {
         {
             if let Some(result) = self.invoke_resolved_intrinsic(&resolved, invocation)? {
                 if records_menu_inflate {
-                    self.program.sync_inflated_menu_items(invocation)?;
+                    self.program.fw().sync_inflated_menu_items(invocation)?;
                 }
                 return Ok(Some(result));
             }
@@ -4972,7 +4150,7 @@ impl DexRunInvocationHandler<'_> {
                 self.depth + 1,
             )?;
             if records_menu_inflate {
-                self.program.sync_inflated_menu_items(invocation)?;
+                self.program.fw().sync_inflated_menu_items(invocation)?;
             }
             return Ok(Some(invocation_result_from_execution(result)));
         }
@@ -5044,400 +4222,11 @@ impl DexRunInvocationHandler<'_> {
 
         self.invoke_resolved_intrinsic(&resolved, &invocation)
     }
-
-    fn append_string_builder_object(&self, invocation: &DexInvocation) -> Result<DexValue> {
-        if invocation.arguments.len() != 2 {
-            return Err(WinedroidError::new(format!(
-                "StringBuilder.append(Object) expected 2 arguments, got {}",
-                invocation.arguments.len()
-            )));
-        }
-
-        let builder = invocation.arguments[0].clone();
-        let appended = self.string_value_of_object(&invocation.arguments[1])?;
-
-        self.program
-            .append_string_builder_text(builder, &appended)
-            .ok_or_else(|| {
-                WinedroidError::new(
-                    "StringBuilder.append(Object) could not append to builder state",
-                )
-            })
-    }
-
-    fn string_value_of_object(&self, value: &DexValue) -> Result<String> {
-        match value {
-            DexValue::String(value) => return Ok(value.clone().to_string()),
-            DexValue::Null | DexValue::Int(0) => return Ok("null".to_owned()),
-            DexValue::Object(_) | DexValue::Reference(_) => {}
-            DexValue::Uninitialized | DexValue::Int(_) | DexValue::Long(_) | DexValue::Float(_) => {
-                return Err(WinedroidError::new(format!(
-                    "StringBuilder.append(Object) requires an object-like value\nargument: {value}"
-                )));
-            }
-        }
-
-        let to_string = DexMethodId {
-            class_descriptor: "Ljava/lang/Object;".to_owned(),
-            name: "toString".to_owned(),
-            proto: dex::DexProto {
-                shorty: "L".to_owned(),
-                return_type: "Ljava/lang/String;".to_owned(),
-                parameters: Vec::new(),
-            },
-        };
-        let to_string_invocation = DexInvocation {
-            kind: DexInvokeKind::Virtual,
-            range: false,
-            method_index: 0,
-            argument_registers: Default::default(),
-            arguments: smallvec::smallvec![value.clone()],
-        };
-
-        if let Some(result) =
-            self.invoke_receiver_dispatched_method(&to_string, &to_string_invocation, false)?
-        {
-            return self.string_from_to_string_result(value, result);
-        }
-
-        self.program.object_value_to_string(value).ok_or_else(|| {
-            WinedroidError::new(format!(
-                "StringBuilder.append(Object) could not stringify object\nargument: {value}"
-            ))
-        })
-    }
-
-    fn string_from_to_string_result(
-        &self,
-        receiver: &DexValue,
-        result: DexInvocationResult,
-    ) -> Result<String> {
-        match result {
-            DexInvocationResult::RawValue(value) => {
-                self.string_from_to_string_result(receiver, DexInvocationResult::Value(value.into_value()?))
-            }
-            DexInvocationResult::Value(DexValue::String(value)) => Ok(value.to_string()),
-            DexInvocationResult::Value(DexValue::Null) => Ok("null".to_owned()),
-            DexInvocationResult::Value(value) => self
-                .program
-                .char_sequence_text(&value)
-                .or_else(|| self.program.object_value_to_string(&value))
-                .ok_or_else(|| {
-                    WinedroidError::new(format!(
-                        "Object.toString returned a non-string value\nreceiver: {receiver}\nvalue: {value}"
-                    ))
-                }),
-            DexInvocationResult::Void => Err(WinedroidError::new(format!(
-                "Object.toString returned void\nreceiver: {receiver}"
-            ))),
-            DexInvocationResult::Throw(exception) => Err(WinedroidError::new(format!(
-                "Object.toString threw while appending to StringBuilder\nreceiver: {receiver}\nexception: {exception}"
-            ))),
-            DexInvocationResult::Parked(execution) => {
-                self.program.discard_parked_execution(&execution);
-                Err(WinedroidError::new(format!(
-                    "Object.toString parked while appending to StringBuilder\nreceiver: {receiver}"
-                )))
-            }
-        }
-    }
-
-    // cite: libcore Thread.java#start
-    fn start_thread(&self, invocation: &DexInvocation) -> Result<()> {
-        if invocation.arguments.len() != 1 {
-            return Err(WinedroidError::new(format!(
-                "Thread.start expected receiver only, got {} arguments",
-                invocation.arguments.len()
-            )));
-        }
-
-        self.program.thread_start(invocation).ok_or_else(|| {
-            WinedroidError::new("Thread.start requires an object-backed Thread receiver")
-        })?;
-
-        let thread = invocation.arguments[0].clone();
-        self.program
-            .runtime
-            .borrow_mut()
-            .post_main_thread_task(MainThreadTask::StartThread { thread });
-
-        Ok(())
-    }
-
-    // cite: frameworks-base Dialog.java#show, dispatchOnCreate, onStart
-    // cite: frameworks-base WindowManagerGlobal.java#addView
-    fn dispatch_dialog_lifecycle_method(
-        &self,
-        dialog: &DexValue,
-        method_name: &str,
-        proto_descriptor: &str,
-    ) -> Result<()> {
-        let Some(class_descriptor) = value_class_descriptor(dialog) else {
-            return Ok(());
-        };
-        let (shorty, return_type, parameters) = match proto_descriptor {
-            "()V" => ("V".to_owned(), "V".to_owned(), Vec::new()),
-            "(Landroid/os/Bundle;)V" => (
-                "VL".to_owned(),
-                "V".to_owned(),
-                vec!["Landroid/os/Bundle;".to_owned()],
-            ),
-            _ => return Ok(()),
-        };
-        let method = DexMethodId {
-            class_descriptor: class_descriptor.to_owned(),
-            name: method_name.to_owned(),
-            proto: crate::dex::DexProto {
-                shorty,
-                return_type,
-                parameters,
-            },
-        };
-        let Some(resolved) = self
-            .program
-            .resolve_exact_method_in_class_hierarchy(class_descriptor, &method)?
-        else {
-            return Ok(());
-        };
-
-        let arguments: Vec<DexValue> = match proto_descriptor {
-            "(Landroid/os/Bundle;)V" => vec![dialog.clone(), DexValue::Null],
-            _ => vec![dialog.clone()],
-        };
-        let result =
-            self.program
-                .execute_method(None, &resolved, Some(&arguments), self.depth + 1)?;
-
-        match result {
-            DexExecutionResult::Void => Ok(()),
-            DexExecutionResult::Int(_)
-            | DexExecutionResult::Value(_)
-            | DexExecutionResult::Throw(_) => Err(WinedroidError::new(format!(
-                "Dialog lifecycle method did not return void\nmethod: {}\nresult: {result}",
-                resolved.method.display_signature()
-            ))),
-            DexExecutionResult::Parked(execution) => {
-                self.program.discard_parked_execution(&execution);
-                Err(WinedroidError::new(format!(
-                    "Dialog lifecycle method did not return void\nmethod: {}\nresult: parked",
-                    resolved.method.display_signature()
-                )))
-            }
-        }
-    }
-
-    fn dialog_show_runtime_view(&self, invocation: &DexInvocation) -> Result<()> {
-        // cite: frameworks-base Dialog.java#show
-        let dialog = invocation.arguments[0].clone();
-        let lifecycle = self
-            .dispatch_dialog_lifecycle_method(&dialog, "onCreate", "(Landroid/os/Bundle;)V")
-            .and_then(|()| self.dispatch_dialog_lifecycle_method(&dialog, "onStart", "()V"));
-        if lifecycle.is_err() {
-            self.program
-                .dialog_show_with_overlay(invocation, true)
-                .ok_or_else(|| WinedroidError::new("Dialog.show() received invalid arguments"))?;
-            return Ok(());
-        }
-
-        let content_view = self.program.dialog_content_view(invocation);
-
-        self.program
-            .dialog_show_with_overlay(invocation, content_view.is_none())
-            .ok_or_else(|| WinedroidError::new("Dialog.show() received invalid arguments"))?;
-
-        let Some(content_view) = content_view else {
-            return Ok(());
-        };
-
-        let was_attached = self.program.view_value_is_attached_to_window(&content_view);
-        self.program.register_runtime_view_root(&content_view);
-
-        if !was_attached && self.program.view_value_is_attached_to_window(&content_view) {
-            self.program
-                .dispatch_view_attached_to_window(&content_view, self.depth)?;
-        }
-
-        Ok(())
-    }
-
-    // cite: frameworks-base Dialog.java#dismiss, dismissDialog
-    fn dialog_dismiss_runtime_view(&self, invocation: &DexInvocation) -> Result<()> {
-        if invocation.arguments.is_empty() {
-            return Err(WinedroidError::new(
-                "Dialog.dismiss() expected a receiver argument",
-            ));
-        }
-        let dialog = invocation.arguments[0].clone();
-
-        self.dispatch_dialog_lifecycle_method(&dialog, "onStop", "()V")?;
-
-        let content_view = self.program.dialog_content_view(invocation);
-        self.program
-            .dialog_dismiss(invocation, content_view.as_ref())
-            .ok_or_else(|| WinedroidError::new("Dialog.dismiss() received invalid arguments"))?;
-
-        if let Some(listener) = self.program.dialog_on_dismiss_listener(&dialog) {
-            if dex_value_is_object_like(&listener) {
-                let Some(class_descriptor) = value_class_descriptor(&listener) else {
-                    return Ok(());
-                };
-                let method = DexMethodId {
-                    class_descriptor: class_descriptor.to_owned(),
-                    name: "onDismiss".to_owned(),
-                    proto: crate::dex::DexProto {
-                        shorty: "VL".to_owned(),
-                        return_type: "V".to_owned(),
-                        parameters: vec!["Landroid/content/DialogInterface;".to_owned()],
-                    },
-                };
-                if let Some(resolved) = self
-                    .program
-                    .resolve_exact_method_in_class_hierarchy(class_descriptor, &method)?
-                {
-                    let result = self.program.execute_method(
-                        None,
-                        &resolved,
-                        Some(&[listener, dialog]),
-                        self.depth + 1,
-                    )?;
-                    match result {
-                        DexExecutionResult::Void => {}
-                        DexExecutionResult::Parked(execution) => {
-                            self.program.discard_parked_execution(&execution);
-                            return Err(WinedroidError::new(
-                                "Dialog.OnDismissListener parked without a guest-thread scheduler",
-                            ));
-                        }
-                        result => {
-                            return Err(WinedroidError::new(format!(
-                                "Dialog.OnDismissListener did not complete normally\nresult: {result}"
-                            )));
-                        }
-                    }
-                }
-            }
-        }
-
-        Ok(())
-    }
-
-    fn activity_set_content_view_runtime_view(&self, invocation: &DexInvocation) -> Result<()> {
-        let Some(view) = invocation.arguments.get(1).cloned() else {
-            return Err(WinedroidError::new(format!(
-                "Activity.setContentView(View) expected a view argument, got {} arguments",
-                invocation.arguments.len()
-            )));
-        };
-        let was_attached = self.program.view_value_is_attached_to_window(&view);
-
-        self.program
-            .activity_set_content_view(invocation)
-            .ok_or_else(|| {
-                WinedroidError::new("Activity.setContentView(View) received invalid arguments")
-            })?;
-
-        if !was_attached && self.program.view_value_is_attached_to_window(&view) {
-            self.program
-                .dispatch_view_attached_to_window(&view, self.depth)?;
-        }
-
-        Ok(())
-    }
-
-    fn view_group_add_view_runtime_child(
-        &self,
-        method: &DexMethodId,
-        invocation: &DexInvocation,
-    ) -> Result<()> {
-        let Some(child) = invocation.arguments.get(1).cloned() else {
-            return Err(WinedroidError::new(format!(
-                "ViewGroup.addView expected a child view argument, got {} arguments",
-                invocation.arguments.len()
-            )));
-        };
-        let was_attached = self.program.view_value_is_attached_to_window(&child);
-        let stored = match method.proto.descriptor().as_str() {
-            "(Landroid/view/View;)V" => self.program.view_group_add_view(invocation),
-            "(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V" => self
-                .program
-                .view_group_add_view_with_layout_params(invocation),
-            "(Landroid/view/View;I)V" => {
-                self.program.view_group_add_view_at_index(invocation, false)
-            }
-            "(Landroid/view/View;ILandroid/view/ViewGroup$LayoutParams;)V" => {
-                self.program.view_group_add_view_at_index(invocation, true)
-            }
-            descriptor => {
-                return Err(WinedroidError::new(format!(
-                    "unsupported ViewGroup.addView descriptor in attach dispatch: {descriptor}"
-                )));
-            }
-        };
-
-        stored
-            .ok_or_else(|| WinedroidError::new("ViewGroup.addView received invalid arguments"))?;
-
-        if !was_attached && self.program.view_value_is_attached_to_window(&child) {
-            self.program
-                .dispatch_view_attached_to_window(&child, self.depth)?;
-        }
-
-        Ok(())
-    }
-
-    pub(crate) fn view_group_remove_all_views(&self, invocation: &DexInvocation) -> Result<()> {
-        self.program
-            .view_group_remove_all_views(invocation)
-            .ok_or_else(|| {
-                WinedroidError::new("ViewGroup.removeAllViews received invalid arguments")
-            })
-    }
-
-    fn view_group_draw_child(&self, invocation: &DexInvocation) -> Result<i32> {
-        if !matches!(invocation.arguments.len(), 4 | 5) {
-            return Err(WinedroidError::new(format!(
-                "ViewGroup.drawChild expected receiver, Canvas, child View, and drawing time; got {} arguments",
-                invocation.arguments.len()
-            )));
-        }
-
-        let canvas = &invocation.arguments[1];
-        let child = &invocation.arguments[2];
-        if !dex_value_is_object_like(&invocation.arguments[0])
-            || !dex_value_is_object_like(canvas)
-            || !dex_value_is_object_like(child)
-        {
-            return Err(WinedroidError::new(format!(
-                "ViewGroup.drawChild requires object-backed receiver, Canvas, and child View\nreceiver: {}\ncanvas: {}\nchild: {}",
-                invocation.arguments[0], canvas, child
-            )));
-        }
-
-        self.program
-            .dispatch_runtime_view_draw(child, canvas, self.depth + 1)?;
-
-        Ok(1)
-    }
 }
 
 impl DexProgram {
-    pub(crate) fn main_thread_uptime_millis(&self) -> i64 {
-        self.runtime.borrow().vm.main_thread_uptime_millis
-    }
-
-    pub(crate) fn current_wall_clock_millis(&self) -> i64 {
-        self.runtime.borrow().current_wall_clock_millis()
-    }
-
-    pub(crate) fn next_heap_object_id(&self) -> u64 {
-        let mut runtime = self.runtime.borrow_mut();
-        let id = runtime.heap.next_object_id;
-        runtime.heap.next_object_id += 1;
-        id
-    }
-
     // cite: frameworks-base Activity.java#runOnUiThread
-    pub(crate) fn activity_run_on_ui_thread(
+    pub(in crate::dex_run) fn activity_run_on_ui_thread(
         &self,
         invocation: &DexInvocation,
         depth: usize,
@@ -5451,7 +4240,7 @@ impl DexProgram {
 
         let runnable = invocation.arguments[1].clone();
         if !self.current_guest_thread_is_main() {
-            self.runtime.borrow_mut().post_handler_runnable(
+            self.runtime.post_handler_runnable(
                 MAIN_THREAD_HANDLER_KEY.to_owned(),
                 runnable,
                 0,
@@ -5463,7 +4252,7 @@ impl DexProgram {
         self.run_runnable_at_depth(runnable, "Activity.runOnUiThread", depth)
     }
 
-    pub(crate) fn run_runnable_at_depth(
+    pub(in crate::dex_run) fn run_runnable_at_depth(
         &self,
         runnable: DexValue,
         context: &str,
@@ -5687,7 +4476,7 @@ fn invoke_frame_runtime_contract(
     if method.class_descriptor == "Ljava/util/Random;" && method.name == "nextInt" {
         if method.proto.descriptor_is("()I") {
             // cite: libcore Random.java#nextInt, next
-            let Some(value) = handler.program.random_next_unbounded_int(invocation)? else {
+            let Some(value) = handler.program.fw().random_next_unbounded_int(invocation)? else {
                 return Ok(None);
             };
             return Ok(Some(DexInvocationResult::RawValue(
@@ -5696,7 +4485,7 @@ fn invoke_frame_runtime_contract(
         }
         if method.proto.descriptor_is("(I)I") {
             // cite: libcore Random.java#nextInt, next
-            let Some(value) = handler.program.random_next_int(invocation)? else {
+            let Some(value) = handler.program.fw().random_next_int(invocation)? else {
                 return Ok(None);
             };
             return Ok(Some(DexInvocationResult::RawValue(
@@ -5708,7 +4497,7 @@ fn invoke_frame_runtime_contract(
     if method.class_descriptor == "Ljava/util/ArrayDeque;" {
         if method.name == "offer" && method.proto.descriptor_is("(Ljava/lang/Object;)Z") {
             // cite: libcore ArrayDeque.java#offer, offerLast, addLast
-            let Some(()) = handler.program.array_deque_add_last(invocation)? else {
+            let Some(()) = handler.program.fw().array_deque_add_last(invocation)? else {
                 return Ok(None);
             };
             return Ok(Some(DexInvocationResult::RawValue(
@@ -5717,7 +4506,7 @@ fn invoke_frame_runtime_contract(
         }
         if method.name == "offerLast" && method.proto.descriptor_is("(Ljava/lang/Object;)Z") {
             // cite: libcore ArrayDeque.java#offerLast, addLast
-            let Some(()) = handler.program.array_deque_add_last(invocation)? else {
+            let Some(()) = handler.program.fw().array_deque_add_last(invocation)? else {
                 return Ok(None);
             };
             return Ok(Some(DexInvocationResult::RawValue(
@@ -5726,7 +4515,7 @@ fn invoke_frame_runtime_contract(
         }
         if method.name == "add" && method.proto.descriptor_is("(Ljava/lang/Object;)Z") {
             // cite: libcore ArrayDeque.java#add, addLast
-            let Some(()) = handler.program.array_deque_add_last(invocation)? else {
+            let Some(()) = handler.program.fw().array_deque_add_last(invocation)? else {
                 return Ok(None);
             };
             return Ok(Some(DexInvocationResult::RawValue(
@@ -5735,7 +4524,7 @@ fn invoke_frame_runtime_contract(
         }
         if method.name == "addLast" && method.proto.descriptor_is("(Ljava/lang/Object;)V") {
             // cite: libcore ArrayDeque.java#addLast
-            let Some(()) = handler.program.array_deque_add_last(invocation)? else {
+            let Some(()) = handler.program.fw().array_deque_add_last(invocation)? else {
                 return Ok(None);
             };
             return Ok(Some(DexInvocationResult::Void));
@@ -5832,10 +4621,10 @@ impl DexInvocationHandler for DexRunInvocationHandler<'_> {
         if let Some(value) = stored_value {
             if let DexValue::Object(obj) = &access.object {
                 if let Some(resolved) = &resolved {
-                    let runtime = self.program.runtime.borrow();
+                    let runtime = self.program.runtime.heap.borrow();
                     if let (Some(layout), Some(class_desc)) = (
-                        runtime.heap.instance_fields.object_layout(obj.id),
-                        runtime.heap.instance_fields.object_class_rc(obj.id),
+                        runtime.instance_fields.object_layout(obj.id),
+                        runtime.instance_fields.object_class_rc(obj.id),
                     ) {
                         drop(runtime);
                         if let Some(slot) =
@@ -5927,10 +4716,10 @@ impl DexInvocationHandler for DexRunInvocationHandler<'_> {
         if wrote {
             if let DexValue::Object(obj) = &write.object {
                 if let Some(resolved) = &resolved {
-                    let runtime = self.program.runtime.borrow();
+                    let runtime = self.program.runtime.heap.borrow();
                     if let (Some(layout), Some(class_desc)) = (
-                        runtime.heap.instance_fields.object_layout(obj.id),
-                        runtime.heap.instance_fields.object_class_rc(obj.id),
+                        runtime.instance_fields.object_layout(obj.id),
+                        runtime.instance_fields.object_class_rc(obj.id),
                     ) {
                         drop(runtime);
                         if let Some(slot) =
@@ -6117,7 +4906,7 @@ impl DexInvocationHandler for DexRunInvocationHandler<'_> {
     }
 
     fn array_length(&mut self, length: DexArrayLength) -> Result<i32> {
-        self.program.array_length(&length.array).ok_or_else(|| {
+        self.program.fw().array_length(&length.array).ok_or_else(|| {
             WinedroidError::new(format!(
                 "DEX array-length failed\narray register: v{}\narray: {}\nnext missing primitive: array length storage",
                 length.array_register, length.array
@@ -6129,8 +4918,8 @@ impl DexInvocationHandler for DexRunInvocationHandler<'_> {
         let len = self
             .program
             .runtime
-            .borrow()
             .heap
+            .borrow()
             .array_entries
             .len_by_id(object_id)?;
         i32::try_from(len).ok()
@@ -6138,7 +4927,7 @@ impl DexInvocationHandler for DexRunInvocationHandler<'_> {
 
     fn read_array(&mut self, read: DexArrayRead) -> Result<DexValue> {
         self.program
-            .read_array_value(&read.array, read.index)
+            .fw().read_array_value(&read.array, read.index)
             .ok_or_else(|| {
                 WinedroidError::new(format!(
                     "DEX array read failed\narray register: v{}\nindex register: v{}\nindex: {}\narray: {}\nnext missing primitive: array value storage",
@@ -6151,8 +4940,8 @@ impl DexInvocationHandler for DexRunInvocationHandler<'_> {
         let index = usize::try_from(index).ok()?;
         self.program
             .runtime
-            .borrow()
             .heap
+            .borrow()
             .array_entries
             .read_int_by_id(object_id, index)
     }
@@ -6161,8 +4950,8 @@ impl DexInvocationHandler for DexRunInvocationHandler<'_> {
         let index = usize::try_from(index).ok()?;
         self.program
             .runtime
-            .borrow()
             .heap
+            .borrow()
             .array_entries
             .read_long_by_id(object_id, index)
     }
@@ -6181,8 +4970,8 @@ impl DexInvocationHandler for DexRunInvocationHandler<'_> {
         let (tag, word) = self
             .program
             .runtime
-            .borrow()
             .heap
+            .borrow()
             .instance_fields
             .object_field_tag_word_if_layout(object_id, ic_layout, ic_slot)?;
         ((FIELD_TAG_NULL..=FIELD_TAG_FLOAT).contains(&tag) || tag == FIELD_TAG_OBJECT)
@@ -6207,16 +4996,16 @@ impl DexInvocationHandler for DexRunInvocationHandler<'_> {
         };
         self.program
             .runtime
-            .borrow_mut()
             .heap
+            .borrow_mut()
             .instance_fields
             .set_object_field_tag_word_if_layout(object_id, ic_layout, ic_slot, tag, word)
     }
 
     fn read_array_unboxed_by_id(&mut self, object_id: u64, index: i32) -> Option<(u8, u64)> {
         let idx = usize::try_from(index).ok()?;
-        let runtime = self.program.runtime.borrow();
-        let entry = runtime.heap.array_entries.get_by_id(object_id)?;
+        let runtime = self.program.runtime.heap.borrow();
+        let entry = runtime.array_entries.get_by_id(object_id)?;
         let (tag, word) = entry.get_tag_word(idx)?;
         ((FIELD_TAG_NULL..=FIELD_TAG_FLOAT).contains(&tag) || tag == FIELD_TAG_OBJECT)
             .then_some((tag, word))
@@ -6232,13 +5021,12 @@ impl DexInvocationHandler for DexRunInvocationHandler<'_> {
         let Ok(idx) = usize::try_from(index) else {
             return false;
         };
-        let mut runtime = self.program.runtime.borrow_mut();
+        let mut runtime = self.program.runtime.heap.borrow_mut();
         match tag {
             FIELD_TAG_OBJECT => runtime
-                .heap
                 .array_entries
                 .set_object_id_by_id(object_id, idx, word),
-            FIELD_TAG_NULL => runtime.heap.array_entries.set_null_by_id(object_id, idx),
+            FIELD_TAG_NULL => runtime.array_entries.set_null_by_id(object_id, idx),
             _ => false,
         }
     }
@@ -6247,15 +5035,15 @@ impl DexInvocationHandler for DexRunInvocationHandler<'_> {
         let index = usize::try_from(index).ok()?;
         self.program
             .runtime
-            .borrow()
             .heap
+            .borrow()
             .array_entries
             .read_value_by_id(object_id, index)
     }
 
     fn write_array(&mut self, write: DexArrayWrite) -> Result<()> {
         self.program
-            .write_array_value(&write.array, write.index, write.value.clone())
+            .fw().write_array_value(&write.array, write.index, write.value.clone())
             .ok_or_else(|| {
                 WinedroidError::new(format!(
                     "DEX array write failed\narray register: v{}\nindex register: v{}\nvalue register: v{}\nindex: {}\narray: {}\nvalue: {}\nnext missing primitive: array value storage",
@@ -6275,8 +5063,8 @@ impl DexInvocationHandler for DexRunInvocationHandler<'_> {
         };
         self.program
             .runtime
-            .borrow_mut()
             .heap
+            .borrow_mut()
             .array_entries
             .set_int_by_id(object_id, index, value)
     }
@@ -6287,8 +5075,8 @@ impl DexInvocationHandler for DexRunInvocationHandler<'_> {
         };
         self.program
             .runtime
-            .borrow_mut()
             .heap
+            .borrow_mut()
             .array_entries
             .set_long_by_id(object_id, index, value)
     }
@@ -6299,8 +5087,8 @@ impl DexInvocationHandler for DexRunInvocationHandler<'_> {
         };
         self.program
             .runtime
-            .borrow_mut()
             .heap
+            .borrow_mut()
             .array_entries
             .set_value_by_id(object_id, index, value)
     }
@@ -6393,23 +5181,6 @@ fn invocation_result_from_execution(result: DexExecutionResult) -> DexInvocation
         DexExecutionResult::Throw(value) => DexInvocationResult::Throw(value),
         DexExecutionResult::Parked(execution) => DexInvocationResult::Parked(execution),
     }
-}
-
-fn tree_set_add_value_method(
-    program: &DexProgram,
-    method: &DexMethodId,
-    invocation: &DexInvocation,
-) -> bool {
-    if method.name != "add" || !method.proto.descriptor_is("(Ljava/lang/Object;)Z") {
-        return false;
-    }
-
-    invocation
-        .arguments
-        .first()
-        .and_then(value_class_descriptor)
-        .map(|descriptor| program.descriptor_matches_type(descriptor, "Ljava/util/TreeSet;"))
-        .unwrap_or(false)
 }
 
 trait NullAssertResolver {
@@ -6978,18 +5749,8 @@ fn lifecycle_state_ordinal(value: &DexValue) -> Option<i32> {
         return None;
     };
 
-    if let Some(name) = reference
-        .strip_prefix("Landroidx/lifecycle/l;.")
-        .and_then(|value| value.split(':').next())
-    {
-        return match name {
-            "a" => Some(0),
-            "b" => Some(1),
-            "c" => Some(2),
-            "d" => Some(3),
-            "e" => Some(4),
-            _ => None,
-        };
+    if let Some(ordinal) = legacy_r8_fields::lifecycle_state_ordinal(reference) {
+        return Some(ordinal);
     }
 
     if reference.ends_with(".DESTROYED") {
@@ -7020,14 +5781,10 @@ fn lifecycle_event_ordinal(value: &DexValue) -> Option<i32> {
         return None;
     };
 
-    let name = if let Some(name) = reference.strip_prefix("Landroidx/lifecycle/k;.") {
-        name
-    } else if let Some(name) = reference.strip_prefix("Landroidx/lifecycle/Lifecycle$Event;.") {
-        name
-    } else {
-        return None;
-    };
-    let name = name.split(':').next().unwrap_or(name);
+    let name = reference
+        .strip_prefix("Landroidx/lifecycle/Lifecycle$Event;.")
+        .map(|name| name.split(':').next().unwrap_or(name))
+        .or_else(|| legacy_r8_fields::lifecycle_event_name(reference))?;
 
     match name {
         "ON_CREATE" => Some(0),
@@ -7053,28 +5810,6 @@ fn enum_reference_name(value: &DexValue) -> Option<String> {
         .unwrap_or(reference.len());
 
     reference.get(field_start..field_end).map(str::to_owned)
-}
-
-fn obfuscated_lifecycle_event_target_state(arguments: &[DexValue]) -> Option<DexValue> {
-    let event = arguments.first()?;
-    let DexValue::Reference(reference) = event else {
-        return None;
-    };
-    let name = reference
-        .strip_prefix("Landroidx/lifecycle/k;.")
-        .and_then(|value| value.split(':').next())?;
-
-    let state = match name {
-        "ON_CREATE" | "ON_STOP" => "c",
-        "ON_START" | "ON_PAUSE" => "d",
-        "ON_RESUME" => "e",
-        "ON_DESTROY" => "a",
-        _ => return None,
-    };
-
-    Some(DexValue::Reference(std::rc::Rc::from(format!(
-        "Landroidx/lifecycle/l;.{state}:Landroidx/lifecycle/l;"
-    ))))
 }
 
 // cite: frameworks-base ActivityThread.java#main
@@ -7626,14 +6361,6 @@ fn framework_field_declaring_class(field: &DexFieldId) -> Option<&'static str> {
     }
 
     None
-}
-
-fn is_host_browser_url(value: &str) -> bool {
-    let Some((scheme, _rest)) = value.split_once(':') else {
-        return false;
-    };
-
-    scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
 }
 
 fn print_dex_run_summary(apk_path: &Path, resolved: &ResolvedMethod, code: &DexCodeItem) {

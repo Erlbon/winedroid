@@ -120,8 +120,8 @@ fn fast_object_layout(program: &DexProgram, obj_id: u64) -> Option<u32> {
     }
     program
         .runtime
-        .borrow()
         .heap
+        .borrow()
         .instance_fields
         .object_layout(obj_id)
 }
@@ -222,8 +222,8 @@ impl DexProgram {
         }
         let Some(class_desc) = self
             .runtime
-            .borrow()
             .heap
+            .borrow()
             .instance_fields
             .object_class_rc(obj_id)
         else {
@@ -272,8 +272,8 @@ impl DexProgram {
         }
         let Some(class_desc) = self
             .runtime
-            .borrow()
             .heap
+            .borrow()
             .instance_fields
             .object_class_rc(obj_id)
         else {
@@ -306,8 +306,8 @@ impl DexProgram {
         }
         let class_desc = self
             .runtime
-            .borrow()
             .heap
+            .borrow()
             .instance_fields
             .object_class_rc(obj_id)?;
         let class_ref: Rc<str> = Rc::from(format!("Ljava/lang/Class;:{class_desc}"));
@@ -332,8 +332,8 @@ impl DexProgram {
         }
         let is_plain = self
             .runtime
-            .borrow()
             .heap
+            .borrow()
             .instance_fields
             .object_class_rc(obj_id)
             .is_some_and(|desc| is_managed_concrete_list_descriptor(&desc));
@@ -358,8 +358,8 @@ impl DexProgram {
         }
         let is_plain = self
             .runtime
-            .borrow()
             .heap
+            .borrow()
             .instance_fields
             .object_class_rc(obj_id)
             .is_some_and(|desc| {
@@ -391,8 +391,8 @@ impl DexProgram {
         }
         let is_plain = self
             .runtime
-            .borrow()
             .heap
+            .borrow()
             .instance_fields
             .object_class_rc(obj_id)
             .is_some_and(|desc| is_managed_concrete_map_descriptor(&desc));
@@ -449,17 +449,9 @@ impl DexProgram {
                 if !self.layout_is_identity_map_key(layout, obj.id) {
                     return false;
                 }
-                let runtime = self.runtime.borrow();
-                !runtime
-                    .framework
-                    .collections
-                    .map_entries
-                    .contains_id(obj.id)
-                    && !runtime
-                        .framework
-                        .collections
-                        .list_entries
-                        .contains_id(obj.id)
+                let runtime = self.runtime.framework.collections.borrow();
+                !runtime.map_entries.contains_id(obj.id)
+                    && !runtime.list_entries.contains_id(obj.id)
             }
             DexValue::Uninitialized => false,
         }
@@ -536,8 +528,8 @@ impl DexProgram {
             }
             let class_desc = self
                 .runtime
-                .borrow()
                 .heap
+                .borrow()
                 .instance_fields
                 .object_class_rc(target_id)?;
             if self.descriptor_matches_type(&class_desc, &updater.target_descriptor) {
@@ -548,8 +540,8 @@ impl DexProgram {
         }
         let class_desc = self
             .runtime
-            .borrow()
             .heap
+            .borrow()
             .instance_fields
             .object_class_rc(target_id)?;
         Some(self.descriptor_matches_type(&class_desc, &updater.target_descriptor))
@@ -1118,13 +1110,9 @@ fn fast_object_equals(
             match target {
                 LayoutEqualsTarget::MapOrSet => Ok(None),
                 LayoutEqualsTarget::Identity => {
-                    let runtime = handler.program.runtime.borrow();
-                    if runtime.framework.collections.map_entries.contains_id(word0)
-                        || runtime
-                            .framework
-                            .collections
-                            .list_entries
-                            .contains_id(word0)
+                    let runtime = handler.program.runtime.framework.collections.borrow();
+                    if runtime.map_entries.contains_id(word0)
+                        || runtime.list_entries.contains_id(word0)
                     {
                         return Ok(None);
                     }
@@ -1132,13 +1120,9 @@ fn fast_object_equals(
                 }
                 LayoutEqualsTarget::DexMethod(resolved) => {
                     {
-                        let runtime = handler.program.runtime.borrow();
-                        if runtime.framework.collections.map_entries.contains_id(word0)
-                            || runtime
-                                .framework
-                                .collections
-                                .list_entries
-                                .contains_id(word0)
+                        let runtime = handler.program.runtime.framework.collections.borrow();
+                        if runtime.map_entries.contains_id(word0)
+                            || runtime.list_entries.contains_id(word0)
                         {
                             return Ok(None);
                         }
@@ -2184,8 +2168,8 @@ fn fast_thread_current_thread(
         handler
             .program
             .runtime
-            .borrow()
             .vm
+            .borrow()
             .current_guest_thread
             .clone(),
     )
@@ -2233,13 +2217,7 @@ fn fast_system_nano_time(
     if !args.is_empty() {
         return Ok(None);
     }
-    raw_long(
-        handler
-            .program
-            .runtime
-            .borrow()
-            .current_monotonic_time_nanos(),
-    )
+    raw_long(handler.program.runtime.current_monotonic_time_nanos())
 }
 
 // cite: libcore System.java#currentTimeMillis
@@ -2252,7 +2230,7 @@ fn fast_system_current_time_millis(
     if !args.is_empty() {
         return Ok(None);
     }
-    raw_long(handler.program.runtime.borrow().current_wall_clock_millis())
+    raw_long(handler.program.runtime.current_wall_clock_millis())
 }
 
 // cite: libcore System.java#identityHashCode
@@ -2310,9 +2288,9 @@ fn fast_system_arraycopy(
         return Ok(None);
     }
     let (src_pos, dst_pos, length) = (src_pos as usize, dst_pos as usize, length as usize);
-    let mut runtime = handler.program.runtime.borrow_mut();
+    let mut runtime = handler.program.runtime.heap.borrow_mut();
     if src_id == dst_id {
-        let Some(arr) = runtime.heap.array_entries.get_by_id_mut(src_id) else {
+        let Some(arr) = runtime.array_entries.get_by_id_mut(src_id) else {
             return Ok(None);
         };
         let len = arr.len();
@@ -2322,7 +2300,7 @@ fn fast_system_arraycopy(
         arr.copy_within(src_pos..src_pos + length, dst_pos);
         return Ok(Some(DexInvocationResult::Void));
     }
-    let Some(src_arr) = runtime.heap.array_entries.get_by_id(src_id) else {
+    let Some(src_arr) = runtime.array_entries.get_by_id(src_id) else {
         return Ok(None);
     };
     if src_pos.saturating_add(length) > src_arr.len() {
@@ -2331,8 +2309,7 @@ fn fast_system_arraycopy(
     match src_arr {
         RuntimeArray::Int(src) => {
             let copied: Vec<i32> = src[src_pos..src_pos + length].to_vec();
-            let Some(RuntimeArray::Int(dst)) = runtime.heap.array_entries.get_by_id_mut(dst_id)
-            else {
+            let Some(RuntimeArray::Int(dst)) = runtime.array_entries.get_by_id_mut(dst_id) else {
                 return Ok(None);
             };
             if dst_pos.saturating_add(length) > dst.len() {
@@ -2343,8 +2320,7 @@ fn fast_system_arraycopy(
         }
         RuntimeArray::Long(src) => {
             let copied: Vec<i64> = src[src_pos..src_pos + length].to_vec();
-            let Some(RuntimeArray::Long(dst)) = runtime.heap.array_entries.get_by_id_mut(dst_id)
-            else {
+            let Some(RuntimeArray::Long(dst)) = runtime.array_entries.get_by_id_mut(dst_id) else {
                 return Ok(None);
             };
             if dst_pos.saturating_add(length) > dst.len() {
@@ -2370,7 +2346,7 @@ fn fast_system_arraycopy(
                 words: dw,
                 boxed: db,
                 ..
-            }) = runtime.heap.array_entries.get_by_id_mut(dst_id)
+            }) = runtime.array_entries.get_by_id_mut(dst_id)
             else {
                 return Ok(None);
             };
@@ -2425,18 +2401,11 @@ fn fast_list_size(
     let Some(id) = plain_managed_list_id(handler.program, frame, args[0]) else {
         return Ok(None);
     };
-    let runtime = handler.program.runtime.borrow();
-    if !runtime.framework.collections.list_sub_lists.is_empty()
-        && runtime.framework.collections.list_sub_lists.contains_id(id)
-    {
+    let runtime = handler.program.runtime.framework.collections.borrow();
+    if !runtime.list_sub_lists.is_empty() && runtime.list_sub_lists.contains_id(id) {
         return Ok(None);
     }
-    let len = runtime
-        .framework
-        .collections
-        .list_entries
-        .get_id(id)
-        .map_or(0, Vec::len);
+    let len = runtime.list_entries.get_id(id).map_or(0, Vec::len);
     raw_int(len as i32)
 }
 
@@ -2453,18 +2422,11 @@ fn fast_list_is_empty(
     let Some(id) = plain_managed_list_id(handler.program, frame, args[0]) else {
         return Ok(None);
     };
-    let runtime = handler.program.runtime.borrow();
-    if !runtime.framework.collections.list_sub_lists.is_empty()
-        && runtime.framework.collections.list_sub_lists.contains_id(id)
-    {
+    let runtime = handler.program.runtime.framework.collections.borrow();
+    if !runtime.list_sub_lists.is_empty() && runtime.list_sub_lists.contains_id(id) {
         return Ok(None);
     }
-    let empty = runtime
-        .framework
-        .collections
-        .list_entries
-        .get_id(id)
-        .map_or(true, Vec::is_empty);
+    let empty = runtime.list_entries.get_id(id).map_or(true, Vec::is_empty);
     raw_int(i32::from(empty))
 }
 
@@ -2487,15 +2449,11 @@ fn fast_list_get(
     if index < 0 {
         return Ok(None);
     }
-    let runtime = handler.program.runtime.borrow();
-    if !runtime.framework.collections.list_sub_lists.is_empty()
-        && runtime.framework.collections.list_sub_lists.contains_id(id)
-    {
+    let runtime = handler.program.runtime.framework.collections.borrow();
+    if !runtime.list_sub_lists.is_empty() && runtime.list_sub_lists.contains_id(id) {
         return Ok(None);
     }
     let value = runtime
-        .framework
-        .collections
         .list_entries
         .get_id(id)
         .and_then(|values| values.get(index as usize).cloned())
@@ -2519,18 +2477,11 @@ fn fast_list_add(
     let Ok(value) = frame.read_value(args[1]) else {
         return Ok(None);
     };
-    let mut runtime = handler.program.runtime.borrow_mut();
-    if !runtime.framework.collections.list_sub_lists.is_empty()
-        && runtime.framework.collections.list_sub_lists.contains_id(id)
-    {
+    let mut runtime = handler.program.runtime.framework.collections.borrow_mut();
+    if !runtime.list_sub_lists.is_empty() && runtime.list_sub_lists.contains_id(id) {
         return Ok(None);
     }
-    runtime
-        .framework
-        .collections
-        .list_entries
-        .entry_id_or_default(id)
-        .push(value);
+    runtime.list_entries.entry_id_or_default(id).push(value);
     raw_int(1)
 }
 
@@ -2553,13 +2504,11 @@ fn fast_list_remove_index(
     if index < 0 {
         return Ok(None);
     }
-    let mut runtime = handler.program.runtime.borrow_mut();
-    if !runtime.framework.collections.list_sub_lists.is_empty()
-        && runtime.framework.collections.list_sub_lists.contains_id(id)
-    {
+    let mut runtime = handler.program.runtime.framework.collections.borrow_mut();
+    if !runtime.list_sub_lists.is_empty() && runtime.list_sub_lists.contains_id(id) {
         return Ok(None);
     }
-    let Some(values) = runtime.framework.collections.list_entries.get_id_mut(id) else {
+    let Some(values) = runtime.list_entries.get_id_mut(id) else {
         return Ok(None);
     };
     let idx = index as usize;
@@ -2592,13 +2541,11 @@ fn fast_list_set(
     let Ok(new_val) = frame.read_value(args[2]) else {
         return Ok(None);
     };
-    let mut runtime = handler.program.runtime.borrow_mut();
-    if !runtime.framework.collections.list_sub_lists.is_empty()
-        && runtime.framework.collections.list_sub_lists.contains_id(id)
-    {
+    let mut runtime = handler.program.runtime.framework.collections.borrow_mut();
+    if !runtime.list_sub_lists.is_empty() && runtime.list_sub_lists.contains_id(id) {
         return Ok(None);
     }
-    let Some(values) = runtime.framework.collections.list_entries.get_id_mut(id) else {
+    let Some(values) = runtime.list_entries.get_id_mut(id) else {
         return Ok(None);
     };
     let idx = index as usize;
@@ -2622,13 +2569,11 @@ fn fast_list_clear(
     let Some(id) = plain_managed_list_id(handler.program, frame, args[0]) else {
         return Ok(None);
     };
-    let mut runtime = handler.program.runtime.borrow_mut();
-    if !runtime.framework.collections.list_sub_lists.is_empty()
-        && runtime.framework.collections.list_sub_lists.contains_id(id)
-    {
+    let mut runtime = handler.program.runtime.framework.collections.borrow_mut();
+    if !runtime.list_sub_lists.is_empty() && runtime.list_sub_lists.contains_id(id) {
         return Ok(None);
     }
-    if let Some(values) = runtime.framework.collections.list_entries.get_id_mut(id) {
+    if let Some(values) = runtime.list_entries.get_id_mut(id) {
         values.clear();
     }
     Ok(Some(DexInvocationResult::Void))
@@ -2687,8 +2632,8 @@ fn fast_atomic_ref_updater_get(
     let value = handler
         .program
         .runtime
-        .borrow()
         .heap
+        .borrow()
         .instance_fields
         .object_field_cached(target_id, &updater.field_signature, &mut ic)
         .unwrap_or(DexValue::Null);
@@ -2737,8 +2682,8 @@ fn fast_atomic_ref_updater_set(
     handler
         .program
         .runtime
-        .borrow_mut()
         .heap
+        .borrow_mut()
         .instance_fields
         .set_object_field_cached(target_id, &updater.field_signature, value, &mut ic);
     updater.ic.set(ic);
@@ -2786,9 +2731,8 @@ fn fast_atomic_ref_updater_cas(
         return raw_int(0);
     }
     let mut ic = updater.ic.get();
-    let mut runtime = handler.program.runtime.borrow_mut();
+    let mut runtime = handler.program.runtime.heap.borrow_mut();
     let current = runtime
-        .heap
         .instance_fields
         .object_field_cached(target_id, &updater.field_signature, &mut ic)
         .unwrap_or(DexValue::Null);
@@ -2796,7 +2740,7 @@ fn fast_atomic_ref_updater_cas(
         updater.ic.set(ic);
         return raw_int(0);
     }
-    runtime.heap.instance_fields.set_object_field_cached(
+    runtime.instance_fields.set_object_field_cached(
         target_id,
         &updater.field_signature,
         update,
@@ -2846,13 +2790,12 @@ fn fast_atomic_ref_updater_get_and_set(
         )));
     }
     let mut ic = updater.ic.get();
-    let mut runtime = handler.program.runtime.borrow_mut();
+    let mut runtime = handler.program.runtime.heap.borrow_mut();
     let previous = runtime
-        .heap
         .instance_fields
         .object_field_cached(target_id, &updater.field_signature, &mut ic)
         .unwrap_or(DexValue::Null);
-    runtime.heap.instance_fields.set_object_field_cached(
+    runtime.instance_fields.set_object_field_cached(
         target_id,
         &updater.field_signature,
         value,
@@ -2900,8 +2843,8 @@ fn fast_atomic_int_updater_get(
     let stored = handler
         .program
         .runtime
-        .borrow()
         .heap
+        .borrow()
         .instance_fields
         .object_field_cached(target_id, &updater.field_signature, &mut ic);
     updater.ic.set(ic);
@@ -2953,8 +2896,8 @@ fn fast_atomic_int_updater_set(
     handler
         .program
         .runtime
-        .borrow_mut()
         .heap
+        .borrow_mut()
         .instance_fields
         .set_object_field_cached(
             target_id,
@@ -3007,8 +2950,8 @@ fn fast_atomic_int_updater_cas(
         return raw_int(0);
     }
     let mut ic = updater.ic.get();
-    let mut runtime = handler.program.runtime.borrow_mut();
-    let current = match runtime.heap.instance_fields.object_field_cached(
+    let mut runtime = handler.program.runtime.heap.borrow_mut();
+    let current = match runtime.instance_fields.object_field_cached(
         target_id,
         &updater.field_signature,
         &mut ic,
@@ -3024,7 +2967,7 @@ fn fast_atomic_int_updater_cas(
         updater.ic.set(ic);
         return raw_int(0);
     }
-    runtime.heap.instance_fields.set_object_field_cached(
+    runtime.instance_fields.set_object_field_cached(
         target_id,
         &updater.field_signature,
         DexValue::Int(update),
@@ -3072,8 +3015,8 @@ fn fast_atomic_long_updater_get(
     let stored = handler
         .program
         .runtime
-        .borrow()
         .heap
+        .borrow()
         .instance_fields
         .object_field_cached(target_id, &updater.field_signature, &mut ic);
     updater.ic.set(ic);
@@ -3126,8 +3069,8 @@ fn fast_atomic_long_updater_set(
     handler
         .program
         .runtime
-        .borrow_mut()
         .heap
+        .borrow_mut()
         .instance_fields
         .set_object_field_cached(
             target_id,
@@ -3180,8 +3123,8 @@ fn fast_atomic_long_updater_cas(
         return raw_int(0);
     }
     let mut ic = updater.ic.get();
-    let mut runtime = handler.program.runtime.borrow_mut();
-    let current = match runtime.heap.instance_fields.object_field_cached(
+    let mut runtime = handler.program.runtime.heap.borrow_mut();
+    let current = match runtime.instance_fields.object_field_cached(
         target_id,
         &updater.field_signature,
         &mut ic,
@@ -3198,7 +3141,7 @@ fn fast_atomic_long_updater_cas(
         updater.ic.set(ic);
         return raw_int(0);
     }
-    runtime.heap.instance_fields.set_object_field_cached(
+    runtime.instance_fields.set_object_field_cached(
         target_id,
         &updater.field_signature,
         DexValue::Long(update),
@@ -3224,9 +3167,9 @@ fn fast_atomic_integer_get(
     let value = handler
         .program
         .runtime
-        .borrow()
         .framework
         .collections
+        .borrow()
         .atomic_integer_values
         .get_id(id)
         .copied()
@@ -3253,9 +3196,9 @@ fn fast_atomic_integer_set(
     handler
         .program
         .runtime
-        .borrow_mut()
         .framework
         .collections
+        .borrow_mut()
         .atomic_integer_values
         .insert_id(id, v);
     Ok(Some(DexInvocationResult::Void))
@@ -3274,12 +3217,8 @@ fn fast_atomic_integer_inc_and_get(
     let Some(id) = frame.read_object_id(args[0]) else {
         return Ok(None);
     };
-    let mut runtime = handler.program.runtime.borrow_mut();
-    let slot = runtime
-        .framework
-        .collections
-        .atomic_integer_values
-        .entry_id_or_insert(id, 0);
+    let mut runtime = handler.program.runtime.framework.collections.borrow_mut();
+    let slot = runtime.atomic_integer_values.entry_id_or_insert(id, 0);
     let Some(next) = slot.checked_add(1) else {
         return Ok(None);
     };
@@ -3300,12 +3239,8 @@ fn fast_atomic_integer_get_and_inc(
     let Some(id) = frame.read_object_id(args[0]) else {
         return Ok(None);
     };
-    let mut runtime = handler.program.runtime.borrow_mut();
-    let slot = runtime
-        .framework
-        .collections
-        .atomic_integer_values
-        .entry_id_or_insert(id, 0);
+    let mut runtime = handler.program.runtime.framework.collections.borrow_mut();
+    let slot = runtime.atomic_integer_values.entry_id_or_insert(id, 0);
     let prev = *slot;
     let Some(next) = prev.checked_add(1) else {
         return Ok(None);
@@ -3327,12 +3262,8 @@ fn fast_atomic_integer_dec_and_get(
     let Some(id) = frame.read_object_id(args[0]) else {
         return Ok(None);
     };
-    let mut runtime = handler.program.runtime.borrow_mut();
-    let slot = runtime
-        .framework
-        .collections
-        .atomic_integer_values
-        .entry_id_or_insert(id, 0);
+    let mut runtime = handler.program.runtime.framework.collections.borrow_mut();
+    let slot = runtime.atomic_integer_values.entry_id_or_insert(id, 0);
     let Some(next) = slot.checked_sub(1) else {
         return Ok(None);
     };
@@ -3356,12 +3287,8 @@ fn fast_atomic_integer_add_and_get(
     ) else {
         return Ok(None);
     };
-    let mut runtime = handler.program.runtime.borrow_mut();
-    let slot = runtime
-        .framework
-        .collections
-        .atomic_integer_values
-        .entry_id_or_insert(id, 0);
+    let mut runtime = handler.program.runtime.framework.collections.borrow_mut();
+    let slot = runtime.atomic_integer_values.entry_id_or_insert(id, 0);
     let Some(next) = slot.checked_add(delta) else {
         return Ok(None);
     };
@@ -3385,12 +3312,8 @@ fn fast_atomic_integer_get_and_add(
     ) else {
         return Ok(None);
     };
-    let mut runtime = handler.program.runtime.borrow_mut();
-    let slot = runtime
-        .framework
-        .collections
-        .atomic_integer_values
-        .entry_id_or_insert(id, 0);
+    let mut runtime = handler.program.runtime.framework.collections.borrow_mut();
+    let slot = runtime.atomic_integer_values.entry_id_or_insert(id, 0);
     let prev = *slot;
     let Some(next) = prev.checked_add(delta) else {
         return Ok(None);
@@ -3416,12 +3339,8 @@ fn fast_atomic_integer_cas(
     ) else {
         return Ok(None);
     };
-    let mut runtime = handler.program.runtime.borrow_mut();
-    let slot = runtime
-        .framework
-        .collections
-        .atomic_integer_values
-        .entry_id_or_insert(id, 0);
+    let mut runtime = handler.program.runtime.framework.collections.borrow_mut();
+    let slot = runtime.atomic_integer_values.entry_id_or_insert(id, 0);
     if *slot != expected {
         return raw_int(0);
     }
@@ -3445,9 +3364,9 @@ fn fast_atomic_reference_get(
     let value = handler
         .program
         .runtime
-        .borrow()
         .framework
         .collections
+        .borrow()
         .atomic_reference_values
         .get_id(id)
         .cloned()
@@ -3474,9 +3393,9 @@ fn fast_atomic_reference_set(
     handler
         .program
         .runtime
-        .borrow_mut()
         .framework
         .collections
+        .borrow_mut()
         .atomic_reference_values
         .insert_id(id, value);
     Ok(Some(DexInvocationResult::Void))
@@ -3501,10 +3420,8 @@ fn fast_atomic_reference_cas(
     let Some(update) = read_atomic_ref_value_from_frame(frame, args[2]) else {
         return Ok(None);
     };
-    let mut runtime = handler.program.runtime.borrow_mut();
+    let mut runtime = handler.program.runtime.framework.collections.borrow_mut();
     let current = runtime
-        .framework
-        .collections
         .atomic_reference_values
         .get_id(id)
         .cloned()
@@ -3512,11 +3429,7 @@ fn fast_atomic_reference_cas(
     if current != expected {
         return raw_int(0);
     }
-    runtime
-        .framework
-        .collections
-        .atomic_reference_values
-        .insert_id(id, update);
+    runtime.atomic_reference_values.insert_id(id, update);
     raw_int(1)
 }
 
@@ -3546,13 +3459,11 @@ fn fast_string_length(
             }
         }
         RegTag::Object | RegTag::BoxedObject => {
-            let runtime = handler.program.runtime.borrow();
+            let runtime = handler.program.runtime.framework.text.borrow();
             let Some(text) = runtime
-                .framework
-                .text
                 .string_values
                 .get_id(word)
-                .or_else(|| runtime.framework.text.string_builder_values.get_id(word))
+                .or_else(|| runtime.string_builder_values.get_id(word))
             else {
                 return Ok(None);
             };
@@ -3608,13 +3519,11 @@ fn fast_string_char_at(
             }
         }
         RegTag::Object | RegTag::BoxedObject => {
-            let runtime = handler.program.runtime.borrow();
+            let runtime = handler.program.runtime.framework.text.borrow();
             let Some(text) = runtime
-                .framework
-                .text
                 .string_values
                 .get_id(word)
-                .or_else(|| runtime.framework.text.string_builder_values.get_id(word))
+                .or_else(|| runtime.string_builder_values.get_id(word))
             else {
                 return Ok(None);
             };
@@ -3731,8 +3640,8 @@ fn fast_arrays_fill_long_range(
         return Ok(None);
     }
     let (from, to) = (from as usize, to as usize);
-    let mut runtime = handler.program.runtime.borrow_mut();
-    let Some(arr) = runtime.heap.array_entries.get_by_id_mut(id) else {
+    let mut runtime = handler.program.runtime.heap.borrow_mut();
+    let Some(arr) = runtime.array_entries.get_by_id_mut(id) else {
         return Ok(None);
     };
     if to > arr.len() {
@@ -3768,8 +3677,8 @@ fn fast_arrays_fill_int_range(
         return Ok(None);
     }
     let (from, to) = (from as usize, to as usize);
-    let mut runtime = handler.program.runtime.borrow_mut();
-    let Some(arr) = runtime.heap.array_entries.get_by_id_mut(id) else {
+    let mut runtime = handler.program.runtime.heap.borrow_mut();
+    let Some(arr) = runtime.array_entries.get_by_id_mut(id) else {
         return Ok(None);
     };
     if to > arr.len() {
@@ -3805,9 +3714,9 @@ fn fast_reference_get(
     let value = handler
         .program
         .runtime
-        .borrow()
         .framework
         .collections
+        .borrow()
         .weak_reference_values
         .get_id(id)
         .cloned()
@@ -3839,8 +3748,8 @@ fn fast_arrays_fill_object_range(
         return Ok(None);
     };
     let (from, to) = (from as usize, to as usize);
-    let mut runtime = handler.program.runtime.borrow_mut();
-    let Some(arr) = runtime.heap.array_entries.get_by_id_mut(id) else {
+    let mut runtime = handler.program.runtime.heap.borrow_mut();
+    let Some(arr) = runtime.array_entries.get_by_id_mut(id) else {
         return Ok(None);
     };
     if to > arr.len() {
@@ -3860,8 +3769,8 @@ fn fast_enum_ordinal_for_reg(program: &DexProgram, frame: &DexFrame, reg: u16) -
             let key = format_object_id_key(word, &mut buf);
             program
                 .runtime
-                .borrow()
                 .heap
+                .borrow()
                 .enum_values
                 .get(key)
                 .map(|v| v.ordinal)
@@ -3936,9 +3845,9 @@ fn fast_string_builder_init_empty(
     handler
         .program
         .runtime
-        .borrow_mut()
         .framework
         .text
+        .borrow_mut()
         .string_builder_values
         .insert_id(id, String::new());
     Ok(Some(DexInvocationResult::Void))
@@ -3966,9 +3875,9 @@ fn fast_string_builder_init_capacity(
     handler
         .program
         .runtime
-        .borrow_mut()
         .framework
         .text
+        .borrow_mut()
         .string_builder_values
         .insert_id(id, String::with_capacity((cap as usize).min(4096)));
     Ok(Some(DexInvocationResult::Void))
@@ -3996,9 +3905,9 @@ fn fast_string_builder_init_string(
     handler
         .program
         .runtime
-        .borrow_mut()
         .framework
         .text
+        .borrow_mut()
         .string_builder_values
         .insert_id(id, text.to_owned());
     Ok(Some(DexInvocationResult::Void))
@@ -4033,9 +3942,9 @@ fn fast_string_builder_append_string(
     handler
         .program
         .runtime
-        .borrow_mut()
         .framework
         .text
+        .borrow_mut()
         .string_builder_values
         .entry_id_or_default(id)
         .push_str(text);
@@ -4063,9 +3972,9 @@ fn fast_string_builder_append_char_sequence(
             handler
                 .program
                 .runtime
-                .borrow_mut()
                 .framework
                 .text
+                .borrow_mut()
                 .string_builder_values
                 .entry_id_or_default(id)
                 .push_str("null");
@@ -4078,9 +3987,9 @@ fn fast_string_builder_append_char_sequence(
             handler
                 .program
                 .runtime
-                .borrow_mut()
                 .framework
                 .text
+                .borrow_mut()
                 .string_builder_values
                 .entry_id_or_default(id)
                 .push_str(s);
@@ -4088,13 +3997,8 @@ fn fast_string_builder_append_char_sequence(
         }
         RegTag::Object | RegTag::BoxedObject => {
             let other = {
-                let runtime = handler.program.runtime.borrow();
-                runtime
-                    .framework
-                    .text
-                    .string_builder_values
-                    .get_id(word1)
-                    .cloned()
+                let runtime = handler.program.runtime.framework.text.borrow();
+                runtime.string_builder_values.get_id(word1).cloned()
             };
             let Some(other) = other else {
                 return Ok(None);
@@ -4102,9 +4006,9 @@ fn fast_string_builder_append_char_sequence(
             handler
                 .program
                 .runtime
-                .borrow_mut()
                 .framework
                 .text
+                .borrow_mut()
                 .string_builder_values
                 .entry_id_or_default(id)
                 .push_str(&other);
@@ -4136,9 +4040,9 @@ fn fast_string_builder_append_char(
     handler
         .program
         .runtime
-        .borrow_mut()
         .framework
         .text
+        .borrow_mut()
         .string_builder_values
         .entry_id_or_default(id)
         .push(ch);
@@ -4162,12 +4066,8 @@ fn fast_string_builder_append_int(
     ) else {
         return Ok(None);
     };
-    let mut runtime = handler.program.runtime.borrow_mut();
-    let buf = runtime
-        .framework
-        .text
-        .string_builder_values
-        .entry_id_or_default(id);
+    let mut runtime = handler.program.runtime.framework.text.borrow_mut();
+    let buf = runtime.string_builder_values.entry_id_or_default(id);
     let _ = write!(buf, "{val}");
     drop(runtime);
     fast_string_builder_return(frame, args[0])
@@ -4190,12 +4090,8 @@ fn fast_string_builder_append_long(
     ) else {
         return Ok(None);
     };
-    let mut runtime = handler.program.runtime.borrow_mut();
-    let buf = runtime
-        .framework
-        .text
-        .string_builder_values
-        .entry_id_or_default(id);
+    let mut runtime = handler.program.runtime.framework.text.borrow_mut();
+    let buf = runtime.string_builder_values.entry_id_or_default(id);
     let _ = write!(buf, "{val}");
     drop(runtime);
     fast_string_builder_return(frame, args[0])
@@ -4220,9 +4116,9 @@ fn fast_string_builder_append_boolean(
     handler
         .program
         .runtime
-        .borrow_mut()
         .framework
         .text
+        .borrow_mut()
         .string_builder_values
         .entry_id_or_default(id)
         .push_str(if val == 0 { "false" } else { "true" });
@@ -4251,9 +4147,9 @@ fn fast_string_builder_append_float(
     handler
         .program
         .runtime
-        .borrow_mut()
         .framework
         .text
+        .borrow_mut()
         .string_builder_values
         .entry_id_or_default(id)
         .push_str(&formatted);
@@ -4303,9 +4199,9 @@ fn fast_string_builder_append_object(
     handler
         .program
         .runtime
-        .borrow_mut()
         .framework
         .text
+        .borrow_mut()
         .string_builder_values
         .entry_id_or_default(id)
         .push_str(text);
@@ -4325,8 +4221,8 @@ fn fast_string_builder_length(
     let Some(id) = frame.read_object_id(args[0]) else {
         return Ok(None);
     };
-    let runtime = handler.program.runtime.borrow();
-    let Some(text) = runtime.framework.text.string_builder_values.get_id(id) else {
+    let runtime = handler.program.runtime.framework.text.borrow();
+    let Some(text) = runtime.string_builder_values.get_id(id) else {
         return Ok(None);
     };
     let len = if text.is_ascii() {
@@ -4356,9 +4252,9 @@ fn fast_string_builder_to_string(
     let value: Rc<str> = handler
         .program
         .runtime
-        .borrow()
         .framework
         .text
+        .borrow()
         .string_builder_values
         .get_id(id)
         .map_or_else(|| Rc::from(""), |s| Rc::from(s.as_str()));
@@ -4406,13 +4302,20 @@ fn fast_direct_map_key(program: &DexProgram, frame: &DexFrame, reg: u16) -> Opti
             if !program.layout_is_identity_map_key(layout, word) {
                 return None;
             }
-            let runtime = program.runtime.borrow();
-            if runtime.framework.collections.map_entries.contains_id(word)
-                || runtime.framework.collections.list_entries.contains_id(word)
+            let collections = program.runtime.framework.collections.borrow();
+            if collections.map_entries.contains_id(word)
+                || collections.list_entries.contains_id(word)
             {
                 return None;
             }
-            if let Some(fields) = runtime.heap.instance_fields.fields_of_object(word) {
+            drop(collections);
+            if let Some(fields) = program
+                .runtime
+                .heap
+                .borrow()
+                .instance_fields
+                .fields_of_object(word)
+            {
                 for (field, _) in fields.iter() {
                     if field.ends_with(".a:Ljava/lang/Class;") {
                         return None;
@@ -4442,9 +4345,9 @@ fn fast_map_size(
     let len = handler
         .program
         .runtime
-        .borrow()
         .framework
         .collections
+        .borrow()
         .map_entries
         .get_id(id)
         .map_or(0, |entries| entries.len());
@@ -4467,9 +4370,9 @@ fn fast_map_is_empty(
     let empty = handler
         .program
         .runtime
-        .borrow()
         .framework
         .collections
+        .borrow()
         .map_entries
         .get_id(id)
         .map_or(true, |entries| entries.is_empty());
@@ -4492,9 +4395,9 @@ fn fast_map_clear(
     if let Some(entries) = handler
         .program
         .runtime
-        .borrow_mut()
         .framework
         .collections
+        .borrow_mut()
         .map_entries
         .get_id_mut(id)
     {
@@ -4522,9 +4425,9 @@ fn fast_map_get(
     let value = handler
         .program
         .runtime
-        .borrow()
         .framework
         .collections
+        .borrow()
         .map_entries
         .get_id(id)
         .and_then(|entries| entries.get(&entry_key))
@@ -4554,9 +4457,9 @@ fn fast_map_contains_key(
     let contains = handler
         .program
         .runtime
-        .borrow()
         .framework
         .collections
+        .borrow()
         .map_entries
         .get_id(id)
         .is_some_and(|entries| entries.contains_key(&entry_key));
@@ -4585,9 +4488,9 @@ fn fast_map_put(
     let previous = handler
         .program
         .runtime
-        .borrow_mut()
         .framework
         .collections
+        .borrow_mut()
         .map_entries
         .entry_id_or_default(id)
         .insert(entry_key, (key, value))
@@ -4617,9 +4520,9 @@ fn fast_map_remove(
     let removed = handler
         .program
         .runtime
-        .borrow_mut()
         .framework
         .collections
+        .borrow_mut()
         .map_entries
         .get_id_mut(id)
         .and_then(|entries| entries.remove(&entry_key))
@@ -4646,9 +4549,9 @@ fn fast_matrix_reset(
     handler
         .program
         .runtime
-        .borrow_mut()
         .framework
         .graphics
+        .borrow_mut()
         .matrix_values
         .insert_id(id, AndroidMatrixState::identity());
     Ok(Some(DexInvocationResult::Void))
@@ -4674,9 +4577,9 @@ fn fast_matrix_set_translate(
     handler
         .program
         .runtime
-        .borrow_mut()
         .framework
         .graphics
+        .borrow_mut()
         .matrix_values
         .insert_id(
             id,
@@ -4704,10 +4607,8 @@ fn fast_matrix_translate(
     ) else {
         return Ok(None);
     };
-    let mut runtime = handler.program.runtime.borrow_mut();
+    let mut runtime = handler.program.runtime.framework.graphics.borrow_mut();
     let matrix = runtime
-        .framework
-        .graphics
         .matrix_values
         .entry_id_or_insert(id, AndroidMatrixState::identity());
     matrix.values[2] += dx;
@@ -4732,8 +4633,8 @@ fn fast_matrix_set_values(
     };
     let mut values = [0.0f32; 9];
     {
-        let runtime = handler.program.runtime.borrow();
-        let Some(arr) = runtime.heap.array_entries.get_by_id(arr_id) else {
+        let runtime = handler.program.runtime.heap.borrow();
+        let Some(arr) = runtime.array_entries.get_by_id(arr_id) else {
             return Ok(None);
         };
         if arr.len() < 9 {
@@ -4750,9 +4651,9 @@ fn fast_matrix_set_values(
     handler
         .program
         .runtime
-        .borrow_mut()
         .framework
         .graphics
+        .borrow_mut()
         .matrix_values
         .insert_id(matrix_id, AndroidMatrixState { values });
     Ok(Some(DexInvocationResult::Void))
@@ -4773,17 +4674,19 @@ fn fast_matrix_get_values(
     else {
         return Ok(None);
     };
-    let mut runtime = handler.program.runtime.borrow_mut();
-    let values = runtime
+    let values = handler
+        .program
+        .runtime
         .framework
         .graphics
+        .borrow()
         .matrix_values
         .get_id(matrix_id)
         .cloned()
         .unwrap_or_else(AndroidMatrixState::identity)
         .values;
-    if runtime
-        .heap
+    let mut heap = handler.program.runtime.heap.borrow_mut();
+    if heap
         .array_entries
         .len_by_id(arr_id)
         .is_none_or(|len| len < 9)
@@ -4791,8 +4694,7 @@ fn fast_matrix_get_values(
         return Ok(None);
     }
     for (i, v) in values.iter().copied().enumerate() {
-        if !runtime
-            .heap
+        if !heap
             .array_entries
             .set_value_by_id(arr_id, i, DexValue::Float(v))
         {
@@ -4803,15 +4705,13 @@ fn fast_matrix_get_values(
 }
 
 #[inline]
-fn fast_record_canvas_op_by_id(runtime: &mut DexRuntimeState, canvas_id: u64, op: CanvasDrawOp) {
+fn fast_record_canvas_op_by_id(graphics: &mut GraphicsState, canvas_id: u64, op: CanvasDrawOp) {
     let mut buf = [0u8; 32];
     let key = format_object_id_key(canvas_id, &mut buf);
-    if runtime.framework.graphics.active_canvas_key.as_deref() != Some(key) {
-        runtime.framework.graphics.active_canvas_key = Some(key.to_owned());
+    if graphics.active_canvas_key.as_deref() != Some(key) {
+        graphics.active_canvas_key = Some(key.to_owned());
     }
-    runtime
-        .framework
-        .graphics
+    graphics
         .canvas_draw_ops
         .entry_id_or_default(canvas_id)
         .push(op);
@@ -4834,8 +4734,8 @@ fn fast_canvas_translate(
     ) else {
         return Ok(None);
     };
-    let mut runtime = handler.program.runtime.borrow_mut();
-    fast_record_canvas_op_by_id(&mut runtime, id, CanvasDrawOp::Translate { dx, dy });
+    let mut graphics = handler.program.runtime.framework.graphics.borrow_mut();
+    fast_record_canvas_op_by_id(&mut graphics, id, CanvasDrawOp::Translate { dx, dy });
     Ok(Some(DexInvocationResult::Void))
 }
 
@@ -4855,8 +4755,8 @@ fn fast_canvas_rotate(
     ) else {
         return Ok(None);
     };
-    let mut runtime = handler.program.runtime.borrow_mut();
-    fast_record_canvas_op_by_id(&mut runtime, id, CanvasDrawOp::Rotate { degrees });
+    let mut graphics = handler.program.runtime.framework.graphics.borrow_mut();
+    fast_record_canvas_op_by_id(&mut graphics, id, CanvasDrawOp::Rotate { degrees });
     Ok(Some(DexInvocationResult::Void))
 }
 
@@ -4879,9 +4779,9 @@ fn fast_canvas_concat(
     if !dex_value_is_object_like(&matrix) {
         return Ok(None);
     }
-    let mut runtime = handler.program.runtime.borrow_mut();
+    let mut graphics = handler.program.runtime.framework.graphics.borrow_mut();
     fast_record_canvas_op_by_id(
-        &mut runtime,
+        &mut graphics,
         canvas_id,
         CanvasDrawOp::ConcatMatrix { matrix },
     );
@@ -4907,9 +4807,9 @@ fn fast_canvas_draw_render_node(
     if !dex_value_is_object_like(&render_node) {
         return Ok(None);
     }
-    let mut runtime = handler.program.runtime.borrow_mut();
+    let mut graphics = handler.program.runtime.framework.graphics.borrow_mut();
     fast_record_canvas_op_by_id(
-        &mut runtime,
+        &mut graphics,
         canvas_id,
         CanvasDrawOp::RenderNode { render_node },
     );
@@ -4932,9 +4832,9 @@ fn fast_render_node_has_display_list(
     let has = handler
         .program
         .runtime
-        .borrow()
         .framework
         .graphics
+        .borrow()
         .render_node_draw_ops
         .contains_id(id);
     raw_int(i32::from(has))
@@ -4953,17 +4853,9 @@ fn fast_render_node_discard_display_list(
     let Some(id) = frame.read_object_id(args[0]) else {
         return Ok(None);
     };
-    let mut runtime = handler.program.runtime.borrow_mut();
-    runtime
-        .framework
-        .graphics
-        .render_node_draw_ops
-        .remove_id(id);
-    runtime
-        .framework
-        .graphics
-        .render_node_generations
-        .remove_id(id);
+    let mut runtime = handler.program.runtime.framework.graphics.borrow_mut();
+    runtime.render_node_draw_ops.remove_id(id);
+    runtime.render_node_generations.remove_id(id);
     Ok(Some(DexInvocationResult::Void))
 }
 
@@ -5362,9 +5254,9 @@ mod tests {
         let mat_id = frame.read_object_id(6).unwrap();
         let mat = program
             .runtime
-            .borrow()
             .framework
             .graphics
+            .borrow()
             .matrix_values
             .get_id(mat_id)
             .cloned()
@@ -5397,6 +5289,7 @@ mod tests {
             &[9],
         );
         let slow_uid = program
+            .fw()
             .render_node_get_unique_id(&DexInvocation {
                 kind: DexInvokeKind::Virtual,
                 range: false,
@@ -5417,12 +5310,12 @@ mod tests {
         let other = program.allocate_object("Ljava/util/ArrayList;".to_owned());
         let sub = program.allocate_object("Ljava/util/ArrayList;".to_owned());
         {
-            let mut runtime = program.runtime.borrow_mut();
-            runtime.framework.collections.list_entries.insert_value(
+            let mut runtime = program.runtime.framework.collections.borrow_mut();
+            runtime.list_entries.insert_value(
                 &parent,
                 vec![DexValue::Int(10), DexValue::Int(20), DexValue::Int(30)],
             );
-            runtime.framework.collections.list_sub_lists.insert_value(
+            runtime.list_sub_lists.insert_value(
                 &sub,
                 RuntimeSubList {
                     parent_key: map_identity_key(&parent),
@@ -5506,15 +5399,18 @@ mod tests {
             .allocate_array("[Ljava/lang/Object;".to_owned(), 4)
             .unwrap();
         {
-            let mut runtime = program.runtime.borrow_mut();
-            runtime
+            program
+                .runtime
                 .framework
                 .text
+                .borrow_mut()
                 .string_builder_values
                 .insert_value(&sb, "hello".to_owned());
-            runtime
+            program
+                .runtime
                 .framework
                 .collections
+                .borrow_mut()
                 .weak_reference_values
                 .insert_value(&weak, referent.clone());
         }
@@ -5579,8 +5475,8 @@ mod tests {
             &[3, 4, 5, 6],
         )
         .unwrap();
-        let runtime = program.runtime.borrow();
-        let stored = runtime.heap.array_entries.get_by_value(&arr).unwrap();
+        let runtime = program.runtime.heap.borrow();
+        let stored = runtime.array_entries.get_by_value(&arr).unwrap();
         assert_eq!(stored.get_value(0), Some(DexValue::Null));
         assert_eq!(stored.get_value(1), Some(referent.clone()));
         assert_eq!(stored.get_value(2), Some(referent));

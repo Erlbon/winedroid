@@ -230,86 +230,33 @@ fn run_installed(
         register_layout_view_visibilities(&activity_runtime, &layout_summary)?;
         register_declared_on_click_handlers(&activity_runtime, &layout_summary)?;
     }
-    let activity_start = {
+    let surface_snapshot = {
         let _span = trace::span("runtime", "read registered activity snapshot");
-        activity_runtime.activity_start()?
+        activity_runtime.surface_snapshot()?
     };
+    let initial_resources = surface_snapshot.activity_start.resources.clone();
+    let (activity_start, layout_summary, initial_surface) = project_activity_surface(
+        &activity_runtime,
+        &installed_app.source_apk,
+        initial_resources.as_deref(),
+        &installed_app.package_name,
+        window_request.width,
+        window_request.height,
+        surface_snapshot,
+    )?;
     print_managed_activity_start(&activity_start);
     print_layout_render_summary(&layout_summary);
 
-    window_request = window_request.with_detail_lines(activity_window_detail_lines(
-        &activity_start.view_snapshot,
-        &layout_summary,
-    ));
-    let mut text_elements =
-        activity_text_elements(&layout_summary, window_request.width, window_request.height);
-    refresh_activity_text_elements(&activity_runtime, &mut text_elements)?;
-    apply_activity_image_resources(
-        &installed_app.source_apk,
-        &activity_start.view_snapshot,
-        &mut text_elements,
-    )?;
-    apply_activity_text_cursors(&activity_start.view_snapshot, &mut text_elements);
-    normalize_activity_text_projection(
-        &mut text_elements,
-        window_request.width,
-        window_request.height,
-    );
-    expand_scrollable_text_elements(
-        &mut text_elements,
-        &layout_summary.scrollable_view_ids,
-        window_request.height,
-    );
-    let preference_snapshot = {
-        let _span = trace::span("ui", "read preference snapshot");
-        activity_runtime.preference_snapshot()?
-    };
-    let activity_theme = layout_render::layout_theme_from_snapshot(&activity_start.view_snapshot);
-    append_preference_text_elements(
-        &mut text_elements,
-        &preference_snapshot,
-        &installed_app.source_apk,
-        &activity_theme,
-        window_request.width,
-        window_request.height,
-    )?;
-    append_runtime_view_root_elements(
-        &mut text_elements,
-        &activity_start.view_snapshot,
-        window_request.width,
-        window_request.height,
-    );
-    let action_bar = build_activity_action_bar(
-        &installed_app.source_apk,
-        activity_start.resources.as_deref(),
-        &activity_start.view_snapshot,
-    )?;
-    if action_bar.as_ref().is_some_and(|bar| bar.is_decor) {
-        inset_elements_below_action_bar(&mut text_elements, host_window::ACTION_BAR_HEIGHT);
-    }
-    let runtime_canvas_frames = activity_runtime_canvas_frames(&activity_start.view_snapshot);
     window_request = window_request
-        .with_window_background(
-            activity_start
-                .resources
-                .as_deref()
-                .and_then(|resources| {
-                    layout_render::activity_window_background_color_from_resources(
-                        resources,
-                        &activity_start.view_snapshot,
-                    )
-                })
-                .or_else(|| {
-                    layout_render::activity_window_background_color(
-                        &installed_app.source_apk,
-                        &activity_start.view_snapshot,
-                    )
-                }),
-        )
-        .with_text_elements(text_elements)
-        .with_runtime_canvas_frames(runtime_canvas_frames)
-        .with_action_bar(action_bar)
-        .with_resource_id_names(apk_resource_id_names(&installed_app.source_apk)?);
+        .with_detail_lines(activity_window_detail_lines(
+            &activity_start.view_snapshot,
+            &layout_summary,
+        ))
+        .with_window_background(initial_surface.window_background)
+        .with_text_elements(initial_surface.text_elements)
+        .with_runtime_canvas_frames(initial_surface.runtime_canvas_frames)
+        .with_action_bar(initial_surface.action_bar)
+        .with_resource_id_names(initial_surface.resource_id_names);
     let host_context = Box::new(ActivityHostContext {
         activity_runtime,
         apk_path: installed_app.source_apk.clone(),
@@ -335,7 +282,6 @@ fn run_installed(
             click_activity_dialog_item,
             focus_activity_view,
             key_activity_input,
-            read_activity_view_text,
             read_activity_surface,
             set_activity_frame_interval,
             drive_activity_frame,
@@ -357,12 +303,6 @@ fn run_installed(
     #[cfg(not(target_os = "emscripten"))]
     drop(host_context);
     result
-}
-
-fn apk_resource_id_names(
-    apk_path: &Path,
-) -> Result<std::sync::Arc<std::collections::BTreeMap<i32, String>>> {
-    layout_render::cached_resource_id_names(apk_path)
 }
 
 fn configured_frame_interval_nanos(config: &WinedroidConfig) -> Option<i64> {
@@ -852,73 +792,6 @@ mod tests {
     }
 
     #[test]
-    fn normalizes_navigation_toolbar_title_and_up_icon() {
-        let mut elements = vec![
-            host_window::ActivityTextElement {
-                text: String::new(),
-                kind: host_window::ActivityTextKind::Label,
-                view_id: Some(2131296272),
-                preference_key: None,
-                accessory: None,
-                image: Some(test_activity_image()),
-                text_size: None,
-                text_padding_left: 0,
-                text_padding_right: 0,
-                text_color: None,
-                background_color: None,
-                alignment: host_window::ActivityTextAlignment::Start,
-                editable: false,
-                cursor: None,
-                x: 30,
-                y: 636,
-                width: 44,
-                height: 44,
-                clip: None,
-                background_corner_radius: 0,
-                background_border_color: None,
-                background_border_width: 0,
-                elevation_px: 0,
-            },
-            host_window::ActivityTextElement {
-                text: "About".to_owned(),
-                kind: host_window::ActivityTextKind::Label,
-                view_id: Some(2131296274),
-                preference_key: None,
-                accessory: None,
-                image: None,
-                text_size: None,
-                text_padding_left: 0,
-                text_padding_right: 0,
-                text_color: None,
-                background_color: None,
-                alignment: host_window::ActivityTextAlignment::Start,
-                editable: false,
-                cursor: None,
-                x: 88,
-                y: 636,
-                width: 120,
-                height: 44,
-                clip: None,
-                background_corner_radius: 0,
-                background_border_color: None,
-                background_border_width: 0,
-                elevation_px: 0,
-            },
-        ];
-
-        normalize_navigation_toolbar(&mut elements, 420, 760);
-
-        assert_eq!(elements[0].x, 0);
-        assert_eq!(elements[0].y, 704);
-        assert_eq!(elements[0].width, 48);
-        assert_eq!(elements[0].height, 56);
-        assert_eq!(elements[1].x, 52);
-        assert_eq!(elements[1].y, 704);
-        assert_eq!(elements[1].width, 360);
-        assert_eq!(elements[1].height, 56);
-    }
-
-    #[test]
     fn expands_overflowing_scrollable_text_to_full_height_with_clip() {
         let long_text = "Wrap me. ".repeat(400);
         let mut elements = vec![host_window::ActivityTextElement {
@@ -989,45 +862,6 @@ mod tests {
 
         assert_eq!(elements[0].height, 28);
         assert!(elements[0].clip.is_none());
-    }
-
-    #[test]
-    fn promotes_icon_text_labels_to_view_backed_list_rows() {
-        let mut elements = vec![host_window::ActivityTextElement {
-            text: "Donate".to_owned(),
-            kind: host_window::ActivityTextKind::Label,
-            view_id: Some(2131296277),
-            preference_key: None,
-            accessory: None,
-            image: Some(test_activity_image()),
-            text_size: None,
-            text_padding_left: 0,
-            text_padding_right: 0,
-            text_color: None,
-            background_color: None,
-            alignment: host_window::ActivityTextAlignment::Start,
-            editable: false,
-            cursor: None,
-            x: 30,
-            y: 586,
-            width: 220,
-            height: 26,
-            clip: None,
-            background_corner_radius: 0,
-            background_border_color: None,
-            background_border_width: 0,
-            elevation_px: 0,
-        }];
-
-        promote_compound_label_rows(&mut elements, 420);
-
-        assert_eq!(elements[0].kind, host_window::ActivityTextKind::ListItem);
-        assert_eq!(elements[0].view_id, Some(2131296277));
-        assert_eq!(elements[0].preference_key, None);
-        assert_eq!(elements[0].x, 24);
-        assert_eq!(elements[0].y, 575);
-        assert_eq!(elements[0].width, 372);
-        assert_eq!(elements[0].height, 48);
     }
 
     #[test]
@@ -1366,17 +1200,6 @@ mod tests {
             has_launcher_category: true,
             label: None,
             theme: None,
-        }
-    }
-
-    fn test_activity_image() -> host_window::ActivityImage {
-        host_window::ActivityImage {
-            source: "res/test.xml".to_owned(),
-            data: Vec::new(),
-            resources: Vec::new(),
-            theme: test_layout_theme(),
-            tint_color: None,
-            padding_after: 0,
         }
     }
 

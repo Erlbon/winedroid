@@ -872,6 +872,7 @@ impl DexRawValue {
         Self { tag, word, boxed }
     }
 
+    #[cfg(test)]
     fn into_value(self) -> Result<DexValue> {
         match self.tag {
             RegTag::Uninitialized => Err(WinedroidError::new("DEX raw value is uninitialized")),
@@ -995,6 +996,7 @@ impl DexPendingResult {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn into_value(self) -> Result<DexValue> {
         self.value.into_value()
     }
@@ -1101,7 +1103,7 @@ struct DirectBoxedPool(std::cell::RefCell<Vec<*mut Option<DexStr>>>);
 #[cfg(all(feature = "jit", not(target_family = "wasm")))]
 impl Drop for DirectBoxedPool {
     fn drop(&mut self) {
-        let cap = usize::from(crate::jit::DIRECT_CALL_MAX_REGS);
+        let cap = usize::from(crate::vm_abi::DIRECT_CALL_MAX_REGS);
         for ptr in self.0.borrow_mut().drain(..) {
             unsafe {
                 let _ = Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, cap));
@@ -1357,8 +1359,8 @@ impl DexFrame {
 
     #[cfg(all(feature = "jit", not(target_family = "wasm")))]
     fn alloc_direct_boxed(len: usize) -> *mut Option<DexStr> {
-        let cap = len.max(usize::from(crate::jit::DIRECT_CALL_MAX_REGS));
-        if cap == usize::from(crate::jit::DIRECT_CALL_MAX_REGS) {
+        let cap = len.max(usize::from(crate::vm_abi::DIRECT_CALL_MAX_REGS));
+        if cap == usize::from(crate::vm_abi::DIRECT_CALL_MAX_REGS) {
             if let Ok(Some(ptr)) = DIRECT_BOXED_POOL.try_with(|pool| pool.0.borrow_mut().pop()) {
                 return ptr;
             }
@@ -1371,7 +1373,7 @@ impl DexFrame {
         if boxed_ptr.is_null() {
             return;
         }
-        let cap = usize::from(register_count).max(usize::from(crate::jit::DIRECT_CALL_MAX_REGS));
+        let cap = usize::from(register_count).max(usize::from(crate::vm_abi::DIRECT_CALL_MAX_REGS));
         let ptr = boxed_ptr as *mut Option<DexStr>;
         let slice = std::slice::from_raw_parts_mut(ptr, cap);
         for slot in slice.iter_mut() {
@@ -1379,7 +1381,7 @@ impl DexFrame {
                 *slot = None;
             }
         }
-        if cap == usize::from(crate::jit::DIRECT_CALL_MAX_REGS) {
+        if cap == usize::from(crate::vm_abi::DIRECT_CALL_MAX_REGS) {
             let returned = DIRECT_BOXED_POOL
                 .try_with(|pool| {
                     let mut guard = pool.0.borrow_mut();
@@ -7238,52 +7240,6 @@ mod tests {
             instructions,
             try_blocks: Vec::new(),
         }
-    }
-
-    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
-    #[test]
-    fn measure_jit_vs_interpreter_on_an_integer_loop() {
-        use std::time::Instant;
-
-        let bytecode: Vec<u16> = vec![
-            0x003d, 0x0007, 0x0190, 0x0001, 0x0091, 0x0200, 0xfa28, 0x010f,
-        ];
-        let n: i32 = 4000;
-        let expected = DexExecutionResult::Int(n * (n + 1) / 2);
-
-        let mut code = code_item(3, bytecode.clone());
-        code.ins_size = 3;
-        let args = [DexValue::Int(n), DexValue::Int(0), DexValue::Int(1)];
-        let mut handler = recording_handler();
-        let iterations = 200;
-        let interp_start = Instant::now();
-        for _ in 0..iterations {
-            let result = interpret_code_with_initial_arguments_in_context(
-                &code,
-                Some(&args),
-                &mut handler,
-                0,
-            )
-            .expect("interpret");
-            assert_eq!(result, expected);
-        }
-        let interp = interp_start.elapsed();
-
-        let ops = crate::jit::decode_integer_subset(&bytecode).expect("decode");
-        let compiled = crate::jit::compile(&ops, 3).expect("compile");
-        let registers = [n, 0, 1];
-        assert_eq!(compiled.call(&registers), n * (n + 1) / 2);
-        let jit_start = Instant::now();
-        for _ in 0..iterations {
-            assert_eq!(compiled.call(&registers), n * (n + 1) / 2);
-        }
-        let jit = jit_start.elapsed();
-
-        let ratio = interp.as_secs_f64() / jit.as_secs_f64().max(1e-9);
-        eprintln!(
-            "[jit-measure] loop n={n} x{iterations}: interpreter={:?} jit={:?} speedup={ratio:.1}x",
-            interp, jit
-        );
     }
 
     // cite: art shadow_frame.h#ShadowFrame

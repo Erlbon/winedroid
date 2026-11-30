@@ -2577,4 +2577,36 @@ mod tests {
     fn write_u32(data: &mut [u8], offset: usize, value: u32) {
         data[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
     }
+
+    // cite: frameworks-base TypedValue.java#complexToFloat, RADIX_MULTS, MANTISSA_MULT
+    #[test]
+    fn complex_to_float_matches_aosp_typed_value_radix_table() {
+        let r0 = (12u32 << 8) | (0 << 4);
+        let r1 = (128u32 << 8) | (1 << 4);
+        let r2 = (32_768u32 << 8) | (2 << 4);
+        let r3 = (4_194_304u32 << 8) | (3 << 4);
+        let neg = ((-16i32 as u32) << 8) | (0 << 4);
+
+        assert!((complex_to_float(r0) - 12.0).abs() < 1e-6);
+        assert!((complex_to_float(r1) - 1.0).abs() < 1e-6);
+        assert!((complex_to_float(r2) - 1.0).abs() < 1e-6);
+        assert!((complex_to_float(r3) - 0.5).abs() < 1e-6);
+        assert!((complex_to_float(neg) - (-16.0)).abs() < 1e-6);
+    }
+}
+
+// cite: frameworks-base TypedValue.java#complexToFloat, RADIX_MULTS, MANTISSA_MULT
+pub(crate) fn complex_to_float(value: u32) -> f32 {
+    const MANTISSA_MULT: f32 = 1.0 / 256.0;
+    const RADIX_MULTS: [f32; 4] = [
+        1.0 * MANTISSA_MULT,
+        (1.0 / (1u32 << 7) as f32) * MANTISSA_MULT,
+        (1.0 / (1u32 << 15) as f32) * MANTISSA_MULT,
+        (1.0 / (1u32 << 23) as f32) * MANTISSA_MULT,
+    ];
+
+    let mantissa = (value & 0xffff_ff00) as i32;
+    let radix = ((value >> 4) & 0x03) as usize;
+
+    mantissa as f32 * RADIX_MULTS[radix]
 }

@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use crate::dex_interpreter::{DexExecutionResult, DexValue};
-use crate::dex_run::reflection;
 use crate::error::Result;
+use crate::framework::java::lang::reflect_impl as reflection;
 use crate::framework::{
     FrameworkCall, FrameworkClassSpec, MethodSpec, ACC_ABSTRACT, ACC_FINAL, ACC_INTERFACE,
     ACC_PUBLIC,
@@ -320,7 +320,7 @@ fn constructor_get_parameter_types(
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .constructor_get_parameter_types(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -330,7 +330,7 @@ fn constructor_new_instance(call: &mut FrameworkCall<'_>) -> Result<Option<DexEx
         return Ok(None);
     };
     let value = call
-        .program()
+        .vm()
         .reflect_constructor_new_instance(invocation, call.depth())?;
     Ok(Some(DexExecutionResult::Value(value)))
 }
@@ -340,7 +340,7 @@ fn method_invoke(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResu
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .reflect_method_invoke(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -350,7 +350,7 @@ fn method_get_return_type(call: &mut FrameworkCall<'_>) -> Result<Option<DexExec
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .reflect_method_get_return_type(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -360,7 +360,7 @@ fn field_get_int(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResu
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .reflect_field_get_int(invocation)
         .map(DexExecutionResult::Int))
 }
@@ -370,7 +370,7 @@ fn field_get(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>>
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .reflect_field_get(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -423,7 +423,7 @@ fn array_new_instance(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutio
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .reflect_array_new_instance(invocation)
         .map(DexExecutionResult::Value))
 }

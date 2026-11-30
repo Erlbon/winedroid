@@ -1,27 +1,5 @@
 use super::super::*;
-
-pub(crate) trait MethodIntrinsicArguments {
-    fn invocation_kind(&self) -> DexInvokeKind;
-    fn argument_count(&self) -> usize;
-    fn argument_value(&self, index: usize) -> Result<Option<DexValue>>;
-    fn argument_object_id(&self, _index: usize) -> Option<u64> {
-        None
-    }
-}
-
-impl MethodIntrinsicArguments for DexInvocation {
-    fn invocation_kind(&self) -> DexInvokeKind {
-        self.kind
-    }
-
-    fn argument_count(&self) -> usize {
-        self.arguments.len()
-    }
-
-    fn argument_value(&self, index: usize) -> Result<Option<DexValue>> {
-        Ok(self.arguments.get(index).cloned())
-    }
-}
+pub(crate) use crate::framework::vm::MethodIntrinsicArguments;
 
 impl MethodIntrinsicArguments for DexInvocationFrame<'_> {
     fn invocation_kind(&self) -> DexInvokeKind {
@@ -159,8 +137,8 @@ impl DexRunInvocationHandler<'_> {
                         let fast = self
                             .program
                             .runtime
-                            .borrow()
                             .heap
+                            .borrow()
                             .instance_fields
                             .object_field_tag_word_if_layout(obj_id, ic_layout, ic_slot);
                         if let Some((tag, word)) = fast {
@@ -315,7 +293,7 @@ impl DexRunInvocationHandler<'_> {
                 else {
                     return Ok(None);
                 };
-                let Some(value) = self.program.read_array_value(&array, element_index) else {
+                let Some(value) = self.program.fw().read_array_value(&array, element_index) else {
                     return Ok(None);
                 };
                 let Some(value) = read_float_argument(&value) else {
@@ -350,6 +328,7 @@ impl DexRunInvocationHandler<'_> {
                 };
                 let Some(x) = self
                     .program
+                    .fw()
                     .read_array_value(&array, index)
                     .and_then(|value| read_float_argument(&value))
                 else {
@@ -360,6 +339,7 @@ impl DexRunInvocationHandler<'_> {
                 };
                 let Some(y) = self
                     .program
+                    .fw()
                     .read_array_value(&array, next_index)
                     .and_then(|value| read_float_argument(&value))
                 else {
@@ -384,6 +364,7 @@ impl DexRunInvocationHandler<'_> {
                 let low = f32::from_bits((packed as i32) as u32);
                 if self
                     .program
+                    .fw()
                     .write_array_value(&array, index, DexValue::Float(high))
                     .is_none()
                 {
@@ -391,6 +372,7 @@ impl DexRunInvocationHandler<'_> {
                 }
                 if self
                     .program
+                    .fw()
                     .write_array_value(&array, next_index, DexValue::Float(low))
                     .is_none()
                 {
@@ -959,6 +941,7 @@ impl DexRunInvocationHandler<'_> {
                 };
                 let value = self
                     .program
+                    .fw()
                     .runtime_object_equals(&equals_invocation, self.depth + 1)?;
 
                 Ok(Some(DexInvocationResult::Value(DexValue::Int(value))))
@@ -1434,8 +1417,8 @@ impl DexRunInvocationHandler<'_> {
         else {
             return Ok(None);
         };
-        let runtime = self.program.runtime.borrow();
-        let Some(values) = runtime.heap.array_entries.get_by_value(&matrix) else {
+        let runtime = self.program.runtime.heap.borrow();
+        let Some(values) = runtime.array_entries.get_by_value(&matrix) else {
             return Ok(None);
         };
         if values.len() < 16 {
@@ -2029,9 +2012,9 @@ impl DexRunInvocationHandler<'_> {
         }
         self.program
             .runtime
-            .borrow_mut()
             .framework
             .collections
+            .borrow_mut()
             .list_entries
             .insert(map_identity_key(&measured_polygon), measured_cubic_values);
 
@@ -2301,7 +2284,7 @@ impl DexRunInvocationHandler<'_> {
         if value_class_descriptor(&bounds) != Some("[F") {
             return Ok(None);
         }
-        if !matches!(self.program.array_length(&bounds), Some(length) if length >= 4) {
+        if !matches!(self.program.fw().array_length(&bounds), Some(length) if length >= 4) {
             return Ok(None);
         }
         let Some(cubics_list) =
@@ -2339,6 +2322,7 @@ impl DexRunInvocationHandler<'_> {
             };
             if self
                 .program
+                .fw()
                 .write_array_value(&bounds, index, DexValue::Float(value))
                 .is_none()
             {
@@ -2385,6 +2369,7 @@ impl DexRunInvocationHandler<'_> {
         };
         let Some(left) = self
             .program
+            .fw()
             .read_array_value(&bounds, 0)
             .and_then(|value| read_float_argument(&value))
         else {
@@ -2392,6 +2377,7 @@ impl DexRunInvocationHandler<'_> {
         };
         let Some(top) = self
             .program
+            .fw()
             .read_array_value(&bounds, 1)
             .and_then(|value| read_float_argument(&value))
         else {
@@ -2399,6 +2385,7 @@ impl DexRunInvocationHandler<'_> {
         };
         let Some(right) = self
             .program
+            .fw()
             .read_array_value(&bounds, 2)
             .and_then(|value| read_float_argument(&value))
         else {
@@ -2406,6 +2393,7 @@ impl DexRunInvocationHandler<'_> {
         };
         let Some(bottom) = self
             .program
+            .fw()
             .read_array_value(&bounds, 3)
             .and_then(|value| read_float_argument(&value))
         else {
@@ -2843,9 +2831,9 @@ impl DexRunInvocationHandler<'_> {
             .allocate_object("Ljava/util/ArrayList;".to_owned());
         self.program
             .runtime
-            .borrow_mut()
             .framework
             .collections
+            .borrow_mut()
             .list_entries
             .insert(map_identity_key(&list), values);
 
@@ -2900,8 +2888,8 @@ impl DexRunInvocationHandler<'_> {
     ) -> Result<Option<Vec<DexValue>>> {
         let list_key = map_identity_key(list);
         {
-            let runtime = self.program.runtime.borrow();
-            if let Some(values) = runtime.framework.collections.list_entries.get(&list_key) {
+            let runtime = self.program.runtime.framework.collections.borrow();
+            if let Some(values) = runtime.list_entries.get(&list_key) {
                 return Ok(Some(values.clone()));
             }
         }
@@ -2925,8 +2913,8 @@ impl DexRunInvocationHandler<'_> {
         if !array_descriptor.starts_with("[L") {
             return Ok(None);
         }
-        let runtime = self.program.runtime.borrow();
-        let Some(values) = runtime.heap.array_entries.get_by_value(&array) else {
+        let runtime = self.program.runtime.heap.borrow();
+        let Some(values) = runtime.array_entries.get_by_value(&array) else {
             return Ok(None);
         };
         if size > values.len() {
@@ -2940,9 +2928,9 @@ impl DexRunInvocationHandler<'_> {
         let list_key = map_identity_key(list);
         self.program
             .runtime
-            .borrow()
             .framework
             .collections
+            .borrow()
             .list_entries
             .get(&list_key)
             .cloned()
@@ -3005,9 +2993,9 @@ impl DexRunInvocationHandler<'_> {
         }
         self.program
             .runtime
-            .borrow_mut()
             .framework
             .collections
+            .borrow_mut()
             .list_entries
             .insert(map_identity_key(&list), values);
 
@@ -3151,9 +3139,8 @@ impl DexRunInvocationHandler<'_> {
         };
 
         let capacity = {
-            let runtime = self.program.runtime.borrow();
+            let runtime = self.program.runtime.heap.borrow();
             runtime
-                .heap
                 .array_entries
                 .get_by_value(&array)
                 .map(RuntimeArray::len)
@@ -3169,8 +3156,8 @@ impl DexRunInvocationHandler<'_> {
                 return Ok(None);
             };
             let copied = {
-                let runtime = self.program.runtime.borrow();
-                let Some(values) = runtime.heap.array_entries.get_by_value(&array) else {
+                let runtime = self.program.runtime.heap.borrow();
+                let Some(values) = runtime.array_entries.get_by_value(&array) else {
                     return Ok(None);
                 };
                 let mut copied = values.to_dex_values();
@@ -3188,8 +3175,8 @@ impl DexRunInvocationHandler<'_> {
         }
 
         {
-            let mut runtime = self.program.runtime.borrow_mut();
-            let Some(values) = runtime.heap.array_entries.get_by_value_mut(&array) else {
+            let mut runtime = self.program.runtime.heap.borrow_mut();
+            let Some(values) = runtime.array_entries.get_by_value_mut(&array) else {
                 return Ok(None);
             };
             if new_size > values.len() || size > values.len() || index > size {
@@ -3275,9 +3262,8 @@ impl DexRunInvocationHandler<'_> {
             return Ok(None);
         }
         let capacity = {
-            let runtime = self.program.runtime.borrow();
+            let runtime = self.program.runtime.heap.borrow();
             runtime
-                .heap
                 .array_entries
                 .get_by_value(&array)
                 .map(RuntimeArray::len)
@@ -3293,8 +3279,8 @@ impl DexRunInvocationHandler<'_> {
                 return Ok(None);
             };
             let copied = {
-                let runtime = self.program.runtime.borrow();
-                let Some(values) = runtime.heap.array_entries.get_by_value(&array) else {
+                let runtime = self.program.runtime.heap.borrow();
+                let Some(values) = runtime.array_entries.get_by_value(&array) else {
                     return Ok(None);
                 };
                 let mut copied = values.to_dex_values();
@@ -3313,6 +3299,7 @@ impl DexRunInvocationHandler<'_> {
         }
         if self
             .program
+            .fw()
             .write_array_value(&array, size, value)
             .is_none()
         {
@@ -3473,8 +3460,8 @@ impl DexRunInvocationHandler<'_> {
                 return Ok(None);
             }
             let copied = {
-                let runtime = self.program.runtime.borrow();
-                let Some(values) = runtime.heap.array_entries.get_by_value(&object_array) else {
+                let runtime = self.program.runtime.heap.borrow();
+                let Some(values) = runtime.array_entries.get_by_value(&object_array) else {
                     return Ok(None);
                 };
                 let capacity = values.len();
@@ -3697,8 +3684,8 @@ impl DexRunInvocationHandler<'_> {
             return Ok(None);
         };
         let old_value = {
-            let runtime = self.program.runtime.borrow();
-            let Some(values) = runtime.heap.array_entries.get_by_value(&object_array) else {
+            let runtime = self.program.runtime.heap.borrow();
+            let Some(values) = runtime.array_entries.get_by_value(&object_array) else {
                 return Ok(None);
             };
             let Some(old_value) = values.get_value(slot_address) else {
@@ -3716,9 +3703,8 @@ impl DexRunInvocationHandler<'_> {
             return Ok(None);
         }
         {
-            let mut runtime = self.program.runtime.borrow_mut();
+            let mut runtime = self.program.runtime.heap.borrow_mut();
             if !runtime
-                .heap
                 .array_entries
                 .set_value_for_array(&object_array, slot_address, value)
             {
@@ -3806,11 +3792,11 @@ impl DexRunInvocationHandler<'_> {
             return Ok(None);
         }
         let (object_capacity, group_capacity) = {
-            let runtime = self.program.runtime.borrow();
-            let Some(object_values) = runtime.heap.array_entries.get_by_value(&object_array) else {
+            let runtime = self.program.runtime.heap.borrow();
+            let Some(object_values) = runtime.array_entries.get_by_value(&object_array) else {
                 return Ok(None);
             };
-            let Some(group_values) = runtime.heap.array_entries.get_by_value(&group_array) else {
+            let Some(group_values) = runtime.array_entries.get_by_value(&group_array) else {
                 return Ok(None);
             };
             (object_values.len(), group_values.len())
@@ -3924,8 +3910,8 @@ impl DexRunInvocationHandler<'_> {
         }
 
         if gap_start_usize != old_gap_start_usize {
-            let mut runtime = self.program.runtime.borrow_mut();
-            let Some(values) = runtime.heap.array_entries.get_by_value_mut(&object_array) else {
+            let mut runtime = self.program.runtime.heap.borrow_mut();
+            let Some(values) = runtime.array_entries.get_by_value_mut(&object_array) else {
                 return Ok(None);
             };
             if gap_start_usize < old_gap_start_usize {
@@ -3940,8 +3926,8 @@ impl DexRunInvocationHandler<'_> {
             }
         }
         if !anchor_updates.is_empty() {
-            let mut runtime = self.program.runtime.borrow_mut();
-            let Some(values) = runtime.heap.array_entries.get_by_value_mut(&group_array) else {
+            let mut runtime = self.program.runtime.heap.borrow_mut();
+            let Some(values) = runtime.array_entries.get_by_value_mut(&group_array) else {
                 return Ok(None);
             };
             for (entry, updated) in anchor_updates {
@@ -4040,13 +4026,12 @@ impl DexRunInvocationHandler<'_> {
         }
 
         let (capacity, used_slots) = {
-            let runtime = self.program.runtime.borrow();
-            let Some(receiver_group_values) =
-                runtime.heap.array_entries.get_by_value(&receiver_groups)
+            let runtime = self.program.runtime.heap.borrow();
+            let Some(receiver_group_values) = runtime.array_entries.get_by_value(&receiver_groups)
             else {
                 return Ok(None);
             };
-            let Some(object_values) = runtime.heap.array_entries.get_by_value(&object_array) else {
+            let Some(object_values) = runtime.array_entries.get_by_value(&object_array) else {
                 return Ok(None);
             };
             let Some(object_gap_size) = usize::try_from(object_gap_size).ok() else {
@@ -4134,8 +4119,8 @@ impl DexRunInvocationHandler<'_> {
             return Ok(None);
         }
         let capacity = {
-            let runtime = self.program.runtime.borrow();
-            let Some(values) = runtime.heap.array_entries.get_by_value(&group_array) else {
+            let runtime = self.program.runtime.heap.borrow();
+            let Some(values) = runtime.array_entries.get_by_value(&group_array) else {
                 return Ok(None);
             };
             if values.len() % 5 != 0 {
@@ -4208,8 +4193,8 @@ impl DexRunInvocationHandler<'_> {
     fn read_int_array_entry(&self, array: &DexValue, index: usize) -> Option<i32> {
         self.program
             .runtime
-            .borrow()
             .heap
+            .borrow()
             .array_entries
             .get_by_value(array)?
             .get_int(index)
@@ -4353,7 +4338,7 @@ impl DexRunInvocationHandler<'_> {
         else {
             return Ok(None);
         };
-        let Some(value) = self.program.read_array_value(&array, index) else {
+        let Some(value) = self.program.fw().read_array_value(&array, index) else {
             return Ok(None);
         };
 
@@ -4396,7 +4381,7 @@ impl DexRunInvocationHandler<'_> {
         };
         let mut values = Vec::with_capacity(count as usize);
         for index in 0..count {
-            let Some(value) = self.program.read_array_value(&array, index) else {
+            let Some(value) = self.program.fw().read_array_value(&array, index) else {
                 return Ok(None);
             };
             let Some(value) = read_float_argument(&value) else {

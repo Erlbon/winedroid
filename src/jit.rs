@@ -7,11 +7,12 @@ use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{Linkage, Module};
 use std::collections::HashMap;
 
-use crate::dex_run::{
-    JitArrayHeader, JitFieldCacheSlot, JitHeapView, JitInvokeCacheSlot, JitObjectHeader,
-    ARRAY_KIND_INT, ARRAY_KIND_LONG, ARRAY_KIND_NONE, ARRAY_KIND_OBJECT,
-};
 use crate::trace;
+pub use crate::vm_abi::DIRECT_CALL_MAX_REGS;
+use crate::vm_abi::{
+    JitArrayHeader, JitFieldCacheSlot, JitHeapView, JitInvokeCacheSlot, JitObjectHeader,
+    ResumePoint, ARRAY_KIND_INT, ARRAY_KIND_LONG, ARRAY_KIND_NONE, ARRAY_KIND_OBJECT,
+};
 
 // cite: art dex_instruction_list.h#DEX_INSTRUCTION_LIST
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1480,7 +1481,6 @@ pub const JIT_STATUS_RETURN_PRIM_TAG: i32 = 5;
 pub const JIT_STATUS_RETURN_OBJ_TAG: i32 = 6;
 pub const JIT_STATUS_DIRECT_BOXED_RETURN: i32 = 8;
 pub const JIT_STATUS_DIRECT_ERROR: i32 = 9;
-pub const DIRECT_CALL_MAX_REGS: u16 = 48;
 const DIRECT_CALL_MAX_DEPTH: i64 = 32;
 
 #[derive(Clone, Copy)]
@@ -2734,7 +2734,7 @@ impl BlobCompiler {
 
     // cite: art quick_trampoline_entrypoints.cc#artQuickToInterpreterBridge
     fn compile_direct_invoke_stub(&mut self) -> Option<CompiledCodeBlob> {
-        use crate::dex_run::{DIRECT_INVOKE_MAX_ARGS, INVOKE_CACHE_NOOP_VOID};
+        use crate::vm_abi::{DIRECT_INVOKE_MAX_ARGS, INVOKE_CACHE_NOOP_VOID};
         use cranelift_codegen::ir::condcodes::IntCC;
         use cranelift_codegen::ir::{ExtFuncData, ExternalName, Signature, UserExternalName};
         use cranelift_codegen::FinalizedRelocTarget;
@@ -3550,7 +3550,7 @@ fn deserialize_aot_cache(
                 let reg_base = cur.u16()?;
                 let reg_count = cur.u16()?;
                 let declaring_class_descriptor = cur.opt_rc_str()?;
-                frames.push(crate::dex3oat::deopt::ResumePoint {
+                frames.push(ResumePoint {
                     method_index,
                     declaring_class_descriptor,
                     dex_pc,
@@ -7991,7 +7991,7 @@ pub fn decode_object_subset_with_meta(
 // cite: art code_generator.cc#RecordPcInfo
 #[derive(Default)]
 pub struct CompiledMeta {
-    pub deopt: HashMap<u32, Vec<crate::dex3oat::deopt::ResumePoint>>,
+    pub deopt: HashMap<u32, Vec<ResumePoint>>,
     pub invokes: Vec<CompiledInvoke>,
     pub invoke_caches: Box<[std::cell::UnsafeCell<JitInvokeCacheSlot>]>,
     pub invoke_targets: Box<[std::cell::UnsafeCell<[Option<Box<dyn std::any::Any>>; 2]>]>,
@@ -8003,7 +8003,7 @@ pub struct CompiledMeta {
 
 impl CompiledMeta {
     pub fn new(
-        deopt: HashMap<u32, Vec<crate::dex3oat::deopt::ResumePoint>>,
+        deopt: HashMap<u32, Vec<ResumePoint>>,
         invokes: Vec<CompiledInvoke>,
         register_count: u16,
     ) -> Self {
@@ -10702,5 +10702,70 @@ mod tests {
         assert_eq!(words[0] as u32 as i32, 155);
         assert_eq!(obj_words[0] as u32 as i32, 55);
         assert_eq!(root_env.invoked, 1);
+    }
+
+    #[test]
+    fn measure_jit_vs_interpreter_on_an_integer_loop() {
+        use std::time::Instant;
+
+        struct NoopHandler;
+        impl crate::dex_interpreter::DexInvocationHandler for NoopHandler {
+            fn invoke(
+                &mut self,
+                _invocation: crate::dex_interpreter::DexInvocation,
+            ) -> crate::error::Result<crate::dex_interpreter::DexInvocationResult> {
+                unreachable!()
+            }
+        }
+
+        let bytecode: Vec<u16> = vec![
+            0x003d, 0x0007, 0x0190, 0x0001, 0x0091, 0x0200, 0xfa28, 0x010f,
+        ];
+        let n: i32 = 4000;
+        let expected = crate::dex_interpreter::DexExecutionResult::Int(n * (n + 1) / 2);
+        let code = crate::dex::DexCodeItem {
+            registers_size: 3,
+            ins_size: 3,
+            outs_size: 0,
+            tries_size: 0,
+            debug_info_offset: 0,
+            instructions: bytecode.clone(),
+            try_blocks: Vec::new(),
+        };
+        let args = [
+            crate::dex_interpreter::DexValue::Int(n),
+            crate::dex_interpreter::DexValue::Int(0),
+            crate::dex_interpreter::DexValue::Int(1),
+        ];
+        let mut handler = NoopHandler;
+        let iterations = 200;
+        let interp_start = Instant::now();
+        for _ in 0..iterations {
+            let result = crate::dex_interpreter::interpret_code_with_initial_arguments_in_context(
+                &code,
+                Some(&args),
+                &mut handler,
+                0,
+            )
+            .expect("interpret");
+            assert_eq!(result, expected);
+        }
+        let interp = interp_start.elapsed();
+
+        let ops = decode_integer_subset(&bytecode).expect("decode");
+        let compiled = compile(&ops, 3).expect("compile");
+        let registers = [n, 0, 1];
+        assert_eq!(compiled.call(&registers), n * (n + 1) / 2);
+        let jit_start = Instant::now();
+        for _ in 0..iterations {
+            assert_eq!(compiled.call(&registers), n * (n + 1) / 2);
+        }
+        let jit = jit_start.elapsed();
+
+        let ratio = interp.as_secs_f64() / jit.as_secs_f64().max(1e-9);
+        eprintln!(
+            "[jit-measure] loop n={n} x{iterations}: interpreter={:?} jit={:?} speedup={ratio:.1}x",
+            interp, jit
+        );
     }
 }

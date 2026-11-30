@@ -265,7 +265,7 @@ impl<'a> Dex3oatBridge<'a> {
                 }
                 (_, _, "V")
                     if *dex_kind == crate::dex3oat::wir::InvokeKind::Static
-                        && !super::bootstrap::is_bootstrap_class_descriptor(
+                        && !crate::framework::bootstrap::is_bootstrap_class_descriptor(
                             &id.class_descriptor,
                         ) =>
                 {
@@ -324,7 +324,8 @@ impl<'a> Dex3oatBridge<'a> {
         match kind {
             crate::dex_interpreter::DexInvokeKind::Static
             | crate::dex_interpreter::DexInvokeKind::Direct => {
-                if super::bootstrap::is_bootstrap_class_descriptor(&id.class_descriptor) {
+                if crate::framework::bootstrap::is_bootstrap_class_descriptor(&id.class_descriptor)
+                {
                     return false;
                 }
                 let Some(resolved) = self

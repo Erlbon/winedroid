@@ -214,11 +214,11 @@ fn executor_post(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResu
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
-    if call.program().executor_execute(invocation).is_some() {
+    if call.vm().executor_execute(invocation).is_some() {
         return Ok(Some(DexExecutionResult::Void));
     }
     Ok(call
-        .program()
+        .vm()
         .post_handler_runnable(invocation)
         .map(|()| DexExecutionResult::Void))
 }
@@ -228,7 +228,7 @@ fn executor_service_execute(call: &mut FrameworkCall<'_>) -> Result<Option<DexEx
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .executor_execute(invocation)
         .map(|()| DexExecutionResult::Void))
 }
@@ -298,7 +298,7 @@ fn future_task_init(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionR
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .future_task_init(invocation)
         .map(|()| DexExecutionResult::Void))
 }
@@ -308,7 +308,7 @@ fn future_task_init_runnable(call: &mut FrameworkCall<'_>) -> Result<Option<DexE
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .future_task_init_runnable(invocation)
         .map(|()| DexExecutionResult::Void))
 }
@@ -318,7 +318,7 @@ fn future_task_cancel(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutio
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .future_task_cancel(invocation)
         .map(DexExecutionResult::Int))
 }
@@ -328,7 +328,7 @@ fn future_task_is_cancelled(call: &mut FrameworkCall<'_>) -> Result<Option<DexEx
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .future_task_is_cancelled(invocation)
         .map(DexExecutionResult::Int))
 }
@@ -338,7 +338,7 @@ fn future_task_is_done(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecuti
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .future_task_is_done(invocation)
         .map(DexExecutionResult::Int))
 }
@@ -347,7 +347,5 @@ fn future_task_get(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRe
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
-    Ok(Some(
-        call.program().future_task_get(invocation, call.depth())?,
-    ))
+    Ok(Some(call.vm().future_task_get(invocation, call.depth())?))
 }

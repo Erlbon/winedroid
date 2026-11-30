@@ -12,6 +12,18 @@ pub(crate) struct ActivityRuntimeWorker {
     runtime: dex_run::DexActivityRuntime,
 }
 
+pub(crate) struct DrivenFrameStatus {
+    pub(crate) wants_more_frames: bool,
+    pub(crate) main_thread_idle: bool,
+    pub(crate) next_wake_delay_millis: Option<i64>,
+}
+
+pub(crate) struct ActivitySurfaceSnapshot {
+    pub(crate) activity_start: dex_run::DexActivityStart,
+    pub(crate) dialog_content_layouts: Vec<i32>,
+    pub(crate) preference_snapshot: Vec<dex_run::DexPreferenceSnapshot>,
+}
+
 impl ActivityRuntimeWorker {
     pub(crate) fn start(
         apk_path: &Path,
@@ -157,37 +169,17 @@ impl ActivityRuntimeWorker {
         self.runtime.view_text(view_id)
     }
 
-    pub(crate) fn activity_overlays(&self) -> Result<Vec<dex_run::DexActivityOverlay>> {
-        Ok(self.runtime.activity_overlays())
-    }
-
-    pub(crate) fn dialog_overlays(&self) -> Result<Vec<dex_run::DexDialogOverlay>> {
-        Ok(self.runtime.dialog_overlays())
-    }
-
-    pub(crate) fn dialog_content_layouts(&self) -> Result<Vec<i32>> {
-        Ok(self.runtime.dialog_content_layouts())
-    }
-
-    pub(crate) fn preference_snapshot(&self) -> Result<Vec<dex_run::DexPreferenceSnapshot>> {
-        Ok(self.runtime.preference_snapshot())
-    }
-
-    pub(crate) fn finish_driven_frame_status(
-        &self,
-    ) -> Result<crate::activity_runtime::DrivenFrameStatus> {
+    pub(crate) fn finish_driven_frame_status(&self) -> Result<DrivenFrameStatus> {
         self.runtime.finish_driven_frame();
-        Ok(crate::activity_runtime::DrivenFrameStatus {
+        Ok(DrivenFrameStatus {
             wants_more_frames: self.runtime.wants_frames(),
             main_thread_idle: self.runtime.main_thread_idle(),
             next_wake_delay_millis: self.runtime.next_wake_delay_millis(),
         })
     }
 
-    pub(crate) fn surface_snapshot(
-        &self,
-    ) -> Result<crate::activity_runtime::ActivitySurfaceSnapshot> {
-        Ok(crate::activity_runtime::ActivitySurfaceSnapshot {
+    pub(crate) fn surface_snapshot(&self) -> Result<ActivitySurfaceSnapshot> {
+        Ok(ActivitySurfaceSnapshot {
             activity_start: self.runtime.activity_start(),
             dialog_content_layouts: self.runtime.dialog_content_layouts(),
             preference_snapshot: self.runtime.preference_snapshot(),

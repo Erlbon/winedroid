@@ -1,5 +1,4 @@
 use crate::dex_interpreter::{DexExecutionResult, DexValue};
-use crate::dex_run::DexProgram;
 use crate::error::Result;
 use crate::framework::{FrameworkCall, FrameworkClassSpec, MethodSpec, ACC_FINAL, ACC_PUBLIC};
 
@@ -181,7 +180,7 @@ fn arrays_as_list(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRes
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .arrays_as_list(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -190,7 +189,7 @@ fn arrays_fill_long_range(call: &mut FrameworkCall<'_>) -> Result<Option<DexExec
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
-    if call.program().arrays_fill_long_range(invocation).is_none() {
+    if call.vm().arrays_fill_long_range(invocation).is_none() {
         return Ok(None);
     }
     Ok(Some(DexExecutionResult::Void))
@@ -200,7 +199,7 @@ fn arrays_fill_int_range(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecu
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
-    if call.program().arrays_fill_int_range(invocation).is_none() {
+    if call.vm().arrays_fill_int_range(invocation).is_none() {
         return Ok(None);
     }
     Ok(Some(DexExecutionResult::Void))
@@ -210,11 +209,7 @@ fn arrays_fill_object_range(call: &mut FrameworkCall<'_>) -> Result<Option<DexEx
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
-    if call
-        .program()
-        .arrays_fill_object_range(invocation)
-        .is_none()
-    {
+    if call.vm().arrays_fill_object_range(invocation).is_none() {
         return Ok(None);
     }
     Ok(Some(DexExecutionResult::Void))
@@ -225,7 +220,7 @@ fn arrays_equals_object(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecut
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .arrays_equals_object(invocation)
         .map(DexExecutionResult::Int))
 }
@@ -234,7 +229,7 @@ fn arrays_sort_int_range(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecu
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
-    if call.program().arrays_sort_int_range(invocation).is_none() {
+    if call.vm().arrays_sort_int_range(invocation).is_none() {
         return Ok(None);
     }
     Ok(Some(DexExecutionResult::Void))
@@ -245,7 +240,7 @@ fn arrays_copy_of_object(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecu
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .arrays_copy_of_object(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -255,7 +250,7 @@ fn arrays_copy_of_range_object(call: &mut FrameworkCall<'_>) -> Result<Option<De
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .arrays_copy_of_range_object(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -265,7 +260,7 @@ fn arrays_copy_of_int(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutio
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .arrays_copy_of_int(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -275,7 +270,7 @@ fn arrays_copy_of_long(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecuti
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .arrays_copy_of_long(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -285,7 +280,7 @@ fn collections_singleton_list(call: &mut FrameworkCall<'_>) -> Result<Option<Dex
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .collections_singleton_list(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -296,14 +291,14 @@ fn collections_singleton_map(call: &mut FrameworkCall<'_>) -> Result<Option<DexE
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .collections_singleton_map(invocation)
         .map(DexExecutionResult::Value))
 }
 
 fn collections_empty_list(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     Ok(Some(DexExecutionResult::Value(
-        call.program().collections_empty_list(),
+        call.vm().collections_empty_list(),
     )))
 }
 
@@ -311,11 +306,7 @@ fn collections_reverse(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecuti
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
-    if call
-        .program()
-        .collections_reverse_list(invocation)
-        .is_none()
-    {
+    if call.vm().collections_reverse_list(invocation).is_none() {
         return Ok(None);
     }
     Ok(Some(DexExecutionResult::Void))
@@ -325,7 +316,11 @@ fn collections_sort(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionR
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
-    if call.program().collections_sort_list(invocation).is_none() {
+    if call
+        .vm()
+        .collections_sort_list(invocation, call.depth())?
+        .is_none()
+    {
         return Ok(None);
     }
     Ok(Some(DexExecutionResult::Void))
@@ -335,7 +330,10 @@ fn collections_identity(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecut
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
-    Ok(DexProgram::collections_identity(invocation).map(DexExecutionResult::Value))
+    Ok(
+        crate::framework::java::util::impls::collections_identity(invocation)
+            .map(DexExecutionResult::Value),
+    )
 }
 
 fn collections_binary_search(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
@@ -343,8 +341,8 @@ fn collections_binary_search(call: &mut FrameworkCall<'_>) -> Result<Option<DexE
         return Ok(None);
     };
     Ok(call
-        .program()
-        .collections_binary_search(invocation)
+        .vm()
+        .collections_binary_search(invocation, call.depth())?
         .map(DexExecutionResult::Int))
 }
 
@@ -353,7 +351,7 @@ fn collections_singleton(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecu
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .collections_singleton_set(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -365,7 +363,7 @@ fn collections_new_set_from_map(
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .collections_new_set_from_map(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -382,7 +380,10 @@ fn collections_synchronized_map(
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
-    Ok(DexProgram::collections_synchronized_map(invocation).map(DexExecutionResult::Value))
+    Ok(
+        <dyn crate::framework::vm::FrameworkVm>::collections_synchronized_map(invocation)
+            .map(DexExecutionResult::Value),
+    )
 }
 
 fn uuid_random(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

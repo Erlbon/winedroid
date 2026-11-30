@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use crate::dex_interpreter::{DexExecutionResult, DexValue};
-use crate::dex_run::reflection;
 use crate::error::Result;
+use crate::framework::java::lang::reflect_impl as reflection;
 use crate::framework::{
     FrameworkCall, FrameworkClassSpec, FrameworkNewInstanceKind, MethodSpec, ACC_ABSTRACT,
     ACC_FINAL, ACC_PUBLIC,
@@ -247,9 +247,7 @@ fn for_name(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> 
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
-    Ok(Some(
-        call.program().class_for_name(invocation, call.depth())?,
-    ))
+    Ok(Some(call.vm().class_for_name(invocation, call.depth())?))
 }
 
 fn for_name_with_loader(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
@@ -257,7 +255,7 @@ fn for_name_with_loader(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecut
         return Ok(None);
     };
     Ok(Some(
-        call.program()
+        call.vm()
             .class_for_name_with_loader(invocation, call.depth())?,
     ))
 }
@@ -266,7 +264,7 @@ fn new_instance(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResul
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
-    Ok(Some(call.program().class_new_instance(
+    Ok(Some(call.vm().class_new_instance(
         invocation,
         call.caller_class(),
         call.depth(),
@@ -278,7 +276,7 @@ fn to_string(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>>
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .class_to_string(invocation)
         .map(|value| DexExecutionResult::Value(DexValue::String(Rc::from(value)))))
 }
@@ -304,7 +302,7 @@ fn get_class_loader(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionR
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .class_get_class_loader(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -321,7 +319,7 @@ fn get_constructors(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionR
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .class_get_constructors(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -352,7 +350,7 @@ fn get_declared_field(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutio
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .class_get_declared_field(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -362,7 +360,7 @@ fn get_declared_fields(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecuti
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .class_get_declared_fields(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -379,7 +377,7 @@ fn get_interfaces(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRes
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .class_get_interfaces(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -389,7 +387,7 @@ fn get_generic_interfaces(call: &mut FrameworkCall<'_>) -> Result<Option<DexExec
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .class_get_generic_interfaces(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -399,7 +397,7 @@ fn get_superclass(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRes
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .class_get_superclass(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -409,7 +407,7 @@ fn get_generic_superclass(call: &mut FrameworkCall<'_>) -> Result<Option<DexExec
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .class_get_generic_superclass(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -426,7 +424,7 @@ fn is_assignable_from(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutio
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .class_is_assignable_from(invocation)
         .map(DexExecutionResult::Int))
 }
@@ -435,7 +433,7 @@ fn cast(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
-    Ok(call.program().class_cast(invocation))
+    Ok(call.vm().class_cast(invocation))
 }
 
 fn get_modifiers(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
@@ -443,7 +441,7 @@ fn get_modifiers(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResu
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .class_get_modifiers(invocation)
         .map(DexExecutionResult::Int))
 }
@@ -453,7 +451,7 @@ fn get_annotation(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRes
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .class_get_annotation(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -484,7 +482,7 @@ fn is_interface(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResul
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .class_is_interface(invocation)
         .map(DexExecutionResult::Int))
 }
@@ -494,7 +492,7 @@ fn is_instance(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .class_is_instance(invocation)
         .map(DexExecutionResult::Int))
 }
@@ -503,7 +501,7 @@ fn load_class(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
-    Ok(call.program().class_loader_load_class(invocation))
+    Ok(call.vm().class_loader_load_class(invocation))
 }
 
 fn package_get_name(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

@@ -143,14 +143,6 @@ pub(super) fn run_pending_activity_host_actions(
     host_bridge::run_host_actions(&actions)
 }
 
-pub(super) unsafe fn read_activity_view_text(
-    context: *const c_void,
-    view_id: i32,
-) -> Result<Option<String>> {
-    let activity_runtime = activity_runtime_from_context(context);
-    activity_runtime.view_text(view_id)
-}
-
 pub(super) unsafe fn read_activity_surface(
     context: *const c_void,
 ) -> Result<host_window::ActivitySurfaceState> {
@@ -239,17 +231,19 @@ unsafe fn settle_activity_frame(context: *const c_void) -> Result<bool> {
     Ok(view_changed)
 }
 
-unsafe fn build_activity_surface(
-    context: *const c_void,
-) -> Result<host_window::ActivitySurfaceState> {
-    let render_metric_start = render_metrics::start_timing();
-    let _span = trace::span("render", "refresh activity surface");
-    let context = &*(context as *const ActivityHostContext);
-    let activity_runtime = &context.activity_runtime;
-    let surface_snapshot = {
-        let _span = trace::span("runtime", "read refreshed activity snapshot");
-        activity_runtime.surface_snapshot()?
-    };
+pub(super) fn project_activity_surface(
+    activity_runtime: &ActivityRuntimeWorker,
+    apk_path: &Path,
+    resources: Option<&[u8]>,
+    package_name: &str,
+    window_width: u32,
+    window_height: u32,
+    surface_snapshot: crate::activity_runtime::ActivitySurfaceSnapshot,
+) -> Result<(
+    dex_run::DexActivityStart,
+    layout_render::LayoutRenderSummary,
+    host_window::ActivitySurfaceState,
+)> {
     let activity_start = surface_snapshot.activity_start;
     let dialog_content_layouts = surface_snapshot.dialog_content_layouts;
     let preference_snapshot = surface_snapshot.preference_snapshot;
@@ -260,36 +254,30 @@ unsafe fn build_activity_surface(
         &dialog_content_layouts,
     );
     let floating_panel = floating_activity_panel(
-        &context.apk_path,
-        context.resources.as_deref(),
+        apk_path,
+        resources,
         &activity_view_snapshot,
-        context.width,
-        context.height,
+        window_width,
+        window_height,
     );
     let (layout_width, layout_height) = match floating_panel {
         Some(panel) => (panel.width, panel.height),
-        None => (context.width, context.height),
+        None => (window_width, window_height),
     };
 
     let layout_summary = {
         let _span = trace::span("render", "summarize refreshed activity layouts");
         layout_render::summarize_activity_layouts(
-            &context.apk_path,
+            apk_path,
             &activity_view_snapshot,
             layout_width,
             layout_height,
         )?
     };
-    register_declared_on_click_handlers(activity_runtime, &layout_summary)?;
     let mut text_elements = activity_text_elements(&layout_summary, layout_width, layout_height);
     refresh_activity_text_elements(activity_runtime, &mut text_elements)?;
-    apply_activity_image_resources(
-        &context.apk_path,
-        &activity_view_snapshot,
-        &mut text_elements,
-    )?;
+    apply_activity_image_resources(apk_path, &activity_view_snapshot, &mut text_elements)?;
     apply_activity_text_cursors(&activity_view_snapshot, &mut text_elements);
-    normalize_activity_text_projection(&mut text_elements, layout_width, layout_height);
     expand_scrollable_text_elements(
         &mut text_elements,
         &layout_summary.scrollable_view_ids,
@@ -299,7 +287,7 @@ unsafe fn build_activity_surface(
     append_preference_text_elements(
         &mut text_elements,
         &preference_snapshot,
-        &context.apk_path,
+        apk_path,
         &activity_theme,
         layout_width,
         layout_height,
@@ -311,7 +299,7 @@ unsafe fn build_activity_surface(
         layout_height,
     );
     let dialogs = activity_dialog_overlays(
-        &context.apk_path,
+        apk_path,
         &activity_start.view_snapshot,
         dialog_overlays,
         layout_width,
@@ -321,11 +309,7 @@ unsafe fn build_activity_surface(
     let action_bar = if floating_panel.is_some() {
         None
     } else {
-        build_activity_action_bar(
-            &context.apk_path,
-            context.resources.as_deref(),
-            &activity_view_snapshot,
-        )?
+        build_activity_action_bar(apk_path, resources, &activity_view_snapshot)?
     };
     if action_bar.as_ref().is_some_and(|bar| bar.is_decor) {
         inset_elements_below_action_bar(&mut text_elements, host_window::ACTION_BAR_HEIGHT);
@@ -345,12 +329,12 @@ unsafe fn build_activity_surface(
     }
 
     if let Some(panel) = floating_panel {
-        offset_elements_into_panel(&mut text_elements, panel, context.height);
+        offset_elements_into_panel(&mut text_elements, panel, window_height);
         offset_overlays_into_panel(&mut overlays, panel);
     }
 
     let surface = host_window::ActivitySurfaceState {
-        message: active_activity_message(&context.package_name, &activity_start, &layout_summary),
+        message: active_activity_message(package_name, &activity_start, &layout_summary),
         text_elements,
         runtime_canvas_frames: activity_runtime_canvas_frames(&activity_start.view_snapshot),
         overlays,
@@ -358,12 +342,35 @@ unsafe fn build_activity_surface(
         action_bar,
         floating_panel,
         window_background: activity_window_background_color(
-            &context.apk_path,
-            context.resources.as_deref(),
+            apk_path,
+            resources,
             &activity_view_snapshot,
         ),
-        resource_id_names: layout_render::cached_resource_id_names(&context.apk_path)?,
+        resource_id_names: layout_render::cached_resource_id_names(apk_path)?,
     };
+
+    Ok((activity_start, layout_summary, surface))
+}
+
+unsafe fn build_activity_surface(
+    context: *const c_void,
+) -> Result<host_window::ActivitySurfaceState> {
+    let render_metric_start = render_metrics::start_timing();
+    let _span = trace::span("render", "refresh activity surface");
+    let context = &*(context as *const ActivityHostContext);
+    let surface_snapshot = {
+        let _span = trace::span("runtime", "read refreshed activity snapshot");
+        context.activity_runtime.surface_snapshot()?
+    };
+    let (_activity_start, _layout_summary, surface) = project_activity_surface(
+        &context.activity_runtime,
+        &context.apk_path,
+        context.resources.as_deref(),
+        &context.package_name,
+        context.width,
+        context.height,
+        surface_snapshot,
+    )?;
     render_metrics::record_surface_read_elapsed(render_metric_start);
     Ok(surface)
 }
@@ -673,129 +680,6 @@ pub(super) fn apply_activity_text_cursors(
             visible: cursor.cursor_visible,
         });
     }
-}
-
-pub(super) fn normalize_activity_text_projection(
-    elements: &mut [host_window::ActivityTextElement],
-    window_width: u32,
-    window_height: u32,
-) {
-    normalize_navigation_toolbar(elements, window_width, window_height);
-    promote_compound_label_rows(elements, window_width);
-}
-
-pub(super) fn normalize_navigation_toolbar(
-    elements: &mut [host_window::ActivityTextElement],
-    window_width: u32,
-    window_height: u32,
-) {
-    let Some(title_index) = navigation_title_element_index(elements, window_height) else {
-        return;
-    };
-    let Some(up_index) = navigation_up_element_index(elements, title_index, window_height) else {
-        return;
-    };
-
-    let toolbar_height = 56;
-    let toolbar_y = host_y_from_top(window_height, 0, toolbar_height);
-    let title_width = window_width.saturating_sub(60);
-
-    let up_element = &mut elements[up_index];
-    up_element.kind = host_window::ActivityTextKind::Label;
-    up_element.x = 0;
-    up_element.y = toolbar_y;
-    up_element.width = 48;
-    up_element.height = toolbar_height;
-    up_element.alignment = host_window::ActivityTextAlignment::Center;
-
-    let title_element = &mut elements[title_index];
-    title_element.kind = host_window::ActivityTextKind::Label;
-    title_element.x = 52;
-    title_element.y = toolbar_y;
-    title_element.width = title_width;
-    title_element.height = toolbar_height;
-    title_element.alignment = host_window::ActivityTextAlignment::Start;
-}
-
-pub(super) fn navigation_title_element_index(
-    elements: &[host_window::ActivityTextElement],
-    window_height: u32,
-) -> Option<usize> {
-    elements
-        .iter()
-        .enumerate()
-        .filter(|(_, element)| {
-            element.kind == host_window::ActivityTextKind::Label
-                && element.image.is_none()
-                && !element.text.trim().is_empty()
-                && screen_top_from_host_y(window_height, element.y, element.height) < 140
-        })
-        .min_by_key(|(_, element)| screen_top_from_host_y(window_height, element.y, element.height))
-        .map(|(index, _)| index)
-}
-
-pub(super) fn navigation_up_element_index(
-    elements: &[host_window::ActivityTextElement],
-    title_index: usize,
-    window_height: u32,
-) -> Option<usize> {
-    let title = &elements[title_index];
-    let title_center_y = host_center_y(title);
-
-    elements
-        .iter()
-        .enumerate()
-        .filter(|(index, element)| {
-            *index != title_index
-                && element.kind == host_window::ActivityTextKind::Label
-                && element.image.is_some()
-                && element.text.trim().is_empty()
-                && element.width.saturating_mul(2) <= element.height.saturating_mul(3)
-                && element.x < title.x
-                && screen_top_from_host_y(window_height, element.y, element.height) < 160
-                && host_center_y(element).saturating_sub(title_center_y).abs() <= 72
-        })
-        .min_by_key(|(_, element)| element.x)
-        .map(|(index, _)| index)
-}
-
-pub(super) fn promote_compound_label_rows(
-    elements: &mut [host_window::ActivityTextElement],
-    window_width: u32,
-) {
-    let row_width = window_width.saturating_sub(48);
-    if row_width == 0 {
-        return;
-    }
-
-    for element in elements {
-        if !is_compound_label_row(element) {
-            continue;
-        }
-
-        let row_height = 48;
-        let center_y = host_center_y(element);
-
-        element.kind = host_window::ActivityTextKind::ListItem;
-        element.x = 24;
-        element.y = center_y.saturating_sub(i32::try_from(row_height / 2).unwrap_or(0));
-        element.width = row_width;
-        element.height = row_height;
-        element.alignment = host_window::ActivityTextAlignment::Start;
-    }
-}
-
-pub(super) fn is_compound_label_row(element: &host_window::ActivityTextElement) -> bool {
-    element.kind == host_window::ActivityTextKind::Label
-        && element.image.is_some()
-        && !element.text.trim().is_empty()
-        && element.preference_key.is_none()
-}
-
-pub(super) fn host_center_y(element: &host_window::ActivityTextElement) -> i32 {
-    element
-        .y
-        .saturating_add(i32::try_from(element.height / 2).unwrap_or(0))
 }
 
 pub(super) fn active_activity_message(

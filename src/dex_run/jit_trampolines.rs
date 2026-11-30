@@ -522,8 +522,8 @@ pub(super) fn jit_seed_field_inline_cache(
     let mut cache = None;
     let _ = program
         .runtime
-        .borrow()
         .heap
+        .borrow()
         .instance_fields
         .object_field_cached(object_id, &signature, &mut cache);
     if cache.is_some() {
@@ -564,9 +564,8 @@ pub(super) extern "C" fn jit_rt_iget_int(
             if let Some(object_id) = env.frame.read_object_id(obj_reg) {
                 if let Some((ic_layout, ic_slot)) = program.field_inline_cache(dex, field_index) {
                     let hit = {
-                        let runtime = program.runtime.borrow();
+                        let runtime = program.runtime.heap.borrow();
                         match runtime
-                            .heap
                             .instance_fields
                             .object_field_if_layout(object_id, ic_layout, ic_slot)
                         {
@@ -656,8 +655,8 @@ pub(super) extern "C" fn jit_rt_aget(
             env.frame.read_object_id(array as u16),
             usize::try_from(index_i32),
         ) {
-            let runtime = env.handler.program.runtime.borrow();
-            if let Some(entry) = runtime.heap.array_entries.get_by_id(array_id) {
+            let runtime = env.handler.program.runtime.heap.borrow();
+            if let Some(entry) = runtime.array_entries.get_by_id(array_id) {
                 match entry {
                     RuntimeArray::Int(values) => {
                         if let Some(&val) = values.get(idx) {
@@ -781,8 +780,8 @@ pub(super) extern "C" fn jit_rt_aget_wide(
                 .handler
                 .program
                 .runtime
-                .borrow()
                 .heap
+                .borrow()
                 .array_entries
                 .read_long_by_id(array_id, idx)
             {
@@ -866,16 +865,14 @@ pub(super) extern "C" fn jit_rt_iget_object(
             if let Some(object_id) = env.frame.read_object_id(obj_reg) {
                 if let Some((ic_layout, ic_slot)) = program.field_inline_cache(dex, field_index) {
                     let fast = {
-                        let runtime = program.runtime.borrow();
+                        let runtime = program.runtime.heap.borrow();
                         match runtime
-                            .heap
                             .instance_fields
                             .object_field_tag_word_if_layout(object_id, ic_layout, ic_slot)
                         {
                             Some((FIELD_TAG_OBJECT, word)) => Some(Ok(Some(word))),
                             Some((FIELD_TAG_NULL, _)) => Some(Ok(None)),
                             _ => runtime
-                                .heap
                                 .instance_fields
                                 .object_field_if_layout(object_id, ic_layout, ic_slot)
                                 .map(Err),
@@ -967,8 +964,8 @@ pub(super) extern "C" fn jit_rt_iput_field(
                     };
                     if program
                         .runtime
-                        .borrow_mut()
                         .heap
+                        .borrow_mut()
                         .instance_fields
                         .set_object_field_if_layout(object_id, ic_layout, ic_slot, value)
                     {
@@ -1049,8 +1046,8 @@ pub(super) fn jit_static_field_class_initialized(
     };
     program
         .runtime
-        .borrow()
         .vm
+        .borrow()
         .initialized_classes
         .contains(&field.class_descriptor)
 }
@@ -1218,8 +1215,8 @@ pub(super) extern "C" fn jit_rt_instance_of(
                         if let Some(object_id) = env.frame.read_object_id(src_reg) {
                             if let Some(layout) = program
                                 .runtime
-                                .borrow()
                                 .heap
+                                .borrow()
                                 .instance_fields
                                 .object_layout(object_id)
                             {
@@ -1254,8 +1251,8 @@ pub(super) extern "C" fn jit_rt_instance_of(
                             .handler
                             .program
                             .runtime
-                            .borrow()
                             .heap
+                            .borrow()
                             .instance_fields
                             .object_layout(object_id)
                         {
@@ -1303,9 +1300,8 @@ pub(super) extern "C" fn jit_rt_iget_long(
             if let Some(object_id) = env.frame.read_object_id(obj_reg) {
                 if let Some((ic_layout, ic_slot)) = program.field_inline_cache(dex, field_index) {
                     let hit = {
-                        let runtime = program.runtime.borrow();
+                        let runtime = program.runtime.heap.borrow();
                         match runtime
-                            .heap
                             .instance_fields
                             .object_field_if_layout(object_id, ic_layout, ic_slot)
                         {
@@ -1385,8 +1381,8 @@ pub(super) extern "C" fn jit_rt_array_length(
                 .handler
                 .program
                 .runtime
-                .borrow()
                 .heap
+                .borrow()
                 .array_entries
                 .len_by_id(array_id)
                 .and_then(|len| i32::try_from(len).ok())
@@ -1446,8 +1442,8 @@ pub(super) extern "C" fn jit_rt_aput(
                     .handler
                     .program
                     .runtime
-                    .borrow_mut()
                     .heap
+                    .borrow_mut()
                     .array_entries
                     .set_int_by_id(array_id, idx, int_val)
                 {
@@ -1459,8 +1455,8 @@ pub(super) extern "C" fn jit_rt_aput(
                     .handler
                     .program
                     .runtime
-                    .borrow_mut()
                     .heap
+                    .borrow_mut()
                     .array_entries
                     .set_long_by_id(array_id, idx, long_val)
                 {
@@ -1472,8 +1468,8 @@ pub(super) extern "C" fn jit_rt_aput(
                     .handler
                     .program
                     .runtime
-                    .borrow_mut()
                     .heap
+                    .borrow_mut()
                     .array_entries
                     .set_object_id_by_id(array_id, idx, obj_id)
                 {
@@ -1485,8 +1481,8 @@ pub(super) extern "C" fn jit_rt_aput(
                     .handler
                     .program
                     .runtime
-                    .borrow_mut()
                     .heap
+                    .borrow_mut()
                     .array_entries
                     .set_null_by_id(array_id, idx)
                 {
@@ -1498,8 +1494,8 @@ pub(super) extern "C" fn jit_rt_aput(
                     .handler
                     .program
                     .runtime
-                    .borrow_mut()
                     .heap
+                    .borrow_mut()
                     .array_entries
                     .set_value_by_id(array_id, idx, value)
                 {
@@ -1558,8 +1554,8 @@ pub(super) extern "C" fn jit_rt_check_cast(
                         if let Some(object_id) = env.frame.read_object_id(register) {
                             if let Some(layout) = program
                                 .runtime
-                                .borrow()
                                 .heap
+                                .borrow()
                                 .instance_fields
                                 .object_layout(object_id)
                             {
@@ -1587,8 +1583,8 @@ pub(super) extern "C" fn jit_rt_check_cast(
                             .handler
                             .program
                             .runtime
-                            .borrow()
                             .heap
+                            .borrow()
                             .instance_fields
                             .object_layout(object_id)
                         {
@@ -2272,8 +2268,8 @@ pub(super) extern "C" fn jit_rt_invoke(
                 env.handler
                     .program
                     .runtime
-                    .borrow()
                     .heap
+                    .borrow()
                     .instance_fields
                     .object_layout(obj_id)
             });

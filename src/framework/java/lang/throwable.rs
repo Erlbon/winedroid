@@ -255,11 +255,7 @@ fn void_noop(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>
 
 fn throwable_init_message(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     if let Some(invocation) = call.invocation() {
-        if call
-            .program()
-            .initialize_throwable_message(invocation)
-            .is_none()
-        {
+        if call.vm().initialize_throwable_message(invocation).is_none() {
             return Ok(None);
         }
     }
@@ -271,7 +267,7 @@ fn throwable_init_message_and_cause(
 ) -> Result<Option<DexExecutionResult>> {
     if let Some(invocation) = call.invocation() {
         if call
-            .program()
+            .vm()
             .initialize_throwable_message_and_cause(invocation)
             .is_none()
         {
@@ -283,11 +279,7 @@ fn throwable_init_message_and_cause(
 
 fn throwable_init_cause(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     if let Some(invocation) = call.invocation() {
-        if call
-            .program()
-            .initialize_throwable_cause(invocation)
-            .is_none()
-        {
+        if call.vm().initialize_throwable_cause(invocation).is_none() {
             return Ok(None);
         }
     }
@@ -298,11 +290,7 @@ fn throwable_print_stack_trace(call: &mut FrameworkCall<'_>) -> Result<Option<De
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
-    if call
-        .program()
-        .throwable_print_stack_trace(invocation)
-        .is_none()
-    {
+    if call.vm().throwable_print_stack_trace(invocation).is_none() {
         return Ok(None);
     }
     Ok(Some(DexExecutionResult::Void))
@@ -313,7 +301,7 @@ fn throwable_set_cause(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecuti
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .throwable_init_cause(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -322,11 +310,7 @@ fn throwable_add_suppressed(call: &mut FrameworkCall<'_>) -> Result<Option<DexEx
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
-    if call
-        .program()
-        .throwable_add_suppressed(invocation)
-        .is_none()
-    {
+    if call.vm().throwable_add_suppressed(invocation).is_none() {
         return Ok(None);
     }
     Ok(Some(DexExecutionResult::Void))
@@ -337,7 +321,7 @@ fn throwable_get_suppressed(call: &mut FrameworkCall<'_>) -> Result<Option<DexEx
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .throwable_get_suppressed(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -345,7 +329,7 @@ fn throwable_get_suppressed(call: &mut FrameworkCall<'_>) -> Result<Option<DexEx
 fn throwable_get_stack_trace(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     // cite: libcore Throwable.java#getStackTrace
     Ok(Some(DexExecutionResult::Value(
-        call.program()
+        call.vm()
             .allocate_filled_array("[Ljava/lang/StackTraceElement;".to_owned(), Vec::new()),
     )))
 }

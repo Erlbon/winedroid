@@ -5814,20 +5814,6 @@ pub(in crate::dex_run) fn intrinsic_value_matches_type(
     }
 }
 
-pub(in crate::dex_run) fn read_long_argument(value: &DexValue) -> Option<i64> {
-    match value {
-        DexValue::Long(value) => Some(*value),
-        _ => None,
-    }
-}
-
-pub(in crate::dex_run) fn read_int_argument(value: &DexValue) -> Option<i32> {
-    match value {
-        DexValue::Int(value) => Some(*value),
-        _ => None,
-    }
-}
-
 pub(in crate::dex_run) fn parameter_word_index(code: &DexCodeItem, register: u16) -> Option<usize> {
     let first_parameter = code.registers_size.checked_sub(code.ins_size)?;
     if register < first_parameter {

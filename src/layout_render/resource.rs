@@ -576,35 +576,7 @@ pub fn activity_has_decor_action_bar_from_resources(
     snapshot: &DexViewSnapshot,
 ) -> bool {
     let theme = layout_theme_from_snapshot(snapshot);
-    let mut cache = LayoutResolutionCache::default();
-
-    let framework_default = snapshot.theme_styles.iter().find_map(|style| {
-        theme_parent_chain(resources, &theme, &mut cache, style.resource_id)
-            .into_iter()
-            .find_map(crate::android_framework::framework_theme_has_decor_action_bar)
-    });
-
-    let window_action_bar = theme_bool_attribute(resources, &theme, &mut cache, "windowActionBar")
-        .or(framework_default)
-        .unwrap_or(false);
-    let window_no_title =
-        theme_bool_attribute(resources, &theme, &mut cache, "windowNoTitle").unwrap_or(false);
-
-    window_action_bar && !window_no_title
-}
-
-fn theme_bool_attribute(
-    resources: &[u8],
-    theme: &LayoutTheme,
-    cache: &mut LayoutResolutionCache,
-    name: &str,
-) -> Option<bool> {
-    let attribute_id = layout_attr_resource_id_cached(resources, cache, name).ok()??;
-    match resolve_layout_theme_attribute_cached(resources, theme, cache, attribute_id)? {
-        resource_table::ResourcePrimitive::Boolean(value) => Some(value),
-        resource_table::ResourcePrimitive::Integer(value) => Some(value != 0),
-        _ => None,
-    }
+    crate::theme::theme_has_decor_action_bar(resources, &theme)
 }
 
 // cite: frameworks-base PhoneWindow.java#Window_windowBackground

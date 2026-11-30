@@ -1,6 +1,7 @@
 use crate::dex_interpreter::{DexExecutionResult, DexValue};
-use crate::dex_run::{java_primitives, java_text};
 use crate::error::Result;
+use crate::framework::java::lang::primitives_impl as java_primitives;
+use crate::framework::java::text::impls as java_text;
 use crate::framework::{
     FrameworkCall, FrameworkClassSpec, FrameworkNewInstanceKind, MethodSpec, ACC_ABSTRACT,
     ACC_FINAL, ACC_PUBLIC,
@@ -397,7 +398,7 @@ fn string_init_char_array_range(
         return Ok(None);
     };
     if call
-        .program()
+        .vm()
         .initialize_string_from_char_array(invocation)
         .is_none()
     {
@@ -411,7 +412,7 @@ fn string_init_char_array(call: &mut FrameworkCall<'_>) -> Result<Option<DexExec
         return Ok(None);
     };
     if call
-        .program()
+        .vm()
         .initialize_string_from_full_char_array(invocation)
         .is_none()
     {
@@ -425,7 +426,7 @@ fn string_to_string(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionR
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .string_text(&invocation.arguments[0])
         .map(|value| DexExecutionResult::Value(DexValue::String(std::rc::Rc::from(value)))))
 }
@@ -435,7 +436,7 @@ fn string_value_of_object(call: &mut FrameworkCall<'_>) -> Result<Option<DexExec
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .objects_to_string(invocation)
         .map(|value| DexExecutionResult::Value(DexValue::String(std::rc::Rc::from(value)))))
 }
@@ -477,7 +478,7 @@ fn string_format(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResu
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .string_format(invocation)
         .map(|value| DexExecutionResult::Value(DexValue::String(std::rc::Rc::from(value)))))
 }
@@ -487,7 +488,7 @@ fn string_equals(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResu
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .string_equals(invocation)
         .map(DexExecutionResult::Int))
 }
@@ -497,16 +498,10 @@ fn string_content_equals(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecu
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
-    let Some(this) = call
-        .program()
-        .char_sequence_full_text(&invocation.arguments[0])
-    else {
+    let Some(this) = call.vm().char_sequence_full_text(&invocation.arguments[0]) else {
         return Ok(None);
     };
-    let Some(other) = call
-        .program()
-        .char_sequence_full_text(&invocation.arguments[1])
-    else {
+    let Some(other) = call.vm().char_sequence_full_text(&invocation.arguments[1]) else {
         return Ok(Some(DexExecutionResult::Int(0)));
     };
     Ok(Some(DexExecutionResult::Int(i32::from(this == other))))
@@ -517,7 +512,7 @@ fn string_equals_ignore_case(call: &mut FrameworkCall<'_>) -> Result<Option<DexE
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .string_equals_ignore_case(invocation)
         .map(DexExecutionResult::Int))
 }
@@ -527,7 +522,7 @@ fn string_contains(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRe
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .string_contains(invocation)
         .map(DexExecutionResult::Int))
 }
@@ -539,7 +534,7 @@ fn string_compare_to_ignore_case(
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .string_compare_to_ignore_case(invocation)
         .map(DexExecutionResult::Int))
 }
@@ -549,7 +544,7 @@ fn string_starts_with(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutio
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .string_starts_with(invocation)
         .map(DexExecutionResult::Int))
 }
@@ -559,7 +554,7 @@ fn string_ends_with(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionR
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .string_ends_with(invocation)
         .map(DexExecutionResult::Int))
 }
@@ -569,7 +564,7 @@ fn string_length(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResu
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .string_length(invocation)
         .map(DexExecutionResult::Int))
 }
@@ -579,7 +574,7 @@ fn string_get_chars(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionR
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
-    if call.program().string_get_chars(invocation).is_none() {
+    if call.vm().string_get_chars(invocation).is_none() {
         return Ok(None);
     }
     Ok(Some(DexExecutionResult::Void))
@@ -590,7 +585,7 @@ fn string_hash_code(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionR
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .string_hash_code(invocation)
         .map(DexExecutionResult::Int))
 }
@@ -600,7 +595,7 @@ fn string_char_at(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRes
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .string_char_at(invocation)
         .map(DexExecutionResult::Int))
 }
@@ -610,7 +605,7 @@ fn string_is_empty(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRe
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .string_is_empty(invocation)
         .map(DexExecutionResult::Int))
 }
@@ -620,7 +615,7 @@ fn string_substring(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionR
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .string_substring(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -630,7 +625,7 @@ fn string_substring_range(call: &mut FrameworkCall<'_>) -> Result<Option<DexExec
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .string_substring_range(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -640,7 +635,7 @@ fn string_index_of(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRe
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .string_index_of(invocation)
         .map(DexExecutionResult::Int))
 }
@@ -650,7 +645,7 @@ fn string_index_of_code_point(call: &mut FrameworkCall<'_>) -> Result<Option<Dex
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .string_index_of_code_point(invocation)
         .map(DexExecutionResult::Int))
 }
@@ -662,7 +657,7 @@ fn string_last_index_of_code_point(
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .string_last_index_of_code_point(invocation)
         .map(DexExecutionResult::Int))
 }
@@ -672,7 +667,7 @@ fn string_last_index_of(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecut
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .string_last_index_of(invocation)
         .map(DexExecutionResult::Int))
 }
@@ -682,7 +677,7 @@ fn string_split(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResul
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .string_split(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -692,7 +687,7 @@ fn string_replace_chars(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecut
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .string_replace_chars(invocation)
         .map(|value| DexExecutionResult::Value(DexValue::String(std::rc::Rc::from(value)))))
 }
@@ -702,7 +697,7 @@ fn string_concat(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResu
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .string_concat(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -712,7 +707,7 @@ fn string_to_lower_case_locale(call: &mut FrameworkCall<'_>) -> Result<Option<De
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .string_to_lower_case_locale(invocation)
         .map(|value| DexExecutionResult::Value(DexValue::String(std::rc::Rc::from(value)))))
 }
@@ -722,7 +717,7 @@ fn string_to_upper_case_locale(call: &mut FrameworkCall<'_>) -> Result<Option<De
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .string_to_upper_case_locale(invocation)
         .map(|value| DexExecutionResult::Value(DexValue::String(std::rc::Rc::from(value)))))
 }
@@ -733,7 +728,7 @@ fn string_to_lower_case(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecut
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .string_text(&invocation.arguments[0])
         .map(|value| {
             DexExecutionResult::Value(DexValue::String(std::rc::Rc::from(value.to_lowercase())))
@@ -746,7 +741,7 @@ fn string_to_upper_case(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecut
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .string_text(&invocation.arguments[0])
         .map(|value| {
             DexExecutionResult::Value(DexValue::String(std::rc::Rc::from(value.to_uppercase())))
@@ -758,7 +753,7 @@ fn string_sub_sequence(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecuti
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .char_sequence_sub_sequence(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -767,11 +762,7 @@ fn sb_init(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
-    if call
-        .program()
-        .initialize_string_builder(invocation)
-        .is_none()
-    {
+    if call.vm().initialize_string_builder(invocation).is_none() {
         return Ok(None);
     }
     Ok(Some(DexExecutionResult::Void))
@@ -784,11 +775,7 @@ fn sb_init_capacity(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionR
     if java_text::string_builder_capacity_constructor(invocation).is_none() {
         return Ok(None);
     }
-    if call
-        .program()
-        .initialize_string_builder(invocation)
-        .is_none()
-    {
+    if call.vm().initialize_string_builder(invocation).is_none() {
         return Ok(None);
     }
     Ok(Some(DexExecutionResult::Void))
@@ -799,7 +786,7 @@ fn sb_append(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>>
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .append_string_builder(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -809,7 +796,7 @@ fn sb_append_char_sequence(call: &mut FrameworkCall<'_>) -> Result<Option<DexExe
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .append_string_builder_char_sequence(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -819,7 +806,7 @@ fn sb_append_float(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRe
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .append_string_builder_float(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -830,7 +817,7 @@ fn sb_append_long(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRes
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .append_string_builder_long(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -842,7 +829,7 @@ fn sb_append_char_sequence_range(
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .append_string_builder_char_sequence_range(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -852,7 +839,7 @@ fn sb_append_char(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRes
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .append_string_builder_char(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -863,7 +850,7 @@ fn sb_append_char_array_range(call: &mut FrameworkCall<'_>) -> Result<Option<Dex
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .append_string_builder_char_array_range(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -873,7 +860,7 @@ fn sb_append_code_point(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecut
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .append_string_builder_code_point(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -883,7 +870,7 @@ fn sb_append_boolean(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecution
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .append_string_builder_boolean(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -893,7 +880,7 @@ fn sb_insert_char(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRes
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .insert_string_builder_char(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -903,7 +890,7 @@ fn sb_reverse(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .reverse_string_builder(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -913,7 +900,7 @@ fn sb_to_string(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResul
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .string_builder_to_string(invocation)
         .map(|value| DexExecutionResult::Value(DexValue::String(std::rc::Rc::from(value)))))
 }
@@ -923,7 +910,7 @@ fn sb_length(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>>
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .string_builder_length(invocation)
         .map(DexExecutionResult::Int))
 }

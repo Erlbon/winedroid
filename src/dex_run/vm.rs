@@ -1,18 +1,10 @@
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
-use crate::dex::{DexClassDef, DexCodeItem, DexEncodedMethod, DexFieldId, DexMethodId};
+use crate::dex::{DexCodeItem, DexFieldId, DexMethodId};
 use crate::dex_interpreter::DexValue;
+pub(in crate::dex_run) use crate::framework::vm::{LoadedClass, ResolvedMethod};
 use crate::resource_table::{ResourceFile, ResourceValue};
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct ResolvedMethod {
-    pub(super) dex_file_index: usize,
-    pub(super) dex_file_name: String,
-    pub(super) class_descriptor: String,
-    pub(super) encoded_method: DexEncodedMethod,
-    pub(super) method: DexMethodId,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum MethodIntrinsic {
@@ -300,12 +292,6 @@ pub(super) enum IntrinsicFieldValueType {
     Long,
     Float,
     Object,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct LoadedClass {
-    pub(super) dex_file_index: usize,
-    pub(super) class_def: DexClassDef,
 }
 
 // cite: art class_linker.cc#LinkFields

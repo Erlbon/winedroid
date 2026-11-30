@@ -122,9 +122,6 @@ enum ActivityRuntimeCommand {
         view_id: i32,
         response: mpsc::Sender<Result<Option<String>>>,
     },
-    PreferenceSnapshot {
-        response: mpsc::Sender<Result<Vec<dex_run::DexPreferenceSnapshot>>>,
-    },
     Shutdown,
 }
 
@@ -388,12 +385,6 @@ impl ActivityRuntimeWorker {
     pub(crate) fn view_text(&self, view_id: i32) -> Result<Option<String>> {
         let (response, receiver) = mpsc::channel();
         self.send(ActivityRuntimeCommand::ViewText { view_id, response })?;
-        receive_activity_runtime_response(receiver)
-    }
-
-    pub(crate) fn preference_snapshot(&self) -> Result<Vec<dex_run::DexPreferenceSnapshot>> {
-        let (response, receiver) = mpsc::channel();
-        self.send(ActivityRuntimeCommand::PreferenceSnapshot { response })?;
         receive_activity_runtime_response(receiver)
     }
 
@@ -672,9 +663,6 @@ fn run_activity_runtime_worker(
             }
             ActivityRuntimeCommand::ViewText { view_id, response } => {
                 send_activity_runtime_response(response, runtime.view_text(view_id));
-            }
-            ActivityRuntimeCommand::PreferenceSnapshot { response } => {
-                send_activity_runtime_response(response, Ok(runtime.preference_snapshot()));
             }
             ActivityRuntimeCommand::Shutdown => return,
         }

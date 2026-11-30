@@ -189,7 +189,7 @@ fn init_for_class(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRes
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .initialize_intent_for_class(invocation)
         .map(|()| DexExecutionResult::Void))
 }
@@ -199,7 +199,7 @@ fn init_for_action(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRe
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .initialize_intent_for_action(invocation)
         .map(|()| DexExecutionResult::Void))
 }
@@ -209,29 +209,45 @@ fn init_for_action_and_uri(call: &mut FrameworkCall<'_>) -> Result<Option<DexExe
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .initialize_intent_for_action_and_uri(invocation)
         .map(|()| DexExecutionResult::Void))
 }
 
 fn put_extra(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    let Some(invocation) = call.invocation() else {
+    let Some(args) = call.args() else {
         return Ok(None);
     };
-    Ok(call
-        .program()
-        .put_intent_extra(invocation)
-        .map(DexExecutionResult::Value))
+    if args.len() != 3 {
+        return Ok(None);
+    }
+    let intent = args[0].clone();
+    let DexValue::String(name) = &args[1] else {
+        return Ok(None);
+    };
+    let key = (call.value_identity_key(&intent), name.to_string());
+    call.app_mut().intent_extras.insert(key, args[2].clone());
+    Ok(Some(DexExecutionResult::Value(intent)))
 }
 
 fn get_extra(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    let Some(invocation) = call.invocation() else {
+    let Some(args) = call.args() else {
         return Ok(None);
     };
-    Ok(call
-        .program()
-        .get_intent_extra(invocation)
-        .map(DexExecutionResult::Value))
+    if args.len() != 2 {
+        return Ok(None);
+    }
+    let DexValue::String(name) = &args[1] else {
+        return Ok(None);
+    };
+    let key = (call.value_identity_key(&args[0]), name.to_string());
+    let value = call
+        .app()
+        .intent_extras
+        .get(&key)
+        .cloned()
+        .unwrap_or(DexValue::Null);
+    Ok(Some(DexExecutionResult::Value(value)))
 }
 
 fn get_data(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
@@ -239,7 +255,7 @@ fn get_data(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> 
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .intent_data(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -249,7 +265,7 @@ fn set_data(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> 
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .set_intent_data(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -259,7 +275,7 @@ fn set_action(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .set_intent_action(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -269,7 +285,7 @@ fn get_action(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .intent_action(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -279,7 +295,7 @@ fn set_data_and_type(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecution
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .set_intent_data_and_type(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -309,7 +325,7 @@ fn filter_add_action(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecution
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .add_intent_filter_action(invocation)
         .map(|()| DexExecutionResult::Void))
 }
@@ -319,7 +335,7 @@ fn filter_count_actions(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecut
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .intent_filter_action_count(invocation)
         .map(DexExecutionResult::Int))
 }

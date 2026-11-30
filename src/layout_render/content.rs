@@ -613,17 +613,7 @@ pub(crate) fn complex_dimension_to_px(value: u32) -> i32 {
 }
 
 pub(crate) fn complex_to_float(value: u32) -> f32 {
-    const RADIX_MULTIPLIERS: [f32; 4] = [
-        1.0 / 256.0,
-        1.0 / 32_768.0,
-        1.0 / 8_388_608.0,
-        1.0 / 2_147_483_648.0,
-    ];
-
-    let mantissa = (value & 0xffff_ff00) as i32;
-    let radix = ((value >> 4) & 0x03) as usize;
-
-    mantissa as f32 * RADIX_MULTIPLIERS[radix]
+    crate::resource_table::complex_to_float(value)
 }
 
 pub(crate) fn first_start_element_name(events: &[XmlEvent]) -> Option<&str> {

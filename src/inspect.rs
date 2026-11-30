@@ -8,6 +8,7 @@ use crate::elf::{self, ElfSummary};
 use crate::error::{Result, WinedroidError};
 use crate::manifest::{self, AndroidManifest};
 use crate::native_deps::NativeDependencyPlan;
+pub use crate::native_deps::NativeLibrary;
 use crate::native_runtime::NativeRuntimePlan;
 use crate::resource_table::{self, ResourceFile, ResourceTableSummary};
 use crate::trace;
@@ -50,44 +51,6 @@ pub struct DexFileMetadata {
 struct ResourceTableInspection {
     summary: ResourceTableSummary,
     files: Vec<ResourceFile>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NativeLibrary {
-    abi: String,
-    name: String,
-    compressed_size: u64,
-    uncompressed_size: u64,
-    elf: ElfSummary,
-}
-
-impl NativeLibrary {
-    pub fn abi(&self) -> &str {
-        &self.abi
-    }
-
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-
-    pub fn apk_path(&self) -> String {
-        format!("lib/{}/{}", self.abi, self.name)
-    }
-
-    pub fn needed_libraries(&self) -> &[String] {
-        &self.elf.needed_libraries
-    }
-
-    #[cfg(test)]
-    pub(crate) fn for_test(abi: &str, name: &str, elf: ElfSummary) -> Self {
-        Self {
-            abi: abi.to_owned(),
-            name: name.to_owned(),
-            compressed_size: 0,
-            uncompressed_size: 0,
-            elf,
-        }
-    }
 }
 
 pub fn inspect_apk(path: &Path) -> Result<InspectionReport> {

@@ -148,7 +148,7 @@ fn init(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .initialize_handler(invocation)
         .map(|()| DexExecutionResult::Void))
 }
@@ -158,7 +158,7 @@ fn create_async(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResul
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .create_async_handler(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -168,7 +168,7 @@ fn post(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .post_handler_runnable(invocation)
         .map(|()| DexExecutionResult::Int(1)))
 }
@@ -178,7 +178,7 @@ fn post_delayed(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResul
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .post_delayed_handler_runnable(invocation)
         .map(|()| DexExecutionResult::Int(1)))
 }
@@ -188,7 +188,7 @@ fn post_at_front(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResu
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .post_handler_runnable_at_front(invocation)
         .map(|()| DexExecutionResult::Int(1)))
 }
@@ -198,7 +198,7 @@ fn remove_callbacks(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionR
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .remove_handler_callbacks(invocation)
         .map(|()| DexExecutionResult::Void))
 }
@@ -208,7 +208,7 @@ fn obtain_message(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRes
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .handler_obtain_message(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -218,7 +218,7 @@ fn get_looper(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .handler_looper(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -237,6 +237,6 @@ fn get_thread(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult
 
 fn uptime_millis(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     Ok(Some(DexExecutionResult::Value(DexValue::Long(
-        call.program().main_thread_uptime_millis(),
+        call.vm().main_thread_uptime_millis(),
     ))))
 }

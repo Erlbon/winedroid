@@ -359,8 +359,14 @@ fn builtin_layout_inflater_from_returns_bootstrap_reference() {
         Some(DexExecutionResult::Value(content_parent))
     );
     // cite: frameworks-base ViewGroup.java#addView
-    assert_eq!(program.view_snapshot().inflated_layouts, vec![2131624227]);
-    assert_eq!(program.view_snapshot().content_layouts, vec![2131624227]);
+    assert_eq!(
+        program.fw().view_snapshot().inflated_layouts,
+        vec![2131624227]
+    );
+    assert_eq!(
+        program.fw().view_snapshot().content_layouts,
+        vec![2131624227]
+    );
 }
 
 #[test]
@@ -426,6 +432,7 @@ fn frameworks_layout_inflater_initializes_non_root_xml_children() {
     ];
 
     program
+        .fw()
         .register_layout_events(
             layout_id,
             events,
@@ -502,6 +509,7 @@ fn frameworks_layout_inflater_positions_attribute_set_for_each_child_constructor
     ];
 
     program
+        .fw()
         .register_layout_events(
             layout_id,
             events,
@@ -546,6 +554,7 @@ fn frameworks_layout_inflater_rejects_dex_view_without_required_constructor() {
     let attrs = xml_resource_parser_reference(42);
 
     let error = program
+        .fw()
         .initialize_inflated_layout_root(&child, &attrs, 0)
         .expect_err("DEX view without the XML constructor should fail inflation");
 

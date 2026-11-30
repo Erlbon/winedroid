@@ -995,7 +995,7 @@ fn empty_iterator() -> DexValue {
 
 fn iterator_has_next(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     Ok(call
-        .program()
+        .vm()
         .iterator_has_next(call.invocation())
         .map(DexExecutionResult::Int))
 }
@@ -1005,14 +1005,14 @@ fn iterator_next(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResu
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .iterator_next(invocation)
         .map(DexExecutionResult::Value))
 }
 
 fn iterator_has_previous(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     Ok(call
-        .program()
+        .vm()
         .iterator_has_previous(call.invocation())
         .map(DexExecutionResult::Int))
 }
@@ -1022,7 +1022,7 @@ fn iterator_previous(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecution
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .iterator_previous(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -1031,7 +1031,7 @@ fn iterator_remove(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRe
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
-    if call.program().iterator_remove(invocation).is_none() {
+    if call.vm().iterator_remove(invocation).is_none() {
         return Ok(None);
     }
     Ok(Some(DexExecutionResult::Void))
@@ -1041,7 +1041,7 @@ fn collection_add(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRes
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
-    if call.program().add_collection_value(invocation).is_none() {
+    if call.vm().add_collection_value(invocation).is_none() {
         return Ok(None);
     }
     Ok(Some(DexExecutionResult::Int(1)))
@@ -1049,7 +1049,7 @@ fn collection_add(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRes
 
 fn collection_is_empty(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     Ok(call
-        .program()
+        .vm()
         .collection_is_empty(call.invocation())
         .map(DexExecutionResult::Int))
 }
@@ -1060,9 +1060,9 @@ fn collection_iterator(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecuti
         return Ok(Some(DexExecutionResult::Value(empty_iterator())));
     };
     Ok(call
-        .program()
+        .vm()
         .collection_iterator(&invocation.arguments[0])
-        .or_else(|| call.program().abstract_list_snapshot_iterator(invocation))
+        .or_else(|| call.vm().abstract_list_snapshot_iterator(invocation))
         .map(DexExecutionResult::Value))
 }
 
@@ -1071,7 +1071,7 @@ fn collection_remove(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecution
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .remove_collection_value(invocation)
         .map(DexExecutionResult::Int))
 }
@@ -1081,7 +1081,7 @@ fn collection_remove_all(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecu
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .remove_all_collection_values(invocation)
         .map(DexExecutionResult::Int))
 }
@@ -1092,7 +1092,7 @@ fn collection_retain_all(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecu
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .retain_all_collection_values(invocation)
         .map(DexExecutionResult::Int))
 }
@@ -1102,7 +1102,7 @@ fn collection_to_array(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecuti
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .array_list_to_array(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -1111,7 +1111,7 @@ fn init_empty_list(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRe
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
-    if call.program().initialize_empty_list(invocation).is_none() {
+    if call.vm().initialize_empty_list(invocation).is_none() {
         return Ok(None);
     }
     Ok(Some(DexExecutionResult::Void))
@@ -1124,7 +1124,7 @@ fn init_array_list_from_collection(
         return Ok(None);
     };
     if call
-        .program()
+        .vm()
         .initialize_array_list_from_collection(invocation)
         .is_none()
     {
@@ -1139,9 +1139,9 @@ fn list_or_snapshot_iterator(call: &mut FrameworkCall<'_>) -> Result<Option<DexE
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .list_iterator(invocation)
-        .or_else(|| call.program().abstract_list_snapshot_iterator(invocation))
+        .or_else(|| call.vm().abstract_list_snapshot_iterator(invocation))
         .map(DexExecutionResult::Value))
 }
 
@@ -1150,7 +1150,7 @@ fn list_iterator(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResu
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .list_iterator(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -1160,35 +1160,35 @@ fn list_iterator_at(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionR
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .list_iterator_at(invocation)
         .map(DexExecutionResult::Value))
 }
 
 fn list_size(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     Ok(call
-        .program()
+        .vm()
         .list_size(call.invocation())
         .map(DexExecutionResult::Int))
 }
 
 fn list_is_empty(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     Ok(call
-        .program()
+        .vm()
         .list_is_empty(call.invocation())
         .map(DexExecutionResult::Int))
 }
 
 fn concrete_list_size(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     Ok(call
-        .program()
+        .vm()
         .concrete_list_size(call.invocation())
         .map(DexExecutionResult::Int))
 }
 
 fn concrete_list_is_empty(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     Ok(call
-        .program()
+        .vm()
         .concrete_list_is_empty(call.invocation())
         .map(DexExecutionResult::Int))
 }
@@ -1198,7 +1198,7 @@ fn list_get(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> 
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .read_array_list_value(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -1208,7 +1208,7 @@ fn list_set(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> 
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .set_array_list_value(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -1218,7 +1218,7 @@ fn list_contains(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResu
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .list_contains(invocation)
         .map(DexExecutionResult::Int))
 }
@@ -1227,7 +1227,7 @@ fn list_add(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> 
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
-    if call.program().add_array_list_value(invocation).is_none() {
+    if call.vm().add_array_list_value(invocation).is_none() {
         return Ok(None);
     }
     Ok(Some(DexExecutionResult::Int(1)))
@@ -1237,7 +1237,7 @@ fn list_add_at(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
-    if call.program().add_array_list_value_at(invocation).is_none() {
+    if call.vm().add_array_list_value_at(invocation).is_none() {
         return Ok(None);
     }
     Ok(Some(DexExecutionResult::Void))
@@ -1248,7 +1248,7 @@ fn list_sub_list(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResu
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .array_list_sub_list(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -1258,7 +1258,7 @@ fn list_index_of(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResu
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .list_index_of(invocation)
         .map(DexExecutionResult::Int))
 }
@@ -1269,7 +1269,7 @@ fn list_last_index_of(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutio
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .list_last_index_of(invocation)
         .map(DexExecutionResult::Int))
 }
@@ -1279,7 +1279,7 @@ fn list_remove_at(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRes
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .remove_array_list_value(invocation)
         .map(DexExecutionResult::Value))
 }
@@ -1288,7 +1288,7 @@ fn list_clear(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
-    if call.program().clear_list(invocation).is_none() {
+    if call.vm().clear_list(invocation).is_none() {
         return Ok(None);
     }
     Ok(Some(DexExecutionResult::Void))
@@ -1296,7 +1296,7 @@ fn list_clear(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>
 
 fn init_empty_set(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     if let Some(invocation) = call.invocation() {
-        if call.program().initialize_empty_set(invocation).is_none() {
+        if call.vm().initialize_empty_set(invocation).is_none() {
             return Ok(None);
         }
     }
@@ -1308,7 +1308,7 @@ fn init_empty_set_with_capacity(
 ) -> Result<Option<DexExecutionResult>> {
     if let Some(invocation) = call.invocation() {
         if call
-            .program()
+            .vm()
             .initialize_empty_set_with_capacity(invocation)
             .is_none()
         {
@@ -1320,7 +1320,7 @@ fn init_empty_set_with_capacity(
 
 fn init_tree_set(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     if let Some(invocation) = call.invocation() {
-        if call.program().initialize_tree_set(invocation).is_none() {
+        if call.vm().initialize_tree_set(invocation).is_none() {
             return Ok(None);
         }
     }
@@ -1332,28 +1332,28 @@ fn tree_set_first(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRes
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .tree_set_first(invocation)
         .map(DexExecutionResult::Value))
 }
 
 fn set_iterator(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     Ok(call
-        .program()
+        .vm()
         .set_iterator(call.invocation())
         .map(DexExecutionResult::Value))
 }
 
 fn set_size(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     Ok(call
-        .program()
+        .vm()
         .set_size(call.invocation())
         .map(DexExecutionResult::Int))
 }
 
 fn set_is_empty(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     Ok(call
-        .program()
+        .vm()
         .set_size(call.invocation())
         .map(|size| DexExecutionResult::Int(i32::from(size == 0))))
 }
@@ -1363,7 +1363,7 @@ fn set_add(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .add_set_value(invocation)
         .map(DexExecutionResult::Int))
 }
@@ -1373,7 +1373,7 @@ fn set_add_all(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .java_add_all_set_values(invocation, 0)
         .ok()
         .map(DexExecutionResult::Int))
@@ -1384,12 +1384,7 @@ fn array_deque_offer_last(call: &mut FrameworkCall<'_>) -> Result<Option<DexExec
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
-    let Some(()) = call
-        .program()
-        .array_deque_add_last(invocation)
-        .ok()
-        .flatten()
-    else {
+    let Some(()) = call.vm().array_deque_add_last(invocation).ok().flatten() else {
         return Ok(None);
     };
     Ok(Some(DexExecutionResult::Int(1)))
@@ -1400,12 +1395,7 @@ fn array_deque_add_last(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecut
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
-    let Some(()) = call
-        .program()
-        .array_deque_add_last(invocation)
-        .ok()
-        .flatten()
-    else {
+    let Some(()) = call.vm().array_deque_add_last(invocation).ok().flatten() else {
         return Ok(None);
     };
     Ok(Some(DexExecutionResult::Void))
@@ -1413,11 +1403,7 @@ fn array_deque_add_last(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecut
 
 fn init_priority_queue(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     if let Some(invocation) = call.invocation() {
-        if call
-            .program()
-            .initialize_priority_queue(invocation)
-            .is_none()
-        {
+        if call.vm().initialize_priority_queue(invocation).is_none() {
             return Ok(None);
         }
     }
@@ -1429,7 +1415,7 @@ fn priority_queue_add(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutio
         return Ok(None);
     };
     Ok(call
-        .program()
+        .vm()
         .priority_queue_add(invocation)
         .map(DexExecutionResult::Int))
 }
@@ -1439,7 +1425,7 @@ fn priority_queue_iterator(call: &mut FrameworkCall<'_>) -> Result<Option<DexExe
         return Ok(Some(DexExecutionResult::Value(empty_iterator())));
     };
     Ok(call
-        .program()
+        .vm()
         .collection_iterator(&invocation.arguments[0])
         .map(DexExecutionResult::Value))
 }

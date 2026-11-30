@@ -166,135 +166,187 @@ Rule 8 — When to migrate old clusters:
      focused single-package cleanup PRs (one package at a time).
 
 ===============================================================================
-CHECKLIST — MARK ITEMS [x] AS EACH COMMIT LANDS AND PASSES VALIDATION
+GAMEPLAN CHECKLIST — MARK ITEMS [x] AS EACH COMMIT LANDS AND PASSES VALIDATION
 ===============================================================================
 
-PHASE 0: SAFETY NET (Multi-step + Relaunch Journeys & JIT Differential Gate)
-----------------------------------------------------------------------------
-[x] 0.1  Audit all 5 benchmark APKs in scripts/validate.sh and check which
-         existing journeys live under tests/journeys/
-[x] 0.2  Create checked-in multi-step + relaunch journey for Weather Overview
-         under tests/journeys/app.weatheroverview/ (switch to Fahrenheit,
-         relaunch same prefix, assert Fahrenheit persists)
-[x] 0.3  Create checked-in multi-step + relaunch journey for Open Calculator
-         under tests/journeys/com.darkempire78.opencalculator/ (math, menu,
-         About + back, Settings, persistence across relaunch)
-[x] 0.4  Create checked-in multi-step + relaunch journey for Currency
-         under tests/journeys/org.billthefarmer.currency/ (Help + back, add
-         BRL, select BRL, relaunch same prefix, assert BRL remains active)
-[x] 0.5  Create checked-in multi-step + relaunch journey for Meditation Timer
-         under tests/journeys/com.exner.tools.meditationtimer/ (open entry,
-         start/stop timer, create new timer, relaunch same prefix, verify
-         persisted timer)
-[x] 0.6  Create checked-in multi-step + relaunch journey for Candle
-         under tests/journeys/com.elasticrock.candle/ (open settings, drag
-         color sliders, verify color change, relaunch persistence check)
-[x] 0.7  Wire scripts/validate.sh to drive the checked-in tests/journeys/
-         files (remove duplicated inline shell scripts)
-[x] 0.8  Measure wall-clock time of running all 5 journeys under default JIT
-         AND under WD_CGDIFF=1; wire WD_CGDIFF=1 into validate.sh (or a
-         documented --cgdiff / validate_jit.sh gate if too slow for every edit)
-[x] 0.9  Add unit/contract tests locking down bootstrap hierarchy, reflection,
-         and dex3oat_bridge is_bootstrap_class_descriptor behavior before
-         structural moves
+Previous Phases 0-3 established the FrameworkRegistry skeleton, clean VM core
+modules (src/jit.rs, src/dex3oat/, src/dex_interpreter.rs), and clean host
+storage primitives (capability_fs, capability_sqlite, guest_filesystem).
+However, audit revealed that src/framework/ is still a 77.6% forwarding facade
+via FrameworkCall::program(), one RefCell<DexRuntimeState> couples every layer,
+several modules have wrong-domain imposters and 8 circular dependencies, and
+host_window/launch/skia_renderer duplicate UI projection & APK parsing.
 
-PHASE 1: DECOUPLE THE VM CORE (Mechanical Moves, Zero Behavior Change)
-----------------------------------------------------------------------
-[x] 1.1  Extract JIT trampolines (src/dex_run.rs L4747-L7246: JitInvokeCache,
-         JitObjectEnv, JitDirectEnv, extern "C" fn jit_*) into
-         src/dex_run/jit_trampolines.rs; verify with validate.sh + WD_CGDIFF=1
-[x] 1.2  Extract bytecode-pattern MethodIntrinsic executors & detectors
-         (src/dex_run.rs L7247-L12004 and L13266-L20010) into
-         src/dex_run/intrinsics/ (mod.rs, exec.rs, detect.rs); verify with
-         validate.sh + WD_CGDIFF=1
-[x] 1.3  Remove CANVAS_BITMAP_FIELD_SIGNATURE hook from DexRuntimeState::set_field
-         (src/dex_run/runtime.rs L243) and record bitmap_canvas_owners in
-         Canvas.<init>(Bitmap) / Canvas.setBitmap(Bitmap); verify tests + validate.sh
-[x] 1.4  Remove preference_group_owners / has_preference_group_children /
-         iter_preference_group_objects from InstanceFieldStore
-         (src/dex_run/runtime.rs L2151-L3195) and track preference groups in
-         framework app state; verify tests + validate.sh
-[x] 1.5  Split DexRuntimeState's 145 fields mechanically into:
-           - VmHeap (src/dex_run/vm_heap.rs): next_object_id, instance_fields,
-             reference_fields, static_fields, array_entries, enum_values,
-             bootstrap_field_owners, unsafe_field_offsets, annotation_elements
-           - VmState (src/dex_run/vm_state.rs): class init, threads, looper,
-             handler/choreographer queues, parked threads
-           - FrameworkState (8 coarse domain structs: text, collections,
-             graphics, view, app, resources, storage, io_net)
-         Verify with validate.sh + WD_CGDIFF=1
+The remaining cleanup is ordered into 3 phases by performance risk:
+  - Phase 1: Zero runtime perf cost (compiles to the same machine code)
+  - Phase 2: Structural fixes that also make runtime measurably faster
+  - Phase 3: Perf-sensitive hot-path cleanup (measure target/release before/after)
 
-PHASE 2: TOP-LEVEL src/framework/ BOUNDARY + REGISTRY + PILOT MIGRATION
------------------------------------------------------------------------
-[x] 2.1  Create src/framework/mod.rs defining FrameworkClassSpec, MethodSpec,
-         StaticFieldSpec, InstanceFieldSpec, StaticFieldValue, and global
-         OnceLock<FrameworkRegistry> with O(1) class/method/field lookup
-[x] 2.2  Create src/framework/call.rs defining narrow pub(crate) FrameworkCall<'a>
-         bridge (args, alloc, read/write fields & arrays, throw, reentrant
-         invoke_*, typed FrameworkState domain accessors, display/resource info)
-         and src/framework/state.rs owning FrameworkState's 8 domain structs
-[x] 2.3  Wire FrameworkRegistry::global() ahead of legacy fallbacks in:
-           - src/dex_run/bootstrap.rs
-           - src/dex_run/bootstrap_fields.rs
-           - src/dex_run/invocation.rs (unified reentrant dispatch)
-           - src/dex_run/builtins.rs (hierarchy walk)
-           - src/dex_run/dex3oat_bridge.rs (single source of truth for bootstrap classes)
-[x] 2.4  Add automated invariant tests in src/framework/mod.rs:
-           - No duplicate class / method / field registrations
-           - Zero overlap between FrameworkRegistry and legacy bootstrap.rs /
-             bootstrap_fields.rs / migrated builtins
-           - Every declared superclass & interface resolves to a valid descriptor
-[x] 2.5  Pilot migration — migrate android/text/* end-to-end into
-         src/framework/android/text/ (reading AOSP headers from ~/Dev/android-ref
-         for every class and citing each file/anchor):
-           - spanned.rs            (Spanned, Spannable, Editable, SPAN_* constants)
-           - spannable_string.rs   (SpannableString extends SpannableStringInternal
-                                    implements CharSequence, GetChars, Spannable)
-           - text_paint.rs         (TextPaint extends Paint + real AOSP fields)
-           - layout.rs             (Layout, Layout$Alignment)
-           - boring_layout.rs      (BoringLayout extends Layout, BoringLayout$Metrics)
-           - static_layout.rs      (StaticLayout extends Layout, StaticLayout$Builder)
-           - html.rs               (Html)
-           - text_utils.rs         (TextUtils, TextUtils$TruncateAt)
-           - style/*.rs            (CharacterStyle, MetricAffectingSpan,
-                                    ReplacementSpan, ForegroundColorSpan,
-                                    BackgroundColorSpan)
-           - method/movement_method.rs (MovementMethod, Link/Scrolling/ArrowKey)
-         Delete all migrated entries from bootstrap.rs, bootstrap_fields.rs,
-         builtins/android_text_image.rs, and java_text.rs.
-         Verify full android_text_image test suite + validate.sh + WD_CGDIFF=1.
-[x] 2.6  Review FrameworkCall ergonomics after the android/text/* pilot and
-         polish any rough edges before opening Phase 3.
+Every commit must be small, bisectable, and pass scripts/validate.sh (plus
+WD_CGDIFF=1 for any VM/JIT/dispatch/builtin change).
 
-PHASE 3: ONGOING DISCIPLINE & OPPORTUNISTIC MIGRATION QUEUE
------------------------------------------------------------
-(Do NOT big-bang these — migrate each cluster when touched or in small PRs)
-[x] 3.1  Migrate android/graphics/* (Paint, Canvas, Matrix, Path, Rect, RectF,
-         Point, Bitmap, Typeface, RenderNode, text/LineBreakConfig) -> retire
-         builtins/android_text_image.rs
-[x] 3.2  Migrate storage cluster: android/database/* (Cursor, AbstractCursor,
-         AbstractWindowedCursor, SQLiteCursor, SQLiteDatabase, SQLiteOpenHelper,
-         SQLiteProgram, SQLiteStatement, ContentValues) + SharedPreferences
-[x] 3.3  Migrate android/view/* + android/widget/* (retired android_layout_menu.rs,
-         android_widget_adapters.rs, android_view_core.rs, view_widget.rs; moved
-         reentrant View.measure, View.performClick, TextView.setText,
-         LayoutInflater.inflate, MenuItem.onMenuItemClick out of invocation.rs)
-[x] 3.4  Migrate android/app/* + android/content/* + android/os/* (Activity,
-         Application, Dialog, Context, Intent, Bundle, Handler, Looper, Build;
-         android/net/* migrated & builtins/android_net.rs retired)
-         and move reentrant Activity.runOnUiThread / Dialog.show / startActivity
-         out of invocation.rs
-[x] 3.5  Migrate java/lang/*, java/util/*, java/io/*, java/net/*, java/math/*,
-         java/text/*, java/time/*, java/nio/*, org/json/*, org/xml/*, sun/*
-         (retired all remaining java/org legacy builtin files; moved reentrant
-         Class.forName/Class.newInstance/Constructor.newInstance/File.listFiles/
-         Executor.execute/FutureTask.get out of invocation.rs; moved core
-         static fields & java.time enums out of bootstrap_fields.rs)
-[x] 3.6  Audit fast_builtins.rs against profiles: keep only measured hot
-         primitives; add contract tests verifying parity with FrameworkRegistry
-[x] 3.7  Retire empty legacy files in src/dex_run/builtins/, bootstrap.rs,
-         bootstrap_fields.rs once all real classes have moved to src/framework/
-         (all legacy_bootstrap_* tables retired from bootstrap.rs; DisplayMetrics,
-         PackageInfo, ActivityInfo, ClipboardManager, DecorView, Parcelable
-         migrated to src/framework/; third_party_runtime.rs quarantined for
-         obfuscated R8/GMS/Firebase stubs only; dead legacy helpers removed)
+-------------------------------------------------------------------------------
+PHASE 1: ZERO-PERF-COST STRUCTURAL & BOUNDARY FIXES
+(Compiles to the same machine code; makes parallel UI vs DEX/Storage work safe)
+-------------------------------------------------------------------------------
+
+1A. Data Structures & Domain State Isolation (Fix Data Structures First)
+[x] 1.1  Split the single RefCell<DexRuntimeState> (src/dex_run.rs:465) into
+         independent per-domain RefCells (VmHeap, VmState, and separate
+         FrameworkState domain cells: text, collections, graphics, view, app,
+         resources, storage, io_net) so UI callbacks & Storage/DEX cannot
+         borrow-panic each other or merge-conflict in one lock.
+[x] 1.2  Move FrameworkState domain struct definitions out of
+         src/dex_run/runtime.rs into src/framework/state.rs (replacing the
+         4-line re-export) and domain-owned modules so Dev A (UI) and Dev B
+         (DEX/Storage) no longer collide on runtime.rs.
+[x] 1.3  Consolidate split SQLite state (DexProgram::sqlite_guest_database_paths,
+         sqlite_sessions, and StorageState::sqlite_*) into one storage-owned
+         struct instead of 3 manually synchronized RefCells on DexProgram.
+
+1B. Evict Wrong-Domain "Imposters" to Their Real Modules
+[x] 1.4  Move AccessibilityManager listeners & AutofillValue out of
+         src/dex_run/android/sqlite.rs (L4-206) into src/framework/android/view/.
+[x] 1.5  Move ComponentCallbacks & Intent extras out of src/dex_run/storage.rs
+         (L20-179) into src/framework/android/{app,content}/.
+[x] 1.6  Move Context storage paths & permission checks out of
+         src/dex_run/android/content_res.rs (L4098-4335) into dedicated
+         context/storage code; unify divergent database path resolution with
+         src/dex_run/sqlite.rs (L958-1007) and reconcile SharedPreferences
+         getSharedPreferencesPath (shared_prefs/{name}.xml vs store.tsv).
+[x] 1.7  Decouple src/dex_run/android/preferences.rs (Fragment DEX lifecycle vs
+         XML preference inflation vs direct SharedPreferences storage reads).
+[x] 1.8  Move android.graphics.* (src/dex_run/view/graphics.rs, 4,314L) and
+         Insets/Bitmap/WindowInsets.Builder (src/dex_run/view/text.rs:455-616)
+         out of view/ into graphics/ and view/window_insets.
+[x] 1.9  Remove Landroidx/preference/Preference;.f:I from
+         src/dex_run/collections.rs (L4988-5013) and remove synthetic
+         "rule:{verb}" keys from InstanceFieldStore (src/dex_run/view/helpers.rs:
+         219-226) into typed ViewState storage.
+
+1C. Make the src/framework/ Firewall Real (Kill the 77.6% Forwarding Facade)
+[x] 1.10 Migrate real implementations out of src/dex_run/{android/*,view/*,
+         collections.rs,java_*.rs,sqlite.rs,storage.rs,reflection.rs} into their
+         owning src/framework/ files (one domain cluster per commit), deleting
+         their fw_* wrappers from src/dex_run/framework_bridge.rs (242 methods)
+         and src/dex_run/android/sqlite.rs (34 methods) as each cluster moves.
+[x] 1.11 Move remaining Android framework APIs out of src/dex_run.rs (sax_parse,
+         Intent/Uri/IntentFilter, RecyclerView.setAdapter, TabLayout.newTab) and
+         the ~25 hardcoded UI/Widget/Dialog/ViewGroup/Collection hooks out of
+         src/dex_run/invocation.rs into src/framework/.
+[x] 1.12 Delete FrameworkCall::program() (src/framework/call.rs:229) and shrink
+         DexProgram's 1,163 pub(crate) methods down to the narrow VM primitives
+         FrameworkCall requires so Rust's compiler enforces the wall.
+
+1D. Extract src/ui/, Break the 8 Circular Dependencies, & Clean Host/Renderer
+[x] 1.13 Introduce a dedicated src/ui/ layer owning the single UI surface/tree
+         model, ActionBar/Dialog/Overlay geometry (unifying the 4 duplicated
+         ActionBar layouts and fixing the dialog_dump_node frame-vs-content
+         offset bug at src/host_window.rs:1400), hit-testing, and UiDumpNode.
+[x] 1.14 Break all 8 top-level 2-cycles to restore strict downward layering
+         (APK -> Dex -> Runtime -> Framework -> UI -> Renderer/Host):
+           - dex_run <-> framework
+           - dex_run <-> layout_render
+           - layout_render <-> skia_renderer
+           - host_window <-> skia_renderer
+           - inspect <-> native_deps
+           - dex_run <-> jit, dex3oat <-> jit, dex_interpreter <-> jit
+[x] 1.15 Shrink src/host_window/session.rs (4,529L): replace the 14
+         thread_local! globals with an explicit Session struct, move the
+         automation runner + Mach proc_pid_rusage + dex_interpreter opcode
+         histogram profiling out of host_window, and keep desktop/emscripten/
+         headless strictly OS window + event glue.
+[x] 1.16 Deduplicate src/launch.rs (L218-313) vs src/launch/projection.rs
+         (L242-369), stop surface projection & snapshotting from mutating
+         runtime state (register_declared_on_click_handlers, dynamic_children),
+         and fix broken types in src/activity_runtime_emscripten.rs (L176-195).
+[x] 1.17 Clean src/skia_renderer.rs & UI heuristics:
+           - Fix reversed/broken complex_to_float radix table (L3130-3147) and
+             deduplicate it with layout_render & view/helpers.
+           - Remove calculator/geometry-guessing hacks (label_font_size,
+             button_font_size, width <= 16 widening, normalize_navigation_toolbar,
+             promote_compound_label_rows) in favor of real Android layout/style.
+           - Fix silent-drop PopupWindow stub (src/dex_run/view/widgets.rs:838)
+             so unsupported popups fail explicitly rather than returning success.
+[x] 1.18 Quarantine/retire remaining R8-obfuscated imposters & dead code:
+           - Clean R8 stubs out of bootstrap_fields.rs (~850L), dex_run.rs
+             (L6976-7078 Landroidx/lifecycle/{k,l};), android/app.rs (.g/.h/...
+             Preference probes), and view/helpers.rs (L1683-1707 view_tree_*).
+           - Remove dead/vestigial code: runtime_check.rs, art_probe.rs,
+             ActivityClickHandler::read_view_text, SessionSurfaceHost::
+             refresh_native_text, and dead emscripten activity_runtime methods.
+
+-------------------------------------------------------------------------------
+PHASE 2: STRUCTURAL FIXES THAT ALSO MAKE RUNTIME FASTER
+(Eliminate redundant I/O, multi-MB buffer clones, deep copies, and chatty IPC)
+-------------------------------------------------------------------------------
+
+[ ] 2.1  Stop per-refresh & per-keystroke APK re-opening:
+           - Pass an opened/cached APK + ResourceTable + parsed binary-XML
+             layout cache from launch into runtime & layout_render instead of
+             calling ApkArchive::open() in summarize_activity_layouts,
+             load_drawable_resource, theme lookups, and EditText keystrokes
+             (src/layout_render/resource.rs, src/dex_run/view/input.rs:627-654).
+           - Parse each layout XML once instead of twice per refresh
+             (read_layout_events + load_layout_tree).
+[ ] 2.2  Eliminate multi-MB resources.arsc cloning & paint-time XML parsing:
+           - Resolve <vector>/<shape> drawable attributes once at resource load
+             time instead of inside skia_renderer.rs at paint time.
+           - Remove resources.to_vec() cloning from LayoutDrawable /
+             ActivityImage (src/layout_render/resource.rs:920).
+[ ] 2.3  Replace unsafe pointer-keyed thread_local! caches in
+         src/resource_table.rs (VALUE_CACHE L600-611, POOLS L1598-1619) with
+         an owned/indexed ResourceTable cache (eliminates memory leaks, ABA
+         pointer-reuse hazard, and repeated lookups).
+[ ] 2.4  Unify the duplicated display-list IR (dex_run::DexRuntimeCanvasOp vs
+         host_window::ActivityRuntimeCanvasOp) into one shared src/ui/ IR and
+         delete the 462-line per-frame deep-copy converter in
+         src/launch/projection.rs (L1133-1595).
+[ ] 2.5  Standardize on top-origin coordinates across layout, ui, host_window,
+         and skia_renderer; remove the legacy Cocoa bottom-origin Y-flip
+         ping-pong (host_y_from_top and its inverse flips).
+[ ] 2.6  Replace ActivityClickHandler's unsafe *const c_void 13-fn-pointer
+         vtable (src/host_window.rs:513-630) with a clean typed Rust bridge and
+         batch per-view IPC queries/registrations in activity_runtime.rs instead
+         of creating an mpsc::channel() per view on every refresh.
+[ ] 2.7  Fulfill the Install -> Launch runtime contract: pass
+         InstalledApp.runtime_dir and InstalledPackageArtifact metadata into
+         launch/dex_run instead of re-parsing AndroidManifest.xml and guessing
+         runtime_dir from apk_path.file_name() == Some("source.apk").
+
+-------------------------------------------------------------------------------
+PHASE 3: PERF-SENSITIVE HOT-PATH CLEANUP (MEASURE BEFORE & AFTER)
+(Touch ONLY with target/release benchmarks + scripts/validate.sh + WD_CGDIFF=1)
+-------------------------------------------------------------------------------
+
+[ ] 3.1  Establish a baseline release-mode benchmark across all 5 benchmark
+         APKs (startup latency, per-tap latency, Compose frame times via
+         scripts/bench.sh and automation CSV logs) before modifying any hot
+         dispatch path.
+[ ] 3.2  Decouple src/dex_run/jit_trampolines.rs from Android UI filters:
+           - Replace hardcoded is_menu_inflater_inflate_method /
+             records_content_view_method checks (L1857-1862) in
+             jit_seed_invoke_cache with a generic method-side-effect flag on
+             resolved methods. Re-benchmark to confirm zero JIT regression.
+[ ] 3.3  Audit & deduplicate src/dex_run/fast_builtins.rs (5,589L):
+           - Remove the bogus WeakReference.get() -> LifecycleOwner fallback
+             (L3814) and R8 ".a:Ljava/lang/Class;" field scan (L4415-4421).
+           - Benchmark Matrix/Canvas/RenderNode fast paths against canonical
+             src/framework/android/graphics/: either make FrameworkCall borrow
+             unboxed register slices (zero Vec<DexValue> alloc) so
+             src/framework/ IS the fast path, or route fast_builtins through
+             one shared implementation so semantics cannot drift.
+           - Keep only profile-proven hot primitives; verify parity with
+             FrameworkRegistry tests and before/after release benchmarks.
+[ ] 3.4  Audit, benchmark, and retire src/dex_run/intrinsics/ (10,342L):
+           - Remove literal APK/R8 checks immediately: raw DEX method index
+             0x0d61 (detect.rs:341), "Landroidx/glance/appwidget/protobuf/a0;"
+             (detect.rs:5040), and "(F)LG4/k;" (detect.rs:5091).
+           - Benchmark Meditation Timer & Candle in target/release with dex3oat
+             JIT enabled while toggling off the 29 Compose SlotTable / Matrix /
+             androidx.graphics.shapes intrinsics group by group.
+           - Delete every intrinsic where dex3oat JIT already meets frame and
+             startup budgets.
+           - For any method that is still slow without its intrinsic, profile
+             the generic dex3oat/interpreter bottleneck and fix THAT instead of
+             keeping library-specific bytecode pattern shortcuts.

@@ -13,16 +13,17 @@ use skia_safe::{
 use crate::android_framework;
 use crate::binary_xml::{self, XmlEvent, XmlStartElement, XmlValue};
 use crate::error::{Result, WinedroidError};
-use crate::host_window::{
-    activity_dialog_button_frames, activity_dialog_content_rect, activity_dialog_frame,
-    activity_dialog_item_frames, activity_overlay_frame, activity_overlay_item_frames,
-    ActivityActionBar, ActivityDialogOverlay, ActivityImage, ActivityOverlay, ActivityRect,
-    ActivityRuntimeCanvasFrame, ActivityRuntimeCanvasOp, ActivityTextAccessory,
-    ActivityTextAlignment, ActivityTextElement, ActivityTextKind, ACTION_BAR_HEIGHT,
-    ACTIVITY_DIALOG_ITEM_HEIGHT, ACTIVITY_OVERLAY_ITEM_HEIGHT, MISSING_FRAMEWORK_DRAWABLE_SOURCE,
-};
 use crate::render_metrics;
 use crate::resource_table::{self, ResourcePrimitive};
+use crate::ui::{
+    activity_action_bar_layout, activity_dialog_button_frames, activity_dialog_content_rect,
+    activity_dialog_frame, activity_dialog_item_frames, activity_overlay_frame,
+    activity_overlay_item_frames, offset_dialog_element, ActivityActionBar, ActivityDialogOverlay,
+    ActivityImage, ActivityOverlay, ActivityRect, ActivityRuntimeCanvasFrame,
+    ActivityRuntimeCanvasOp, ActivityTextAccessory, ActivityTextAlignment, ActivityTextElement,
+    ActivityTextKind, ACTION_BAR_HEIGHT, ACTIVITY_DIALOG_ITEM_HEIGHT, ACTIVITY_OVERLAY_ITEM_HEIGHT,
+    MISSING_FRAMEWORK_DRAWABLE_SOURCE,
+};
 
 const BACKGROUND: Color = Color::from_argb(255, 244, 246, 248);
 const FLOATING_SCRIM: u32 = 0x99_00_00_00;
@@ -911,7 +912,7 @@ fn draw_activity_overlay(
 fn draw_activity_overlay_item(
     canvas: &skia_safe::Canvas,
     surface_height: u32,
-    item_frame: &crate::host_window::ActivityOverlayItemFrame,
+    item_frame: &crate::ui::ActivityOverlayItemFrame,
     theme_colors: SurfaceThemeColors,
 ) {
     let rect = activity_rect_to_skia_rect(item_frame.frame, surface_height);
@@ -1029,19 +1030,6 @@ fn draw_dialog_content(
     Ok(())
 }
 
-fn offset_dialog_element(
-    element: &ActivityTextElement,
-    offset_x: u32,
-    offset_y: u32,
-) -> ActivityTextElement {
-    let mut offset = element.clone();
-    offset.x = offset.x.saturating_add(offset_x);
-    offset.y = offset
-        .y
-        .saturating_add(i32::try_from(offset_y).unwrap_or(i32::MAX));
-    offset
-}
-
 fn draw_dialog_items(
     canvas: &skia_safe::Canvas,
     surface_width: u32,
@@ -1071,7 +1059,7 @@ fn draw_dialog_items(
 fn draw_dialog_item(
     canvas: &skia_safe::Canvas,
     surface_height: u32,
-    item_frame: &crate::host_window::ActivityDialogItemFrame,
+    item_frame: &crate::ui::ActivityDialogItemFrame,
     theme_colors: SurfaceThemeColors,
 ) {
     let rect = activity_rect_to_skia_rect(item_frame.frame, surface_height);
@@ -1224,24 +1212,22 @@ fn draw_action_bar(
         }
     }
 
-    let slot = 48.0_f32;
+    let layout = activity_action_bar_layout(width, action_bar);
     let icon = 26.0_f32;
-    let mut right = width as f32;
 
-    if action_bar.items.iter().any(|item| item.overflow) {
-        right -= slot;
+    if let Some(overflow_rect) = layout.overflow_rect {
         draw_overflow_indicator(
             canvas,
-            right + slot / 2.0,
+            overflow_rect.x as f32 + overflow_rect.width as f32 / 2.0,
             bar_height / 2.0,
             android_argb_color(foreground_argb),
         );
     }
 
-    for item in action_bar.items.iter().filter(|item| !item.overflow) {
-        right -= slot;
+    for slot in &layout.action_items {
+        let item = &action_bar.items[slot.item_index];
         let rect = Rect::from_xywh(
-            right + (slot - icon) / 2.0,
+            slot.rect.x as f32 + (slot.rect.width as f32 - icon) / 2.0,
             (bar_height - icon) / 2.0,
             icon,
             icon,
@@ -1639,28 +1625,24 @@ fn draw_runtime_canvas_op(canvas: &skia_safe::Canvas, op: &ActivityRuntimeCanvas
     }
 }
 
-fn runtime_canvas_clip_op(
-    op: &crate::host_window::ActivityRuntimeCanvasClipOp,
-) -> skia_safe::ClipOp {
+fn runtime_canvas_clip_op(op: &crate::ui::ActivityRuntimeCanvasClipOp) -> skia_safe::ClipOp {
     match op {
-        crate::host_window::ActivityRuntimeCanvasClipOp::Intersect => skia_safe::ClipOp::Intersect,
-        crate::host_window::ActivityRuntimeCanvasClipOp::Difference => {
-            skia_safe::ClipOp::Difference
-        }
+        crate::ui::ActivityRuntimeCanvasClipOp::Intersect => skia_safe::ClipOp::Intersect,
+        crate::ui::ActivityRuntimeCanvasClipOp::Difference => skia_safe::ClipOp::Difference,
     }
 }
 
 fn apply_runtime_canvas_blend_mode(
     paint: &mut Paint,
-    blend_mode: &crate::host_window::ActivityRuntimeCanvasBlendMode,
+    blend_mode: &crate::ui::ActivityRuntimeCanvasBlendMode,
 ) {
     paint.set_blend_mode(runtime_canvas_skia_blend_mode(blend_mode));
 }
 
 fn runtime_canvas_skia_blend_mode(
-    blend_mode: &crate::host_window::ActivityRuntimeCanvasBlendMode,
+    blend_mode: &crate::ui::ActivityRuntimeCanvasBlendMode,
 ) -> skia_safe::BlendMode {
-    use crate::host_window::ActivityRuntimeCanvasBlendMode;
+    use crate::ui::ActivityRuntimeCanvasBlendMode;
 
     // cite: frameworks-base BlendMode.java#CLEAR, SRC, DST, SRC_OVER, DST_OVER, SRC_IN, DST_IN, SRC_OUT, DST_OUT, SRC_ATOP, DST_ATOP, XOR, PLUS, MODULATE, SCREEN, OVERLAY, DARKEN, LIGHTEN, COLOR_DODGE, COLOR_BURN, HARD_LIGHT, SOFT_LIGHT, DIFFERENCE, EXCLUSION, MULTIPLY, HUE, SATURATION, COLOR, LUMINOSITY
     match blend_mode {
@@ -1698,16 +1680,16 @@ fn runtime_canvas_skia_blend_mode(
 
 fn apply_runtime_canvas_paint_style(
     paint: &mut Paint,
-    paint_style: &crate::host_window::ActivityRuntimeCanvasPaintStyle,
+    paint_style: &crate::ui::ActivityRuntimeCanvasPaintStyle,
 ) {
     match paint_style {
-        crate::host_window::ActivityRuntimeCanvasPaintStyle::Fill => {
+        crate::ui::ActivityRuntimeCanvasPaintStyle::Fill => {
             paint.set_style(paint::Style::Fill);
         }
-        crate::host_window::ActivityRuntimeCanvasPaintStyle::Stroke => {
+        crate::ui::ActivityRuntimeCanvasPaintStyle::Stroke => {
             paint.set_style(paint::Style::Stroke);
         }
-        crate::host_window::ActivityRuntimeCanvasPaintStyle::FillAndStroke => {
+        crate::ui::ActivityRuntimeCanvasPaintStyle::FillAndStroke => {
             paint.set_style(paint::Style::StrokeAndFill);
         }
     }
@@ -1715,39 +1697,39 @@ fn apply_runtime_canvas_paint_style(
 
 fn apply_runtime_canvas_stroke_cap(
     paint: &mut Paint,
-    stroke_cap: &crate::host_window::ActivityRuntimeCanvasStrokeCap,
+    stroke_cap: &crate::ui::ActivityRuntimeCanvasStrokeCap,
 ) {
     match stroke_cap {
-        crate::host_window::ActivityRuntimeCanvasStrokeCap::Butt => {
+        crate::ui::ActivityRuntimeCanvasStrokeCap::Butt => {
             paint.set_stroke_cap(paint::Cap::Butt);
         }
-        crate::host_window::ActivityRuntimeCanvasStrokeCap::Round => {
+        crate::ui::ActivityRuntimeCanvasStrokeCap::Round => {
             paint.set_stroke_cap(paint::Cap::Round);
         }
-        crate::host_window::ActivityRuntimeCanvasStrokeCap::Square => {
+        crate::ui::ActivityRuntimeCanvasStrokeCap::Square => {
             paint.set_stroke_cap(paint::Cap::Square);
         }
     }
 }
 
-fn runtime_canvas_path(ops: &[crate::host_window::ActivityRuntimeCanvasPathOp]) -> skia_safe::Path {
+fn runtime_canvas_path(ops: &[crate::ui::ActivityRuntimeCanvasPathOp]) -> skia_safe::Path {
     let mut builder = skia_safe::PathBuilder::new();
 
     for op in ops {
         match op {
-            crate::host_window::ActivityRuntimeCanvasPathOp::MoveTo { x, y } => {
+            crate::ui::ActivityRuntimeCanvasPathOp::MoveTo { x, y } => {
                 builder.move_to(Point::new(*x, *y));
             }
-            crate::host_window::ActivityRuntimeCanvasPathOp::LineTo { x, y } => {
+            crate::ui::ActivityRuntimeCanvasPathOp::LineTo { x, y } => {
                 builder.line_to(Point::new(*x, *y));
             }
-            crate::host_window::ActivityRuntimeCanvasPathOp::RLineTo { dx, dy } => {
+            crate::ui::ActivityRuntimeCanvasPathOp::RLineTo { dx, dy } => {
                 builder.r_line_to((*dx, *dy));
             }
-            crate::host_window::ActivityRuntimeCanvasPathOp::QuadTo { x1, y1, x2, y2 } => {
+            crate::ui::ActivityRuntimeCanvasPathOp::QuadTo { x1, y1, x2, y2 } => {
                 builder.quad_to(Point::new(*x1, *y1), Point::new(*x2, *y2));
             }
-            crate::host_window::ActivityRuntimeCanvasPathOp::CubicTo {
+            crate::ui::ActivityRuntimeCanvasPathOp::CubicTo {
                 x1,
                 y1,
                 x2,
@@ -1761,7 +1743,7 @@ fn runtime_canvas_path(ops: &[crate::host_window::ActivityRuntimeCanvasPathOp]) 
                     Point::new(*x3, *y3),
                 );
             }
-            crate::host_window::ActivityRuntimeCanvasPathOp::RCubicTo {
+            crate::ui::ActivityRuntimeCanvasPathOp::RCubicTo {
                 dx1,
                 dy1,
                 dx2,
@@ -1771,7 +1753,7 @@ fn runtime_canvas_path(ops: &[crate::host_window::ActivityRuntimeCanvasPathOp]) 
             } => {
                 builder.r_cubic_to((*dx1, *dy1), (*dx2, *dy2), (*dx3, *dy3));
             }
-            crate::host_window::ActivityRuntimeCanvasPathOp::BooleanOp { left, right, op } => {
+            crate::ui::ActivityRuntimeCanvasPathOp::BooleanOp { left, right, op } => {
                 let left_path = runtime_canvas_path(left);
                 let right_path = runtime_canvas_path(right);
                 let result = left_path
@@ -1779,7 +1761,7 @@ fn runtime_canvas_path(ops: &[crate::host_window::ActivityRuntimeCanvasPathOp]) 
                     .expect("Skia path operation failed while rendering Android Path.op");
                 builder.add_path(&result, None);
             }
-            crate::host_window::ActivityRuntimeCanvasPathOp::Rect {
+            crate::ui::ActivityRuntimeCanvasPathOp::Rect {
                 left,
                 top,
                 right,
@@ -1794,7 +1776,7 @@ fn runtime_canvas_path(ops: &[crate::host_window::ActivityRuntimeCanvasPathOp]) 
                 };
                 builder.add_rect(rect, direction, None);
             }
-            crate::host_window::ActivityRuntimeCanvasPathOp::RoundRect {
+            crate::ui::ActivityRuntimeCanvasPathOp::RoundRect {
                 left,
                 top,
                 right,
@@ -1812,7 +1794,7 @@ fn runtime_canvas_path(ops: &[crate::host_window::ActivityRuntimeCanvasPathOp]) 
                 };
                 builder.add_rrect(rrect, direction, None);
             }
-            crate::host_window::ActivityRuntimeCanvasPathOp::Close => {
+            crate::ui::ActivityRuntimeCanvasPathOp::Close => {
                 builder.close();
             }
         }
@@ -1822,18 +1804,14 @@ fn runtime_canvas_path(ops: &[crate::host_window::ActivityRuntimeCanvasPathOp]) 
 }
 
 fn runtime_canvas_path_boolean_op(
-    op: &crate::host_window::ActivityRuntimeCanvasPathBooleanOp,
+    op: &crate::ui::ActivityRuntimeCanvasPathBooleanOp,
 ) -> skia_safe::PathOp {
     match op {
-        crate::host_window::ActivityRuntimeCanvasPathBooleanOp::Difference => {
-            skia_safe::PathOp::Difference
-        }
-        crate::host_window::ActivityRuntimeCanvasPathBooleanOp::Intersect => {
-            skia_safe::PathOp::Intersect
-        }
-        crate::host_window::ActivityRuntimeCanvasPathBooleanOp::Union => skia_safe::PathOp::Union,
-        crate::host_window::ActivityRuntimeCanvasPathBooleanOp::Xor => skia_safe::PathOp::XOR,
-        crate::host_window::ActivityRuntimeCanvasPathBooleanOp::ReverseDifference => {
+        crate::ui::ActivityRuntimeCanvasPathBooleanOp::Difference => skia_safe::PathOp::Difference,
+        crate::ui::ActivityRuntimeCanvasPathBooleanOp::Intersect => skia_safe::PathOp::Intersect,
+        crate::ui::ActivityRuntimeCanvasPathBooleanOp::Union => skia_safe::PathOp::Union,
+        crate::ui::ActivityRuntimeCanvasPathBooleanOp::Xor => skia_safe::PathOp::XOR,
+        crate::ui::ActivityRuntimeCanvasPathBooleanOp::ReverseDifference => {
             skia_safe::PathOp::ReverseDifference
         }
     }
@@ -1864,8 +1842,8 @@ struct RuntimeCanvasBitmap<'a> {
     bitmap_width: u32,
     bitmap_height: u32,
     color: u32,
-    blend_mode: crate::host_window::ActivityRuntimeCanvasBlendMode,
-    color_filter: Option<crate::host_window::ActivityRuntimeCanvasColorFilter>,
+    blend_mode: crate::ui::ActivityRuntimeCanvasBlendMode,
+    color_filter: Option<crate::ui::ActivityRuntimeCanvasColorFilter>,
     alpha_mask: bool,
     encoded_image: Option<&'a [u8]>,
     ops: &'a [ActivityRuntimeCanvasOp],
@@ -2144,18 +2122,7 @@ fn label_font_size(element: &ActivityTextElement) -> f32 {
         return SCROLLABLE_TEXT_FONT_SIZE;
     }
 
-    if element.height > 72 {
-        return 42.0;
-    }
-
-    if element.height >= 48 {
-        return 20.0;
-    }
-
-    if element.height >= 32 {
-        return 18.0;
-    }
-
+    // cite: frameworks-base styles_material.xml#TextAppearance.Material.Small
     15.0
 }
 
@@ -2235,7 +2202,7 @@ fn draw_button(
         canvas.draw_round_rect(rect, 8.0, 8.0, &paint);
     }
 
-    let font = ui_font(button_font_size(&text), true);
+    let font = ui_font(button_font_size(element), true);
     let text_paint = fill_paint(text_color);
     if let Some(image) = &element.image {
         let image_tint = element.text_color.or(theme_colors.foreground);
@@ -3087,7 +3054,7 @@ fn resolve_vector_resource_reference(
 fn resolve_vector_theme_color_attribute(image: &ActivityImage, attribute_id: u32) -> Result<Color> {
     // cite: frameworks-base Resources.java#resolveAttribute
     // cite: frameworks-base VectorDrawable.java#applyTheme, canApplyTheme
-    crate::layout_render::resolve_layout_theme_color_attribute(
+    crate::theme::resolve_layout_theme_color_attribute(
         &image.resources,
         Some(&image.theme),
         attribute_id,
@@ -3128,37 +3095,11 @@ fn color_with_alpha(color: Color, alpha: f32) -> Color {
 }
 
 fn complex_to_float(value: u32) -> f32 {
-    const MANTISSA_MASK: u32 = 0x00ff_ffff;
-    const MANTISSA_SIGN_BIT: u32 = 0x0080_0000;
-    const RADIX_MULTIPLIERS: [f32; 4] = [
-        1.0 / (1u32 << 23) as f32,
-        1.0 / (1u32 << 16) as f32,
-        1.0 / (1u32 << 8) as f32,
-        1.0,
-    ];
-
-    let mut mantissa = ((value >> 8) & MANTISSA_MASK) as i32;
-    if mantissa & MANTISSA_SIGN_BIT as i32 != 0 {
-        mantissa |= !MANTISSA_MASK as i32;
-    }
-    let radix = ((value >> 4) & 0x3) as usize;
-
-    mantissa as f32 * RADIX_MULTIPLIERS[radix]
+    resource_table::complex_to_float(value)
 }
 
-fn label_rect(element: &ActivityTextElement, surface_width: u32, surface_height: u32) -> Rect {
-    let frame = element_rect(element, surface_height);
-
-    if element.width <= 16 {
-        return Rect::from_xywh(
-            24.0,
-            frame.top(),
-            surface_width.saturating_sub(48) as f32,
-            frame.height(),
-        );
-    }
-
-    frame
+fn label_rect(element: &ActivityTextElement, _surface_width: u32, surface_height: u32) -> Rect {
+    element_rect(element, surface_height)
 }
 
 fn element_rect(element: &ActivityTextElement, surface_height: u32) -> Rect {
@@ -3346,13 +3287,15 @@ fn match_system_typeface(style: FontStyle) -> Option<Typeface> {
     None
 }
 
-fn button_font_size(text: &str) -> f32 {
-    match text.chars().count() {
-        0..=1 => 24.0,
-        2 => 21.0,
-        3..=5 => 18.0,
-        _ => 15.0,
+fn button_font_size(element: &ActivityTextElement) -> f32 {
+    // cite: frameworks-base TextView.java#setRawTextSize
+    if let Some(text_size) = element.text_size {
+        if text_size > 0 {
+            return text_size as f32;
+        }
     }
+    // cite: frameworks-base styles_material.xml#TextAppearance.Material.Widget.Button
+    15.0
 }
 
 pub fn measure_label_text_height(text: &str, width: u32, font_size: f32) -> u32 {
@@ -3626,10 +3569,10 @@ mod tests {
             bitmap_width: 6,
             bitmap_height: 6,
             color: 0xffff_ffff,
-            blend_mode: crate::host_window::ActivityRuntimeCanvasBlendMode::SrcOver,
-            color_filter: Some(crate::host_window::ActivityRuntimeCanvasColorFilter {
+            blend_mode: crate::ui::ActivityRuntimeCanvasBlendMode::SrcOver,
+            color_filter: Some(crate::ui::ActivityRuntimeCanvasColorFilter {
                 color: 0xffff_0000,
-                blend_mode: crate::host_window::ActivityRuntimeCanvasBlendMode::SrcIn,
+                blend_mode: crate::ui::ActivityRuntimeCanvasBlendMode::SrcIn,
             }),
             alpha_mask: true,
             encoded_image: None,
@@ -3640,8 +3583,8 @@ mod tests {
                     right: 6.0,
                     bottom: 6.0,
                     color: 0xff00_0000,
-                    blend_mode: crate::host_window::ActivityRuntimeCanvasBlendMode::Clear,
-                    paint_style: crate::host_window::ActivityRuntimeCanvasPaintStyle::Fill,
+                    blend_mode: crate::ui::ActivityRuntimeCanvasBlendMode::Clear,
+                    paint_style: crate::ui::ActivityRuntimeCanvasPaintStyle::Fill,
                 },
                 ActivityRuntimeCanvasOp::Rect {
                     left: 2.0,
@@ -3649,8 +3592,8 @@ mod tests {
                     right: 4.0,
                     bottom: 4.0,
                     color: 0xffff_ffff,
-                    blend_mode: crate::host_window::ActivityRuntimeCanvasBlendMode::SrcOver,
-                    paint_style: crate::host_window::ActivityRuntimeCanvasPaintStyle::Fill,
+                    blend_mode: crate::ui::ActivityRuntimeCanvasBlendMode::SrcOver,
+                    paint_style: crate::ui::ActivityRuntimeCanvasPaintStyle::Fill,
                 },
             ],
         }
@@ -3699,7 +3642,7 @@ mod tests {
             bitmap_width: 1,
             bitmap_height: 1,
             color: 0xffff_ffff,
-            blend_mode: crate::host_window::ActivityRuntimeCanvasBlendMode::SrcOver,
+            blend_mode: crate::ui::ActivityRuntimeCanvasBlendMode::SrcOver,
             color_filter: None,
             alpha_mask: false,
             encoded_image: Some(encoded),
@@ -4391,8 +4334,8 @@ mod tests {
                         right: 180.0,
                         bottom: 120.0,
                         color: 0xffff_ffff,
-                        blend_mode: crate::host_window::ActivityRuntimeCanvasBlendMode::SrcOver,
-                        paint_style: crate::host_window::ActivityRuntimeCanvasPaintStyle::Fill,
+                        blend_mode: crate::ui::ActivityRuntimeCanvasBlendMode::SrcOver,
+                        paint_style: crate::ui::ActivityRuntimeCanvasPaintStyle::Fill,
                     },
                     ActivityRuntimeCanvasOp::Save,
                     ActivityRuntimeCanvasOp::Translate { dx: 8.0, dy: 4.0 },
@@ -4404,8 +4347,8 @@ mod tests {
                         rx: 12.0,
                         ry: 12.0,
                         color: 0xff22_66dd,
-                        blend_mode: crate::host_window::ActivityRuntimeCanvasBlendMode::SrcOver,
-                        paint_style: crate::host_window::ActivityRuntimeCanvasPaintStyle::Fill,
+                        blend_mode: crate::ui::ActivityRuntimeCanvasBlendMode::SrcOver,
+                        paint_style: crate::ui::ActivityRuntimeCanvasPaintStyle::Fill,
                     },
                     ActivityRuntimeCanvasOp::Text {
                         text: "Compose".to_owned(),
@@ -4447,8 +4390,8 @@ mod tests {
                     right,
                     bottom: 20.0,
                     color,
-                    blend_mode: crate::host_window::ActivityRuntimeCanvasBlendMode::SrcOver,
-                    paint_style: crate::host_window::ActivityRuntimeCanvasPaintStyle::Fill,
+                    blend_mode: crate::ui::ActivityRuntimeCanvasBlendMode::SrcOver,
+                    paint_style: crate::ui::ActivityRuntimeCanvasPaintStyle::Fill,
                 }],
             }
         }
@@ -4506,9 +4449,9 @@ mod tests {
 
     #[test]
     fn renders_action_bar_band() {
-        let action_bar = crate::host_window::ActivityActionBar {
+        let action_bar = crate::ui::ActivityActionBar {
             title: "Currency".to_owned(),
-            items: vec![crate::host_window::ActivityActionItem {
+            items: vec![crate::ui::ActivityActionItem {
                 item_id: 1,
                 title: "More".to_owned(),
                 enabled: true,
@@ -4520,7 +4463,7 @@ mod tests {
             navigation_is_up: false,
             is_decor: true,
         };
-        let render = |bar: Option<&crate::host_window::ActivityActionBar>| {
+        let render = |bar: Option<&crate::ui::ActivityActionBar>| {
             render_activity_surface(200, 200, "x", &[], &[], &[], &[], bar, None, None)
                 .expect("render should succeed")
                 .png
@@ -4534,194 +4477,13 @@ mod tests {
             source: "res/icon.xml".to_owned(),
             data: Vec::new(),
             resources: Vec::new(),
-            theme: crate::layout_render::LayoutTheme {
+            theme: crate::theme::LayoutTheme {
                 styles: Vec::new(),
                 config: resource_table::ResourceResolutionConfig::default(),
             },
             tint_color,
             padding_after: 0,
         }
-    }
-
-    // cite: frameworks-base ResourceTypes.cpp#ResTable::getResource
-    #[test]
-    fn shape_background_resource_falls_back_to_known_framework_color() {
-        let resources = configured_entries_resource_table(
-            "drawable",
-            &["icon"],
-            &["res/drawable/icon.xml"],
-            &[(0x03, 0)],
-            &[(0x03, 0)],
-        );
-        let config =
-            resource_table::ResourceResolutionConfig::android_with_display(35, 0, 1000, 600);
-        let theme = crate::layout_render::LayoutTheme {
-            styles: Vec::new(),
-            config,
-        };
-        let unique = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("system clock should be after Unix epoch")
-            .as_nanos();
-        let apk_path = std::env::temp_dir().join(format!(
-            "winedroid-framework-color-background-{}-{unique}.apk",
-            std::process::id()
-        ));
-        let apk_file = std::fs::File::create(&apk_path).expect("test APK should be created");
-        zip::ZipWriter::new(apk_file)
-            .finish()
-            .expect("empty test APK should finish");
-        let mut apk = crate::apk::ApkArchive::open(&apk_path).expect("test APK should open");
-
-        let style = crate::layout_render::test_shape_drawable_style(
-            &mut apk,
-            &resources,
-            0x0106_000d,
-            &theme,
-        )
-        .expect("framework color background should resolve without error");
-        drop(apk);
-        std::fs::remove_file(&apk_path).expect("test APK should be removed");
-
-        assert_eq!(style, None);
-    }
-
-    // cite: frameworks-base ResourcesImpl.java#loadDrawable, loadDrawableForCookie
-    // cite: frameworks-base ResourceTypes.cpp#ResTable::getResource
-    #[test]
-    fn resources_impl_selected_display_drawable_retains_config_and_malformed_xml_errors() {
-        use std::io::Write;
-
-        let resources = configured_value_resource_table(
-            "drawable",
-            "icon",
-            &["res/drawable/icon.xml", "res/drawable-land/icon.xml"],
-            0x03,
-            0,
-            0x03,
-            1,
-        );
-        let config =
-            resource_table::ResourceResolutionConfig::android_with_display(35, 0, 1000, 600);
-        let theme = crate::layout_render::LayoutTheme {
-            styles: Vec::new(),
-            config,
-        };
-        let unique = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("system clock should be after Unix epoch")
-            .as_nanos();
-        let apk_path = std::env::temp_dir().join(format!(
-            "winedroid-qualified-drawable-{}-{unique}.apk",
-            std::process::id()
-        ));
-        let apk_file = std::fs::File::create(&apk_path).expect("test APK should be created");
-        let mut zip = zip::ZipWriter::new(apk_file);
-        let options = zip::write::SimpleFileOptions::default();
-        zip.start_file("res/drawable/icon.xml", options)
-            .expect("default drawable entry should start");
-        zip.write_all(b"default")
-            .expect("default drawable should write");
-        zip.start_file("res/drawable-land/icon.xml", options)
-            .expect("configured drawable entry should start");
-        zip.write_all(b"configured")
-            .expect("configured drawable should write");
-        zip.finish().expect("test APK should finish");
-
-        let mut apk = crate::apk::ApkArchive::open(&apk_path).expect("test APK should open");
-        let drawable = crate::layout_render::load_drawable_resource_from_apk(
-            &mut apk,
-            &resources,
-            0x7f01_0000,
-            &theme,
-        )
-        .expect("configured drawable should load");
-        drop(apk);
-
-        assert_eq!(drawable.path, "res/drawable-land/icon.xml");
-        assert_eq!(drawable.data, b"configured");
-        assert_eq!(drawable.theme, theme);
-
-        let mut apk = crate::apk::ApkArchive::open(&apk_path).expect("test APK should reopen");
-        let error = crate::layout_render::test_shape_drawable_style(
-            &mut apk,
-            &resources,
-            0x7f01_0000,
-            &theme,
-        )
-        .expect_err("malformed configured shape drawable should propagate");
-        drop(apk);
-        std::fs::remove_file(&apk_path).expect("test APK should be removed");
-
-        assert!(error
-            .to_string()
-            .contains("failed to parse shape background resource"));
-    }
-
-    // cite: frameworks-base ResourceTypes.cpp#ResTable::getResource, ResTable::resolveReference
-    // cite: frameworks-base ResourcesImpl.java#loadDrawableForCookie
-    #[test]
-    fn configured_drawable_file_alias_reaches_terminal_file_and_shape_classification() {
-        use std::io::Write;
-
-        let resources = configured_entries_resource_table(
-            "drawable",
-            &["icon_alias", "icon"],
-            &["res/drawable/icon.xml", "res/drawable-land/icon.xml"],
-            &[(0x01, 0x7f01_0001), (0x03, 0)],
-            &[(0x01, 0x7f01_0001), (0x03, 1)],
-        );
-        let config =
-            resource_table::ResourceResolutionConfig::android_with_display(35, 0, 1000, 600);
-        let file =
-            resource_table::resolve_resource_file_for_config(&resources, 0x7f01_0000, config)
-                .expect("configured drawable alias should resolve")
-                .expect("configured drawable alias should exist");
-        let classified =
-            crate::layout_render::is_drawable_file_resource(&resources, 0x7f01_0000, config)
-                .expect("configured drawable alias classification should resolve");
-
-        assert_eq!(file.resource_id, 0x7f01_0001);
-        assert_eq!(file.path, "res/drawable-land/icon.xml");
-        assert!(classified);
-
-        let unique = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("system clock should be after Unix epoch")
-            .as_nanos();
-        let apk_path = std::env::temp_dir().join(format!(
-            "winedroid-aliased-shape-{}-{unique}.apk",
-            std::process::id()
-        ));
-        let apk_file = std::fs::File::create(&apk_path).expect("test APK should be created");
-        let mut zip = zip::ZipWriter::new(apk_file);
-        let options = zip::write::SimpleFileOptions::default();
-        zip.start_file("res/drawable/icon.xml", options)
-            .expect("default drawable entry should start");
-        zip.write_all(b"default")
-            .expect("default drawable should write");
-        zip.start_file("res/drawable-land/icon.xml", options)
-            .expect("configured drawable entry should start");
-        zip.write_all(b"configured")
-            .expect("configured drawable should write");
-        zip.finish().expect("test APK should finish");
-
-        let theme = crate::layout_render::LayoutTheme {
-            styles: Vec::new(),
-            config,
-        };
-        let mut apk = crate::apk::ApkArchive::open(&apk_path).expect("test APK should open");
-        let error = crate::layout_render::test_shape_drawable_style(
-            &mut apk,
-            &resources,
-            0x7f01_0000,
-            &theme,
-        )
-        .expect_err("aliased malformed configured shape should propagate");
-        drop(apk);
-        std::fs::remove_file(&apk_path).expect("test APK should be removed");
-
-        assert!(error.to_string().contains("res/drawable-land/icon.xml"));
     }
 
     // cite: frameworks-base ResourceTypes.cpp#ResTable::resolveReference
@@ -4850,9 +4612,9 @@ mod tests {
             "icon_viewport",
             &[],
             0x05,
-            0x0000_0830,
+            0x0000_0800,
             0x05,
-            0x0000_1830,
+            0x0000_1800,
         );
         let mut dimension_image = test_activity_image(None);
         dimension_image.resources = dimension_resources;
@@ -4896,8 +4658,8 @@ mod tests {
             "dimen",
             &["icon_viewport_alias", "icon_viewport"],
             &[],
-            &[(0x01, 0x7f01_0001), (0x05, 0x0000_0830)],
-            &[(0x01, 0x7f01_0001), (0x05, 0x0000_1830)],
+            &[(0x01, 0x7f01_0001), (0x05, 0x0000_0800)],
+            &[(0x01, 0x7f01_0001), (0x05, 0x0000_1800)],
         );
         let mut dimension_image = test_activity_image(None);
         dimension_image.resources = dimension_resources;
@@ -5001,11 +4763,8 @@ mod tests {
     fn vector_and_shape_theme_color_attributes_use_activity_image_theme() {
         let attribute_id = 0x7f04_0000;
         let mut image = test_activity_image(None);
-        image.resources = crate::layout_render::tests::vector_theme_color_resource_table(
-            attribute_id,
-            0xff12_3456,
-        );
-        image.theme.styles = vec![crate::layout_render::LayoutThemeStyle {
+        image.resources = crate::theme::test_theme_color_resource_table(attribute_id, 0xff12_3456);
+        image.theme.styles = vec![crate::theme::LayoutThemeStyle {
             resource_id: 0x7f01_0000,
             force: true,
         }];
@@ -5082,8 +4841,8 @@ mod tests {
                     right: 180.0,
                     bottom: 120.0,
                     color: 0xff22_66dd,
-                    blend_mode: crate::host_window::ActivityRuntimeCanvasBlendMode::SrcOver,
-                    paint_style: crate::host_window::ActivityRuntimeCanvasPaintStyle::Fill,
+                    blend_mode: crate::ui::ActivityRuntimeCanvasBlendMode::SrcOver,
+                    paint_style: crate::ui::ActivityRuntimeCanvasPaintStyle::Fill,
                 }],
             }],
             &[],
@@ -5126,7 +4885,7 @@ mod tests {
                     bitmap_width: 100,
                     bitmap_height: 50,
                     color: 0xff00_0000,
-                    blend_mode: crate::host_window::ActivityRuntimeCanvasBlendMode::SrcOver,
+                    blend_mode: crate::ui::ActivityRuntimeCanvasBlendMode::SrcOver,
                     color_filter: None,
                     alpha_mask: false,
                     encoded_image: None,
@@ -5136,8 +4895,8 @@ mod tests {
                         right: 100.0,
                         bottom: 50.0,
                         color: 0xff22_66dd,
-                        blend_mode: crate::host_window::ActivityRuntimeCanvasBlendMode::SrcOver,
-                        paint_style: crate::host_window::ActivityRuntimeCanvasPaintStyle::Fill,
+                        blend_mode: crate::ui::ActivityRuntimeCanvasBlendMode::SrcOver,
+                        paint_style: crate::ui::ActivityRuntimeCanvasPaintStyle::Fill,
                     }],
                 }],
             }],
@@ -5222,7 +4981,7 @@ mod tests {
             &[],
             &[ActivityOverlay {
                 anchor_view_id: Some(2131296591),
-                items: vec![crate::host_window::ActivityOverlayItem {
+                items: vec![crate::ui::ActivityOverlayItem {
                     item_id: 2131296592,
                     text: "Settings".to_owned(),
                     enabled: true,
@@ -5306,7 +5065,7 @@ mod tests {
                 }],
                 items: Vec::new(),
                 item_scroll_offset: 0,
-                buttons: vec![crate::host_window::ActivityDialogButton {
+                buttons: vec![crate::ui::ActivityDialogButton {
                     text: "Close".to_owned(),
                     enabled: true,
                 }],
