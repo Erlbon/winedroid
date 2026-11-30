@@ -5,7 +5,7 @@ const WINDOW_MANAGER_LAYOUT_PARAMS_TYPE_APPLICATION: i32 = 2;
 const WINDOW_MANAGER_LAYOUT_PARAMS_FORMAT_OPAQUE: i32 = -1;
 
 impl DexProgram {
-    pub(in crate::dex_run) fn init_window_manager_layout_params(
+    pub(crate) fn init_window_manager_layout_params(
         &self,
         invocation: &DexInvocation,
     ) -> Option<()> {
@@ -42,7 +42,7 @@ impl DexProgram {
         (wrote_width && wrote_height && wrote_type && wrote_format).then_some(())
     }
 
-    pub(in crate::dex_run) fn window_manager_layout_params_set_title(
+    pub(crate) fn window_manager_layout_params_set_title(
         &self,
         invocation: &DexInvocation,
     ) -> Option<()> {
@@ -72,7 +72,7 @@ impl DexProgram {
         .then_some(())
     }
 
-    pub(in crate::dex_run) fn window_manager_layout_params_title(
+    pub(crate) fn window_manager_layout_params_title(
         &self,
         invocation: &DexInvocation,
     ) -> Option<DexValue> {
@@ -93,7 +93,7 @@ impl DexProgram {
         )
     }
 
-    pub(in crate::dex_run) fn read_window_color(
+    pub(crate) fn read_window_color(
         &self,
         invocation: &DexInvocation,
         field: &DexFieldId,
@@ -116,7 +116,7 @@ impl DexProgram {
         Some(color)
     }
 
-    pub(in crate::dex_run) fn write_window_color(
+    pub(crate) fn write_window_color(
         &self,
         invocation: &DexInvocation,
         field: &DexFieldId,
@@ -137,10 +137,7 @@ impl DexProgram {
             .then_some(())
     }
 
-    pub(in crate::dex_run) fn read_window_callback(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<DexValue> {
+    pub(crate) fn read_window_callback(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -157,10 +154,7 @@ impl DexProgram {
         )
     }
 
-    pub(in crate::dex_run) fn write_window_callback(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn write_window_callback(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -183,10 +177,7 @@ impl DexProgram {
             .then_some(())
     }
 
-    pub(in crate::dex_run) fn window_layout_params(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<DexValue> {
+    pub(crate) fn window_layout_params(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -211,10 +202,7 @@ impl DexProgram {
         ))))
     }
 
-    pub(in crate::dex_run) fn write_window_layout_params(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn write_window_layout_params(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -233,7 +221,7 @@ impl DexProgram {
         .then_some(())
     }
 
-    pub(in crate::dex_run) fn read_window_boolean(
+    pub(crate) fn read_window_boolean(
         &self,
         invocation: &DexInvocation,
         field: &DexFieldId,
@@ -256,7 +244,7 @@ impl DexProgram {
         Some(i32::from(boolean_value != 0))
     }
 
-    pub(in crate::dex_run) fn write_window_boolean(
+    pub(crate) fn write_window_boolean(
         &self,
         invocation: &DexInvocation,
         field: &DexFieldId,
@@ -281,10 +269,7 @@ impl DexProgram {
         .then_some(())
     }
 
-    pub(in crate::dex_run) fn window_insets_controller(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<DexValue> {
+    pub(crate) fn window_insets_controller(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -299,7 +284,7 @@ impl DexProgram {
         ))))
     }
 
-    pub(in crate::dex_run) fn read_window_insets_controller_system_bars_appearance(
+    pub(crate) fn read_window_insets_controller_system_bars_appearance(
         &self,
         invocation: &DexInvocation,
     ) -> Option<i32> {
@@ -324,7 +309,7 @@ impl DexProgram {
         Some(appearance)
     }
 
-    pub(in crate::dex_run) fn write_window_insets_controller_system_bars_appearance(
+    pub(crate) fn write_window_insets_controller_system_bars_appearance(
         &self,
         invocation: &DexInvocation,
     ) -> Option<()> {
@@ -362,7 +347,7 @@ impl DexProgram {
         .then_some(())
     }
 
-    pub(in crate::dex_run) fn read_popup_window_background(
+    pub(crate) fn read_popup_window_background(
         &self,
         invocation: &DexInvocation,
     ) -> Option<DexValue> {
@@ -389,10 +374,7 @@ impl DexProgram {
         )
     }
 
-    pub(in crate::dex_run) fn write_popup_window_background(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn write_popup_window_background(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -415,7 +397,7 @@ impl DexProgram {
         .then_some(())
     }
 
-    pub(in crate::dex_run) fn write_popup_window_overlap_anchor(
+    pub(crate) fn write_popup_window_overlap_anchor(
         &self,
         invocation: &DexInvocation,
     ) -> Option<()> {
@@ -435,7 +417,7 @@ impl DexProgram {
         .then_some(())
     }
 
-    pub(in crate::dex_run) fn popup_window_max_available_height(
+    pub(crate) fn popup_window_max_available_height(
         &self,
         invocation: &DexInvocation,
     ) -> Option<i32> {
@@ -500,7 +482,7 @@ impl DexProgram {
         Some(distance_to_bottom.max(distance_to_top))
     }
 
-    pub(in crate::dex_run) fn read_popup_window_input_method_mode(
+    pub(crate) fn read_popup_window_input_method_mode(
         &self,
         invocation: &DexInvocation,
     ) -> Option<i32> {
@@ -531,7 +513,7 @@ impl DexProgram {
         Some(value)
     }
 
-    pub(in crate::dex_run) fn write_popup_window_input_method_mode(
+    pub(crate) fn write_popup_window_input_method_mode(
         &self,
         invocation: &DexInvocation,
     ) -> Option<()> {
@@ -551,7 +533,7 @@ impl DexProgram {
         .then_some(())
     }
 
-    pub(in crate::dex_run) fn read_popup_window_window_layout_type(
+    pub(crate) fn read_popup_window_window_layout_type(
         &self,
         invocation: &DexInvocation,
     ) -> Option<i32> {
@@ -582,7 +564,7 @@ impl DexProgram {
         Some(value)
     }
 
-    pub(in crate::dex_run) fn write_popup_window_window_layout_type(
+    pub(crate) fn write_popup_window_window_layout_type(
         &self,
         invocation: &DexInvocation,
     ) -> Option<()> {
@@ -602,7 +584,7 @@ impl DexProgram {
         .then_some(())
     }
 
-    pub(in crate::dex_run) fn write_popup_window_is_clipped_to_screen(
+    pub(crate) fn write_popup_window_is_clipped_to_screen(
         &self,
         invocation: &DexInvocation,
     ) -> Option<()> {
@@ -622,7 +604,7 @@ impl DexProgram {
         .then_some(())
     }
 
-    pub(in crate::dex_run) fn read_popup_window_epicenter_bounds(
+    pub(crate) fn read_popup_window_epicenter_bounds(
         &self,
         invocation: &DexInvocation,
     ) -> Option<DexValue> {
@@ -649,7 +631,7 @@ impl DexProgram {
         )
     }
 
-    pub(in crate::dex_run) fn write_popup_window_epicenter_bounds(
+    pub(crate) fn write_popup_window_epicenter_bounds(
         &self,
         invocation: &DexInvocation,
     ) -> Option<()> {
@@ -675,7 +657,7 @@ impl DexProgram {
         .then_some(())
     }
 
-    pub(in crate::dex_run) fn read_popup_window_content_view(
+    pub(crate) fn read_popup_window_content_view(
         &self,
         invocation: &DexInvocation,
     ) -> Option<DexValue> {
@@ -702,10 +684,7 @@ impl DexProgram {
         )
     }
 
-    pub(in crate::dex_run) fn write_popup_window_content_view(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn write_popup_window_content_view(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -728,7 +707,7 @@ impl DexProgram {
         .then_some(())
     }
 
-    pub(in crate::dex_run) fn inflate_popup_menu(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn inflate_popup_menu(&self, invocation: &DexInvocation) -> Option<()> {
         let popup = invocation.arguments.first()?;
         let DexValue::Int(resource_id) = invocation.arguments.get(1)? else {
             return None;
@@ -744,7 +723,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(in crate::dex_run) fn show_popup_menu(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn show_popup_menu(&self, invocation: &DexInvocation) -> Option<()> {
         let popup = invocation.arguments.first()?;
         let popup_key = map_identity_key(popup);
         let menu_ref = popup_menu_menu_reference(&popup_key);
@@ -792,7 +771,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(in crate::dex_run) fn dismiss_popup_menu(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn dismiss_popup_menu(&self, invocation: &DexInvocation) -> Option<()> {
         let popup_key = map_identity_key(invocation.arguments.first()?);
         self.runtime
             .borrow_mut()
@@ -840,7 +819,7 @@ impl DexProgram {
         true
     }
 
-    pub(in crate::dex_run) fn show_popup_window(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn show_popup_window(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() < 2 {
             return None;
         }
@@ -876,10 +855,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(in crate::dex_run) fn dismiss_popup_window(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn dismiss_popup_window(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -910,10 +886,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(in crate::dex_run) fn popup_window_is_showing(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<i32> {
+    pub(crate) fn popup_window_is_showing(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -994,7 +967,7 @@ impl DexProgram {
         None
     }
 
-    pub(in crate::dex_run) fn read_abs_list_view_cache_color_hint(
+    pub(crate) fn read_abs_list_view_cache_color_hint(
         &self,
         invocation: &DexInvocation,
     ) -> Option<i32> {
@@ -1025,7 +998,7 @@ impl DexProgram {
         Some(value)
     }
 
-    pub(in crate::dex_run) fn write_abs_list_view_cache_color_hint(
+    pub(crate) fn write_abs_list_view_cache_color_hint(
         &self,
         invocation: &DexInvocation,
     ) -> Option<()> {
@@ -1045,7 +1018,7 @@ impl DexProgram {
         .then_some(())
     }
 
-    pub(in crate::dex_run) fn write_abs_list_view_scroll_listener(
+    pub(crate) fn write_abs_list_view_scroll_listener(
         &self,
         invocation: &DexInvocation,
     ) -> Option<()> {
@@ -1071,7 +1044,7 @@ impl DexProgram {
         .then_some(())
     }
 
-    pub(in crate::dex_run) fn horizontal_scroll_view_full_scroll(
+    pub(crate) fn horizontal_scroll_view_full_scroll(
         &self,
         invocation: &DexInvocation,
     ) -> Option<i32> {
@@ -1106,10 +1079,7 @@ impl DexProgram {
         .then_some(1)
     }
 
-    pub(in crate::dex_run) fn read_list_view_divider_height(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<i32> {
+    pub(crate) fn read_list_view_divider_height(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -1134,10 +1104,7 @@ impl DexProgram {
         Some(value)
     }
 
-    pub(in crate::dex_run) fn write_list_view_divider_height(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn write_list_view_divider_height(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -1154,10 +1121,7 @@ impl DexProgram {
         .then_some(())
     }
 
-    pub(in crate::dex_run) fn read_list_view_divider(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<DexValue> {
+    pub(crate) fn read_list_view_divider(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -1178,10 +1142,7 @@ impl DexProgram {
         )
     }
 
-    pub(in crate::dex_run) fn write_list_view_divider(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn write_list_view_divider(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -1204,7 +1165,7 @@ impl DexProgram {
         .then_some(())
     }
 
-    pub(in crate::dex_run) fn write_adapter_data_set_observer(
+    pub(crate) fn write_adapter_data_set_observer(
         &self,
         invocation: &DexInvocation,
         method_name: &str,
@@ -1261,10 +1222,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(in crate::dex_run) fn read_adapter_view_adapter(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<DexValue> {
+    pub(crate) fn read_adapter_view_adapter(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -1288,10 +1246,7 @@ impl DexProgram {
         )
     }
 
-    pub(in crate::dex_run) fn write_adapter_view_adapter(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn write_adapter_view_adapter(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -1314,7 +1269,7 @@ impl DexProgram {
         .then_some(())
     }
 
-    pub(in crate::dex_run) fn read_adapter_view_item_click_listener(
+    pub(crate) fn read_adapter_view_item_click_listener(
         &self,
         invocation: &DexInvocation,
     ) -> Option<DexValue> {
@@ -1341,7 +1296,7 @@ impl DexProgram {
         )
     }
 
-    pub(in crate::dex_run) fn write_adapter_view_item_click_listener(
+    pub(crate) fn write_adapter_view_item_click_listener(
         &self,
         invocation: &DexInvocation,
     ) -> Option<()> {
@@ -1379,7 +1334,7 @@ impl DexProgram {
         .then_some(())
     }
 
-    pub(in crate::dex_run) fn read_adapter_view_item_selected_listener(
+    pub(crate) fn read_adapter_view_item_selected_listener(
         &self,
         invocation: &DexInvocation,
     ) -> Option<DexValue> {
@@ -1406,7 +1361,7 @@ impl DexProgram {
         )
     }
 
-    pub(in crate::dex_run) fn write_adapter_view_item_selected_listener(
+    pub(crate) fn write_adapter_view_item_selected_listener(
         &self,
         invocation: &DexInvocation,
     ) -> Option<()> {
@@ -1432,7 +1387,7 @@ impl DexProgram {
         .then_some(())
     }
 
-    pub(in crate::dex_run) fn read_adapter_view_selected_position(
+    pub(crate) fn read_adapter_view_selected_position(
         &self,
         invocation: &DexInvocation,
     ) -> Option<i32> {
@@ -1463,7 +1418,7 @@ impl DexProgram {
         Some(value)
     }
 
-    pub(in crate::dex_run) fn write_adapter_view_selected_position(
+    pub(crate) fn write_adapter_view_selected_position(
         &self,
         invocation: &DexInvocation,
     ) -> Option<()> {
@@ -1542,10 +1497,7 @@ impl DexProgram {
         .then_some(())
     }
 
-    pub(in crate::dex_run) fn write_toolbar_navigation_icon(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn write_toolbar_navigation_icon(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -1702,7 +1654,7 @@ impl DexProgram {
         .then_some(())
     }
 
-    pub(in crate::dex_run) fn read_view_content_description(
+    pub(crate) fn read_view_content_description(
         &self,
         invocation: &DexInvocation,
     ) -> Option<DexValue> {
@@ -1729,10 +1681,7 @@ impl DexProgram {
         )
     }
 
-    pub(in crate::dex_run) fn write_view_content_description(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn write_view_content_description(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -1747,10 +1696,7 @@ impl DexProgram {
         .then_some(())
     }
 
-    pub(in crate::dex_run) fn read_view_tooltip_text(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<DexValue> {
+    pub(crate) fn read_view_tooltip_text(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -1765,10 +1711,7 @@ impl DexProgram {
         )
     }
 
-    pub(in crate::dex_run) fn write_view_tooltip_text(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn write_view_tooltip_text(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -1787,10 +1730,7 @@ impl DexProgram {
         .then_some(())
     }
 
-    pub(in crate::dex_run) fn read_thread_local_value(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<DexValue> {
+    pub(crate) fn read_thread_local_value(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -1811,10 +1751,7 @@ impl DexProgram {
         )
     }
 
-    pub(in crate::dex_run) fn write_thread_local_value(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn write_thread_local_value(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -1837,10 +1774,7 @@ impl DexProgram {
         .then_some(())
     }
 
-    pub(in crate::dex_run) fn remove_thread_local_value(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn remove_thread_local_value(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 1 {
             return None;
         }

@@ -1,3 +1,4 @@
+use crate::framework::java::lang::throwable::THROWABLE_INIT_METHODS;
 use crate::framework::{FrameworkClassSpec, ACC_PUBLIC};
 
 // cite: frameworks-base SQLException.java#SQLException
@@ -12,7 +13,7 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         enum_constants: &[],
         static_fields: &[],
         instance_fields: &[],
-        methods: &[],
+        methods: THROWABLE_INIT_METHODS,
     },
     FrameworkClassSpec {
         descriptor: "Landroid/database/sqlite/SQLiteException;",
@@ -23,6 +24,6 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         enum_constants: &[],
         static_fields: &[],
         instance_fields: &[],
-        methods: &[],
+        methods: THROWABLE_INIT_METHODS,
     },
 ];

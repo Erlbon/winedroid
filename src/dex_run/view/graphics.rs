@@ -288,7 +288,7 @@ impl DexProgram {
         Some(i32::from(changed))
     }
 
-    pub(in crate::dex_run) fn display_write_size(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn display_write_size(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -620,7 +620,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(in crate::dex_run) fn view_transform_matrix(
+    pub(crate) fn view_transform_matrix(
         &self,
         invocation: &DexInvocation,
         method_name: &str,

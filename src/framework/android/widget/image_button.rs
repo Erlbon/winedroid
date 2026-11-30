@@ -1,4 +1,6 @@
-use crate::framework::{FrameworkClassSpec, ACC_PUBLIC};
+use crate::dex_interpreter::DexExecutionResult;
+use crate::error::Result;
+use crate::framework::{FrameworkCall, FrameworkClassSpec, MethodSpec, ACC_PUBLIC};
 
 // cite: frameworks-base ImageButton.java#ImageButton
 pub(crate) const CLASSES: &[FrameworkClassSpec] = &[FrameworkClassSpec {
@@ -10,5 +12,31 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[FrameworkClassSpec {
     enum_constants: &[],
     static_fields: &[],
     instance_fields: &[],
-    methods: &[],
+    methods: &[
+        // cite: frameworks-base ImageButton.java#ImageButton
+        MethodSpec {
+            name: "<init>",
+            proto: "(Landroid/content/Context;)V",
+            handler: noop_void,
+        },
+        MethodSpec {
+            name: "<init>",
+            proto: "(Landroid/content/Context;Landroid/util/AttributeSet;)V",
+            handler: noop_void,
+        },
+        MethodSpec {
+            name: "<init>",
+            proto: "(Landroid/content/Context;Landroid/util/AttributeSet;I)V",
+            handler: noop_void,
+        },
+        MethodSpec {
+            name: "<init>",
+            proto: "(Landroid/content/Context;Landroid/util/AttributeSet;II)V",
+            handler: noop_void,
+        },
+    ],
 }];
+
+fn noop_void(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Void))
+}

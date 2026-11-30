@@ -1,0 +1,44 @@
+use super::FrameworkClassSpec;
+
+pub(crate) mod io;
+pub(crate) mod lang;
+pub(crate) mod math;
+pub(crate) mod net;
+pub(crate) mod nio;
+pub(crate) mod text;
+pub(crate) mod time;
+pub(crate) mod util;
+
+pub(crate) const ALL_CLASS_GROUPS: &[&'static [FrameworkClassSpec]] = &[
+    io::file::CLASSES,
+    io::readers_writers::CLASSES,
+    io::streams::CLASSES,
+    lang::class::CLASSES,
+    lang::invoke::CLASSES,
+    lang::object::CLASSES,
+    lang::primitives::CLASSES,
+    lang::reference::CLASSES,
+    lang::reflect::CLASSES,
+    lang::string::CLASSES,
+    lang::system_math::CLASSES,
+    lang::thread::CLASSES,
+    lang::thread_local::CLASSES,
+    lang::throwable::CLASSES,
+    math::CLASSES,
+    net::CLASSES,
+    nio::CLASSES,
+    text::break_iterator::CLASSES,
+    text::date_format::CLASSES,
+    text::number_format::CLASSES,
+    time::CLASSES,
+    util::arrays_collections::CLASSES,
+    util::collections::CLASSES,
+    util::concurrent::atomic::CLASSES,
+    util::concurrent::executors::CLASSES,
+    util::concurrent::locks::CLASSES,
+    util::concurrent::time_unit::CLASSES,
+    util::date::CLASSES,
+    util::map::CLASSES,
+    util::misc::CLASSES,
+    util::regex::CLASSES,
+];

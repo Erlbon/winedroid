@@ -1,15 +1,40 @@
+pub(crate) mod animation;
+pub(crate) mod app;
 pub(crate) mod content;
 pub(crate) mod database;
 pub(crate) mod graphics;
+pub(crate) mod location;
+pub(crate) mod media;
 pub(crate) mod net;
+pub(crate) mod os;
+pub(crate) mod preference;
+pub(crate) mod provider;
 pub(crate) mod text;
+pub(crate) mod util;
 pub(crate) mod view;
+pub(crate) mod webkit;
 pub(crate) mod widget;
+pub(crate) mod window;
 
 use super::FrameworkClassSpec;
 
 pub(crate) const ALL_CLASS_GROUPS: &[&'static [FrameworkClassSpec]] = &[
+    animation::CLASSES,
+    app::action_bar::CLASSES,
+    app::activity::CLASSES,
+    app::application::CLASSES,
+    app::dialog::CLASSES,
+    app::fragment::CLASSES,
+    app::system_services::CLASSES,
+    content::content_resolver::CLASSES,
     content::content_values::CLASSES,
+    content::context::CLASSES,
+    content::intent::CLASSES,
+    content::pm::CLASSES,
+    content::res::color_state_list::CLASSES,
+    content::res::configuration::CLASSES,
+    content::res::resources::CLASSES,
+    content::res::typed_array::CLASSES,
     content::shared_preferences::CLASSES,
     database::cursor::CLASSES,
     database::observable::CLASSES,
@@ -34,22 +59,71 @@ pub(crate) const ALL_CLASS_GROUPS: &[&'static [FrameworkClassSpec]] = &[
     graphics::region::CLASSES,
     graphics::render_node::CLASSES,
     graphics::typeface::CLASSES,
+    location::CLASSES,
+    media::CLASSES,
     net::connectivity_manager::CLASSES,
     net::uri::CLASSES,
+    os::build::CLASSES,
+    os::bundle::CLASSES,
+    os::handler::CLASSES,
+    os::locale_list::CLASSES,
+    os::process::CLASSES,
+    os::stat_fs::CLASSES,
+    os::vibrator::CLASSES,
+    preference::CLASSES,
+    provider::CLASSES,
     text::spanned::CLASSES,
     text::spannable_string::CLASSES,
     text::text_paint::CLASSES,
     text::html::CLASSES,
     text::text_utils::CLASSES,
+    text::text_watcher::CLASSES,
     text::text_direction::CLASSES,
     text::style::CLASSES,
     text::method::CLASSES,
     text::layout::CLASSES,
     text::boring_layout::CLASSES,
     text::static_layout::CLASSES,
+    util::display_metrics::CLASSES,
+    util::log::CLASSES,
+    util::sparse_array::CLASSES,
+    util::typed_value::CLASSES,
+    util::xml::CLASSES,
+    view::accessibility::CLASSES,
+    view::animation::CLASSES,
+    view::autofill::CLASSES,
+    view::choreographer::CLASSES,
+    view::context_theme_wrapper::CLASSES,
+    view::gesture_detector::CLASSES,
+    view::input_event::CLASSES,
+    view::inputmethod::CLASSES,
+    view::layout_inflater::CLASSES,
+    view::menu_inflater::CLASSES,
+    view::menu_item::CLASSES,
+    view::view::CLASSES,
+    view::view_configuration::CLASSES,
+    view::view_group::CLASSES,
+    view::view_manager::CLASSES,
     view::view_tree_observer::CLASSES,
+    view::window::CLASSES,
+    view::window_insets::CLASSES,
+    webkit::CLASSES,
+    widget::adapter::CLASSES,
+    widget::adapter_view::CLASSES,
+    widget::abs_list_view::CLASSES,
+    widget::list_view::CLASSES,
+    widget::frame_layout::CLASSES,
+    widget::linear_layout::CLASSES,
+    widget::relative_layout::CLASSES,
+    widget::table_layout::CLASSES,
+    widget::scroll_view::CLASSES,
+    widget::horizontal_scroll_view::CLASSES,
+    widget::popup_menu::CLASSES,
+    widget::popup_window::CLASSES,
     widget::text_view::CLASSES,
     widget::edit_text::CLASSES,
     widget::image_view::CLASSES,
     widget::image_button::CLASSES,
+    widget::widgets_misc::CLASSES,
+    window::CLASSES,
 ];

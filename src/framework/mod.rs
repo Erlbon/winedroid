@@ -1,6 +1,10 @@
 pub(crate) mod android;
+pub(crate) mod androidx;
 pub(crate) mod call;
+pub(crate) mod java;
+pub(crate) mod org;
 pub(crate) mod state;
+pub(crate) mod sun;
 
 use std::sync::OnceLock;
 
@@ -11,6 +15,7 @@ use crate::fxhash::FxHashMap;
 pub(crate) use call::{FrameworkCall, FrameworkFieldContext};
 
 pub(crate) const ACC_PUBLIC: u32 = 0x0001;
+pub(crate) const ACC_STATIC: u32 = 0x0008;
 pub(crate) const ACC_FINAL: u32 = 0x0010;
 pub(crate) const ACC_INTERFACE: u32 = 0x0200;
 pub(crate) const ACC_ABSTRACT: u32 = 0x0400;
@@ -90,7 +95,23 @@ pub(crate) struct FrameworkRegistry {
 impl FrameworkRegistry {
     pub(crate) fn global() -> &'static Self {
         static REGISTRY: OnceLock<FrameworkRegistry> = OnceLock::new();
-        REGISTRY.get_or_init(|| Self::build(android::ALL_CLASS_GROUPS))
+        REGISTRY.get_or_init(|| {
+            Self::build_from_packages(&[
+                android::ALL_CLASS_GROUPS,
+                androidx::ALL_CLASS_GROUPS,
+                java::ALL_CLASS_GROUPS,
+                org::ALL_CLASS_GROUPS,
+                sun::ALL_CLASS_GROUPS,
+            ])
+        })
+    }
+
+    pub(crate) fn build_from_packages(packages: &[&[&'static [FrameworkClassSpec]]]) -> Self {
+        let mut groups = Vec::new();
+        for pkg in packages {
+            groups.extend_from_slice(pkg);
+        }
+        Self::build(&groups)
     }
 
     pub(crate) fn build(groups: &[&'static [FrameworkClassSpec]]) -> Self {
@@ -242,24 +263,18 @@ mod tests {
         for spec in registry.all_classes() {
             if let Some(superclass) = spec.superclass {
                 assert!(
-                    superclass == "Ljava/lang/Object;"
-                        || crate::dex_run::is_known_bootstrap_class(superclass),
+                    registry.is_framework_class(superclass),
                     "superclass {superclass} of {} is not registered",
                     spec.descriptor
                 );
             }
             for interface in spec.interfaces {
                 assert!(
-                    crate::dex_run::is_known_bootstrap_class(interface),
+                    registry.is_framework_class(interface),
                     "interface {interface} of {} is not registered",
                     spec.descriptor
                 );
             }
-            assert!(
-                !crate::dex_run::is_legacy_bootstrap_class_overlap(spec.descriptor),
-                "{} is registered in both FrameworkRegistry and legacy bootstrap.rs",
-                spec.descriptor
-            );
         }
     }
 

@@ -844,7 +844,7 @@ impl DexProgram {
         )))
     }
 
-    pub(in crate::dex_run) fn register_activity_lifecycle_callback(
+    pub(crate) fn register_activity_lifecycle_callback(
         &self,
         invocation: &DexInvocation,
     ) -> Option<()> {
@@ -1234,7 +1234,7 @@ impl DexProgram {
     // cite: androidx ToolbarWidgetWrapper.java#setWindowTitle
     // cite: frameworks-base ActivityThread.java#performLaunchActivity
     // cite: frameworks-base PackageItemInfo.java#loadLabel
-    pub(in crate::dex_run) fn install_support_toolbar_action_bar(&self) -> Result<()> {
+    pub(crate) fn install_support_toolbar_action_bar(&self) -> Result<()> {
         let title = {
             let runtime = self.runtime.borrow();
             if runtime.framework.app.action_bar_title.is_some() {
@@ -1273,10 +1273,7 @@ impl DexProgram {
 
     // cite: frameworks-base Activity.java#invalidateOptionsMenu
     // cite: frameworks-base PhoneWindow.java#invalidatePanelMenu
-    pub(in crate::dex_run) fn post_invalidate_options_menu(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn post_invalidate_options_menu(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 1 || !dex_value_is_object_like(&invocation.arguments[0]) {
             return None;
         }
@@ -1402,10 +1399,7 @@ impl DexProgram {
         }
     }
 
-    pub(in crate::dex_run) fn resolve_activity_title(
-        &self,
-        class_descriptor: &str,
-    ) -> Result<Option<String>> {
+    pub(crate) fn resolve_activity_title(&self, class_descriptor: &str) -> Result<Option<String>> {
         let Some(apk_path) = self.apk_path.as_ref() else {
             return Ok(None);
         };
@@ -1436,7 +1430,7 @@ impl DexProgram {
         Ok(Some(title))
     }
 
-    pub(in crate::dex_run) fn active_activity_receiver(&self) -> Option<DexValue> {
+    pub(crate) fn active_activity_receiver(&self) -> Option<DexValue> {
         let runtime = self.runtime.borrow();
 
         runtime
@@ -1448,7 +1442,7 @@ impl DexProgram {
             .or_else(|| runtime.framework.app.activity_receiver.clone())
     }
 
-    pub(in crate::dex_run) fn dialog_init(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn dialog_init(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 3 {
             return None;
         }
@@ -1482,10 +1476,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(in crate::dex_run) fn dialog_context(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<DexValue> {
+    pub(crate) fn dialog_context(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -1555,10 +1546,7 @@ impl DexProgram {
         runtime.request_layout_traversal();
     }
 
-    pub(in crate::dex_run) fn write_dialog_content_view(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn write_dialog_content_view(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() < 2 {
             return None;
         }
@@ -1593,7 +1581,7 @@ impl DexProgram {
 
     // cite: frameworks-base Dialog.java#setContentView
     // cite: frameworks-base PhoneWindow.java#setContentView
-    pub(in crate::dex_run) fn dialog_set_content_view_by_resource(
+    pub(crate) fn dialog_set_content_view_by_resource(
         &self,
         invocation: &DexInvocation,
     ) -> Option<()> {
@@ -1617,7 +1605,7 @@ impl DexProgram {
         self.write_dialog_content_view(&content_invocation)
     }
 
-    pub(in crate::dex_run) fn dialog_window(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn dialog_window(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -1666,14 +1654,11 @@ impl DexProgram {
         .then_some(())
     }
 
-    pub(in crate::dex_run) fn write_dialog_cancelable(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn write_dialog_cancelable(&self, invocation: &DexInvocation) -> Option<()> {
         self.write_dialog_bool_field(invocation, &dialog_cancelable_field())
     }
 
-    pub(in crate::dex_run) fn write_dialog_canceled_on_touch_outside(
+    pub(crate) fn write_dialog_canceled_on_touch_outside(
         &self,
         invocation: &DexInvocation,
     ) -> Option<()> {
@@ -1704,21 +1689,18 @@ impl DexProgram {
         .then_some(())
     }
 
-    pub(in crate::dex_run) fn write_dialog_on_cancel_listener(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn write_dialog_on_cancel_listener(&self, invocation: &DexInvocation) -> Option<()> {
         self.write_dialog_nullable_object_field(invocation, &dialog_on_cancel_listener_field())
     }
 
-    pub(in crate::dex_run) fn write_dialog_on_dismiss_listener(
+    pub(crate) fn write_dialog_on_dismiss_listener(
         &self,
         invocation: &DexInvocation,
     ) -> Option<()> {
         self.write_dialog_nullable_object_field(invocation, &dialog_on_dismiss_listener_field())
     }
 
-    pub(in crate::dex_run) fn dialog_show(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn dialog_show(&self, invocation: &DexInvocation) -> Option<()> {
         self.dialog_show_with_overlay(invocation, true)
     }
 
@@ -1836,7 +1818,7 @@ impl DexProgram {
         self.read_stored_instance_field(dialog, &dialog_on_dismiss_listener_field())
     }
 
-    pub(in crate::dex_run) fn dialog_is_showing(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn dialog_is_showing(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -1958,10 +1940,7 @@ impl DexProgram {
         Ok(1)
     }
 
-    pub(in crate::dex_run) fn activity_window(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<DexValue> {
+    pub(crate) fn activity_window(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -1977,7 +1956,7 @@ impl DexProgram {
     }
 
     // cite: frameworks-base Activity.java#setRequestedOrientation
-    pub(in crate::dex_run) fn activity_write_requested_orientation(
+    pub(crate) fn activity_write_requested_orientation(
         &self,
         invocation: &DexInvocation,
     ) -> Option<()> {
@@ -1998,7 +1977,7 @@ impl DexProgram {
     }
 
     // cite: frameworks-base Activity.java#setShowWhenLocked, setTurnScreenOn
-    pub(in crate::dex_run) fn activity_write_window_bool(
+    pub(crate) fn activity_write_window_bool(
         &self,
         invocation: &DexInvocation,
         method_name: &str,
@@ -2030,7 +2009,7 @@ impl DexProgram {
 
     // cite: frameworks-base Activity.java#getRequestedOrientation
     // cite: frameworks-base ActivityInfo.java#SCREEN_ORIENTATION_UNSPECIFIED
-    pub(in crate::dex_run) fn activity_read_requested_orientation(
+    pub(crate) fn activity_read_requested_orientation(
         &self,
         invocation: &DexInvocation,
     ) -> Option<i32> {
@@ -4123,6 +4102,83 @@ fn options_menu_snapshot(items: &[RuntimeMenuItem]) -> Vec<DexMenuItem> {
             visible: item.visible,
         })
         .collect()
+}
+
+impl DexProgram {
+    pub(crate) fn has_dex_method_code(&self, method: &DexMethodId) -> bool {
+        self.resolve_exact_method(method)
+            .ok()
+            .flatten()
+            .is_some_and(|resolved| resolved.encoded_method.code_offset != 0)
+    }
+
+    pub(crate) fn current_window_metrics(&self, invocation: &DexInvocation) -> Option<DexValue> {
+        if invocation.arguments.len() != 1 || !dex_value_is_object_like(&invocation.arguments[0]) {
+            return None;
+        }
+
+        let metrics =
+            DexValue::Reference(std::rc::Rc::from("Landroid/view/WindowMetrics;:current"));
+        let bounds = DexValue::Reference(std::rc::Rc::from(
+            "Landroid/graphics/Rect;:window-metrics:current",
+        ));
+        self.write_window_metrics_bounds(&metrics, &bounds)?;
+
+        Some(metrics)
+    }
+
+    pub(in crate::dex_run) fn write_window_metrics_bounds(
+        &self,
+        metrics: &DexValue,
+        bounds: &DexValue,
+    ) -> Option<()> {
+        let display_size = self.display_size();
+        // cite: frameworks-base WindowMetricsController.java#getCurrentWindowMetrics, getWindowMetricsInternal
+        // cite: frameworks-base WindowMetrics.java#getBounds
+        for (name, value) in [
+            ("left", 0),
+            ("top", 0),
+            ("right", display_size.width_i32()),
+            ("bottom", display_size.height_i32()),
+        ] {
+            if !self.write_stored_instance_field(
+                bounds,
+                &rect_int_field(name),
+                DexValue::Int(value),
+            ) {
+                return None;
+            }
+        }
+
+        self.write_stored_instance_field(metrics, &window_metrics_bounds_field(), bounds.clone())
+            .then_some(())
+    }
+
+    pub(crate) fn action_bar_title_argument(&self, value: &DexValue) -> Result<Option<String>> {
+        match value {
+            DexValue::String(text) => Ok(Some(text.clone().to_string())),
+            DexValue::Int(resource_id) => {
+                let resource_id = u32::try_from(*resource_id).map_err(|error| {
+                    WinedroidError::with_source(
+                        format!("ActionBar title resource ID is negative: {resource_id}"),
+                        error,
+                    )
+                })?;
+                let title = self
+                    .resolve_string_resource_text(resource_id)?
+                    .ok_or_else(|| {
+                        WinedroidError::new(format!(
+                            "ActionBar title string resource 0x{resource_id:08x} was not found"
+                        ))
+                    })?;
+                Ok(Some(title))
+            }
+            DexValue::Object(_) | DexValue::Reference(_) => Ok(self.char_sequence_text(value)),
+            DexValue::Null | DexValue::Uninitialized | DexValue::Long(_) | DexValue::Float(_) => {
+                Ok(None)
+            }
+        }
+    }
 }
 
 fn activity_overlays_snapshot(runtime: &DexRuntimeState) -> Vec<DexActivityOverlay> {

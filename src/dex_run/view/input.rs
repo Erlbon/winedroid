@@ -327,10 +327,7 @@ impl DexProgram {
     }
 
     // cite: frameworks-base InputConnectionWrapper.java#InputConnectionWrapper, setTarget
-    pub(in crate::dex_run) fn input_connection_wrapper_init(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn input_connection_wrapper_init(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 3 || !dex_value_is_object_like(&invocation.arguments[0]) {
             return None;
         }
@@ -348,7 +345,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(in crate::dex_run) fn input_connection_wrapper_set_target(
+    pub(crate) fn input_connection_wrapper_set_target(
         &self,
         invocation: &DexInvocation,
     ) -> Option<()> {

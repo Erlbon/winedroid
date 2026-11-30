@@ -1574,7 +1574,7 @@ impl GuestIoFixture {
         }
     }
 
-    fn program(&self) -> DexProgram {
+    pub(crate) fn program(&self) -> DexProgram {
         DexProgram::with_guest_filesystem(
             Vec::new(),
             "com.example",

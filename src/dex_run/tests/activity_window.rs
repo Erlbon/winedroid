@@ -2160,3 +2160,49 @@ fn builtin_dialog_set_content_view_links_content_view_to_decor() {
         )))
     );
 }
+
+// cite: frameworks-base Display.java#getWidth, getHeight
+// cite: frameworks-base WindowMetricsController.java#getCurrentWindowMetrics, getWindowMetricsInternal
+// cite: frameworks-base WindowMetrics.java#getBounds
+#[test]
+fn display_and_window_metrics_share_configured_non_default_dimensions() {
+    let config = WinedroidConfig::with_display_size(600, 1000);
+    let program = DexProgram::with_config(Vec::new(), config);
+    let display_int_getter = |name: &str| DexMethodId {
+        class_descriptor: "Landroid/view/Display;".to_owned(),
+        name: name.to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "I".to_owned(),
+            return_type: "I".to_owned(),
+            parameters: Vec::new(),
+        },
+    };
+    let get_width = display_int_getter("getWidth");
+    let get_height = display_int_getter("getHeight");
+
+    assert_eq!(
+        program.invoke_builtin_method(&get_width, None),
+        Some(DexExecutionResult::Int(600))
+    );
+    assert_eq!(
+        program.invoke_builtin_method(&get_height, None),
+        Some(DexExecutionResult::Int(1000))
+    );
+
+    let metrics = DexValue::Reference(std::rc::Rc::from(
+        "Landroid/view/WindowMetrics;:configured-display-test",
+    ));
+    let bounds = DexValue::Reference(std::rc::Rc::from(
+        "Landroid/graphics/Rect;:configured-display-test",
+    ));
+    program
+        .write_window_metrics_bounds(&metrics, &bounds)
+        .expect("window metrics bounds should be written");
+
+    for (name, expected) in [("left", 0), ("top", 0), ("right", 600), ("bottom", 1000)] {
+        assert_eq!(
+            program.read_stored_instance_field(&bounds, &rect_int_field(name)),
+            Some(DexValue::Int(expected))
+        );
+    }
+}

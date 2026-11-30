@@ -2,10 +2,7 @@ use super::helpers::*;
 use super::*;
 
 impl DexProgram {
-    pub(in crate::dex_run) fn record_content_layout(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn record_content_layout(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -26,7 +23,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(in crate::dex_run) fn record_content_view_argument(
+    pub(crate) fn record_content_view_argument(
         &self,
         invocation: &DexInvocation,
         view_argument_index: usize,
@@ -81,10 +78,7 @@ impl DexProgram {
         true
     }
 
-    pub(in crate::dex_run) fn activity_set_content_view(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn activity_set_content_view(&self, invocation: &DexInvocation) -> Option<()> {
         if !matches!(invocation.arguments.len(), 2 | 3) {
             return None;
         }
@@ -193,7 +187,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(in crate::dex_run) fn appcompat_delegate_find_view_by_id(
+    pub(crate) fn appcompat_delegate_find_view_by_id(
         &self,
         invocation: &DexInvocation,
     ) -> Option<DexValue> {
@@ -218,32 +212,6 @@ impl DexProgram {
         // cite: androidx AppCompatDelegateImpl.java#findViewById
         // cite: frameworks-base View.java#findViewById, findViewTraversal
         Some(DexValue::Null)
-    }
-
-    pub(in crate::dex_run) fn layout_inflater_inflate(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<DexValue> {
-        self.layout_inflater_inflate_value(invocation, 4).ok()
-    }
-
-    pub(in crate::dex_run) fn layout_inflater_inflate_without_attach(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<DexValue> {
-        self.layout_inflater_inflate_value(invocation, 3).ok()
-    }
-
-    pub(in crate::dex_run) fn layout_inflater_inflate_value(
-        &self,
-        invocation: &DexInvocation,
-        expected_argument_count: usize,
-    ) -> Result<DexValue> {
-        self.layout_inflater_inflate_value_with_initialization(
-            invocation,
-            expected_argument_count,
-            None,
-        )
     }
 
     fn layout_inflater_inflate_value_with_initialization(
@@ -318,7 +286,7 @@ impl DexProgram {
         Some(parent.clone())
     }
 
-    pub(in crate::dex_run) fn layout_inflater_inflate_and_finish(
+    pub(crate) fn layout_inflater_inflate_and_finish(
         &self,
         invocation: &DexInvocation,
         expected_argument_count: usize,
@@ -742,10 +710,7 @@ impl DexProgram {
         Ok(())
     }
 
-    pub(in crate::dex_run) fn view_find_view_by_id(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<DexValue> {
+    pub(crate) fn view_find_view_by_id(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 2 {
             return None;
         }

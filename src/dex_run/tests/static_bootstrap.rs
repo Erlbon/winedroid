@@ -1064,6 +1064,12 @@ fn bootstrap_hierarchy_and_reflection_contracts_remain_consistent() {
     assert!(!is_bootstrap_class_descriptor(
         "Lcom/example/UnknownAppClass;"
     ));
+    assert!(!is_bootstrap_class_descriptor(
+        "Landroidx/fragment/app/Fragment;"
+    ));
+    assert!(!is_bootstrap_class_descriptor(
+        "Lcom/google/android/material/tabs/TabLayout;"
+    ));
 
     assert_eq!(
         bootstrap_superclass_descriptor("Landroid/text/BoringLayout;"),

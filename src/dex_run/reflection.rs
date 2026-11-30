@@ -1,7 +1,7 @@
 use super::*;
 
 impl DexProgram {
-    pub(super) fn class_for_name(
+    pub(crate) fn class_for_name(
         &self,
         invocation: &DexInvocation,
         depth: usize,
@@ -30,7 +30,7 @@ impl DexProgram {
         self.class_for_name_result(class_name, true, false, depth)
     }
 
-    pub(super) fn class_for_name_with_loader(
+    pub(crate) fn class_for_name_with_loader(
         &self,
         invocation: &DexInvocation,
         depth: usize,
@@ -137,7 +137,7 @@ impl DexProgram {
         Ok(DexExecutionResult::Value(class_reference))
     }
 
-    pub(super) fn class_loader_load_class(
+    pub(crate) fn class_loader_load_class(
         &self,
         invocation: &DexInvocation,
     ) -> Option<DexExecutionResult> {
@@ -192,7 +192,7 @@ impl DexProgram {
         ))
     }
 
-    pub(super) fn class_get_class_loader(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn class_get_class_loader(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -296,7 +296,7 @@ impl DexProgram {
         self.class_descriptors_share_runtime_package(declaring_class, caller_class)
     }
 
-    pub(super) fn class_new_instance(
+    pub(crate) fn class_new_instance(
         &self,
         invocation: &DexInvocation,
         caller_descriptor: Option<&str>,
@@ -549,7 +549,7 @@ impl DexProgram {
         }))
     }
 
-    pub(super) fn reflect_array_new_instance(
+    pub(crate) fn reflect_array_new_instance(
         &self,
         invocation: &DexInvocation,
     ) -> Option<DexValue> {
@@ -569,7 +569,7 @@ impl DexProgram {
         self.allocate_array(format!("[{component_descriptor}"), length)
     }
 
-    pub(super) fn class_get_superclass(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn class_get_superclass(&self, invocation: &DexInvocation) -> Option<DexValue> {
         let descriptor = class_reference_descriptor(invocation)?;
 
         if descriptor == "Ljava/lang/Object;" {
@@ -585,14 +585,14 @@ impl DexProgram {
         ))))
     }
 
-    pub(super) fn class_get_generic_superclass(
+    pub(crate) fn class_get_generic_superclass(
         &self,
         invocation: &DexInvocation,
     ) -> Option<DexValue> {
         self.class_get_superclass(invocation)
     }
 
-    pub(super) fn class_get_interfaces(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn class_get_interfaces(&self, invocation: &DexInvocation) -> Option<DexValue> {
         let descriptor = class_reference_descriptor(invocation)?;
 
         let interfaces = self
@@ -608,7 +608,7 @@ impl DexProgram {
         Some(self.allocate_filled_array("[Ljava/lang/Class;".to_owned(), interfaces))
     }
 
-    pub(super) fn class_get_generic_interfaces(
+    pub(crate) fn class_get_generic_interfaces(
         &self,
         invocation: &DexInvocation,
     ) -> Option<DexValue> {
@@ -627,7 +627,7 @@ impl DexProgram {
         Some(self.allocate_filled_array("[Ljava/lang/reflect/Type;".to_owned(), interfaces))
     }
 
-    pub(super) fn class_get_declared_fields(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn class_get_declared_fields(&self, invocation: &DexInvocation) -> Option<DexValue> {
         let descriptor = class_reference_descriptor(invocation)?;
 
         if let Some(loaded_class) = self.load_class(descriptor) {
@@ -653,7 +653,7 @@ impl DexProgram {
         Some(self.allocate_filled_array("[Ljava/lang/reflect/Field;".to_owned(), Vec::new()))
     }
 
-    pub(super) fn class_get_declared_field(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn class_get_declared_field(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -719,7 +719,7 @@ impl DexProgram {
         interfaces
     }
 
-    pub(super) fn class_is_assignable_from(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn class_is_assignable_from(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -733,7 +733,7 @@ impl DexProgram {
         Some(i32::from(self.descriptor_matches_type(candidate, target)))
     }
 
-    pub(super) fn class_get_modifiers(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn class_get_modifiers(&self, invocation: &DexInvocation) -> Option<i32> {
         let descriptor = class_reference_descriptor(invocation)?;
 
         let mut access_flags = self
@@ -748,7 +748,7 @@ impl DexProgram {
     }
 
     // cite: libcore Class.java#getAnnotation
-    pub(super) fn class_get_annotation(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn class_get_annotation(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -868,7 +868,7 @@ impl DexProgram {
             .cloned()
     }
 
-    pub(super) fn class_is_interface(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn class_is_interface(&self, invocation: &DexInvocation) -> Option<i32> {
         let descriptor = class_reference_descriptor(invocation)?;
 
         let is_interface = self
@@ -879,7 +879,7 @@ impl DexProgram {
         Some(i32::from(is_interface))
     }
 
-    pub(super) fn class_to_string(&self, invocation: &DexInvocation) -> Option<String> {
+    pub(crate) fn class_to_string(&self, invocation: &DexInvocation) -> Option<String> {
         let descriptor = class_reference_descriptor(invocation)?;
         let name = class_display_name(descriptor)?;
 
@@ -894,7 +894,7 @@ impl DexProgram {
         Some(format!("class {name}"))
     }
 
-    pub(super) fn class_is_instance(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn class_is_instance(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -905,7 +905,7 @@ impl DexProgram {
         ))
     }
 
-    pub(super) fn class_cast(&self, invocation: &DexInvocation) -> Option<DexExecutionResult> {
+    pub(crate) fn class_cast(&self, invocation: &DexInvocation) -> Option<DexExecutionResult> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -937,7 +937,7 @@ impl DexProgram {
         Some(DexExecutionResult::Throw(exception))
     }
 
-    pub(super) fn reflect_method_invoke(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn reflect_method_invoke(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 3 {
             return None;
         }
@@ -977,7 +977,7 @@ impl DexProgram {
         Some(DexValue::Null)
     }
 
-    pub(super) fn reflect_method_get_return_type(
+    pub(crate) fn reflect_method_get_return_type(
         &self,
         invocation: &DexInvocation,
     ) -> Option<DexValue> {
@@ -1038,7 +1038,7 @@ impl DexProgram {
         }
     }
 
-    pub(super) fn reflect_constructor_new_instance(
+    pub(crate) fn reflect_constructor_new_instance(
         &self,
         invocation: &DexInvocation,
         depth: usize,
@@ -1151,7 +1151,7 @@ impl DexProgram {
     }
 
     // cite: libcore Class.java#getConstructors
-    pub(super) fn class_get_constructors(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn class_get_constructors(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -1196,7 +1196,7 @@ impl DexProgram {
     }
 
     // cite: libcore Constructor.java#getParameterTypes
-    pub(super) fn constructor_get_parameter_types(
+    pub(crate) fn constructor_get_parameter_types(
         &self,
         invocation: &DexInvocation,
     ) -> Option<DexValue> {
@@ -1355,7 +1355,7 @@ impl DexProgram {
     }
 }
 
-pub(super) fn class_get_name(invocation: &DexInvocation) -> Option<String> {
+pub(crate) fn class_get_name(invocation: &DexInvocation) -> Option<String> {
     if invocation.arguments.len() != 1 {
         return None;
     }
@@ -1455,26 +1455,26 @@ fn primitive_descriptor_to_java_name(descriptor: &str) -> Option<&'static str> {
     }
 }
 
-pub(super) fn class_get_simple_name(invocation: &DexInvocation) -> Option<String> {
+pub(crate) fn class_get_simple_name(invocation: &DexInvocation) -> Option<String> {
     let name = class_get_name(invocation)?;
     let simple_start = name.rfind(['.', '$']).map(|index| index + 1).unwrap_or(0);
 
     Some(name[simple_start..].to_owned())
 }
 
-pub(super) fn class_is_array(invocation: &DexInvocation) -> Option<i32> {
+pub(crate) fn class_is_array(invocation: &DexInvocation) -> Option<i32> {
     let descriptor = class_reference_descriptor(invocation)?;
 
     Some(i32::from(descriptor.starts_with('[')))
 }
 
-pub(super) fn class_is_member_class(invocation: &DexInvocation) -> Option<i32> {
+pub(crate) fn class_is_member_class(invocation: &DexInvocation) -> Option<i32> {
     let descriptor = class_reference_descriptor(invocation)?;
 
     Some(i32::from(descriptor.contains('$')))
 }
 
-pub(super) fn class_is_primitive(invocation: &DexInvocation) -> Option<i32> {
+pub(crate) fn class_is_primitive(invocation: &DexInvocation) -> Option<i32> {
     let descriptor = class_reference_descriptor(invocation)?;
 
     Some(i32::from(matches!(
@@ -1483,7 +1483,7 @@ pub(super) fn class_is_primitive(invocation: &DexInvocation) -> Option<i32> {
     )))
 }
 
-pub(super) fn class_get_component_type(invocation: &DexInvocation) -> Option<DexValue> {
+pub(crate) fn class_get_component_type(invocation: &DexInvocation) -> Option<DexValue> {
     let descriptor = class_reference_descriptor(invocation)?;
     let Some(component_descriptor) = array_component_descriptor(descriptor) else {
         return Some(DexValue::Null);
@@ -1498,22 +1498,7 @@ pub(super) fn array_component_descriptor(descriptor: &str) -> Option<&str> {
     descriptor.strip_prefix('[')
 }
 
-pub(super) fn calendar_get_field(invocation: &DexInvocation) -> Option<i32> {
-    if invocation.arguments.len() != 2 {
-        return None;
-    }
-
-    let DexValue::Int(field) = invocation.arguments[1] else {
-        return None;
-    };
-
-    match field {
-        ANDROID_CALENDAR_HOUR_OF_DAY => Some(BOOTSTRAP_HOUR_OF_DAY),
-        _ => None,
-    }
-}
-
-pub(super) fn class_get_package(invocation: &DexInvocation) -> Option<DexValue> {
+pub(crate) fn class_get_package(invocation: &DexInvocation) -> Option<DexValue> {
     let descriptor = class_reference_descriptor(invocation)?;
     let package_name = descriptor_package_name(descriptor)?;
 
@@ -1522,7 +1507,7 @@ pub(super) fn class_get_package(invocation: &DexInvocation) -> Option<DexValue> 
     ))))
 }
 
-pub(super) fn class_get_declared_constructor(invocation: &DexInvocation) -> Option<DexValue> {
+pub(crate) fn class_get_declared_constructor(invocation: &DexInvocation) -> Option<DexValue> {
     if invocation.arguments.len() != 2 {
         return None;
     }
@@ -1539,7 +1524,7 @@ pub(super) fn class_get_declared_constructor(invocation: &DexInvocation) -> Opti
     ))))
 }
 
-pub(super) fn class_get_method(invocation: &DexInvocation) -> Option<DexValue> {
+pub(crate) fn class_get_method(invocation: &DexInvocation) -> Option<DexValue> {
     if invocation.arguments.len() != 3 {
         return None;
     }
@@ -1579,7 +1564,7 @@ pub(super) fn reflect_constructor_reference(value: &DexValue) -> Option<(&str, &
     constructor_reference.split_once(':')
 }
 
-pub(super) fn class_get_field(invocation: &DexInvocation) -> Option<DexValue> {
+pub(crate) fn class_get_field(invocation: &DexInvocation) -> Option<DexValue> {
     if invocation.arguments.len() != 2 {
         return None;
     }
@@ -1614,7 +1599,7 @@ pub(super) struct ReflectFieldReference {
 }
 
 impl DexProgram {
-    pub(super) fn reflect_field_get_int(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn reflect_field_get_int(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -1634,7 +1619,7 @@ impl DexProgram {
         }
     }
 
-    pub(super) fn reflect_field_get(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn reflect_field_get(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -1676,7 +1661,7 @@ impl DexProgram {
             .or_else(|| default_field_value(&field.field))
     }
 
-    pub(super) fn unsafe_object_field_offset(&self, invocation: &DexInvocation) -> Option<i64> {
+    pub(crate) fn unsafe_object_field_offset(&self, invocation: &DexInvocation) -> Option<i64> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -1703,7 +1688,7 @@ impl DexProgram {
         Some(offset)
     }
 
-    pub(super) fn unsafe_compare_and_swap_object(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn unsafe_compare_and_swap_object(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 6 {
             return None;
         }
@@ -1755,7 +1740,7 @@ impl DexProgram {
             .then_some(1)
     }
 
-    pub(super) fn unsafe_put_object_volatile(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn unsafe_put_object_volatile(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 5 {
             return None;
         }
@@ -1798,7 +1783,7 @@ impl DexProgram {
             .then_some(())
     }
 
-    pub(super) fn unsafe_get_object_volatile(
+    pub(crate) fn unsafe_get_object_volatile(
         &self,
         invocation: &DexInvocation,
     ) -> Option<DexValue> {
@@ -1843,7 +1828,7 @@ impl DexProgram {
             .or_else(|| default_field_value(&field))
     }
 
-    pub(super) fn unsafe_get_and_set_object(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn unsafe_get_and_set_object(&self, invocation: &DexInvocation) -> Option<DexValue> {
         // cite: libcore Unsafe.java#getAndSetObject, getObjectVolatile, compareAndSwapObject
         if invocation.arguments.len() != 5 {
             return None;
@@ -1929,7 +1914,7 @@ impl DexProgram {
     }
 
     // cite: libcore Unsafe.java#getIntVolatile, getInt
-    pub(super) fn unsafe_get_int_volatile(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn unsafe_get_int_volatile(&self, invocation: &DexInvocation) -> Option<i32> {
         let (target, field) = self.unsafe_resolve_field(invocation, 4)?;
         if !matches!(field.type_descriptor.as_str(), "I" | "Z" | "B" | "C" | "S") {
             return None;
@@ -1945,7 +1930,7 @@ impl DexProgram {
     }
 
     // cite: libcore Unsafe.java#putIntVolatile, putInt, putOrderedInt
-    pub(super) fn unsafe_put_int_volatile(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn unsafe_put_int_volatile(&self, invocation: &DexInvocation) -> Option<()> {
         let (target, field) = self.unsafe_resolve_field(invocation, 5)?;
         if !matches!(field.type_descriptor.as_str(), "I" | "Z" | "B" | "C" | "S") {
             return None;
@@ -1958,7 +1943,7 @@ impl DexProgram {
     }
 
     // cite: libcore Unsafe.java#compareAndSwapInt
-    pub(super) fn unsafe_compare_and_swap_int(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn unsafe_compare_and_swap_int(&self, invocation: &DexInvocation) -> Option<i32> {
         let (target, field) = self.unsafe_resolve_field(invocation, 6)?;
         if !matches!(field.type_descriptor.as_str(), "I" | "Z" | "B" | "C" | "S") {
             return None;
@@ -1984,7 +1969,7 @@ impl DexProgram {
     }
 
     // cite: libcore Unsafe.java#getAndSetInt
-    pub(super) fn unsafe_get_and_set_int(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn unsafe_get_and_set_int(&self, invocation: &DexInvocation) -> Option<i32> {
         let (target, field) = self.unsafe_resolve_field(invocation, 5)?;
         if !matches!(field.type_descriptor.as_str(), "I" | "Z" | "B" | "C" | "S") {
             return None;
@@ -2004,7 +1989,7 @@ impl DexProgram {
     }
 
     // cite: libcore Unsafe.java#getAndAddInt
-    pub(super) fn unsafe_get_and_add_int(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn unsafe_get_and_add_int(&self, invocation: &DexInvocation) -> Option<i32> {
         let (target, field) = self.unsafe_resolve_field(invocation, 5)?;
         if !matches!(field.type_descriptor.as_str(), "I" | "Z" | "B" | "C" | "S") {
             return None;
@@ -2024,7 +2009,7 @@ impl DexProgram {
     }
 
     // cite: libcore Unsafe.java#getLongVolatile, getLong
-    pub(super) fn unsafe_get_long_volatile(&self, invocation: &DexInvocation) -> Option<i64> {
+    pub(crate) fn unsafe_get_long_volatile(&self, invocation: &DexInvocation) -> Option<i64> {
         let (target, field) = self.unsafe_resolve_field(invocation, 4)?;
         if field.type_descriptor != "J" {
             return None;
@@ -2040,7 +2025,7 @@ impl DexProgram {
     }
 
     // cite: libcore Unsafe.java#putLongVolatile, putLong, putOrderedLong
-    pub(super) fn unsafe_put_long_volatile(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn unsafe_put_long_volatile(&self, invocation: &DexInvocation) -> Option<()> {
         let (target, field) = self.unsafe_resolve_field(invocation, 6)?;
         if field.type_descriptor != "J" {
             return None;
@@ -2059,7 +2044,7 @@ impl DexProgram {
     }
 
     // cite: libcore Unsafe.java#compareAndSwapLong
-    pub(super) fn unsafe_compare_and_swap_long(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn unsafe_compare_and_swap_long(&self, invocation: &DexInvocation) -> Option<i32> {
         let (target, field) = self.unsafe_resolve_field(invocation, 8)?;
         if field.type_descriptor != "J" {
             return None;
@@ -2094,7 +2079,7 @@ impl DexProgram {
     }
 
     // cite: libcore Unsafe.java#getAndSetLong
-    pub(super) fn unsafe_get_and_set_long(&self, invocation: &DexInvocation) -> Option<i64> {
+    pub(crate) fn unsafe_get_and_set_long(&self, invocation: &DexInvocation) -> Option<i64> {
         let (target, field) = self.unsafe_resolve_field(invocation, 6)?;
         if field.type_descriptor != "J" {
             return None;
@@ -2120,7 +2105,7 @@ impl DexProgram {
     }
 
     // cite: libcore Unsafe.java#getAndAddLong
-    pub(super) fn unsafe_get_and_add_long(&self, invocation: &DexInvocation) -> Option<i64> {
+    pub(crate) fn unsafe_get_and_add_long(&self, invocation: &DexInvocation) -> Option<i64> {
         let (target, field) = self.unsafe_resolve_field(invocation, 6)?;
         if field.type_descriptor != "J" {
             return None;
@@ -2213,7 +2198,7 @@ pub(super) fn box_reflected_field_value(field: &DexFieldId, value: DexValue) -> 
     }
 }
 
-pub(super) fn reflect_field_get_name(invocation: &DexInvocation) -> Option<String> {
+pub(crate) fn reflect_field_get_name(invocation: &DexInvocation) -> Option<String> {
     if invocation.arguments.len() != 1 {
         return None;
     }
@@ -2225,7 +2210,7 @@ pub(super) fn reflect_field_get_name(invocation: &DexInvocation) -> Option<Strin
     )
 }
 
-pub(super) fn reflect_field_get_type(invocation: &DexInvocation) -> Option<DexValue> {
+pub(crate) fn reflect_field_get_type(invocation: &DexInvocation) -> Option<DexValue> {
     if invocation.arguments.len() != 1 {
         return None;
     }
@@ -2238,7 +2223,7 @@ pub(super) fn reflect_field_get_type(invocation: &DexInvocation) -> Option<DexVa
     ))))
 }
 
-pub(super) fn reflect_field_get_modifiers(invocation: &DexInvocation) -> Option<i32> {
+pub(crate) fn reflect_field_get_modifiers(invocation: &DexInvocation) -> Option<i32> {
     if invocation.arguments.len() != 1 {
         return None;
     }
@@ -2251,7 +2236,7 @@ pub(super) fn reflect_field_get_modifiers(invocation: &DexInvocation) -> Option<
     i32::try_from(access_flags).ok()
 }
 
-pub(super) fn reflect_field_is_synthetic(invocation: &DexInvocation) -> Option<i32> {
+pub(crate) fn reflect_field_is_synthetic(invocation: &DexInvocation) -> Option<i32> {
     if invocation.arguments.len() != 1 {
         return None;
     }
@@ -2262,7 +2247,7 @@ pub(super) fn reflect_field_is_synthetic(invocation: &DexInvocation) -> Option<i
     Some(i32::from(access_flags & JAVA_ACC_SYNTHETIC != 0))
 }
 
-pub(super) fn reflect_field_equals(invocation: &DexInvocation) -> Option<i32> {
+pub(crate) fn reflect_field_equals(invocation: &DexInvocation) -> Option<i32> {
     if invocation.arguments.len() != 2 {
         return None;
     }
@@ -2272,7 +2257,7 @@ pub(super) fn reflect_field_equals(invocation: &DexInvocation) -> Option<i32> {
     ))
 }
 
-pub(super) fn reflect_field_hash_code(invocation: &DexInvocation) -> Option<i32> {
+pub(crate) fn reflect_field_hash_code(invocation: &DexInvocation) -> Option<i32> {
     if invocation.arguments.len() != 1 {
         return None;
     }
@@ -2337,7 +2322,7 @@ pub(super) fn reflect_bootstrap_field(
     None
 }
 
-pub(super) fn modifier_has_flag(invocation: &DexInvocation, flag: u32) -> Option<i32> {
+pub(crate) fn modifier_has_flag(invocation: &DexInvocation, flag: u32) -> Option<i32> {
     if invocation.arguments.len() != 1 {
         return None;
     }
@@ -2351,7 +2336,7 @@ pub(super) fn modifier_has_flag(invocation: &DexInvocation, flag: u32) -> Option
     Some(i32::from((modifiers & flag) != 0))
 }
 
-pub(super) fn reflect_method_invoke(invocation: &DexInvocation) -> Option<()> {
+pub(crate) fn reflect_method_invoke(invocation: &DexInvocation) -> Option<()> {
     if invocation.arguments.len() != 3 {
         return None;
     }
@@ -2387,7 +2372,7 @@ pub(super) fn reflect_method_invoke(invocation: &DexInvocation) -> Option<()> {
     }
 }
 
-pub(super) fn package_get_name(invocation: &DexInvocation) -> Option<String> {
+pub(crate) fn package_get_name(invocation: &DexInvocation) -> Option<String> {
     if invocation.arguments.len() != 1 {
         return None;
     }
@@ -2417,7 +2402,7 @@ pub(super) fn class_reference_descriptor_from_value(value: &DexValue) -> Option<
     reference.strip_prefix("Ljava/lang/Class;:")
 }
 
-pub(super) fn object_get_class(invocation: &DexInvocation) -> Option<DexValue> {
+pub(crate) fn object_get_class(invocation: &DexInvocation) -> Option<DexValue> {
     if invocation.arguments.len() != 1 {
         return None;
     }
@@ -2433,7 +2418,7 @@ pub(super) fn object_get_class(invocation: &DexInvocation) -> Option<DexValue> {
     ))))
 }
 
-pub(super) fn object_hash_code(invocation: &DexInvocation) -> Option<i32> {
+pub(crate) fn object_hash_code(invocation: &DexInvocation) -> Option<i32> {
     if invocation.arguments.len() != 1 {
         return None;
     }

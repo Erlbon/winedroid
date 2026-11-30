@@ -28,10 +28,7 @@ pub(in crate::dex_run) enum ResolvedColorResource {
 }
 
 impl DexProgram {
-    pub(in crate::dex_run) fn configuration_init_default(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn configuration_init_default(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -50,10 +47,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(in crate::dex_run) fn configuration_copy_from(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn configuration_copy_from(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -149,10 +143,7 @@ impl DexProgram {
         }
     }
 
-    pub(in crate::dex_run) fn configuration_update_from(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<i32> {
+    pub(crate) fn configuration_update_from(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -188,10 +179,7 @@ impl DexProgram {
             .collect()
     }
 
-    pub(in crate::dex_run) fn resources_get_layout(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<DexValue> {
+    pub(crate) fn resources_get_layout(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -226,7 +214,7 @@ impl DexProgram {
         )))
     }
 
-    pub(in crate::dex_run) fn resources_get_dimension(
+    pub(crate) fn resources_get_dimension(
         &self,
         invocation: &DexInvocation,
     ) -> Result<Option<f32>> {
@@ -245,7 +233,7 @@ impl DexProgram {
         Ok(Some(value))
     }
 
-    pub(in crate::dex_run) fn resources_get_dimension_pixel_size(
+    pub(crate) fn resources_get_dimension_pixel_size(
         &self,
         invocation: &DexInvocation,
     ) -> Result<Option<i32>> {
@@ -256,7 +244,7 @@ impl DexProgram {
         Ok(Some(android_dimension_float_to_pixel_size(value)))
     }
 
-    pub(in crate::dex_run) fn resources_get_dimension_pixel_offset(
+    pub(crate) fn resources_get_dimension_pixel_offset(
         &self,
         invocation: &DexInvocation,
     ) -> Result<Option<i32>> {
@@ -269,10 +257,7 @@ impl DexProgram {
         Ok(Some(value as i32))
     }
 
-    pub(in crate::dex_run) fn resources_get_boolean(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Result<Option<i32>> {
+    pub(crate) fn resources_get_boolean(&self, invocation: &DexInvocation) -> Result<Option<i32>> {
         let Some(resource_id) = resources_int_resource_id(invocation) else {
             return Ok(None);
         };
@@ -288,7 +273,7 @@ impl DexProgram {
         Ok(Some(i32::from(value)))
     }
 
-    pub(in crate::dex_run) fn resources_get_color(
+    pub(crate) fn resources_get_color(
         &self,
         invocation: &DexInvocation,
     ) -> Result<Option<DexExecutionResult>> {
@@ -312,10 +297,7 @@ impl DexProgram {
         }
     }
 
-    pub(in crate::dex_run) fn resources_get_value(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Result<Option<()>> {
+    pub(crate) fn resources_get_value(&self, invocation: &DexInvocation) -> Result<Option<()>> {
         if invocation.arguments.len() != 4 {
             return Ok(None);
         }
@@ -520,7 +502,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(in crate::dex_run) fn typed_array_get_text(
+    pub(crate) fn typed_array_get_text(
         &self,
         invocation: &DexInvocation,
     ) -> Result<Option<DexValue>> {
@@ -553,7 +535,7 @@ impl DexProgram {
         ))
     }
 
-    pub(in crate::dex_run) fn typed_array_get_text_array(
+    pub(crate) fn typed_array_get_text_array(
         &self,
         invocation: &DexInvocation,
     ) -> Result<Option<DexValue>> {
@@ -579,10 +561,7 @@ impl DexProgram {
         }
     }
 
-    pub(in crate::dex_run) fn typed_array_get_drawable(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<DexValue> {
+    pub(crate) fn typed_array_get_drawable(&self, invocation: &DexInvocation) -> Option<DexValue> {
         let index = typed_array_index(invocation)?;
         let value = self
             .typed_array_xml_attribute_value(&invocation.arguments[0], index)
@@ -591,10 +570,7 @@ impl DexProgram {
         Some(value.unwrap_or(DexValue::Null))
     }
 
-    pub(in crate::dex_run) fn typed_array_get_resource_id(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<i32> {
+    pub(crate) fn typed_array_get_resource_id(&self, invocation: &DexInvocation) -> Option<i32> {
         let (index, default_value) = typed_array_index_and_default_int(invocation)?;
         if let Some(value) = self.typed_array_resolved_value(&invocation.arguments[0], index) {
             if value == resource_table::ResourcePrimitive::Reference(0) {
@@ -610,10 +586,7 @@ impl DexProgram {
         Some(value.unwrap_or(default_value))
     }
 
-    pub(in crate::dex_run) fn typed_array_get_float(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<f32> {
+    pub(crate) fn typed_array_get_float(&self, invocation: &DexInvocation) -> Option<f32> {
         let (index, default_value) = typed_array_index_and_default_float(invocation)?;
         if let Some(value) = self.typed_array_resolved_value(&invocation.arguments[0], index) {
             return Some(resource_primitive_float(&value).unwrap_or(default_value));
@@ -626,10 +599,7 @@ impl DexProgram {
         Some(value.unwrap_or(default_value))
     }
 
-    pub(in crate::dex_run) fn typed_array_get_dimension(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<f32> {
+    pub(crate) fn typed_array_get_dimension(&self, invocation: &DexInvocation) -> Option<f32> {
         let (index, default_value) = typed_array_index_and_default_float(invocation)?;
         if let Some(value) = self.typed_array_resolved_value(&invocation.arguments[0], index) {
             return Some(resource_primitive_float(&value).unwrap_or(default_value));
@@ -643,7 +613,7 @@ impl DexProgram {
     }
 
     // cite: frameworks-base TypedArray.java#getDimensionPixelOffset
-    pub(in crate::dex_run) fn typed_array_get_dimension_pixel_offset(
+    pub(crate) fn typed_array_get_dimension_pixel_offset(
         &self,
         invocation: &DexInvocation,
     ) -> Option<i32> {
@@ -674,7 +644,7 @@ impl DexProgram {
     }
 
     // cite: frameworks-base TypedArray.java#getDimensionPixelSize
-    pub(in crate::dex_run) fn typed_array_get_dimension_pixel_size(
+    pub(crate) fn typed_array_get_dimension_pixel_size(
         &self,
         invocation: &DexInvocation,
     ) -> Option<i32> {
@@ -705,7 +675,7 @@ impl DexProgram {
     }
 
     // cite: frameworks-base TypedArray.java#getLayoutDimension
-    pub(in crate::dex_run) fn typed_array_get_layout_dimension(
+    pub(crate) fn typed_array_get_layout_dimension(
         &self,
         invocation: &DexInvocation,
     ) -> Option<i32> {
@@ -732,10 +702,7 @@ impl DexProgram {
         })
     }
 
-    pub(in crate::dex_run) fn typed_array_get_value(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Result<Option<i32>> {
+    pub(crate) fn typed_array_get_value(&self, invocation: &DexInvocation) -> Result<Option<i32>> {
         let Some((index, out_value)) = typed_array_get_value_arguments(invocation) else {
             return Ok(None);
         };
@@ -791,10 +758,7 @@ impl DexProgram {
         Ok(Some(1))
     }
 
-    pub(in crate::dex_run) fn typed_array_has_value(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<i32> {
+    pub(crate) fn typed_array_has_value(&self, invocation: &DexInvocation) -> Option<i32> {
         let index = typed_array_index(invocation)?;
         let typed_array_key = map_identity_key(&invocation.arguments[0]);
         if let Some(typed_array) = self
@@ -820,10 +784,7 @@ impl DexProgram {
         )))
     }
 
-    pub(in crate::dex_run) fn typed_array_get_boolean(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<i32> {
+    pub(crate) fn typed_array_get_boolean(&self, invocation: &DexInvocation) -> Option<i32> {
         let (index, default_value) = typed_array_index_and_default_int(invocation)?;
         if let Some(value) = self.typed_array_resolved_value(&invocation.arguments[0], index) {
             return Some(resource_primitive_bool(&value).unwrap_or(default_value != 0) as i32);
@@ -834,10 +795,7 @@ impl DexProgram {
 
     // cite: frameworks-base TypedArray.java#getInt
     // cite: frameworks-base XmlUtils.java#convertValueToInt
-    pub(in crate::dex_run) fn typed_array_get_int(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<i32> {
+    pub(crate) fn typed_array_get_int(&self, invocation: &DexInvocation) -> Option<i32> {
         let (index, default_value) = typed_array_index_and_default_int(invocation)?;
         if let Some(value) = self.typed_array_resolved_value(&invocation.arguments[0], index) {
             return Some(resource_primitive_int(&value).unwrap_or(default_value));
@@ -856,7 +814,7 @@ impl DexProgram {
     }
 
     // cite: frameworks-base TypedArray.java#getColor
-    pub(in crate::dex_run) fn typed_array_get_color(
+    pub(crate) fn typed_array_get_color(
         &self,
         invocation: &DexInvocation,
     ) -> Result<Option<DexExecutionResult>> {
@@ -968,7 +926,7 @@ impl DexProgram {
         }))
     }
 
-    pub(in crate::dex_run) fn typed_array_get_color_state_list(
+    pub(crate) fn typed_array_get_color_state_list(
         &self,
         invocation: &DexInvocation,
     ) -> Result<Option<DexExecutionResult>> {
@@ -1608,17 +1566,14 @@ impl DexProgram {
     }
 
     // cite: frameworks-base Resources.java#NotFoundException
-    pub(in crate::dex_run) fn resource_not_found_exception(
-        &self,
-        detail_message: impl ToString,
-    ) -> DexValue {
+    pub(crate) fn resource_not_found_exception(&self, detail_message: impl ToString) -> DexValue {
         self.allocate_generated_exception(DexGeneratedException {
             class_descriptor: "Landroid/content/res/Resources$NotFoundException;".to_owned(),
             detail_message: Some(detail_message.to_string()),
         })
     }
 
-    pub(in crate::dex_run) fn resource_not_found_for_request(
+    pub(crate) fn resource_not_found_for_request(
         &self,
         invocation: &DexInvocation,
         resource_kind: &str,
@@ -1674,10 +1629,7 @@ impl DexProgram {
         })
     }
 
-    pub(in crate::dex_run) fn open_raw_resource(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<DexValue> {
+    pub(crate) fn open_raw_resource(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -1728,7 +1680,7 @@ impl DexProgram {
         apk.read_required_file(&resource.path)
     }
 
-    pub(in crate::dex_run) fn xml_new_pull_parser(&self) -> DexValue {
+    pub(crate) fn xml_new_pull_parser(&self) -> DexValue {
         let id = {
             let mut runtime = self.runtime.borrow_mut();
             let id = runtime.heap.next_object_id;
@@ -1755,10 +1707,7 @@ impl DexProgram {
         reference
     }
 
-    pub(in crate::dex_run) fn xml_pull_parser_set_input(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn xml_pull_parser_set_input(&self, invocation: &DexInvocation) -> Option<()> {
         let parser_key = map_identity_key(invocation.arguments.first()?);
         let stream_key = map_identity_key(invocation.arguments.get(1)?);
         let bytes = self
@@ -1970,10 +1919,7 @@ impl DexProgram {
         }
     }
 
-    pub(in crate::dex_run) fn xml_pull_parser_event_type(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<i32> {
+    pub(crate) fn xml_pull_parser_event_type(&self, invocation: &DexInvocation) -> Option<i32> {
         let parser_key = xml_parser_receiver_key(invocation)?;
         let runtime = self.runtime.borrow();
         let parser = runtime.framework.resources.xml_parsers.get(&parser_key)?;
@@ -1981,10 +1927,7 @@ impl DexProgram {
         xml_parser_event_type(parser)
     }
 
-    pub(in crate::dex_run) fn xml_pull_parser_next(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<i32> {
+    pub(crate) fn xml_pull_parser_next(&self, invocation: &DexInvocation) -> Option<i32> {
         let parser_key = xml_parser_receiver_key(invocation)?;
         let mut runtime = self.runtime.borrow_mut();
         let parser = runtime
@@ -2013,10 +1956,7 @@ impl DexProgram {
         xml_parser_event_type(parser)
     }
 
-    pub(in crate::dex_run) fn xml_pull_parser_name(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<DexValue> {
+    pub(crate) fn xml_pull_parser_name(&self, invocation: &DexInvocation) -> Option<DexValue> {
         let parser_key = xml_parser_receiver_key(invocation)?;
         let runtime = self.runtime.borrow();
         let parser = runtime.framework.resources.xml_parsers.get(&parser_key)?;
@@ -2037,10 +1977,7 @@ impl DexProgram {
         Some(DexValue::String(std::rc::Rc::from(name)))
     }
 
-    pub(in crate::dex_run) fn xml_pull_parser_depth(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<i32> {
+    pub(crate) fn xml_pull_parser_depth(&self, invocation: &DexInvocation) -> Option<i32> {
         let parser_key = xml_parser_receiver_key(invocation)?;
         let runtime = self.runtime.borrow();
         let parser = runtime.framework.resources.xml_parsers.get(&parser_key)?;
@@ -2048,7 +1985,7 @@ impl DexProgram {
         xml_parser_depth(parser)
     }
 
-    pub(in crate::dex_run) fn xml_pull_parser_attribute_value(
+    pub(crate) fn xml_pull_parser_attribute_value(
         &self,
         invocation: &DexInvocation,
     ) -> Option<DexValue> {
@@ -2088,10 +2025,7 @@ impl DexProgram {
         )))
     }
 
-    pub(in crate::dex_run) fn xml_resource_parser_close(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn xml_resource_parser_close(&self, invocation: &DexInvocation) -> Option<()> {
         let parser_key = xml_parser_receiver_key(invocation)?;
         let mut runtime = self.runtime.borrow_mut();
         let parser = runtime
@@ -2105,7 +2039,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(in crate::dex_run) fn context_string_resource(
+    pub(crate) fn context_string_resource(
         &self,
         invocation: &DexInvocation,
     ) -> Result<Option<DexValue>> {
@@ -2123,7 +2057,7 @@ impl DexProgram {
         Ok(Some(DexValue::String(std::rc::Rc::from(text))))
     }
 
-    pub(in crate::dex_run) fn resources_get_string_array(
+    pub(crate) fn resources_get_string_array(
         &self,
         invocation: &DexInvocation,
     ) -> Result<Option<DexValue>> {
@@ -2152,10 +2086,7 @@ impl DexProgram {
         )))
     }
 
-    pub(in crate::dex_run) fn color_state_list_value_of(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<DexValue> {
+    pub(crate) fn color_state_list_value_of(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -2174,7 +2105,7 @@ impl DexProgram {
         .then_some(color_state_list)
     }
 
-    pub(in crate::dex_run) fn color_state_list_get_default_color(
+    pub(crate) fn color_state_list_get_default_color(
         &self,
         invocation: &DexInvocation,
     ) -> Option<i32> {
@@ -2202,44 +2133,14 @@ fn color_state_list_default_color_field() -> DexFieldId {
     }
 }
 
-pub(in crate::dex_run) fn context_drawable_resource(
-    program: &DexProgram,
-    invocation: &DexInvocation,
-) -> Option<DexValue> {
-    if invocation.arguments.len() != 2 {
-        return None;
-    }
-
-    let DexValue::Int(resource_id) = invocation.arguments[1] else {
-        return None;
-    };
-
-    Some(program.drawable_resource_value(resource_id as u32))
-}
-
-pub(in crate::dex_run) fn resources_drawable_resource(
-    program: &DexProgram,
-    invocation: &DexInvocation,
-) -> Option<DexValue> {
-    if !matches!(invocation.arguments.len(), 2 | 3) {
-        return None;
-    }
-
-    let DexValue::Int(resource_id) = invocation.arguments[1] else {
-        return None;
-    };
-
-    Some(program.drawable_resource_value(resource_id as u32))
-}
-
-pub(in crate::dex_run) fn drawable_resource_value(resource_id: u32) -> DexValue {
+pub(crate) fn drawable_resource_value(resource_id: u32) -> DexValue {
     DexValue::Reference(std::rc::Rc::from(format!(
         "Landroid/graphics/drawable/Drawable;:resource:{resource_id}"
     )))
 }
 
 impl DexProgram {
-    pub(in crate::dex_run) fn drawable_resource_value(&self, resource_id: u32) -> DexValue {
+    pub(crate) fn drawable_resource_value(&self, resource_id: u32) -> DexValue {
         self.bitmap_drawable_resource_value(resource_id)
             .unwrap_or_else(|| drawable_resource_value(resource_id))
     }
@@ -2444,62 +2345,6 @@ fn positive_dimensions(width: u32, height: u32) -> Option<(u32, u32)> {
         .then_some((width, height))
 }
 
-pub(in crate::dex_run) fn view_tree_observer_reference(
-    invocation: &DexInvocation,
-) -> Option<DexValue> {
-    if invocation.arguments.len() != 1 {
-        return None;
-    }
-
-    match &invocation.arguments[0] {
-        DexValue::Object(_) | DexValue::Reference(_) => {
-            Some(DexValue::Reference(std::rc::Rc::from(format!(
-                "Landroid/view/ViewTreeObserver;:{}",
-                map_identity_key(&invocation.arguments[0])
-            ))))
-        }
-        DexValue::Uninitialized
-        | DexValue::Null
-        | DexValue::Int(_)
-        | DexValue::Long(_)
-        | DexValue::Float(_)
-        | DexValue::String(_) => None,
-    }
-}
-
-pub(in crate::dex_run) fn measure_spec_make(invocation: &DexInvocation) -> Option<i32> {
-    if invocation.arguments.len() != 2 {
-        return None;
-    }
-
-    let DexValue::Int(size) = invocation.arguments[0] else {
-        return None;
-    };
-    let DexValue::Int(mode) = invocation.arguments[1] else {
-        return None;
-    };
-
-    let value = (size & 0x3fff_ffff) | (mode & !0x3fff_ffff);
-
-    Some(value)
-}
-
-pub(in crate::dex_run) fn measure_spec_part(invocation: &DexInvocation, part: &str) -> Option<i32> {
-    if invocation.arguments.len() != 1 {
-        return None;
-    }
-
-    let DexValue::Int(spec) = invocation.arguments[0] else {
-        return None;
-    };
-
-    match part {
-        "getMode" => Some(spec & !0x3fff_ffff),
-        "getSize" => Some(spec & 0x3fff_ffff),
-        _ => None,
-    }
-}
-
 pub(in crate::dex_run) fn measure_spec_size(spec: i32) -> i32 {
     spec & 0x3fff_ffff
 }
@@ -2507,18 +2352,6 @@ pub(in crate::dex_run) fn measure_spec_size(spec: i32) -> i32 {
 // cite: frameworks-base View.java#MeasureSpec
 pub(in crate::dex_run) fn measure_spec_is_exactly(spec: i32) -> bool {
     (spec as u32) & 0xc000_0000 == 0x4000_0000
-}
-
-pub(in crate::dex_run) fn resource_name(invocation: &DexInvocation) -> Option<String> {
-    if invocation.arguments.len() != 2 {
-        return None;
-    }
-
-    let DexValue::Int(resource_id) = invocation.arguments[1] else {
-        return None;
-    };
-
-    Some(format!("resource:{resource_id}"))
 }
 
 #[cfg(test)]
@@ -2799,22 +2632,6 @@ pub(in crate::dex_run) fn menu_item_on_click_listener_method_name(
     reference.strip_prefix(MENU_ITEM_ON_CLICK_LISTENER_PREFIX)
 }
 
-pub(in crate::dex_run) fn xml_as_attribute_set(invocation: &DexInvocation) -> Option<DexValue> {
-    if invocation.arguments.len() != 1 {
-        return None;
-    }
-
-    match &invocation.arguments[0] {
-        DexValue::Object(_) | DexValue::Reference(_) => Some(invocation.arguments[0].clone()),
-        DexValue::Uninitialized
-        | DexValue::Null
-        | DexValue::Int(_)
-        | DexValue::Long(_)
-        | DexValue::Float(_)
-        | DexValue::String(_) => None,
-    }
-}
-
 pub(in crate::dex_run) fn resources_int_resource_id(invocation: &DexInvocation) -> Option<i32> {
     if !matches!(invocation.arguments.len(), 2 | 3) {
         return None;
@@ -2896,10 +2713,7 @@ fn system_service_name_for_class(class_descriptor: &str) -> Option<&'static str>
 }
 
 impl DexProgram {
-    pub(in crate::dex_run) fn context_theme_wrapper_init(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn context_theme_wrapper_init(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 3 {
             return None;
         }
@@ -2942,7 +2756,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(in crate::dex_run) fn context_wrapper_base_context(
+    pub(crate) fn context_wrapper_base_context(
         &self,
         invocation: &DexInvocation,
     ) -> Option<DexValue> {
@@ -2969,7 +2783,7 @@ impl DexProgram {
 }
 
 impl DexProgram {
-    pub(in crate::dex_run) fn context_obtain_styled_attributes(
+    pub(crate) fn context_obtain_styled_attributes(
         &self,
         invocation: &DexInvocation,
     ) -> Option<DexValue> {
@@ -2986,7 +2800,7 @@ impl DexProgram {
         self.theme_obtain_styled_attributes_from_value(&theme, &invocation.arguments[1])
     }
 
-    pub(in crate::dex_run) fn theme_obtain_styled_attributes(
+    pub(crate) fn theme_obtain_styled_attributes(
         &self,
         invocation: &DexInvocation,
     ) -> Option<DexValue> {
@@ -3006,7 +2820,7 @@ impl DexProgram {
     }
 
     // cite: frameworks-base Context.java#obtainStyledAttributes
-    pub(in crate::dex_run) fn context_obtain_styled_attributes_for_style(
+    pub(crate) fn context_obtain_styled_attributes_for_style(
         &self,
         invocation: &DexInvocation,
     ) -> Option<DexValue> {
@@ -3031,7 +2845,7 @@ impl DexProgram {
     }
 
     // cite: frameworks-base Resources.java#obtainStyledAttributes
-    pub(in crate::dex_run) fn theme_obtain_styled_attributes_for_style(
+    pub(crate) fn theme_obtain_styled_attributes_for_style(
         &self,
         invocation: &DexInvocation,
     ) -> Option<DexValue> {
@@ -3132,7 +2946,7 @@ impl DexProgram {
     }
 
     // cite: frameworks-base Resources.java#getString
-    pub(in crate::dex_run) fn context_formatted_string_resource(
+    pub(crate) fn context_formatted_string_resource(
         &self,
         invocation: &DexInvocation,
     ) -> Result<Option<DexValue>> {
@@ -3176,67 +2990,6 @@ impl DexProgram {
     }
 }
 
-pub(in crate::dex_run) fn context_obtain_attribute_set_styled_attributes(
-    invocation: &DexInvocation,
-) -> Option<DexValue> {
-    if !matches!(invocation.arguments.len(), 3 | 5) {
-        return None;
-    }
-
-    match &invocation.arguments[0] {
-        DexValue::Object(_) | DexValue::Reference(_) => {}
-        DexValue::Uninitialized
-        | DexValue::Null
-        | DexValue::Int(_)
-        | DexValue::Long(_)
-        | DexValue::Float(_)
-        | DexValue::String(_) => return None,
-    }
-
-    match &invocation.arguments[1] {
-        DexValue::Null | DexValue::Int(0) | DexValue::Object(_) | DexValue::Reference(_) => {}
-        DexValue::Uninitialized | DexValue::Long(_) | DexValue::Float(_) | DexValue::String(_) => {
-            return None
-        }
-        DexValue::Int(_) => return None,
-    }
-
-    match &invocation.arguments[2] {
-        DexValue::Object(_) | DexValue::Reference(_) => {}
-        DexValue::Uninitialized
-        | DexValue::Null
-        | DexValue::Int(_)
-        | DexValue::Long(_)
-        | DexValue::Float(_)
-        | DexValue::String(_) => return None,
-    }
-
-    if invocation.arguments.len() == 5 {
-        let DexValue::Int(_) = invocation.arguments[3] else {
-            return None;
-        };
-        let DexValue::Int(_) = invocation.arguments[4] else {
-            return None;
-        };
-    }
-
-    if invocation.arguments.len() == 5 {
-        return Some(DexValue::Reference(std::rc::Rc::from(format!(
-            "Landroid/content/res/TypedArray;:{}:{}:{}:{}",
-            map_identity_key(&invocation.arguments[1]),
-            map_identity_key(&invocation.arguments[2]),
-            invocation.arguments[3],
-            invocation.arguments[4]
-        ))));
-    }
-
-    Some(DexValue::Reference(std::rc::Rc::from(format!(
-        "Landroid/content/res/TypedArray;:{}:{}",
-        map_identity_key(&invocation.arguments[1]),
-        map_identity_key(&invocation.arguments[2])
-    ))))
-}
-
 pub(in crate::dex_run) fn typed_array_index(invocation: &DexInvocation) -> Option<i32> {
     if invocation.arguments.len() != 2 {
         return None;
@@ -3257,22 +3010,6 @@ pub(in crate::dex_run) fn typed_array_index(invocation: &DexInvocation) -> Optio
     };
 
     Some(index)
-}
-
-pub(in crate::dex_run) fn typed_array_receiver(invocation: &DexInvocation) -> Option<()> {
-    if invocation.arguments.len() != 1 {
-        return None;
-    }
-
-    match &invocation.arguments[0] {
-        DexValue::Object(_) | DexValue::Reference(_) => Some(()),
-        DexValue::Uninitialized
-        | DexValue::Null
-        | DexValue::Int(_)
-        | DexValue::Long(_)
-        | DexValue::Float(_)
-        | DexValue::String(_) => None,
-    }
 }
 
 pub(in crate::dex_run) fn typed_array_reference_contains_key(
@@ -3868,10 +3605,7 @@ fn typed_value_char_sequence_field(name: &str) -> DexFieldId {
 }
 
 impl DexProgram {
-    pub(in crate::dex_run) fn context_get_theme(
-        &self,
-        invocation: Option<&DexInvocation>,
-    ) -> Option<DexValue> {
+    pub(crate) fn context_get_theme(&self, invocation: Option<&DexInvocation>) -> Option<DexValue> {
         let context = invocation
             .and_then(|invocation| invocation.arguments.first().cloned())
             .unwrap_or_else(|| self.active_context_value());
@@ -3910,7 +3644,7 @@ impl DexProgram {
         );
     }
 
-    pub(in crate::dex_run) fn activity_set_theme(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn activity_set_theme(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -3945,7 +3679,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(in crate::dex_run) fn theme_resolve_attribute(
+    pub(crate) fn theme_resolve_attribute(
         &self,
         invocation: &DexInvocation,
     ) -> Result<Option<i32>> {
@@ -3985,7 +3719,7 @@ impl DexProgram {
         Ok(Some(1))
     }
 
-    pub(in crate::dex_run) fn theme_apply_style(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn theme_apply_style(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 3 {
             return None;
         }
@@ -4343,6 +4077,269 @@ fn configuration_int_field(name: &str) -> DexFieldId {
         type_descriptor: "I".to_owned(),
         name: name.to_owned(),
     }
+}
+
+impl DexProgram {
+    pub(crate) fn context_system_service_for_name(
+        &self,
+        invocation: &DexInvocation,
+    ) -> Option<DexValue> {
+        context_system_service(invocation)
+    }
+
+    pub(crate) fn context_system_service_for_class(
+        &self,
+        invocation: &DexInvocation,
+    ) -> Option<DexValue> {
+        context_system_service_by_class(invocation)
+    }
+
+    // cite: frameworks-base ContextImpl.java#checkPermission, checkSelfPermission
+    pub(crate) fn context_check_permission(&self, invocation: &DexInvocation) -> Option<i32> {
+        let DexValue::String(permission) = invocation.arguments.get(1)? else {
+            return None;
+        };
+        let storage_permission = self.external_storage_policy.permission_granted(permission);
+        if storage_permission.is_some()
+            && invocation.arguments.get(2)? != &DexValue::Int(BOOTSTRAP_PROCESS_ID)
+        {
+            return None;
+        }
+        if storage_permission.is_some()
+            && invocation.arguments.get(3)? != &DexValue::Int(BOOTSTRAP_PROCESS_UID)
+        {
+            return None;
+        }
+        Some(
+            storage_permission.map_or(ANDROID_PERMISSION_GRANTED, |granted| {
+                if granted {
+                    ANDROID_PERMISSION_GRANTED
+                } else {
+                    ANDROID_PERMISSION_DENIED
+                }
+            }),
+        )
+    }
+
+    // cite: frameworks-base ContextImpl.java#getDataDir
+    pub(crate) fn context_data_dir_file(&self, invocation: &DexInvocation) -> Option<DexValue> {
+        let context = context_receiver(invocation)?;
+        let storage = self.context_private_storage_kind(context)?;
+        let path = self
+            .guest_filesystem
+            .as_ref()?
+            .private_guest_path(storage, "");
+        Some(DexValue::Reference(std::rc::Rc::from(format!(
+            "Ljava/io/File;:{path}"
+        ))))
+    }
+
+    // cite: frameworks-base ContextImpl.java#getFilesDir, getNoBackupFilesDir, getCacheDir, getCodeCacheDir, getDataDir
+    pub(crate) fn context_private_directory_file(
+        &self,
+        invocation: &DexInvocation,
+        child: &str,
+    ) -> Option<DexValue> {
+        let context = context_receiver(invocation)?;
+        let path = self.ensure_context_private_directory(context, child)?;
+        Some(DexValue::Reference(std::rc::Rc::from(format!(
+            "Ljava/io/File;:{path}"
+        ))))
+    }
+
+    // cite: frameworks-base ContextImpl.java#getExternalFilesDirs
+    // cite: frameworks-base Environment.java#buildExternalStorageAppFilesDirs, buildPaths
+    pub(crate) fn context_external_files_dirs(
+        &self,
+        invocation: &DexInvocation,
+    ) -> Option<DexValue> {
+        let _context = context_receiver(invocation)?;
+        match &invocation.arguments[1] {
+            DexValue::String(type_name) => {
+                self.build_external_files_dirs_array(Some(type_name.as_ref()))
+            }
+            DexValue::Null | DexValue::Int(0) => self.build_external_files_dirs_array(None),
+            _ => None,
+        }
+    }
+
+    fn build_external_files_dirs_array(&self, type_name: Option<&str>) -> Option<DexValue> {
+        let package_name = self.package_name.as_deref()?;
+        let mut guest_path = format!(
+            "{}/Android/data/{package_name}/files",
+            crate::external_storage::GUEST_PRIMARY_EXTERNAL_ROOT
+        );
+        if let Some(type_name) = type_name {
+            guest_path.push('/');
+            guest_path.push_str(type_name);
+        }
+
+        if let Some(filesystem) = self.guest_filesystem.as_ref() {
+            if let Ok(resolved) = filesystem.resolve(
+                &guest_path,
+                crate::external_storage::ExternalStorageAccess::Write,
+                &self.external_storage_policy,
+            ) {
+                let _ = resolved.mkdir_all();
+            }
+        }
+
+        Some(self.allocate_filled_array(
+            "[Ljava/io/File;".to_owned(),
+            vec![DexValue::Reference(std::rc::Rc::from(format!(
+                "Ljava/io/File;:{guest_path}"
+            )))],
+        ))
+    }
+
+    pub(crate) fn context_database_path_file(
+        &self,
+        invocation: &DexInvocation,
+    ) -> Option<DexExecutionResult> {
+        if invocation.arguments.len() != 2 {
+            return None;
+        }
+        let context = context_receiver(invocation)?;
+        let storage = self.context_private_storage_kind(context)?;
+
+        let DexValue::String(name) = &invocation.arguments[1] else {
+            return None;
+        };
+        if name.is_empty() {
+            return Some(DexExecutionResult::Throw(self.allocate_object(
+                "Ljava/lang/StringIndexOutOfBoundsException;".to_owned(),
+            )));
+        }
+        let filesystem = self.guest_filesystem.as_ref()?;
+
+        // cite: frameworks-base ContextImpl.java#getDatabasePath, getDatabasesDir, makeFilename
+        let path = if name.starts_with('/') {
+            let path = crate::guest_filesystem::normalize_guest_file_path(name);
+            self.try_create_absolute_database_parent(&path);
+            path
+        } else {
+            if name.contains('/') {
+                return Some(DexExecutionResult::Throw(
+                    self.allocate_object("Ljava/lang/IllegalArgumentException;".to_owned()),
+                ));
+            }
+            let database_dir = filesystem.private_guest_path(storage, "databases");
+            if let Ok(directory) = filesystem.resolve(
+                &database_dir,
+                crate::external_storage::ExternalStorageAccess::Write,
+                &self.external_storage_policy,
+            ) {
+                let _ = directory.mkdir_all();
+            }
+            format!("{database_dir}/{name}")
+        };
+
+        Some(DexExecutionResult::Value(DexValue::Reference(
+            std::rc::Rc::from(format!("Ljava/io/File;:{path}")),
+        )))
+    }
+
+    // cite: frameworks-base ApplicationPackageManager.java#checkPermission
+    // cite: frameworks-base PermissionManager.java#checkPackageNamePermission
+    pub(crate) fn package_manager_check_permission(
+        &self,
+        invocation: &DexInvocation,
+    ) -> Option<i32> {
+        if invocation.arguments.len() != 3 {
+            return None;
+        }
+        let DexValue::String(permission) = &invocation.arguments[1] else {
+            return None;
+        };
+        let DexValue::String(package_name) = &invocation.arguments[2] else {
+            return None;
+        };
+
+        if package_name.as_ref() != self.bootstrap_process_name() {
+            return Some(ANDROID_PERMISSION_DENIED);
+        }
+
+        let granted = self
+            .external_storage_policy
+            .permission_granted(permission)
+            .unwrap_or(true);
+
+        Some(if granted {
+            ANDROID_PERMISSION_GRANTED
+        } else {
+            ANDROID_PERMISSION_DENIED
+        })
+    }
+
+    pub(crate) fn context_shared_preferences_path_file(
+        &self,
+        invocation: &DexInvocation,
+    ) -> Option<DexExecutionResult> {
+        if invocation.arguments.len() != 2 {
+            return None;
+        }
+        let context = context_receiver(invocation)?;
+        let DexValue::String(name) = &invocation.arguments[1] else {
+            return None;
+        };
+        if name.contains('/') {
+            return Some(DexExecutionResult::Throw(
+                self.allocate_object("Ljava/lang/IllegalArgumentException;".to_owned()),
+            ));
+        }
+        let directory = self.ensure_context_private_directory(context, "shared_prefs")?;
+        let path = format!("{directory}/{name}.xml");
+
+        Some(DexExecutionResult::Value(DexValue::Reference(
+            std::rc::Rc::from(format!("Ljava/io/File;:{path}")),
+        )))
+    }
+
+    fn ensure_context_private_directory(&self, context: &DexValue, child: &str) -> Option<String> {
+        let filesystem = self.guest_filesystem.as_ref()?;
+        let storage = self.context_private_storage_kind(context)?;
+        let guest_path = filesystem.private_guest_path(storage, child);
+        if let Ok(path) = filesystem.resolve(
+            &guest_path,
+            crate::external_storage::ExternalStorageAccess::Write,
+            &self.external_storage_policy,
+        ) {
+            let _ = path.mkdir_all();
+        }
+
+        Some(guest_path)
+    }
+
+    fn try_create_absolute_database_parent(&self, guest_path: &str) {
+        let Some((parent, _)) = guest_path.rsplit_once('/') else {
+            return;
+        };
+        let parent = if parent.is_empty() { "/" } else { parent };
+        let Some(filesystem) = self.guest_filesystem.as_ref() else {
+            return;
+        };
+        let Ok(parent) = filesystem.resolve(
+            parent,
+            crate::external_storage::ExternalStorageAccess::Write,
+            &self.external_storage_policy,
+        ) else {
+            return;
+        };
+        if !parent
+            .metadata()
+            .is_ok_and(|metadata| metadata.kind == crate::capability_fs::MetadataKind::Directory)
+        {
+            let _ = parent.mkdir();
+        }
+    }
+}
+
+fn context_receiver(invocation: &DexInvocation) -> Option<&DexValue> {
+    if invocation.arguments.len() != 1 && invocation.arguments.len() != 2 {
+        return None;
+    }
+    let context = invocation.arguments.first()?;
+    dex_value_is_object_like(context).then_some(context)
 }
 
 #[cfg(test)]

@@ -537,7 +537,7 @@ impl DexRuntimeState {
         }
     }
 
-    pub(super) fn remove_field(
+    pub(crate) fn remove_field(
         &mut self,
         owner_key: &str,
         field_signature: &str,
@@ -780,13 +780,13 @@ impl DexRuntimeState {
         self.vm.next_frame_time_nanos = self.vm.next_frame_time_nanos.saturating_add(advance);
     }
 
-    pub(super) fn current_wall_clock_millis(&self) -> i64 {
+    pub(crate) fn current_wall_clock_millis(&self) -> i64 {
         self.vm
             .boot_wall_clock_millis
             .saturating_add(self.vm.main_thread_uptime_millis)
     }
 
-    pub(super) fn current_monotonic_time_nanos(&self) -> i64 {
+    pub(crate) fn current_monotonic_time_nanos(&self) -> i64 {
         let uptime_nanos = self.vm.main_thread_uptime_millis.saturating_mul(1_000_000);
         let last_frame_time_nanos = self
             .vm
@@ -1002,7 +1002,7 @@ impl DexRuntimeState {
         self.vm.main_thread_tasks.push(task);
     }
 
-    pub(super) fn post_handler_runnable(
+    pub(crate) fn post_handler_runnable(
         &mut self,
         handler_key: String,
         runnable: DexValue,
@@ -1027,7 +1027,7 @@ impl DexRuntimeState {
         }
     }
 
-    pub(super) fn post_choreographer_frame_callback(
+    pub(crate) fn post_choreographer_frame_callback(
         &mut self,
         callback: DexValue,
         delay_millis: i64,
@@ -1048,7 +1048,7 @@ impl DexRuntimeState {
             });
     }
 
-    pub(super) fn remove_choreographer_frame_callback(&mut self, callback: &DexValue) {
+    pub(crate) fn remove_choreographer_frame_callback(&mut self, callback: &DexValue) {
         let callback_key = map_identity_key(callback);
         self.vm
             .choreographer_frame_callbacks
@@ -1224,7 +1224,7 @@ fn take_limited<T>(items: &mut Vec<T>, max_items: usize) -> Vec<T> {
     std::mem::replace(items, remaining)
 }
 
-fn current_wall_clock_millis() -> i64 {
+pub(crate) fn current_wall_clock_millis() -> i64 {
     let Ok(duration) = SystemTime::now().duration_since(UNIX_EPOCH) else {
         return 0;
     };
@@ -1272,15 +1272,15 @@ pub(crate) struct SharedPreferencesEditorState {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct InputStreamState {
-    pub(super) bytes: Vec<u8>,
-    pub(super) position: usize,
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) position: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct NumberFormatState {
-    pub(super) minimum_fraction_digits: u32,
-    pub(super) maximum_fraction_digits: u32,
-    pub(super) grouping_used: bool,
+    pub(crate) minimum_fraction_digits: u32,
+    pub(crate) maximum_fraction_digits: u32,
+    pub(crate) grouping_used: bool,
 }
 
 impl Default for NumberFormatState {

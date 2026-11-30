@@ -1,0 +1,515 @@
+use std::rc::Rc;
+
+use crate::dex_interpreter::{DexExecutionResult, DexValue};
+use crate::dex_run::reflection;
+use crate::error::Result;
+use crate::framework::{
+    FrameworkCall, FrameworkClassSpec, FrameworkNewInstanceKind, MethodSpec, ACC_ABSTRACT,
+    ACC_FINAL, ACC_PUBLIC,
+};
+
+// cite: libcore Class.java#Class
+// cite: libcore ClassLoader.java#ClassLoader
+pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
+    FrameworkClassSpec {
+        descriptor: "Ljava/lang/Class;",
+        superclass: Some("Ljava/lang/Object;"),
+        interfaces: &[
+            "Ljava/lang/reflect/GenericDeclaration;",
+            "Ljava/lang/reflect/Type;",
+            "Ljava/lang/reflect/AnnotatedElement;",
+            "Ljava/lang/invoke/TypeDescriptor$OfField;",
+            "Ljava/io/Serializable;",
+        ],
+        modifiers: ACC_PUBLIC | ACC_FINAL,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[
+            // cite: libcore Class.java#forName, newInstance
+            MethodSpec {
+                name: "forName",
+                proto: "(Ljava/lang/String;)Ljava/lang/Class;",
+                handler: for_name,
+            },
+            MethodSpec {
+                name: "forName",
+                proto: "(Ljava/lang/String;ZLjava/lang/ClassLoader;)Ljava/lang/Class;",
+                handler: for_name_with_loader,
+            },
+            MethodSpec {
+                name: "newInstance",
+                proto: "()Ljava/lang/Object;",
+                handler: new_instance,
+            },
+            // cite: libcore Class.java#toString, getName, getCanonicalName, getSimpleName, getClassLoader, getPackage
+            MethodSpec {
+                name: "toString",
+                proto: "()Ljava/lang/String;",
+                handler: to_string,
+            },
+            MethodSpec {
+                name: "getName",
+                proto: "()Ljava/lang/String;",
+                handler: get_name,
+            },
+            MethodSpec {
+                name: "getCanonicalName",
+                proto: "()Ljava/lang/String;",
+                handler: get_name,
+            },
+            MethodSpec {
+                name: "getSimpleName",
+                proto: "()Ljava/lang/String;",
+                handler: get_simple_name,
+            },
+            MethodSpec {
+                name: "getClassLoader",
+                proto: "()Ljava/lang/ClassLoader;",
+                handler: get_class_loader,
+            },
+            MethodSpec {
+                name: "getPackage",
+                proto: "()Ljava/lang/Package;",
+                handler: get_package,
+            },
+            // cite: libcore Class.java#getConstructors, getDeclaredConstructor, getConstructor, getMethod, getDeclaredMethod, getField, getDeclaredField, getDeclaredFields, getDeclaredMethods
+            MethodSpec {
+                name: "getConstructors",
+                proto: "()[Ljava/lang/reflect/Constructor;",
+                handler: get_constructors,
+            },
+            MethodSpec {
+                name: "getDeclaredConstructor",
+                proto: "([Ljava/lang/Class;)Ljava/lang/reflect/Constructor;",
+                handler: get_declared_constructor,
+            },
+            MethodSpec {
+                name: "getConstructor",
+                proto: "([Ljava/lang/Class;)Ljava/lang/reflect/Constructor;",
+                handler: get_declared_constructor,
+            },
+            MethodSpec {
+                name: "getMethod",
+                proto: "(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;",
+                handler: get_method,
+            },
+            MethodSpec {
+                name: "getDeclaredMethod",
+                proto: "(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;",
+                handler: get_method,
+            },
+            MethodSpec {
+                name: "getField",
+                proto: "(Ljava/lang/String;)Ljava/lang/reflect/Field;",
+                handler: get_field,
+            },
+            MethodSpec {
+                name: "getDeclaredField",
+                proto: "(Ljava/lang/String;)Ljava/lang/reflect/Field;",
+                handler: get_declared_field,
+            },
+            MethodSpec {
+                name: "getDeclaredFields",
+                proto: "()[Ljava/lang/reflect/Field;",
+                handler: get_declared_fields,
+            },
+            MethodSpec {
+                name: "getDeclaredMethods",
+                proto: "()[Ljava/lang/reflect/Method;",
+                handler: get_declared_methods,
+            },
+            // cite: libcore Class.java#getInterfaces, getGenericInterfaces, getSuperclass, getGenericSuperclass, getComponentType
+            MethodSpec {
+                name: "getInterfaces",
+                proto: "()[Ljava/lang/Class;",
+                handler: get_interfaces,
+            },
+            MethodSpec {
+                name: "getGenericInterfaces",
+                proto: "()[Ljava/lang/reflect/Type;",
+                handler: get_generic_interfaces,
+            },
+            MethodSpec {
+                name: "getSuperclass",
+                proto: "()Ljava/lang/Class;",
+                handler: get_superclass,
+            },
+            MethodSpec {
+                name: "getGenericSuperclass",
+                proto: "()Ljava/lang/reflect/Type;",
+                handler: get_generic_superclass,
+            },
+            MethodSpec {
+                name: "getComponentType",
+                proto: "()Ljava/lang/Class;",
+                handler: get_component_type,
+            },
+            // cite: libcore Class.java#isAssignableFrom, cast, getModifiers, getAnnotation, isAnonymousClass, isLocalClass, isMemberClass, isArray, isPrimitive, isInterface, isInstance
+            MethodSpec {
+                name: "isAssignableFrom",
+                proto: "(Ljava/lang/Class;)Z",
+                handler: is_assignable_from,
+            },
+            MethodSpec {
+                name: "cast",
+                proto: "(Ljava/lang/Object;)Ljava/lang/Object;",
+                handler: cast,
+            },
+            MethodSpec {
+                name: "getModifiers",
+                proto: "()I",
+                handler: get_modifiers,
+            },
+            MethodSpec {
+                name: "getAnnotation",
+                proto: "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;",
+                handler: get_annotation,
+            },
+            MethodSpec {
+                name: "isAnonymousClass",
+                proto: "()Z",
+                handler: return_zero,
+            },
+            MethodSpec {
+                name: "isLocalClass",
+                proto: "()Z",
+                handler: return_zero,
+            },
+            MethodSpec {
+                name: "isMemberClass",
+                proto: "()Z",
+                handler: is_member_class,
+            },
+            MethodSpec {
+                name: "isArray",
+                proto: "()Z",
+                handler: is_array,
+            },
+            MethodSpec {
+                name: "isPrimitive",
+                proto: "()Z",
+                handler: is_primitive,
+            },
+            MethodSpec {
+                name: "isInterface",
+                proto: "()Z",
+                handler: is_interface,
+            },
+            MethodSpec {
+                name: "isInstance",
+                proto: "(Ljava/lang/Object;)Z",
+                handler: is_instance,
+            },
+        ],
+    },
+    FrameworkClassSpec {
+        descriptor: "Ljava/lang/ClassLoader;",
+        superclass: Some("Ljava/lang/Object;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC | ACC_ABSTRACT,
+        new_instance: Some(FrameworkNewInstanceKind::Abstract),
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[
+            // cite: libcore ClassLoader.java#loadClass
+            MethodSpec {
+                name: "loadClass",
+                proto: "(Ljava/lang/String;)Ljava/lang/Class;",
+                handler: load_class,
+            },
+        ],
+    },
+    FrameworkClassSpec {
+        descriptor: "Ljava/lang/Package;",
+        superclass: Some("Ljava/lang/Object;"),
+        interfaces: &["Ljava/lang/reflect/AnnotatedElement;"],
+        modifiers: ACC_PUBLIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[MethodSpec {
+            name: "getName",
+            proto: "()Ljava/lang/String;",
+            handler: package_get_name,
+        }],
+    },
+];
+
+fn return_zero(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Int(0)))
+}
+
+fn for_name(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(Some(
+        call.program().class_for_name(invocation, call.depth())?,
+    ))
+}
+
+fn for_name_with_loader(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(Some(
+        call.program()
+            .class_for_name_with_loader(invocation, call.depth())?,
+    ))
+}
+
+fn new_instance(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(Some(call.program().class_new_instance(
+        invocation,
+        call.caller_class(),
+        call.depth(),
+    )?))
+}
+
+fn to_string(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .class_to_string(invocation)
+        .map(|value| DexExecutionResult::Value(DexValue::String(Rc::from(value)))))
+}
+
+fn get_name(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(reflection::class_get_name(invocation)
+        .map(|value| DexExecutionResult::Value(DexValue::String(Rc::from(value)))))
+}
+
+fn get_simple_name(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(reflection::class_get_simple_name(invocation)
+        .map(|value| DexExecutionResult::Value(DexValue::String(Rc::from(value)))))
+}
+
+fn get_class_loader(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .class_get_class_loader(invocation)
+        .map(DexExecutionResult::Value))
+}
+
+fn get_package(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(reflection::class_get_package(invocation).map(DexExecutionResult::Value))
+}
+
+fn get_constructors(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .class_get_constructors(invocation)
+        .map(DexExecutionResult::Value))
+}
+
+fn get_declared_constructor(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(reflection::class_get_declared_constructor(invocation).map(DexExecutionResult::Value))
+}
+
+fn get_method(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(reflection::class_get_method(invocation).map(DexExecutionResult::Value))
+}
+
+fn get_field(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(reflection::class_get_field(invocation).map(DexExecutionResult::Value))
+}
+
+fn get_declared_field(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .class_get_declared_field(invocation)
+        .map(DexExecutionResult::Value))
+}
+
+fn get_declared_fields(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .class_get_declared_fields(invocation)
+        .map(DexExecutionResult::Value))
+}
+
+fn get_declared_methods(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Value(call.alloc_filled_array(
+        "[Ljava/lang/reflect/Method;",
+        Vec::new(),
+    ))))
+}
+
+fn get_interfaces(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .class_get_interfaces(invocation)
+        .map(DexExecutionResult::Value))
+}
+
+fn get_generic_interfaces(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .class_get_generic_interfaces(invocation)
+        .map(DexExecutionResult::Value))
+}
+
+fn get_superclass(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .class_get_superclass(invocation)
+        .map(DexExecutionResult::Value))
+}
+
+fn get_generic_superclass(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .class_get_generic_superclass(invocation)
+        .map(DexExecutionResult::Value))
+}
+
+fn get_component_type(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(reflection::class_get_component_type(invocation).map(DexExecutionResult::Value))
+}
+
+fn is_assignable_from(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .class_is_assignable_from(invocation)
+        .map(DexExecutionResult::Int))
+}
+
+fn cast(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call.program().class_cast(invocation))
+}
+
+fn get_modifiers(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .class_get_modifiers(invocation)
+        .map(DexExecutionResult::Int))
+}
+
+fn get_annotation(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .class_get_annotation(invocation)
+        .map(DexExecutionResult::Value))
+}
+
+fn is_member_class(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(reflection::class_is_member_class(invocation).map(DexExecutionResult::Int))
+}
+
+fn is_array(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(reflection::class_is_array(invocation).map(DexExecutionResult::Int))
+}
+
+fn is_primitive(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(reflection::class_is_primitive(invocation).map(DexExecutionResult::Int))
+}
+
+fn is_interface(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .class_is_interface(invocation)
+        .map(DexExecutionResult::Int))
+}
+
+fn is_instance(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .class_is_instance(invocation)
+        .map(DexExecutionResult::Int))
+}
+
+fn load_class(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call.program().class_loader_load_class(invocation))
+}
+
+fn package_get_name(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(reflection::package_get_name(invocation)
+        .map(|value| DexExecutionResult::Value(DexValue::String(Rc::from(value)))))
+}

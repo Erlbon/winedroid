@@ -20,7 +20,7 @@ fn cached_regex(pattern: &str) -> Option<std::rc::Rc<regex::Regex>> {
 }
 
 impl DexProgram {
-    pub(super) fn break_iterator_get_line_instance(
+    pub(crate) fn break_iterator_get_line_instance(
         &self,
         invocation: &DexInvocation,
     ) -> Option<DexValue> {
@@ -49,7 +49,7 @@ impl DexProgram {
         Some(iterator)
     }
 
-    pub(super) fn break_iterator_set_character_iterator_text(
+    pub(crate) fn break_iterator_set_character_iterator_text(
         &self,
         invocation: &DexInvocation,
     ) -> Option<()> {
@@ -89,7 +89,7 @@ impl DexProgram {
         .then_some(())
     }
 
-    pub(super) fn break_iterator_next(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn break_iterator_next(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -235,7 +235,7 @@ impl DexProgram {
         }
     }
 
-    pub(super) fn regex_pattern_compile(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn regex_pattern_compile(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -261,7 +261,7 @@ impl DexProgram {
     }
 
     // cite: libcore Pattern.java#compile, CASE_INSENSITIVE, COMMENTS, MULTILINE, LITERAL, DOTALL, UNICODE_CASE
-    pub(super) fn regex_pattern_compile_with_flags(
+    pub(crate) fn regex_pattern_compile_with_flags(
         &self,
         invocation: &DexInvocation,
     ) -> Option<DexValue> {
@@ -325,7 +325,7 @@ impl DexProgram {
         Some(pattern_object)
     }
 
-    pub(super) fn regex_pattern_matcher(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn regex_pattern_matcher(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -361,13 +361,13 @@ impl DexProgram {
         Some(matcher)
     }
 
-    pub(super) fn regex_matcher_find(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn regex_matcher_find(&self, invocation: &DexInvocation) -> Option<i32> {
         let matcher_key = regex_matcher_key(invocation)?;
         let (pattern, input, search_start) = self.regex_matcher_search_snapshot(&matcher_key)?;
         self.regex_matcher_find_at_byte_index(&matcher_key, &pattern, &input, search_start)
     }
 
-    pub(super) fn regex_matcher_find_from(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn regex_matcher_find_from(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -382,7 +382,7 @@ impl DexProgram {
         self.regex_matcher_find_at_byte_index(&matcher_key, &pattern, &input, search_start)
     }
 
-    pub(super) fn regex_matcher_pattern(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn regex_matcher_pattern(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -434,7 +434,7 @@ impl DexProgram {
     }
 
     // cite: libcore Matcher.java#matches
-    pub(super) fn regex_matcher_matches(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn regex_matcher_matches(&self, invocation: &DexInvocation) -> Option<i32> {
         let matcher_key = regex_matcher_key(invocation)?;
         let (pattern, input, _search_start) = self.regex_matcher_search_snapshot(&matcher_key)?;
         let anchored_pattern = format!("^(?:{pattern})$");
@@ -452,7 +452,7 @@ impl DexProgram {
         Some(1)
     }
 
-    pub(super) fn regex_matcher_group(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn regex_matcher_group(&self, invocation: &DexInvocation) -> Option<DexValue> {
         let (matcher_key, group_index) = regex_matcher_group_key(invocation)?;
         let runtime = self.runtime.borrow();
         let state = runtime.framework.text.regex_matchers.get(&matcher_key)?;
@@ -462,7 +462,7 @@ impl DexProgram {
         Some(DexValue::String(std::rc::Rc::from(value.to_owned())))
     }
 
-    pub(super) fn regex_matcher_start(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn regex_matcher_start(&self, invocation: &DexInvocation) -> Option<i32> {
         let (matcher_key, group_index) = regex_matcher_group_key(invocation)?;
         let runtime = self.runtime.borrow();
         let state = runtime.framework.text.regex_matchers.get(&matcher_key)?;
@@ -471,7 +471,7 @@ impl DexProgram {
         utf16_units_before_byte(&state.input, range.start)
     }
 
-    pub(super) fn regex_matcher_end(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn regex_matcher_end(&self, invocation: &DexInvocation) -> Option<i32> {
         let (matcher_key, group_index) = regex_matcher_group_key(invocation)?;
         let runtime = self.runtime.borrow();
         let state = runtime.framework.text.regex_matchers.get(&matcher_key)?;
@@ -480,7 +480,7 @@ impl DexProgram {
         utf16_units_before_byte(&state.input, range.end)
     }
 
-    pub(super) fn regex_matcher_replace_all(&self, invocation: &DexInvocation) -> Option<String> {
+    pub(crate) fn regex_matcher_replace_all(&self, invocation: &DexInvocation) -> Option<String> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -543,7 +543,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(super) fn array_length(&self, array: &DexValue) -> Option<i32> {
+    pub(crate) fn array_length(&self, array: &DexValue) -> Option<i32> {
         let length = self
             .runtime
             .borrow()
@@ -588,7 +588,7 @@ impl DexProgram {
             .then_some(())
     }
 
-    pub(super) fn system_arraycopy(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn system_arraycopy(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 5 {
             return None;
         }
@@ -724,7 +724,7 @@ impl DexProgram {
         }
     }
 
-    pub(super) fn initialize_string_from_char_array(
+    pub(crate) fn initialize_string_from_char_array(
         &self,
         invocation: &DexInvocation,
     ) -> Option<()> {
@@ -764,7 +764,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(super) fn initialize_string_from_full_char_array(
+    pub(crate) fn initialize_string_from_full_char_array(
         &self,
         invocation: &DexInvocation,
     ) -> Option<()> {
@@ -2166,7 +2166,7 @@ impl DexProgram {
         String::from_utf16(&units).ok()
     }
 
-    pub(super) fn string_text(&self, value: &DexValue) -> Option<String> {
+    pub(crate) fn string_text(&self, value: &DexValue) -> Option<String> {
         match value {
             DexValue::String(value) => Some(value.clone().to_string()),
             DexValue::Object(_) | DexValue::Reference(_) => {
@@ -2187,7 +2187,7 @@ impl DexProgram {
         }
     }
 
-    pub(super) fn string_equals(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn string_equals(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -2201,7 +2201,7 @@ impl DexProgram {
     }
 
     // cite: libcore String.java#contains
-    pub(super) fn string_contains(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn string_contains(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -2212,7 +2212,7 @@ impl DexProgram {
         Some(i32::from(value.contains(&needle)))
     }
 
-    pub(super) fn string_equals_ignore_case(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn string_equals_ignore_case(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -2223,7 +2223,7 @@ impl DexProgram {
         Some(i32::from(left.to_lowercase() == right.to_lowercase()))
     }
 
-    pub(super) fn string_compare_to_ignore_case(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn string_compare_to_ignore_case(&self, invocation: &DexInvocation) -> Option<i32> {
         // cite: libcore String.java#compareToIgnoreCase, compare
         if invocation.arguments.len() != 2 {
             return None;
@@ -2243,7 +2243,7 @@ impl DexProgram {
         Some(i32::try_from(left_units.len()).ok()? - i32::try_from(right_units.len()).ok()?)
     }
 
-    pub(super) fn string_starts_with(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn string_starts_with(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -2254,7 +2254,7 @@ impl DexProgram {
         Some(i32::from(value.starts_with(&prefix)))
     }
 
-    pub(super) fn string_ends_with(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn string_ends_with(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -2266,7 +2266,7 @@ impl DexProgram {
     }
 
     // cite: libcore String.java#getChars
-    pub(super) fn string_get_chars(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn string_get_chars(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 5 {
             return None;
         }
@@ -2309,7 +2309,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(super) fn string_length(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn string_length(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -2319,7 +2319,7 @@ impl DexProgram {
         i32::try_from(value.encode_utf16().count()).ok()
     }
 
-    pub(super) fn string_hash_code(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn string_hash_code(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -2334,7 +2334,7 @@ impl DexProgram {
         Some(hash)
     }
 
-    pub(super) fn string_char_at(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn string_char_at(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -2349,7 +2349,7 @@ impl DexProgram {
         Some(i32::from(code_unit))
     }
 
-    pub(super) fn character_code_point_at_char_sequence(
+    pub(crate) fn character_code_point_at_char_sequence(
         &self,
         invocation: &DexInvocation,
     ) -> Option<i32> {
@@ -2391,10 +2391,7 @@ impl DexProgram {
     }
 
     // cite: libcore AbstractStringBuilder.java#append
-    pub(in crate::dex_run) fn char_sequence_full_text(
-        &self,
-        sequence: &DexValue,
-    ) -> Option<String> {
+    pub(crate) fn char_sequence_full_text(&self, sequence: &DexValue) -> Option<String> {
         if let Some(text) = self.char_sequence_text(sequence) {
             return Some(text);
         }
@@ -2511,7 +2508,7 @@ impl DexProgram {
         }
     }
 
-    pub(super) fn string_is_empty(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn string_is_empty(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -2521,7 +2518,7 @@ impl DexProgram {
         Some(i32::from(value.is_empty()))
     }
 
-    pub(super) fn string_to_lower_case_locale(&self, invocation: &DexInvocation) -> Option<String> {
+    pub(crate) fn string_to_lower_case_locale(&self, invocation: &DexInvocation) -> Option<String> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -2538,7 +2535,7 @@ impl DexProgram {
         }
     }
 
-    pub(super) fn string_to_upper_case_locale(&self, invocation: &DexInvocation) -> Option<String> {
+    pub(crate) fn string_to_upper_case_locale(&self, invocation: &DexInvocation) -> Option<String> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -2555,7 +2552,7 @@ impl DexProgram {
         }
     }
 
-    pub(super) fn string_substring(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn string_substring(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -2576,7 +2573,7 @@ impl DexProgram {
             .map(|value| DexValue::String(value.into()))
     }
 
-    pub(super) fn string_substring_range(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn string_substring_range(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 3 {
             return None;
         }
@@ -2592,7 +2589,7 @@ impl DexProgram {
         utf16_string_slice(&value, start, end).map(|value| DexValue::String(value.into()))
     }
 
-    pub(super) fn string_index_of(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn string_index_of(&self, invocation: &DexInvocation) -> Option<i32> {
         if !(2..=3).contains(&invocation.arguments.len()) {
             return None;
         }
@@ -2608,7 +2605,7 @@ impl DexProgram {
         string_index_of_units(&value, &needle, from_index)
     }
 
-    pub(super) fn string_index_of_code_point(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn string_index_of_code_point(&self, invocation: &DexInvocation) -> Option<i32> {
         if !(2..=3).contains(&invocation.arguments.len()) {
             return None;
         }
@@ -2626,7 +2623,7 @@ impl DexProgram {
         string_index_of_code_point_in_text(&value, code_point, from_index)
     }
 
-    pub(super) fn string_last_index_of(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn string_last_index_of(&self, invocation: &DexInvocation) -> Option<i32> {
         // cite: libcore String.java#lastIndexOf
         if !(2..=3).contains(&invocation.arguments.len()) {
             return None;
@@ -2643,7 +2640,7 @@ impl DexProgram {
         string_last_index_of_units(&value, &needle, from_index)
     }
 
-    pub(super) fn string_last_index_of_code_point(
+    pub(crate) fn string_last_index_of_code_point(
         &self,
         invocation: &DexInvocation,
     ) -> Option<i32> {
@@ -2665,7 +2662,7 @@ impl DexProgram {
         string_last_index_of_code_point_in_text(&value, code_point, from_index)
     }
 
-    pub(super) fn string_replace_chars(&self, invocation: &DexInvocation) -> Option<String> {
+    pub(crate) fn string_replace_chars(&self, invocation: &DexInvocation) -> Option<String> {
         if invocation.arguments.len() != 3 {
             return None;
         }
@@ -2681,7 +2678,7 @@ impl DexProgram {
         replace_utf16_units(&value, old_char, new_char)
     }
 
-    pub(super) fn string_concat(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn string_concat(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -2694,7 +2691,7 @@ impl DexProgram {
         ))))
     }
 
-    pub(super) fn char_sequence_sub_sequence(
+    pub(crate) fn char_sequence_sub_sequence(
         &self,
         invocation: &DexInvocation,
     ) -> Option<DexValue> {
@@ -2713,7 +2710,7 @@ impl DexProgram {
         utf16_string_slice(&value, start, end).map(|value| DexValue::String(value.into()))
     }
 
-    pub(super) fn string_split(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn string_split(&self, invocation: &DexInvocation) -> Option<DexValue> {
         // cite: libcore String.java#split
         let (value, pattern, limit) = match invocation.arguments.as_slice() {
             [value, pattern] => (value, pattern, 0),
@@ -2733,7 +2730,7 @@ impl DexProgram {
         Some(self.allocate_filled_array("[Ljava/lang/String;".to_owned(), values))
     }
 
-    pub(super) fn string_format(&self, invocation: &DexInvocation) -> Option<String> {
+    pub(crate) fn string_format(&self, invocation: &DexInvocation) -> Option<String> {
         let (format, argument_array) = match invocation.arguments.as_slice() {
             [DexValue::String(format), arguments] => (format, arguments),
             [locale, DexValue::String(format), arguments] => {
@@ -2757,7 +2754,7 @@ impl DexProgram {
         format_java_string(format, &values)
     }
 
-    pub(super) fn initialize_string_builder(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn initialize_string_builder(&self, invocation: &DexInvocation) -> Option<()> {
         let builder = invocation.arguments.first()?;
         let initial_value = match invocation.arguments.get(1) {
             Some(DexValue::Int(_)) => String::new(),
@@ -2774,7 +2771,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(super) fn append_string_builder(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn append_string_builder(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -2802,7 +2799,7 @@ impl DexProgram {
         Some(builder)
     }
 
-    pub(super) fn append_string_builder_char_sequence(
+    pub(crate) fn append_string_builder_char_sequence(
         &self,
         invocation: &DexInvocation,
     ) -> Option<DexValue> {
@@ -2825,7 +2822,7 @@ impl DexProgram {
     }
 
     // cite: libcore AbstractStringBuilder.java#append
-    pub(super) fn append_string_builder_char_array_range(
+    pub(crate) fn append_string_builder_char_array_range(
         &self,
         invocation: &DexInvocation,
     ) -> Option<DexValue> {
@@ -2849,7 +2846,7 @@ impl DexProgram {
         Some(builder)
     }
 
-    pub(super) fn append_string_builder_char_sequence_range(
+    pub(crate) fn append_string_builder_char_sequence_range(
         &self,
         invocation: &DexInvocation,
     ) -> Option<DexValue> {
@@ -2878,7 +2875,7 @@ impl DexProgram {
         Some(builder)
     }
 
-    pub(super) fn append_string_builder_char(
+    pub(crate) fn append_string_builder_char(
         &self,
         invocation: &DexInvocation,
     ) -> Option<DexValue> {
@@ -2903,7 +2900,7 @@ impl DexProgram {
         Some(builder)
     }
 
-    pub(super) fn append_string_builder_code_point(
+    pub(crate) fn append_string_builder_code_point(
         &self,
         invocation: &DexInvocation,
     ) -> Option<DexValue> {
@@ -2932,7 +2929,7 @@ impl DexProgram {
         Some(builder)
     }
 
-    pub(super) fn append_string_builder_boolean(
+    pub(crate) fn append_string_builder_boolean(
         &self,
         invocation: &DexInvocation,
     ) -> Option<DexValue> {
@@ -2961,7 +2958,7 @@ impl DexProgram {
     }
 
     // cite: libcore AbstractStringBuilder.java#append
-    pub(super) fn append_string_builder_long(
+    pub(crate) fn append_string_builder_long(
         &self,
         invocation: &DexInvocation,
     ) -> Option<DexValue> {
@@ -2991,7 +2988,7 @@ impl DexProgram {
         Some(builder)
     }
 
-    pub(super) fn append_string_builder_float(
+    pub(crate) fn append_string_builder_float(
         &self,
         invocation: &DexInvocation,
     ) -> Option<DexValue> {
@@ -3013,7 +3010,7 @@ impl DexProgram {
         Some(builder)
     }
 
-    pub(super) fn insert_string_builder_char(
+    pub(crate) fn insert_string_builder_char(
         &self,
         invocation: &DexInvocation,
     ) -> Option<DexValue> {
@@ -3048,7 +3045,7 @@ impl DexProgram {
         Some(builder)
     }
 
-    pub(super) fn reverse_string_builder(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn reverse_string_builder(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -3067,7 +3064,7 @@ impl DexProgram {
         Some(builder)
     }
 
-    pub(super) fn string_builder_to_string(&self, invocation: &DexInvocation) -> Option<String> {
+    pub(crate) fn string_builder_to_string(&self, invocation: &DexInvocation) -> Option<String> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -3084,7 +3081,7 @@ impl DexProgram {
         )
     }
 
-    pub(super) fn string_builder_length(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn string_builder_length(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -3101,7 +3098,7 @@ impl DexProgram {
         i32::try_from(value).ok()
     }
 
-    pub(super) fn char_sequence_text(&self, value: &DexValue) -> Option<String> {
+    pub(crate) fn char_sequence_text(&self, value: &DexValue) -> Option<String> {
         match value {
             DexValue::String(value) => Some(value.clone().to_string()),
             DexValue::Null => Some("null".to_owned()),
@@ -3127,7 +3124,7 @@ impl DexProgram {
         }
     }
 
-    pub(super) fn object_to_string(&self, invocation: &DexInvocation) -> Option<String> {
+    pub(crate) fn object_to_string(&self, invocation: &DexInvocation) -> Option<String> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -3185,7 +3182,7 @@ impl DexProgram {
         Some(format!("{class_name}@{:x}", identity_hash as u32))
     }
 
-    pub(super) fn objects_to_string(&self, invocation: &DexInvocation) -> Option<String> {
+    pub(crate) fn objects_to_string(&self, invocation: &DexInvocation) -> Option<String> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -3209,7 +3206,7 @@ impl DexProgram {
         }
     }
 
-    pub(super) fn initialize_string_reader(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn initialize_string_reader(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -3235,7 +3232,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(super) fn read_string_reader_char(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn read_string_reader_char(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -3260,7 +3257,7 @@ impl DexProgram {
         Some(i32::from(unit))
     }
 
-    pub(super) fn read_string_reader_buffer(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn read_string_reader_buffer(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 4 {
             return None;
         }
@@ -3329,7 +3326,7 @@ impl DexProgram {
         i32::try_from(read_count).ok()
     }
 
-    pub(super) fn close_string_reader(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn close_string_reader(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -3346,7 +3343,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(super) fn require_string_reader_receiver(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn require_string_reader_receiver(&self, invocation: &DexInvocation) -> Option<()> {
         let receiver = invocation.arguments.first()?;
         let reader_key = map_identity_key(receiver);
 
@@ -3364,7 +3361,7 @@ impl DexProgram {
         None
     }
 
-    pub(super) fn initialize_string_writer(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn initialize_string_writer(&self, invocation: &DexInvocation) -> Option<()> {
         let writer = invocation.arguments.first()?;
         let writer_key = map_identity_key(writer);
 
@@ -3378,7 +3375,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(super) fn write_string_writer_string(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn write_string_writer_string(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -3387,7 +3384,7 @@ impl DexProgram {
         self.push_string_writer_text(&invocation.arguments[0], &text)
     }
 
-    pub(super) fn write_string_writer_string_range(
+    pub(crate) fn write_string_writer_string_range(
         &self,
         invocation: &DexInvocation,
     ) -> Option<()> {
@@ -3408,7 +3405,7 @@ impl DexProgram {
         self.push_string_writer_text(&invocation.arguments[0], &slice)
     }
 
-    pub(super) fn write_string_writer_char(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn write_string_writer_char(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -3421,7 +3418,7 @@ impl DexProgram {
         self.push_string_writer_text(&invocation.arguments[0], &character.to_string())
     }
 
-    pub(super) fn append_string_writer(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn append_string_writer(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -3434,7 +3431,7 @@ impl DexProgram {
         Some(writer)
     }
 
-    pub(super) fn append_string_writer_range(
+    pub(crate) fn append_string_writer_range(
         &self,
         invocation: &DexInvocation,
     ) -> Option<DexValue> {
@@ -3457,7 +3454,7 @@ impl DexProgram {
         Some(writer)
     }
 
-    pub(super) fn append_string_writer_char(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn append_string_writer_char(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -3473,7 +3470,7 @@ impl DexProgram {
         Some(writer)
     }
 
-    pub(super) fn string_writer_to_string(&self, invocation: &DexInvocation) -> Option<String> {
+    pub(crate) fn string_writer_to_string(&self, invocation: &DexInvocation) -> Option<String> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -3492,7 +3489,7 @@ impl DexProgram {
         )
     }
 
-    pub(super) fn require_string_writer_receiver(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn require_string_writer_receiver(&self, invocation: &DexInvocation) -> Option<()> {
         let receiver = invocation.arguments.first()?;
         let descriptor = value_class_descriptor(receiver)?;
 
@@ -3868,7 +3865,7 @@ pub(super) fn replace_utf16_units(value: &str, old_char: i32, new_char: i32) -> 
     String::from_utf16(&units).ok()
 }
 
-pub(super) fn string_builder_capacity_constructor(invocation: &DexInvocation) -> Option<()> {
+pub(crate) fn string_builder_capacity_constructor(invocation: &DexInvocation) -> Option<()> {
     if invocation.arguments.len() != 2 {
         return None;
     }
@@ -3893,7 +3890,7 @@ pub(super) fn string_builder_capacity_constructor(invocation: &DexInvocation) ->
     Some(())
 }
 
-pub(super) fn runtime_available_processors() -> i32 {
+pub(crate) fn runtime_available_processors() -> i32 {
     std::thread::available_parallelism()
         .map(|value| value.get().min(i32::MAX as usize) as i32)
         .unwrap_or(1)
@@ -4222,7 +4219,7 @@ fn boring_layout_metrics_height(program: &DexProgram, metrics: &DexValue) -> Opt
     Some(bottom.saturating_sub(top).max(0))
 }
 
-pub(super) fn system_get_property(invocation: &DexInvocation) -> Option<DexValue> {
+pub(crate) fn system_get_property(invocation: &DexInvocation) -> Option<DexValue> {
     let key = match invocation.arguments.as_slice() {
         [DexValue::String(key)] => key,
         [DexValue::String(key), DexValue::String(_)] => key,
@@ -4241,7 +4238,7 @@ pub(super) fn system_get_property(invocation: &DexInvocation) -> Option<DexValue
     }
 }
 
-pub(super) fn print_stream_write(invocation: &DexInvocation) -> Option<()> {
+pub(crate) fn print_stream_write(invocation: &DexInvocation) -> Option<()> {
     if invocation.arguments.len() != 2 {
         return None;
     }

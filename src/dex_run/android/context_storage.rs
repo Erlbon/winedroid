@@ -58,7 +58,7 @@ impl DexProgram {
             .then_some(self.default_private_storage)
     }
 
-    pub(in crate::dex_run) fn create_private_storage_context(
+    pub(crate) fn create_private_storage_context(
         &self,
         source: &DexValue,
         storage: crate::guest_filesystem::PrivateStorageKind,
@@ -76,7 +76,7 @@ impl DexProgram {
         Some(context)
     }
 
-    pub(in crate::dex_run) fn context_is_private_storage(
+    pub(crate) fn context_is_private_storage(
         &self,
         context: &DexValue,
         storage: crate::guest_filesystem::PrivateStorageKind,

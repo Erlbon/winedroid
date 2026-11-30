@@ -1,7 +1,7 @@
 use super::*;
 
 impl DexProgram {
-    pub(in crate::dex_run) fn initialize_atomic_boolean(
+    pub(crate) fn initialize_atomic_boolean(
         &self,
         invocation: &DexInvocation,
         initial_value: i32,
@@ -18,7 +18,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(in crate::dex_run) fn atomic_boolean_get(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn atomic_boolean_get(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -35,7 +35,7 @@ impl DexProgram {
         )
     }
 
-    pub(in crate::dex_run) fn atomic_boolean_set(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn atomic_boolean_set(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -54,10 +54,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(in crate::dex_run) fn atomic_boolean_get_and_set(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<i32> {
+    pub(crate) fn atomic_boolean_get_and_set(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -76,10 +73,7 @@ impl DexProgram {
         Some(previous)
     }
 
-    pub(in crate::dex_run) fn atomic_boolean_compare_and_set(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<i32> {
+    pub(crate) fn atomic_boolean_compare_and_set(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 3 {
             return None;
         }
@@ -113,7 +107,7 @@ impl DexProgram {
         Some(1)
     }
 
-    pub(in crate::dex_run) fn initialize_atomic_integer(
+    pub(crate) fn initialize_atomic_integer(
         &self,
         invocation: &DexInvocation,
         initial_value: i32,
@@ -130,7 +124,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(in crate::dex_run) fn atomic_integer_get(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn atomic_integer_get(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -147,7 +141,7 @@ impl DexProgram {
         )
     }
 
-    pub(in crate::dex_run) fn atomic_integer_set(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn atomic_integer_set(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -166,10 +160,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(in crate::dex_run) fn atomic_integer_add(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<(i32, i32)> {
+    pub(crate) fn atomic_integer_add(&self, invocation: &DexInvocation) -> Option<(i32, i32)> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -190,10 +181,7 @@ impl DexProgram {
         Some((previous, *value))
     }
 
-    pub(in crate::dex_run) fn atomic_integer_compare_and_set(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<i32> {
+    pub(crate) fn atomic_integer_compare_and_set(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 3 {
             return None;
         }
@@ -219,10 +207,7 @@ impl DexProgram {
         Some(1)
     }
 
-    pub(in crate::dex_run) fn increment_atomic_integer(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<i32> {
+    pub(crate) fn increment_atomic_integer(&self, invocation: &DexInvocation) -> Option<i32> {
         let object = invocation.arguments.first()?;
         let mut runtime = self.runtime.borrow_mut();
         let value = runtime
@@ -236,7 +221,7 @@ impl DexProgram {
         Some(*value)
     }
 
-    pub(in crate::dex_run) fn get_and_increment_atomic_integer(
+    pub(crate) fn get_and_increment_atomic_integer(
         &self,
         invocation: &DexInvocation,
     ) -> Option<i32> {
@@ -254,10 +239,7 @@ impl DexProgram {
         Some(previous)
     }
 
-    pub(in crate::dex_run) fn decrement_atomic_integer(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<i32> {
+    pub(crate) fn decrement_atomic_integer(&self, invocation: &DexInvocation) -> Option<i32> {
         let object = invocation.arguments.first()?;
         let mut runtime = self.runtime.borrow_mut();
         let value = runtime
@@ -271,10 +253,7 @@ impl DexProgram {
         Some(*value)
     }
 
-    pub(in crate::dex_run) fn initialize_atomic_reference(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn initialize_atomic_reference(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -292,7 +271,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(in crate::dex_run) fn initialize_empty_atomic_reference(
+    pub(crate) fn initialize_empty_atomic_reference(
         &self,
         invocation: &DexInvocation,
     ) -> Option<()> {
@@ -312,10 +291,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(in crate::dex_run) fn atomic_reference_get(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<DexValue> {
+    pub(crate) fn atomic_reference_get(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -334,10 +310,7 @@ impl DexProgram {
         )
     }
 
-    pub(in crate::dex_run) fn atomic_reference_set(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn atomic_reference_set(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -356,7 +329,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(in crate::dex_run) fn atomic_reference_get_and_set(
+    pub(crate) fn atomic_reference_get_and_set(
         &self,
         invocation: &DexInvocation,
     ) -> Option<DexValue> {
@@ -377,7 +350,7 @@ impl DexProgram {
         Some(previous)
     }
 
-    pub(in crate::dex_run) fn atomic_reference_compare_and_set(
+    pub(crate) fn atomic_reference_compare_and_set(
         &self,
         invocation: &DexInvocation,
     ) -> Option<i32> {
@@ -409,7 +382,7 @@ impl DexProgram {
         Some(1)
     }
 
-    pub(in crate::dex_run) fn initialize_atomic_reference_array(
+    pub(crate) fn initialize_atomic_reference_array(
         &self,
         invocation: &DexInvocation,
     ) -> Option<()> {
@@ -429,10 +402,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(in crate::dex_run) fn atomic_reference_array_length(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<i32> {
+    pub(crate) fn atomic_reference_array_length(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -440,7 +410,7 @@ impl DexProgram {
         self.array_length(&invocation.arguments[0])
     }
 
-    pub(in crate::dex_run) fn atomic_reference_array_get(
+    pub(crate) fn atomic_reference_array_get(
         &self,
         invocation: &DexInvocation,
     ) -> Option<DexValue> {
@@ -453,10 +423,7 @@ impl DexProgram {
         self.read_array_value(&invocation.arguments[0], index)
     }
 
-    pub(in crate::dex_run) fn atomic_reference_array_set(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn atomic_reference_array_set(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 3 {
             return None;
         }
@@ -467,7 +434,7 @@ impl DexProgram {
         self.write_array_value(&invocation.arguments[0], index, value)
     }
 
-    pub(in crate::dex_run) fn atomic_reference_array_get_and_set(
+    pub(crate) fn atomic_reference_array_get_and_set(
         &self,
         invocation: &DexInvocation,
     ) -> Option<DexValue> {
@@ -494,7 +461,7 @@ impl DexProgram {
         Some(previous)
     }
 
-    pub(in crate::dex_run) fn atomic_reference_array_compare_and_set(
+    pub(crate) fn atomic_reference_array_compare_and_set(
         &self,
         invocation: &DexInvocation,
     ) -> Option<i32> {
@@ -526,7 +493,7 @@ impl DexProgram {
         Some(1)
     }
 
-    pub(in crate::dex_run) fn atomic_reference_field_updater_get(
+    pub(crate) fn atomic_reference_field_updater_get(
         &self,
         invocation: &DexInvocation,
     ) -> Option<DexValue> {
@@ -554,7 +521,7 @@ impl DexProgram {
         )
     }
 
-    pub(in crate::dex_run) fn atomic_reference_field_updater_set(
+    pub(crate) fn atomic_reference_field_updater_set(
         &self,
         invocation: &DexInvocation,
     ) -> Option<()> {
@@ -581,7 +548,7 @@ impl DexProgram {
             .then_some(())
     }
 
-    pub(in crate::dex_run) fn atomic_reference_field_updater_get_and_set(
+    pub(crate) fn atomic_reference_field_updater_get_and_set(
         &self,
         invocation: &DexInvocation,
     ) -> Option<DexValue> {
@@ -610,7 +577,7 @@ impl DexProgram {
             .then_some(previous)
     }
 
-    pub(in crate::dex_run) fn atomic_reference_field_updater_compare_and_set(
+    pub(crate) fn atomic_reference_field_updater_compare_and_set(
         &self,
         invocation: &DexInvocation,
     ) -> Option<i32> {
@@ -645,7 +612,7 @@ impl DexProgram {
             .then_some(1)
     }
 
-    pub(in crate::dex_run) fn atomic_integer_field_updater_get(
+    pub(crate) fn atomic_integer_field_updater_get(
         &self,
         invocation: &DexInvocation,
     ) -> Option<i32> {
@@ -676,7 +643,7 @@ impl DexProgram {
         }
     }
 
-    pub(in crate::dex_run) fn atomic_integer_field_updater_set(
+    pub(crate) fn atomic_integer_field_updater_set(
         &self,
         invocation: &DexInvocation,
     ) -> Option<()> {
@@ -705,7 +672,7 @@ impl DexProgram {
             .then_some(())
     }
 
-    pub(in crate::dex_run) fn atomic_integer_field_updater_compare_and_set(
+    pub(crate) fn atomic_integer_field_updater_compare_and_set(
         &self,
         invocation: &DexInvocation,
     ) -> Option<i32> {
@@ -748,7 +715,7 @@ impl DexProgram {
             .then_some(1)
     }
 
-    pub(in crate::dex_run) fn atomic_integer_field_updater_increment_and_get(
+    pub(crate) fn atomic_integer_field_updater_increment_and_get(
         &self,
         invocation: &DexInvocation,
     ) -> Option<i32> {
@@ -761,7 +728,7 @@ impl DexProgram {
         Some(next)
     }
 
-    pub(in crate::dex_run) fn atomic_integer_field_updater_get_and_increment(
+    pub(crate) fn atomic_integer_field_updater_get_and_increment(
         &self,
         invocation: &DexInvocation,
     ) -> Option<i32> {
@@ -774,7 +741,7 @@ impl DexProgram {
         Some(current)
     }
 
-    pub(in crate::dex_run) fn atomic_integer_field_updater_get_and_decrement(
+    pub(crate) fn atomic_integer_field_updater_get_and_decrement(
         &self,
         invocation: &DexInvocation,
     ) -> Option<i32> {
@@ -787,7 +754,7 @@ impl DexProgram {
         Some(current)
     }
 
-    pub(in crate::dex_run) fn atomic_integer_field_updater_add_and_get(
+    pub(crate) fn atomic_integer_field_updater_add_and_get(
         &self,
         invocation: &DexInvocation,
     ) -> Option<i32> {
@@ -803,7 +770,7 @@ impl DexProgram {
         Some(next)
     }
 
-    pub(in crate::dex_run) fn atomic_integer_field_updater_decrement_and_get(
+    pub(crate) fn atomic_integer_field_updater_decrement_and_get(
         &self,
         invocation: &DexInvocation,
     ) -> Option<i32> {
@@ -851,10 +818,7 @@ impl DexProgram {
             .then_some((current, next))
     }
 
-    pub(in crate::dex_run) fn atomic_long_field_updater_get(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<i64> {
+    pub(crate) fn atomic_long_field_updater_get(&self, invocation: &DexInvocation) -> Option<i64> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -883,7 +847,7 @@ impl DexProgram {
         }
     }
 
-    pub(in crate::dex_run) fn atomic_long_field_updater_get_and_increment(
+    pub(crate) fn atomic_long_field_updater_get_and_increment(
         &self,
         invocation: &DexInvocation,
     ) -> Option<i64> {
@@ -892,7 +856,7 @@ impl DexProgram {
         Some(current)
     }
 
-    pub(in crate::dex_run) fn atomic_long_field_updater_increment_and_get(
+    pub(crate) fn atomic_long_field_updater_increment_and_get(
         &self,
         invocation: &DexInvocation,
     ) -> Option<i64> {
@@ -901,7 +865,7 @@ impl DexProgram {
         Some(next)
     }
 
-    pub(in crate::dex_run) fn atomic_long_field_updater_get_and_decrement(
+    pub(crate) fn atomic_long_field_updater_get_and_decrement(
         &self,
         invocation: &DexInvocation,
     ) -> Option<i64> {
@@ -910,7 +874,7 @@ impl DexProgram {
         Some(current)
     }
 
-    pub(in crate::dex_run) fn atomic_long_field_updater_decrement_and_get(
+    pub(crate) fn atomic_long_field_updater_decrement_and_get(
         &self,
         invocation: &DexInvocation,
     ) -> Option<i64> {
@@ -955,7 +919,7 @@ impl DexProgram {
             .then_some((current, next))
     }
 
-    pub(in crate::dex_run) fn atomic_long_field_updater_add_and_get(
+    pub(crate) fn atomic_long_field_updater_add_and_get(
         &self,
         invocation: &DexInvocation,
     ) -> Option<i64> {
@@ -999,10 +963,7 @@ impl DexProgram {
             .then_some(next)
     }
 
-    pub(in crate::dex_run) fn atomic_long_field_updater_set(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn atomic_long_field_updater_set(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 4 {
             return None;
         }
@@ -1034,7 +995,7 @@ impl DexProgram {
             .then_some(())
     }
 
-    pub(in crate::dex_run) fn atomic_long_field_updater_compare_and_set(
+    pub(crate) fn atomic_long_field_updater_compare_and_set(
         &self,
         invocation: &DexInvocation,
     ) -> Option<i32> {
@@ -1087,10 +1048,7 @@ impl DexProgram {
             .then_some(1)
     }
 
-    pub(in crate::dex_run) fn initialize_weak_reference(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn initialize_weak_reference(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -1107,7 +1065,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(in crate::dex_run) fn initialize_weak_reference_with_queue(
+    pub(crate) fn initialize_weak_reference_with_queue(
         &self,
         invocation: &DexInvocation,
     ) -> Option<()> {
@@ -1134,10 +1092,7 @@ impl DexProgram {
     }
 
     // cite: libcore Reference.java#clear
-    pub(in crate::dex_run) fn weak_reference_clear(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn weak_reference_clear(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -1152,7 +1107,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(in crate::dex_run) fn weak_reference_get(
+    pub(crate) fn weak_reference_get(
         &self,
         invocation: Option<&DexInvocation>,
     ) -> Option<DexValue> {
@@ -1180,7 +1135,7 @@ impl DexProgram {
         )
     }
 
-    pub(in crate::dex_run) fn initialize_handler(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn initialize_handler(&self, invocation: &DexInvocation) -> Option<()> {
         let handler_key = map_identity_key(&invocation.arguments[0]);
         let looper = match invocation.arguments.as_slice() {
             [_handler] => DexValue::Reference(std::rc::Rc::from("Landroid/os/Looper;:main")),
@@ -1199,10 +1154,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(in crate::dex_run) fn create_async_handler(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<DexValue> {
+    pub(crate) fn create_async_handler(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -1233,10 +1185,7 @@ impl DexProgram {
         handler
     }
 
-    pub(in crate::dex_run) fn handler_looper(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<DexValue> {
+    pub(crate) fn handler_looper(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -1256,10 +1205,7 @@ impl DexProgram {
         )
     }
 
-    pub(in crate::dex_run) fn post_handler_runnable(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn post_handler_runnable(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -1282,7 +1228,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(in crate::dex_run) fn executor_execute(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn executor_execute(&self, invocation: &DexInvocation) -> Option<()> {
         let DexValue::Reference(executor) = invocation.arguments.first()? else {
             return None;
         };
@@ -1302,7 +1248,7 @@ impl DexProgram {
     }
 
     // cite: libcore FutureTask.java#FutureTask
-    pub(in crate::dex_run) fn future_task_init(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn future_task_init(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 || !dex_value_is_object_like(&invocation.arguments[0]) {
             return None;
         }
@@ -1320,10 +1266,7 @@ impl DexProgram {
     }
 
     // cite: libcore FutureTask.java#FutureTask
-    pub(in crate::dex_run) fn future_task_init_runnable(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn future_task_init_runnable(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 3 || !dex_value_is_object_like(&invocation.arguments[0]) {
             return None;
         }
@@ -1346,7 +1289,7 @@ impl DexProgram {
     }
 
     // cite: libcore FutureTask.java#cancel
-    pub(in crate::dex_run) fn future_task_cancel(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn future_task_cancel(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -1375,10 +1318,7 @@ impl DexProgram {
     }
 
     // cite: libcore FutureTask.java#isCancelled
-    pub(in crate::dex_run) fn future_task_is_cancelled(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<i32> {
+    pub(crate) fn future_task_is_cancelled(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -1398,10 +1338,7 @@ impl DexProgram {
     }
 
     // cite: libcore FutureTask.java#isDone
-    pub(in crate::dex_run) fn future_task_is_done(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<i32> {
+    pub(crate) fn future_task_is_done(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -1419,10 +1356,7 @@ impl DexProgram {
         )
     }
 
-    pub(in crate::dex_run) fn post_handler_runnable_at_front(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn post_handler_runnable_at_front(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -1445,10 +1379,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(in crate::dex_run) fn post_delayed_handler_runnable(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn post_delayed_handler_runnable(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 4 {
             return None;
         }
@@ -1483,10 +1414,7 @@ impl DexProgram {
 
     // cite: frameworks-base Handler.java#removeCallbacks
     // cite: frameworks-base MessageQueue.java#removeMessages
-    pub(in crate::dex_run) fn remove_handler_callbacks(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn remove_handler_callbacks(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -1510,7 +1438,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(in crate::dex_run) fn post_choreographer_frame_callback(
+    pub(crate) fn post_choreographer_frame_callback(
         &self,
         invocation: &DexInvocation,
     ) -> Option<()> {
@@ -1524,7 +1452,7 @@ impl DexProgram {
         self.store_choreographer_frame_callback(invocation.arguments[1].clone(), 0)
     }
 
-    pub(in crate::dex_run) fn post_delayed_choreographer_frame_callback(
+    pub(crate) fn post_delayed_choreographer_frame_callback(
         &self,
         invocation: &DexInvocation,
     ) -> Option<()> {
@@ -1550,7 +1478,7 @@ impl DexProgram {
         self.store_choreographer_frame_callback(invocation.arguments[1].clone(), delay_millis)
     }
 
-    pub(in crate::dex_run) fn remove_choreographer_frame_callback(
+    pub(crate) fn remove_choreographer_frame_callback(
         &self,
         invocation: &DexInvocation,
     ) -> Option<()> {
@@ -1568,7 +1496,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(in crate::dex_run) fn post_choreographer_callback(
+    pub(crate) fn post_choreographer_callback(
         &self,
         invocation: &DexInvocation,
         delayed: bool,
@@ -1614,10 +1542,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(in crate::dex_run) fn remove_choreographer_callbacks(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn remove_choreographer_callbacks(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 4 || !dex_value_is_object_like(&invocation.arguments[0]) {
             return None;
         }
@@ -1653,10 +1578,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(in crate::dex_run) fn handler_obtain_message(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<DexValue> {
+    pub(crate) fn handler_obtain_message(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 3 {
             return None;
         }
@@ -1740,58 +1662,6 @@ fn normalize_atomic_boolean(value: i32) -> i32 {
     } else {
         1
     }
-}
-
-pub(in crate::dex_run) fn atomic_reference_field_updater_new(
-    invocation: &DexInvocation,
-) -> Option<DexValue> {
-    if invocation.arguments.len() != 3 {
-        return None;
-    }
-
-    let target_descriptor = class_reference_descriptor_from_value(&invocation.arguments[0])?;
-    let value_descriptor = class_reference_descriptor_from_value(&invocation.arguments[1])?;
-    let DexValue::String(field_name) = &invocation.arguments[2] else {
-        return None;
-    };
-
-    Some(DexValue::Reference(std::rc::Rc::from(format!(
-        "Ljava/util/concurrent/atomic/AtomicReferenceFieldUpdater;:{target_descriptor}:{value_descriptor}:{field_name}"
-    ))))
-}
-
-pub(in crate::dex_run) fn atomic_integer_field_updater_new(
-    invocation: &DexInvocation,
-) -> Option<DexValue> {
-    if invocation.arguments.len() != 2 {
-        return None;
-    }
-
-    let target_descriptor = class_reference_descriptor_from_value(&invocation.arguments[0])?;
-    let DexValue::String(field_name) = &invocation.arguments[1] else {
-        return None;
-    };
-
-    Some(DexValue::Reference(std::rc::Rc::from(format!(
-        "Ljava/util/concurrent/atomic/AtomicIntegerFieldUpdater;:{target_descriptor}:{field_name}"
-    ))))
-}
-
-pub(in crate::dex_run) fn atomic_long_field_updater_new(
-    invocation: &DexInvocation,
-) -> Option<DexValue> {
-    if invocation.arguments.len() != 2 {
-        return None;
-    }
-
-    let target_descriptor = class_reference_descriptor_from_value(&invocation.arguments[0])?;
-    let DexValue::String(field_name) = &invocation.arguments[1] else {
-        return None;
-    };
-
-    Some(DexValue::Reference(std::rc::Rc::from(format!(
-        "Ljava/util/concurrent/atomic/AtomicLongFieldUpdater;:{target_descriptor}:{field_name}"
-    ))))
 }
 
 pub(in crate::dex_run) fn atomic_reference_field_updater_parts(
@@ -1910,22 +1780,19 @@ pub(in crate::dex_run) fn future_task_exception_field() -> DexFieldId {
     }
 }
 
-pub(in crate::dex_run) fn fixed_thread_pool_reference(
-    invocation: &DexInvocation,
-) -> Option<DexValue> {
-    if invocation.arguments.len() != 2 {
-        return None;
+impl DexProgram {
+    pub(crate) fn lock_support_unpark(&self, invocation: &DexInvocation) -> Option<()> {
+        if invocation.arguments.len() != 1 {
+            return None;
+        }
+
+        match &invocation.arguments[0] {
+            DexValue::Null | DexValue::Int(0) => Some(()),
+            value if dex_value_is_object_like(value) => {
+                self.runtime.borrow_mut().unpark_thread(value)?;
+                Some(())
+            }
+            _ => None,
+        }
     }
-
-    let DexValue::Int(thread_count) = invocation.arguments[0] else {
-        return None;
-    };
-
-    if thread_count <= 0 {
-        return None;
-    }
-
-    Some(DexValue::Reference(std::rc::Rc::from(format!(
-        "Ljava/util/concurrent/ExecutorService;.fixed/{thread_count}"
-    ))))
 }

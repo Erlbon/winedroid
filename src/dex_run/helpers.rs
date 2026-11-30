@@ -109,7 +109,7 @@ pub(super) fn stable_hash_i32(value: &str) -> i32 {
     hash
 }
 
-pub(super) fn value_class_descriptor(value: &DexValue) -> Option<&str> {
+pub(crate) fn value_class_descriptor(value: &DexValue) -> Option<&str> {
     match value {
         DexValue::Object(object) => Some(object.class_descriptor.as_ref()),
         DexValue::Reference(reference) => reference_descriptor(reference),

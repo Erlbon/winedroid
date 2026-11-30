@@ -3,7 +3,7 @@ use super::*;
 use crate::dex::DexProto;
 
 impl DexProgram {
-    pub(super) fn read_hash_map_value(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn read_hash_map_value(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -23,7 +23,7 @@ impl DexProgram {
         )
     }
 
-    pub(super) fn write_hash_map_value(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn write_hash_map_value(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 3 {
             return None;
         }
@@ -47,7 +47,7 @@ impl DexProgram {
         )
     }
 
-    pub(super) fn remove_hash_map_value(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn remove_hash_map_value(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -170,7 +170,7 @@ impl DexProgram {
         Ok(removed)
     }
 
-    pub(super) fn clear_hash_map(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn clear_hash_map(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -188,7 +188,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(super) fn hash_map_contains_key(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn hash_map_contains_key(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -339,7 +339,7 @@ impl DexProgram {
         ))
     }
 
-    pub(super) fn initialize_hash_map_from_map(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn initialize_hash_map_from_map(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -375,7 +375,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(super) fn hash_map_size(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn hash_map_size(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -392,13 +392,13 @@ impl DexProgram {
         i32::try_from(size).ok()
     }
 
-    pub(super) fn hash_map_is_empty(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn hash_map_is_empty(&self, invocation: &DexInvocation) -> Option<i32> {
         let size = self.hash_map_size(invocation)?;
 
         Some(i32::from(size == 0))
     }
 
-    pub(super) fn map_entry_set(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn map_entry_set(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -409,7 +409,7 @@ impl DexProgram {
         ))))
     }
 
-    pub(super) fn map_values(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn map_values(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -440,7 +440,7 @@ impl DexProgram {
         Some(collection)
     }
 
-    pub(super) fn map_key_set(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn map_key_set(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -1138,7 +1138,7 @@ impl DexProgram {
         value_class_descriptor(value).map(str::to_owned)
     }
 
-    pub(super) fn set_iterator(&self, invocation: Option<&DexInvocation>) -> Option<DexValue> {
+    pub(crate) fn set_iterator(&self, invocation: Option<&DexInvocation>) -> Option<DexValue> {
         let Some(invocation) = invocation else {
             return Some(empty_iterator());
         };
@@ -1150,19 +1150,7 @@ impl DexProgram {
         self.collection_iterator(&invocation.arguments[0])
     }
 
-    pub(super) fn iterable_iterator(&self, invocation: Option<&DexInvocation>) -> Option<DexValue> {
-        let Some(invocation) = invocation else {
-            return Some(empty_iterator());
-        };
-
-        if invocation.arguments.len() != 1 {
-            return None;
-        }
-
-        self.collection_iterator(&invocation.arguments[0])
-    }
-
-    pub(super) fn collection_iterator(&self, collection: &DexValue) -> Option<DexValue> {
+    pub(crate) fn collection_iterator(&self, collection: &DexValue) -> Option<DexValue> {
         if let DexValue::Reference(reference) = collection {
             if let Some(map_key) = reference.strip_prefix("Ljava/util/Set;:mapEntrySet:") {
                 return self.create_map_entry_iterator(map_key);
@@ -1189,7 +1177,7 @@ impl DexProgram {
         )
     }
 
-    pub(super) fn list_iterator(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn list_iterator(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -1205,7 +1193,7 @@ impl DexProgram {
         self.collection_iterator(&invocation.arguments[0])
     }
 
-    pub(super) fn list_iterator_at(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn list_iterator_at(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -1377,7 +1365,7 @@ impl DexProgram {
     }
 
     // cite: libcore AbstractList.java#iterator, Itr
-    pub(super) fn abstract_list_snapshot_iterator(
+    pub(crate) fn abstract_list_snapshot_iterator(
         &self,
         invocation: &DexInvocation,
     ) -> Option<DexValue> {
@@ -1649,7 +1637,7 @@ impl DexProgram {
         ))))
     }
 
-    pub(super) fn set_size(&self, invocation: Option<&DexInvocation>) -> Option<i32> {
+    pub(crate) fn set_size(&self, invocation: Option<&DexInvocation>) -> Option<i32> {
         let Some(invocation) = invocation else {
             return Some(0);
         };
@@ -1680,7 +1668,7 @@ impl DexProgram {
         i32::try_from(size).ok()
     }
 
-    pub(super) fn collection_is_empty(&self, invocation: Option<&DexInvocation>) -> Option<i32> {
+    pub(crate) fn collection_is_empty(&self, invocation: Option<&DexInvocation>) -> Option<i32> {
         let Some(invocation) = invocation else {
             return Some(1);
         };
@@ -1696,7 +1684,7 @@ impl DexProgram {
         Some(i32::from(size == 0))
     }
 
-    pub(super) fn list_size(&self, invocation: Option<&DexInvocation>) -> Option<i32> {
+    pub(crate) fn list_size(&self, invocation: Option<&DexInvocation>) -> Option<i32> {
         let Some(invocation) = invocation else {
             return Some(0);
         };
@@ -1712,7 +1700,7 @@ impl DexProgram {
         i32::try_from(size).ok()
     }
 
-    pub(super) fn list_is_empty(&self, invocation: Option<&DexInvocation>) -> Option<i32> {
+    pub(crate) fn list_is_empty(&self, invocation: Option<&DexInvocation>) -> Option<i32> {
         let Some(invocation) = invocation else {
             return Some(1);
         };
@@ -1728,7 +1716,7 @@ impl DexProgram {
         Some(i32::from(size == 0))
     }
 
-    pub(super) fn concrete_list_size(&self, invocation: Option<&DexInvocation>) -> Option<i32> {
+    pub(crate) fn concrete_list_size(&self, invocation: Option<&DexInvocation>) -> Option<i32> {
         let Some(invocation) = invocation else {
             return Some(0);
         };
@@ -1744,7 +1732,7 @@ impl DexProgram {
         i32::try_from(size).ok()
     }
 
-    pub(super) fn concrete_list_is_empty(&self, invocation: Option<&DexInvocation>) -> Option<i32> {
+    pub(crate) fn concrete_list_is_empty(&self, invocation: Option<&DexInvocation>) -> Option<i32> {
         let Some(invocation) = invocation else {
             return Some(1);
         };
@@ -1796,7 +1784,7 @@ impl DexProgram {
         }
     }
 
-    pub(super) fn add_collection_value(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn add_collection_value(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -1814,7 +1802,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(super) fn array_deque_add_last<A: MethodIntrinsicArguments + ?Sized>(
+    pub(crate) fn array_deque_add_last<A: MethodIntrinsicArguments + ?Sized>(
         &self,
         invocation: &A,
     ) -> Result<Option<()>> {
@@ -1848,7 +1836,7 @@ impl DexProgram {
         Ok(Some(()))
     }
 
-    pub(super) fn add_set_value(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn add_set_value(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -1922,7 +1910,7 @@ impl DexProgram {
         Ok(1)
     }
 
-    pub(super) fn priority_queue_add(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn priority_queue_add(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -1945,7 +1933,7 @@ impl DexProgram {
         Some(1)
     }
 
-    pub(super) fn initialize_tree_set(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn initialize_tree_set(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 1 && invocation.arguments.len() != 2 {
             return None;
         }
@@ -1976,7 +1964,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(super) fn initialize_priority_queue(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn initialize_priority_queue(&self, invocation: &DexInvocation) -> Option<()> {
         if !matches!(invocation.arguments.len(), 1 | 2 | 3) {
             return None;
         }
@@ -2085,7 +2073,7 @@ impl DexProgram {
         Ok(1)
     }
 
-    pub(super) fn tree_set_first(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn tree_set_first(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -2104,7 +2092,7 @@ impl DexProgram {
         Some(first)
     }
 
-    pub(super) fn initialize_array_list_from_collection(
+    pub(crate) fn initialize_array_list_from_collection(
         &self,
         invocation: &DexInvocation,
     ) -> Option<()> {
@@ -2138,7 +2126,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(super) fn initialize_empty_list(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn initialize_empty_list(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 1 && invocation.arguments.len() != 2 {
             return None;
         }
@@ -2221,7 +2209,7 @@ impl DexProgram {
         Ok(())
     }
 
-    pub(super) fn initialize_empty_set_with_capacity(
+    pub(crate) fn initialize_empty_set_with_capacity(
         &self,
         invocation: &DexInvocation,
     ) -> Option<()> {
@@ -2250,7 +2238,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(super) fn initialize_empty_set(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn initialize_empty_set(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -2542,7 +2530,7 @@ impl DexProgram {
     }
 
     // cite: libcore AbstractCollection.java#retainAll
-    pub(super) fn retain_all_collection_values(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn retain_all_collection_values(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -2561,7 +2549,7 @@ impl DexProgram {
         Some(i32::from(before != entries.len()))
     }
 
-    pub(super) fn remove_all_collection_values(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn remove_all_collection_values(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -2649,7 +2637,7 @@ impl DexProgram {
         Ok(i32::from(removed_any))
     }
 
-    pub(super) fn remove_collection_value(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn remove_collection_value(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -2747,7 +2735,7 @@ impl DexProgram {
         Ok(1)
     }
 
-    pub(super) fn java_add_all_set_values(
+    pub(crate) fn java_add_all_set_values(
         &self,
         invocation: &DexInvocation,
         depth: usize,
@@ -2851,7 +2839,7 @@ impl DexProgram {
         ))))
     }
 
-    pub(super) fn iterator_has_next(&self, invocation: Option<&DexInvocation>) -> Option<i32> {
+    pub(crate) fn iterator_has_next(&self, invocation: Option<&DexInvocation>) -> Option<i32> {
         let Some(invocation) = invocation else {
             return Some(0);
         };
@@ -2890,7 +2878,7 @@ impl DexProgram {
         Some(i32::from(position < length))
     }
 
-    pub(super) fn iterator_next(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn iterator_next(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -2930,7 +2918,7 @@ impl DexProgram {
         Some(value)
     }
 
-    pub(super) fn iterator_has_previous(&self, invocation: Option<&DexInvocation>) -> Option<i32> {
+    pub(crate) fn iterator_has_previous(&self, invocation: Option<&DexInvocation>) -> Option<i32> {
         let Some(invocation) = invocation else {
             return Some(0);
         };
@@ -2963,7 +2951,7 @@ impl DexProgram {
         Some(i32::from(position > 0))
     }
 
-    pub(super) fn iterator_previous(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn iterator_previous(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -3008,7 +2996,7 @@ impl DexProgram {
         Some(value)
     }
 
-    pub(super) fn iterator_remove(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn iterator_remove(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -3067,7 +3055,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(super) fn map_entry_key(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn map_entry_key(&self, invocation: &DexInvocation) -> Option<DexValue> {
         let entry_key = map_entry_object_key(invocation)?;
         self.runtime
             .borrow()
@@ -3078,7 +3066,7 @@ impl DexProgram {
             .map(|(key, _value)| key.clone())
     }
 
-    pub(super) fn map_entry_value(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn map_entry_value(&self, invocation: &DexInvocation) -> Option<DexValue> {
         let entry_key = map_entry_object_key(invocation)?;
         self.runtime
             .borrow()
@@ -3089,7 +3077,7 @@ impl DexProgram {
             .map(|(_key, value)| value.clone())
     }
 
-    pub(super) fn write_json_object_value(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn write_json_object_value(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 3 {
             return None;
         }
@@ -3111,7 +3099,7 @@ impl DexProgram {
         Some(object)
     }
 
-    pub(super) fn write_json_object_long(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn write_json_object_long(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 4 {
             return None;
         }
@@ -3207,7 +3195,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(super) fn initialize_bundle(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn initialize_bundle(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.is_empty() {
             return None;
         }
@@ -3224,7 +3212,7 @@ impl DexProgram {
     }
 
     // cite: frameworks-base Bundle.java#Bundle
-    pub(super) fn initialize_bundle_copy(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn initialize_bundle_copy(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -3278,7 +3266,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(super) fn bundle_contains_key(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn bundle_contains_key(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -3298,7 +3286,7 @@ impl DexProgram {
         ))
     }
 
-    pub(super) fn bundle_size(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn bundle_size(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -3317,14 +3305,14 @@ impl DexProgram {
         i32::try_from(count).ok()
     }
 
-    pub(super) fn bundle_is_empty(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn bundle_is_empty(&self, invocation: &DexInvocation) -> Option<i32> {
         let size = self.bundle_size(invocation)?;
 
         Some(i32::from(size == 0))
     }
 
     // cite: frameworks-base BaseBundle.java#putBoolean, putInt, putLong, putDouble, getInt, getLong, getFloat, getDouble, getBoolean
-    pub(super) fn read_bundle_scalar(
+    pub(crate) fn read_bundle_scalar(
         &self,
         invocation: &DexInvocation,
         box_descriptor: &str,
@@ -3383,7 +3371,7 @@ impl DexProgram {
     }
 
     // cite: frameworks-base BaseBundle.java#getString
-    pub(super) fn read_bundle_string(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn read_bundle_string(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if !matches!(invocation.arguments.len(), 2 | 3) {
             return None;
         }
@@ -3411,7 +3399,7 @@ impl DexProgram {
         )
     }
 
-    pub(super) fn write_bundle_scalar(
+    pub(crate) fn write_bundle_scalar(
         &self,
         invocation: &DexInvocation,
         box_descriptor: &str,
@@ -3454,7 +3442,7 @@ impl DexProgram {
     }
 
     // cite: frameworks-base Bundle.java#putSerializable, putParcelable
-    pub(super) fn write_bundle_object(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn write_bundle_object(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 3 {
             return None;
         }
@@ -3484,7 +3472,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(super) fn write_bundle_string(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn write_bundle_string(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 3 {
             return None;
         }
@@ -3515,7 +3503,7 @@ impl DexProgram {
     }
 
     // cite: frameworks-base Bundle.java#putCharSequence
-    pub(super) fn write_bundle_char_sequence(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn write_bundle_char_sequence(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 3 {
             return None;
         }
@@ -3544,37 +3532,8 @@ impl DexProgram {
         Some(())
     }
 
-    pub(super) fn write_bundle_bundle(&self, invocation: &DexInvocation) -> Option<()> {
-        if invocation.arguments.len() != 3 {
-            return None;
-        }
-
-        let bundle_key = map_identity_key(&invocation.arguments[0]);
-        let DexValue::String(entry_key) = &invocation.arguments[1] else {
-            return None;
-        };
-        let value = match &invocation.arguments[2] {
-            DexValue::Object(_) | DexValue::Reference(_) => invocation.arguments[2].clone(),
-            DexValue::Null | DexValue::Int(0) => DexValue::Null,
-            DexValue::Uninitialized
-            | DexValue::Int(_)
-            | DexValue::Long(_)
-            | DexValue::Float(_)
-            | DexValue::String(_) => return None,
-        };
-
-        self.runtime
-            .borrow_mut()
-            .framework
-            .collections
-            .bundle_entries
-            .insert((bundle_key, entry_key.clone().to_string()), value);
-
-        Some(())
-    }
-
     // cite: frameworks-base BaseBundle.java#get
-    pub(super) fn bundle_get(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn bundle_get(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -3596,7 +3555,7 @@ impl DexProgram {
         )
     }
 
-    pub(super) fn bundle_key_set(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn bundle_key_set(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -3624,7 +3583,7 @@ impl DexProgram {
         Some(set)
     }
 
-    pub(super) fn bundle_get_object_entry(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn bundle_get_object_entry(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 2 && invocation.arguments.len() != 3 {
             return None;
         }
@@ -3646,7 +3605,7 @@ impl DexProgram {
         )
     }
 
-    pub(super) fn remove_bundle_entry(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn remove_bundle_entry(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -3666,7 +3625,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(super) fn bundle_put_all(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn bundle_put_all(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -3696,7 +3655,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(super) fn initialize_sparse_array(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn initialize_sparse_array(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -3714,7 +3673,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(super) fn sparse_array_size(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn sparse_array_size(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -3733,7 +3692,7 @@ impl DexProgram {
         i32::try_from(size).ok()
     }
 
-    pub(super) fn sparse_array_put(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn sparse_array_put(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 3 {
             return None;
         }
@@ -3761,7 +3720,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(super) fn sparse_array_get(
+    pub(crate) fn sparse_array_get(
         &self,
         invocation: &DexInvocation,
         default_value: Option<DexValue>,
@@ -3792,7 +3751,7 @@ impl DexProgram {
         Some(value)
     }
 
-    pub(super) fn sparse_array_remove(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn sparse_array_remove(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -3813,7 +3772,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(super) fn sparse_array_remove_at(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn sparse_array_remove_at(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -3840,7 +3799,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(super) fn sparse_array_clear(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn sparse_array_clear(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -3856,7 +3815,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(super) fn sparse_array_value_at(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn sparse_array_value_at(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -3884,7 +3843,7 @@ impl DexProgram {
         Some(value)
     }
 
-    pub(super) fn sparse_array_key_at(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn sparse_array_key_at(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -3913,7 +3872,7 @@ impl DexProgram {
         Some(value)
     }
 
-    pub(super) fn sparse_array_index_of_key(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn sparse_array_index_of_key(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -3938,7 +3897,7 @@ impl DexProgram {
         }
     }
 
-    pub(super) fn sparse_long_array_put(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn sparse_long_array_put(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 4 {
             return None;
         }
@@ -3965,7 +3924,7 @@ impl DexProgram {
         self.sparse_array_put(&sparse_invocation)
     }
 
-    pub(super) fn sparse_long_array_get(
+    pub(crate) fn sparse_long_array_get(
         &self,
         invocation: &DexInvocation,
         default_value: i64,
@@ -4011,7 +3970,7 @@ impl DexProgram {
         }
     }
 
-    pub(super) fn sparse_long_array_value_at(&self, invocation: &DexInvocation) -> Option<i64> {
+    pub(crate) fn sparse_long_array_value_at(&self, invocation: &DexInvocation) -> Option<i64> {
         match self.sparse_array_value_at(invocation)? {
             DexValue::Long(value) => Some(value),
             DexValue::Int(value) => Some(i64::from(value)),
@@ -4024,7 +3983,7 @@ impl DexProgram {
         }
     }
 
-    pub(super) fn sparse_boolean_array_put(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn sparse_boolean_array_put(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 3 {
             return None;
         }
@@ -4044,7 +4003,7 @@ impl DexProgram {
         self.sparse_array_put(&sparse_invocation)
     }
 
-    pub(super) fn sparse_boolean_array_get(
+    pub(crate) fn sparse_boolean_array_get(
         &self,
         invocation: &DexInvocation,
         default_value: i32,
@@ -4084,7 +4043,7 @@ impl DexProgram {
         }
     }
 
-    pub(super) fn sparse_boolean_array_value_at(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn sparse_boolean_array_value_at(&self, invocation: &DexInvocation) -> Option<i32> {
         match self.sparse_array_value_at(invocation)? {
             DexValue::Int(value) => Some(normalize_sparse_boolean(value)),
             DexValue::Long(value) => Some(i32::from(value != 0)),
@@ -4097,7 +4056,7 @@ impl DexProgram {
         }
     }
 
-    pub(super) fn json_object_length(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn json_object_length(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -4116,7 +4075,7 @@ impl DexProgram {
         i32::try_from(count).ok()
     }
 
-    pub(super) fn json_object_is_null(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn json_object_is_null(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -4138,7 +4097,7 @@ impl DexProgram {
         Some(i32::from(value == DexValue::Null))
     }
 
-    pub(super) fn json_object_to_string(&self, invocation: &DexInvocation) -> Option<String> {
+    pub(crate) fn json_object_to_string(&self, invocation: &DexInvocation) -> Option<String> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -4202,7 +4161,7 @@ impl DexProgram {
         }
     }
 
-    pub(super) fn init_json_array_from_collection(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn init_json_array_from_collection(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -4228,7 +4187,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(super) fn init_json_array_from_string(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn init_json_array_from_string(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -4251,7 +4210,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(super) fn init_json_object_from_string(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn init_json_object_from_string(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -4276,7 +4235,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(super) fn json_object_get_value(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn json_object_get_value(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -4295,7 +4254,7 @@ impl DexProgram {
             .cloned()
     }
 
-    pub(super) fn json_array_get_value(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn json_array_get_value(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -4316,13 +4275,13 @@ impl DexProgram {
             .cloned()
     }
 
-    pub(super) fn json_array_get_string(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn json_array_get_string(&self, invocation: &DexInvocation) -> Option<DexValue> {
         let value = self.json_array_get_value(invocation)?;
 
         json_coerce_to_string(&value).map(|value| DexValue::String(value.into()))
     }
 
-    pub(super) fn json_array_is_null(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn json_array_is_null(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -4448,7 +4407,7 @@ impl DexProgram {
         Some(entries)
     }
 
-    pub(super) fn json_array_put_value(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn json_array_put_value(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -4468,7 +4427,7 @@ impl DexProgram {
         Some(array)
     }
 
-    pub(super) fn json_array_length(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn json_array_length(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -4487,7 +4446,7 @@ impl DexProgram {
         i32::try_from(length).ok()
     }
 
-    pub(super) fn json_array_to_string(&self, invocation: &DexInvocation) -> Option<String> {
+    pub(crate) fn json_array_to_string(&self, invocation: &DexInvocation) -> Option<String> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -4523,7 +4482,7 @@ impl DexProgram {
         Some(format!("[{}]", encoded.join(",")))
     }
 
-    pub(super) fn add_array_list_value(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn add_array_list_value(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -4543,7 +4502,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(super) fn add_array_list_value_at(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn add_array_list_value_at(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 3 {
             return None;
         }
@@ -4571,7 +4530,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(super) fn set_array_list_value(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn set_array_list_value(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 3 {
             return None;
         }
@@ -4643,7 +4602,7 @@ impl DexProgram {
         Ok(i32::from(changed))
     }
 
-    pub(super) fn array_list_sub_list(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn array_list_sub_list(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 3 {
             return None;
         }
@@ -4686,7 +4645,7 @@ impl DexProgram {
         Some(sub_list)
     }
 
-    pub(super) fn list_contains(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn list_contains(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -4719,7 +4678,7 @@ impl DexProgram {
         Ok(i32::from(contains))
     }
 
-    pub(super) fn list_index_of(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn list_index_of(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -4738,7 +4697,7 @@ impl DexProgram {
     }
 
     // cite: libcore AbstractList.java#lastIndexOf
-    pub(super) fn list_last_index_of(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn list_last_index_of(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -4815,7 +4774,7 @@ impl DexProgram {
         Ok(None)
     }
 
-    pub(super) fn collections_binary_search(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn collections_binary_search(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -4863,7 +4822,7 @@ impl DexProgram {
     }
 
     // cite: libcore Collections.java#reverse
-    pub(super) fn collections_reverse_list(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn collections_reverse_list(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -4884,7 +4843,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(super) fn collections_sort_list(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn collections_sort_list(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -5053,7 +5012,7 @@ impl DexProgram {
         }
     }
 
-    pub(super) fn collections_singleton_list(
+    pub(crate) fn collections_singleton_list(
         &self,
         invocation: &DexInvocation,
     ) -> Option<DexValue> {
@@ -5076,7 +5035,7 @@ impl DexProgram {
         Some(list)
     }
 
-    pub(super) fn collections_empty_list(&self) -> DexValue {
+    pub(crate) fn collections_empty_list(&self) -> DexValue {
         let list = DexValue::Reference(std::rc::Rc::from("Ljava/util/List;:collections:emptyList"));
 
         self.runtime
@@ -5090,7 +5049,7 @@ impl DexProgram {
         list
     }
 
-    pub(super) fn arrays_as_list(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn arrays_as_list(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -5115,7 +5074,7 @@ impl DexProgram {
         Some(list)
     }
 
-    pub(super) fn arrays_fill_long_range(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn arrays_fill_long_range(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 5 {
             return None;
         }
@@ -5168,7 +5127,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(super) fn arrays_fill_int_range(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn arrays_fill_int_range(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 4 {
             return None;
         }
@@ -5218,7 +5177,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(super) fn arrays_fill_object_range(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn arrays_fill_object_range(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 4 {
             return None;
         }
@@ -5266,7 +5225,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(super) fn arrays_equals_object(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn arrays_equals_object(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -5291,7 +5250,7 @@ impl DexProgram {
         Some(i32::from(left.equals(right)))
     }
 
-    pub(super) fn arrays_sort_int_range(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn arrays_sort_int_range(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 3 {
             return None;
         }
@@ -5329,7 +5288,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(super) fn arrays_copy_of_object(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn arrays_copy_of_object(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -5364,7 +5323,7 @@ impl DexProgram {
     }
 
     // cite: libcore Arrays.java#copyOfRange
-    pub(super) fn arrays_copy_of_range_object(
+    pub(crate) fn arrays_copy_of_range_object(
         &self,
         invocation: &DexInvocation,
     ) -> Option<DexValue> {
@@ -5415,7 +5374,7 @@ impl DexProgram {
         Some(self.allocate_filled_array(copy_descriptor, copied))
     }
 
-    pub(super) fn arrays_copy_of_int(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn arrays_copy_of_int(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -5450,7 +5409,7 @@ impl DexProgram {
         Some(self.allocate_runtime_array("[I".to_owned(), RuntimeArray::Int(copied)))
     }
 
-    pub(super) fn arrays_copy_of_long(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn arrays_copy_of_long(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -5689,7 +5648,7 @@ impl DexProgram {
         }
     }
 
-    pub(super) fn collections_singleton_map(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn collections_singleton_map(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -5713,7 +5672,7 @@ impl DexProgram {
         Some(map)
     }
 
-    pub(super) fn collections_singleton_set(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn collections_singleton_set(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -5733,7 +5692,7 @@ impl DexProgram {
         Some(set)
     }
 
-    pub(super) fn collections_new_set_from_map(
+    pub(crate) fn collections_new_set_from_map(
         &self,
         invocation: &DexInvocation,
     ) -> Option<DexValue> {
@@ -5759,7 +5718,7 @@ impl DexProgram {
         Some(set)
     }
 
-    pub(super) fn collections_synchronized_map(invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn collections_synchronized_map(invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -5767,7 +5726,7 @@ impl DexProgram {
         Some(invocation.arguments[0].clone())
     }
 
-    pub(super) fn collections_identity(invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn collections_identity(invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -5775,7 +5734,7 @@ impl DexProgram {
         Some(invocation.arguments[0].clone())
     }
 
-    pub(super) fn initialize_random<A: MethodIntrinsicArguments + ?Sized>(
+    pub(crate) fn initialize_random<A: MethodIntrinsicArguments + ?Sized>(
         &self,
         invocation: &A,
     ) -> Result<Option<()>> {
@@ -5816,7 +5775,7 @@ impl DexProgram {
         Ok(Some(()))
     }
 
-    pub(super) fn random_next_unbounded_int<A: MethodIntrinsicArguments + ?Sized>(
+    pub(crate) fn random_next_unbounded_int<A: MethodIntrinsicArguments + ?Sized>(
         &self,
         invocation: &A,
     ) -> Result<Option<i32>> {
@@ -5843,7 +5802,7 @@ impl DexProgram {
         Ok(Some(java_random_next_bits(seed, 32)))
     }
 
-    pub(super) fn random_next_int<A: MethodIntrinsicArguments + ?Sized>(
+    pub(crate) fn random_next_int<A: MethodIntrinsicArguments + ?Sized>(
         &self,
         invocation: &A,
     ) -> Result<Option<i32>> {
@@ -5881,7 +5840,7 @@ impl DexProgram {
         Ok(Some(value))
     }
 
-    pub(super) fn read_array_list_value(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn read_array_list_value(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -5902,7 +5861,7 @@ impl DexProgram {
         )
     }
 
-    pub(super) fn remove_array_list_value(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn remove_array_list_value(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -5930,7 +5889,7 @@ impl DexProgram {
         Some(values.remove(index as usize))
     }
 
-    pub(super) fn array_list_to_array(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn array_list_to_array(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -6013,7 +5972,7 @@ impl DexProgram {
         Some(target)
     }
 
-    pub(super) fn clear_list(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn clear_list(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -6381,18 +6340,6 @@ pub(super) fn is_supported_map_class(class_descriptor: &str) -> bool {
         "Ljava/util/Map;"
             | "Ljava/util/AbstractMap;"
             | "Ljava/util/HashMap;"
-            | "Ljava/util/IdentityHashMap;"
-            | "Ljava/util/LinkedHashMap;"
-            | "Ljava/util/TreeMap;"
-            | "Ljava/util/WeakHashMap;"
-            | "Ljava/util/concurrent/ConcurrentHashMap;"
-    )
-}
-
-pub(super) fn is_supported_map_implementation_class(class_descriptor: &str) -> bool {
-    matches!(
-        class_descriptor,
-        "Ljava/util/HashMap;"
             | "Ljava/util/IdentityHashMap;"
             | "Ljava/util/LinkedHashMap;"
             | "Ljava/util/TreeMap;"

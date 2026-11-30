@@ -589,7 +589,7 @@ impl DexProgram {
         )
     }
 
-    pub(in crate::dex_run) fn window_insets_builder_set_insets(
+    pub(crate) fn window_insets_builder_set_insets(
         &self,
         invocation: &DexInvocation,
         field_name: &str,

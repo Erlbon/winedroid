@@ -9,3 +9,4 @@ pub(crate) mod style;
 pub(crate) mod text_direction;
 pub(crate) mod text_paint;
 pub(crate) mod text_utils;
+pub(crate) mod text_watcher;

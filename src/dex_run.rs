@@ -54,12 +54,14 @@ pub(crate) use vm_heap::{
     INVOKE_CACHE_NULL_ASSERT,
 };
 mod java_big_decimal;
-mod java_primitives;
-mod java_text;
+pub(crate) mod java_core;
+mod java_io;
+pub(crate) mod java_primitives;
+pub(crate) mod java_text;
 mod method_filters;
 mod missing_support;
 mod model;
-mod reflection;
+pub(crate) mod reflection;
 pub(crate) mod runtime;
 mod sqlite;
 mod storage;
@@ -75,8 +77,6 @@ use collections::*;
 pub(crate) use framework_bridge::{
     fw_value_class_descriptor, fw_value_identity_key, fw_value_is_object_like,
 };
-#[cfg(test)]
-pub(crate) use framework_bridge::{is_known_bootstrap_class, is_legacy_bootstrap_class_overlap};
 use heap::*;
 use helpers::*;
 use intrinsics::*;
@@ -100,17 +100,21 @@ const DEX_ACC_FINAL: u32 = 0x0010;
 const DEX_ACC_VOLATILE: u32 = 0x0040;
 const JAVA_ACC_PUBLIC: u32 = 0x0001;
 const JAVA_ACC_PRIVATE: u32 = 0x0002;
+#[cfg(test)]
 const JAVA_ACC_PROTECTED: u32 = 0x0004;
 const JAVA_ACC_FINAL: u32 = 0x0010;
+#[cfg(test)]
 const JAVA_ACC_TRANSIENT: u32 = 0x0080;
 const JAVA_ACC_INTERFACE: u32 = 0x0200;
 const JAVA_ACC_ABSTRACT: u32 = 0x0400;
 const JAVA_ACC_SYNTHETIC: u32 = 0x1000;
+#[cfg(test)]
+const ANDROID_CALENDAR_HOUR_OF_DAY: i32 = 11;
+#[cfg(test)]
+const BOOTSTRAP_HOUR_OF_DAY: i32 = 12;
 const BOOTSTRAP_ANDROID_SDK_INT: i32 = 35;
 const ANDROID_PERMISSION_GRANTED: i32 = 0;
 const ANDROID_PERMISSION_DENIED: i32 = -1;
-const ANDROID_CALENDAR_HOUR_OF_DAY: i32 = 11;
-const BOOTSTRAP_HOUR_OF_DAY: i32 = 12;
 const BOOTSTRAP_PROCESS_NAME: &str = "winedroid.bootstrap";
 const BOOTSTRAP_PROCESS_ID: i32 = 1000;
 const BOOTSTRAP_PROCESS_UID: i32 = 10000;
@@ -118,6 +122,7 @@ const BOOTSTRAP_PROCESS_UID: i32 = 10000;
 const BOOTSTRAP_DISPLAY_WIDTH: i32 = 420;
 #[cfg(test)]
 const BOOTSTRAP_DISPLAY_HEIGHT: i32 = 760;
+#[cfg(test)]
 const BOOTSTRAP_DISPLAY_DENSITY: f32 = 1.0;
 const BOOTSTRAP_DISPLAY_DENSITY_DPI: i32 = 160;
 const BOOTSTRAP_FONT_SCALE: f32 = 1.0;
@@ -561,7 +566,7 @@ struct MainLoopDispatchResult {
 }
 
 impl DexProgram {
-    fn display_size(&self) -> DisplaySize {
+    pub(crate) fn display_size(&self) -> DisplaySize {
         self.config.display_size()
     }
 
@@ -1527,7 +1532,7 @@ impl DexProgram {
     }
 
     // cite: frameworks-base Resources.java#getIdentifier
-    fn resource_identifier(&self, name: &str, def_type: &str, def_package: &str) -> i32 {
+    pub(crate) fn resource_identifier(&self, name: &str, def_type: &str, def_package: &str) -> i32 {
         let (package, rest) = name
             .split_once(':')
             .map_or((def_package, name), |(package, rest)| (package, rest));
@@ -2798,13 +2803,13 @@ impl DexProgram {
         .map_err(|error| method_execution_error(resolved, error))
     }
 
-    fn bootstrap_process_name(&self) -> String {
+    pub(crate) fn bootstrap_process_name(&self) -> String {
         self.package_name
             .clone()
             .unwrap_or_else(|| BOOTSTRAP_PROCESS_NAME.to_owned())
     }
 
-    fn application_value(&self) -> DexValue {
+    pub(crate) fn application_value(&self) -> DexValue {
         if let Some(application) = self
             .runtime
             .borrow()
@@ -2824,7 +2829,7 @@ impl DexProgram {
         DexValue::Reference(std::rc::Rc::from(format!("{descriptor}.bootstrap")))
     }
 
-    fn active_context_value(&self) -> DexValue {
+    pub(crate) fn active_context_value(&self) -> DexValue {
         if let Some(activity) = self.active_activity_receiver() {
             return activity;
         }
@@ -3418,7 +3423,7 @@ impl DexProgram {
     }
 
     // cite: libcore FutureTask.java#get, report
-    fn future_task_get(
+    pub(crate) fn future_task_get(
         &self,
         invocation: &DexInvocation,
         depth: usize,
@@ -3886,7 +3891,7 @@ impl DexProgram {
         reference
     }
 
-    fn sax_parse(&self, invocation: &DexInvocation, depth: usize) -> Result<()> {
+    pub(crate) fn sax_parse(&self, invocation: &DexInvocation, depth: usize) -> Result<()> {
         let stream = invocation
             .arguments
             .first()
@@ -4349,7 +4354,7 @@ impl DexProgram {
         Some(arguments)
     }
 
-    fn initialize_intent_for_class(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn initialize_intent_for_class(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 3 {
             return None;
         }
@@ -4382,7 +4387,7 @@ impl DexProgram {
         .then_some(())
     }
 
-    fn initialize_intent_for_action(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn initialize_intent_for_action(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -4395,7 +4400,10 @@ impl DexProgram {
         self.set_intent_action_value(&invocation.arguments[0], action)
     }
 
-    fn initialize_intent_for_action_and_uri(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn initialize_intent_for_action_and_uri(
+        &self,
+        invocation: &DexInvocation,
+    ) -> Option<()> {
         if invocation.arguments.len() != 3 {
             return None;
         }
@@ -4419,7 +4427,7 @@ impl DexProgram {
         .then_some(())
     }
 
-    fn set_intent_data(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn set_intent_data(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -4429,7 +4437,7 @@ impl DexProgram {
     }
 
     // cite: frameworks-base Intent.java#setDataAndType
-    fn set_intent_data_and_type(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn set_intent_data_and_type(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 3 {
             return None;
         }
@@ -4477,7 +4485,7 @@ impl DexProgram {
         }
     }
 
-    fn intent_data(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn intent_data(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -4490,22 +4498,8 @@ impl DexProgram {
         )
     }
 
-    // cite: frameworks-base Intent.java#getType
-    fn intent_type(&self, invocation: &DexInvocation) -> Option<DexValue> {
-        if invocation.arguments.len() != 1 {
-            return None;
-        }
-
-        instance_field_owner_key(&invocation.arguments[0])?;
-
-        Some(
-            self.read_stored_instance_field(&invocation.arguments[0], &intent_type_field())
-                .unwrap_or(DexValue::Null),
-        )
-    }
-
     // cite: frameworks-base Intent.java#setAction
-    fn set_intent_action(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn set_intent_action(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -4525,7 +4519,7 @@ impl DexProgram {
             .then_some(invocation.arguments[0].clone())
     }
 
-    fn intent_action(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn intent_action(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -4538,7 +4532,7 @@ impl DexProgram {
         )
     }
 
-    fn parse_uri(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn parse_uri(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -4736,7 +4730,7 @@ impl DexProgram {
         Ok(())
     }
 
-    fn add_intent_filter_action(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn add_intent_filter_action(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -4758,7 +4752,7 @@ impl DexProgram {
         Some(())
     }
 
-    fn intent_filter_action_count(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn intent_filter_action_count(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -4777,7 +4771,7 @@ impl DexProgram {
         i32::try_from(count).ok()
     }
 
-    fn recycler_view_set_adapter(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn recycler_view_set_adapter(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -4796,7 +4790,7 @@ impl DexProgram {
         .then_some(())
     }
 
-    fn tab_layout_new_tab(&self) -> DexValue {
+    pub(crate) fn tab_layout_new_tab(&self) -> DexValue {
         let mut runtime = self.runtime.borrow_mut();
         let id = runtime.heap.next_object_id;
         runtime.heap.next_object_id += 1;
@@ -5170,44 +5164,6 @@ impl DexRunInvocationHandler<'_> {
         Ok(())
     }
 
-    // cite: frameworks-base Activity.java#runOnUiThread
-    fn run_on_ui_thread(&self, invocation: &DexInvocation) -> Result<()> {
-        if invocation.arguments.len() != 2 {
-            return Err(WinedroidError::new(format!(
-                "Activity.runOnUiThread expected 2 arguments, got {}",
-                invocation.arguments.len()
-            )));
-        }
-
-        let runnable = invocation.arguments[1].clone();
-        if !self.program.current_guest_thread_is_main() {
-            self.program.runtime.borrow_mut().post_handler_runnable(
-                MAIN_THREAD_HANDLER_KEY.to_owned(),
-                runnable,
-                0,
-                false,
-            );
-            return Ok(());
-        }
-
-        self.run_runnable(runnable, "Activity.runOnUiThread")
-    }
-
-    fn post_handler_runnable(&self, invocation: &DexInvocation) -> Result<()> {
-        if invocation.arguments.len() != 2 {
-            return Err(WinedroidError::new(format!(
-                "Handler.post expected 2 arguments, got {}",
-                invocation.arguments.len()
-            )));
-        }
-
-        self.program
-            .post_handler_runnable(invocation)
-            .ok_or_else(|| WinedroidError::new("Handler.post received invalid arguments"))?;
-
-        Ok(())
-    }
-
     // cite: frameworks-base Dialog.java#show, dispatchOnCreate, onStart
     // cite: frameworks-base WindowManagerGlobal.java#addView
     fn dispatch_dialog_lifecycle_method(
@@ -5429,7 +5385,7 @@ impl DexRunInvocationHandler<'_> {
         Ok(())
     }
 
-    fn view_group_remove_all_views(&self, invocation: &DexInvocation) -> Result<()> {
+    pub(crate) fn view_group_remove_all_views(&self, invocation: &DexInvocation) -> Result<()> {
         self.program
             .view_group_remove_all_views(invocation)
             .ok_or_else(|| {
@@ -5462,8 +5418,57 @@ impl DexRunInvocationHandler<'_> {
 
         Ok(1)
     }
+}
 
-    fn run_runnable(&self, runnable: DexValue, context: &str) -> Result<()> {
+impl DexProgram {
+    pub(crate) fn main_thread_uptime_millis(&self) -> i64 {
+        self.runtime.borrow().vm.main_thread_uptime_millis
+    }
+
+    pub(crate) fn current_wall_clock_millis(&self) -> i64 {
+        self.runtime.borrow().current_wall_clock_millis()
+    }
+
+    pub(crate) fn next_heap_object_id(&self) -> u64 {
+        let mut runtime = self.runtime.borrow_mut();
+        let id = runtime.heap.next_object_id;
+        runtime.heap.next_object_id += 1;
+        id
+    }
+
+    // cite: frameworks-base Activity.java#runOnUiThread
+    pub(crate) fn activity_run_on_ui_thread(
+        &self,
+        invocation: &DexInvocation,
+        depth: usize,
+    ) -> Result<()> {
+        if invocation.arguments.len() != 2 {
+            return Err(WinedroidError::new(format!(
+                "Activity.runOnUiThread expected 2 arguments, got {}",
+                invocation.arguments.len()
+            )));
+        }
+
+        let runnable = invocation.arguments[1].clone();
+        if !self.current_guest_thread_is_main() {
+            self.runtime.borrow_mut().post_handler_runnable(
+                MAIN_THREAD_HANDLER_KEY.to_owned(),
+                runnable,
+                0,
+                false,
+            );
+            return Ok(());
+        }
+
+        self.run_runnable_at_depth(runnable, "Activity.runOnUiThread", depth)
+    }
+
+    pub(crate) fn run_runnable_at_depth(
+        &self,
+        runnable: DexValue,
+        context: &str,
+        depth: usize,
+    ) -> Result<()> {
         let Some(class_descriptor) = value_class_descriptor(&runnable) else {
             return Err(WinedroidError::new(format!(
                 "{context} requires an object-backed Runnable\nargument: {runnable}"
@@ -5478,29 +5483,26 @@ impl DexRunInvocationHandler<'_> {
                 parameters: Vec::new(),
             },
         };
-        let Some(resolved) = self
-            .program
-            .resolve_exact_method_in_class_hierarchy(class_descriptor, &run_method)?
+        let Some(resolved) =
+            self.resolve_exact_method_in_class_hierarchy(class_descriptor, &run_method)?
         else {
             return Err(WinedroidError::new(format!(
                 "{context} Runnable.run() was not found\nrunnable class: {class_descriptor}"
             )));
         };
-        let result =
-            self.program
-                .execute_method(None, &resolved, Some(&[runnable]), self.depth + 1)?;
+        let result = self.execute_method(None, &resolved, Some(&[runnable]), depth + 1)?;
 
         match result {
             DexExecutionResult::Void => Ok(()),
             DexExecutionResult::Throw(exception) => Err(WinedroidError::new(format!(
                 "{context} Runnable.run() threw uncaught {}",
-                self.program.describe_uncaught_throw(&exception)
+                self.describe_uncaught_throw(&exception)
             ))),
             DexExecutionResult::Int(_) | DexExecutionResult::Value(_) => Err(WinedroidError::new(
                 format!("{context} Runnable.run() did not complete normally"),
             )),
             DexExecutionResult::Parked(execution) => {
-                self.program.discard_parked_execution(&execution);
+                self.discard_parked_execution(&execution);
                 Err(WinedroidError::new(format!(
                     "{context} Runnable.run() did not complete normally"
                 )))
@@ -6952,28 +6954,6 @@ fn object_receiver_dispatch_descriptor(invocation: &DexInvocation) -> Option<&st
     Some(receiver.class_descriptor.as_ref())
 }
 
-fn window_add_flags(invocation: &DexInvocation) -> Option<()> {
-    if invocation.arguments.len() != 2 {
-        return None;
-    }
-
-    match (&invocation.arguments[0], &invocation.arguments[1]) {
-        (DexValue::Object(_) | DexValue::Reference(_), DexValue::Int(_)) => Some(()),
-        _ => None,
-    }
-}
-
-fn layout_transition_type(invocation: &DexInvocation) -> Option<()> {
-    if invocation.arguments.len() != 2 {
-        return None;
-    }
-
-    match (&invocation.arguments[0], &invocation.arguments[1]) {
-        (DexValue::Object(_) | DexValue::Reference(_), DexValue::Int(_)) => Some(()),
-        _ => None,
-    }
-}
-
 fn push_default_entrypoint_argument(arguments: &mut Vec<DexValue>, descriptor: &str) -> Option<()> {
     if descriptor.starts_with('L') || descriptor.starts_with('[') {
         arguments.push(DexValue::Null);
@@ -6991,196 +6971,6 @@ fn push_default_entrypoint_argument(arguments: &mut Vec<DexValue>, descriptor: &
     }
 
     Some(())
-}
-
-fn uuid_to_string(invocation: &DexInvocation) -> Option<String> {
-    if invocation.arguments.len() != 1 {
-        return None;
-    }
-
-    let DexValue::Reference(reference) = &invocation.arguments[0] else {
-        return None;
-    };
-
-    reference
-        .strip_prefix("Ljava/util/UUID;:")
-        .map(str::to_owned)
-}
-
-fn time_unit_to_millis(invocation: &DexInvocation) -> Option<i64> {
-    let (unit, value) = time_unit_argument(invocation)?;
-
-    match unit {
-        "NANOSECONDS" => Some(value / 1_000_000),
-        "MICROSECONDS" => Some(value / 1_000),
-        "MILLISECONDS" => Some(value),
-        "SECONDS" => Some(value.saturating_mul(1_000)),
-        "MINUTES" => Some(value.saturating_mul(60_000)),
-        "HOURS" => Some(value.saturating_mul(3_600_000)),
-        "DAYS" => Some(value.saturating_mul(86_400_000)),
-        _ => None,
-    }
-}
-
-fn time_unit_convert(invocation: &DexInvocation) -> Option<i64> {
-    if invocation.arguments.len() != 4 {
-        return None;
-    }
-
-    let target_unit = time_unit_reference_name(&invocation.arguments[0])?;
-    let DexValue::Long(duration) = invocation.arguments[1] else {
-        return None;
-    };
-    let DexValue::Long(high_slot_duration) = invocation.arguments[2] else {
-        return None;
-    };
-    let source_unit = time_unit_reference_name(&invocation.arguments[3])?;
-
-    if duration != high_slot_duration {
-        return None;
-    }
-
-    let source_nanos = i128::from(time_unit_nanos(source_unit)?);
-    let target_nanos = i128::from(time_unit_nanos(target_unit)?);
-    let converted = i128::from(duration) * source_nanos / target_nanos;
-
-    Some(saturating_i128_to_i64(converted))
-}
-
-fn time_unit_to_nanos(invocation: &DexInvocation) -> Option<i64> {
-    let (unit, value) = time_unit_argument(invocation)?;
-
-    match unit {
-        "NANOSECONDS" => Some(value),
-        "MICROSECONDS" => Some(value.saturating_mul(1_000)),
-        "MILLISECONDS" => Some(value.saturating_mul(1_000_000)),
-        "SECONDS" => Some(value.saturating_mul(1_000_000_000)),
-        "MINUTES" => Some(value.saturating_mul(60_000_000_000)),
-        "HOURS" => Some(value.saturating_mul(3_600_000_000_000)),
-        "DAYS" => Some(value.saturating_mul(86_400_000_000_000)),
-        _ => None,
-    }
-}
-
-fn time_unit_nanos(unit: &str) -> Option<i64> {
-    match unit {
-        "NANOSECONDS" => Some(1),
-        "MICROSECONDS" => Some(1_000),
-        "MILLISECONDS" => Some(1_000_000),
-        "SECONDS" => Some(1_000_000_000),
-        "MINUTES" => Some(60_000_000_000),
-        "HOURS" => Some(3_600_000_000_000),
-        "DAYS" => Some(86_400_000_000_000),
-        _ => None,
-    }
-}
-
-fn saturating_i128_to_i64(value: i128) -> i64 {
-    if value > i128::from(i64::MAX) {
-        return i64::MAX;
-    }
-
-    if value < i128::from(i64::MIN) {
-        return i64::MIN;
-    }
-
-    value as i64
-}
-
-fn time_unit_argument(invocation: &DexInvocation) -> Option<(&str, i64)> {
-    if invocation.arguments.len() != 3 {
-        return None;
-    }
-
-    let unit = time_unit_reference_name(&invocation.arguments[0])?;
-    let DexValue::Long(value) = invocation.arguments[1] else {
-        return None;
-    };
-    let DexValue::Long(high_slot_value) = invocation.arguments[2] else {
-        return None;
-    };
-
-    if value != high_slot_value {
-        return None;
-    }
-
-    Some((unit, value))
-}
-
-fn time_unit_reference_name(value: &DexValue) -> Option<&str> {
-    let DexValue::Reference(reference) = value else {
-        return None;
-    };
-
-    reference.strip_prefix("Ljava/util/concurrent/TimeUnit;.")
-}
-
-fn work_infos_by_tag_future(invocation: &DexInvocation) -> Option<DexValue> {
-    if invocation.arguments.len() != 2 {
-        return None;
-    }
-
-    let DexValue::String(tag) = &invocation.arguments[1] else {
-        return None;
-    };
-
-    Some(DexValue::Reference(std::rc::Rc::from(format!(
-        "Lcom/google/common/util/concurrent/ListenableFuture;:workInfosByTag:{tag}"
-    ))))
-}
-
-fn future_get(invocation: &DexInvocation) -> Option<DexValue> {
-    if invocation.arguments.len() != 1 {
-        return None;
-    }
-
-    let DexValue::Reference(reference) = &invocation.arguments[0] else {
-        return None;
-    };
-    let tag = reference
-        .strip_prefix("Lcom/google/common/util/concurrent/ListenableFuture;:workInfosByTag:")?;
-
-    Some(DexValue::Reference(std::rc::Rc::from(format!(
-        "Ljava/util/List;:workInfosByTag:{tag}:empty"
-    ))))
-}
-
-fn work_manager_enqueue_unique_work(invocation: &DexInvocation) -> Option<DexValue> {
-    if invocation.arguments.len() != 4 {
-        return None;
-    }
-
-    let DexValue::String(name) = &invocation.arguments[1] else {
-        return None;
-    };
-
-    match &invocation.arguments[2] {
-        DexValue::Reference(reference)
-            if reference.starts_with("Landroidx/work/ExistingWorkPolicy;.") => {}
-        _ => return None,
-    }
-
-    match &invocation.arguments[3] {
-        DexValue::Reference(_) | DexValue::Object(_) => {}
-        _ => return None,
-    }
-
-    Some(DexValue::Reference(std::rc::Rc::from(format!(
-        "Landroidx/work/Operation;:enqueueUniqueWork:{}:{}",
-        name,
-        map_identity_key(&invocation.arguments[3])
-    ))))
-}
-
-fn work_request_builder_build_internal(invocation: &DexInvocation) -> Option<DexValue> {
-    if invocation.arguments.len() != 1 {
-        return None;
-    }
-
-    Some(DexValue::Reference(std::rc::Rc::from(format!(
-        "Landroidx/work/WorkRequest;:built:{}",
-        map_identity_key(&invocation.arguments[0])
-    ))))
 }
 
 fn lifecycle_state_ordinal(value: &DexValue) -> Option<i32> {
@@ -7265,38 +7055,6 @@ fn enum_reference_name(value: &DexValue) -> Option<String> {
     reference.get(field_start..field_end).map(str::to_owned)
 }
 
-fn lifecycle_event_target_state(arguments: &[DexValue]) -> Option<DexValue> {
-    let event = arguments.first()?;
-    let DexValue::Reference(reference) = event else {
-        return None;
-    };
-
-    if reference.ends_with(".ON_CREATE") || reference.ends_with(".ON_STOP") {
-        return Some(DexValue::Reference(std::rc::Rc::from(
-            "Landroidx/lifecycle/Lifecycle$State;.CREATED",
-        )));
-    }
-
-    if reference.ends_with(".ON_START") || reference.ends_with(".ON_PAUSE") {
-        return Some(DexValue::Reference(std::rc::Rc::from(
-            "Landroidx/lifecycle/Lifecycle$State;.STARTED",
-        )));
-    }
-
-    if reference.ends_with(".ON_RESUME") {
-        return Some(DexValue::Reference(std::rc::Rc::from(
-            "Landroidx/lifecycle/Lifecycle$State;.RESUMED",
-        )));
-    }
-
-    if reference.ends_with(".ON_DESTROY") {
-        return Some(DexValue::Reference(std::rc::Rc::from(
-            "Landroidx/lifecycle/Lifecycle$State;.DESTROYED",
-        )));
-    }
-
-    None
-}
 fn obfuscated_lifecycle_event_target_state(arguments: &[DexValue]) -> Option<DexValue> {
     let event = arguments.first()?;
     let DexValue::Reference(reference) = event else {

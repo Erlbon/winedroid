@@ -1,0 +1,84 @@
+use std::rc::Rc;
+
+use crate::dex_interpreter::{DexExecutionResult, DexInvocation, DexValue};
+use crate::error::Result;
+use crate::framework::{FrameworkCall, FrameworkClassSpec, MethodSpec, ACC_FINAL, ACC_PUBLIC};
+
+// cite: frameworks-base Settings.java#NameValueTable, Global
+pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
+    FrameworkClassSpec {
+        descriptor: "Landroid/provider/Settings$NameValueTable;",
+        superclass: Some("Ljava/lang/Object;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[],
+    },
+    FrameworkClassSpec {
+        descriptor: "Landroid/provider/Settings$Global;",
+        superclass: Some("Landroid/provider/Settings$NameValueTable;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC | ACC_FINAL,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[
+            // cite: frameworks-base Settings.java#getUriFor
+            MethodSpec {
+                name: "getUriFor",
+                proto: "(Ljava/lang/String;)Landroid/net/Uri;",
+                handler: global_get_uri_for,
+            },
+            // cite: frameworks-base Settings.java#getFloat
+            MethodSpec {
+                name: "getFloat",
+                proto: "(Landroid/content/ContentResolver;Ljava/lang/String;F)F",
+                handler: global_get_float,
+            },
+        ],
+    },
+];
+
+fn global_get_uri_for(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    if invocation.arguments.len() != 1 {
+        return Ok(None);
+    }
+    let DexValue::String(name) = &invocation.arguments[0] else {
+        return Ok(None);
+    };
+    let uri_invocation = DexInvocation {
+        arguments: smallvec::smallvec![DexValue::String(Rc::from(format!(
+            "content://settings/global/{name}"
+        )))],
+        ..invocation.clone()
+    };
+    Ok(call
+        .program()
+        .parse_uri(&uri_invocation)
+        .map(DexExecutionResult::Value))
+}
+
+fn global_get_float(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 3 || !call.value_is_object_like(&args[0]) {
+        return Ok(None);
+    }
+    let DexValue::String(_) = &args[1] else {
+        return Ok(None);
+    };
+    let value = match args[2] {
+        DexValue::Float(value) => value,
+        DexValue::Int(bits) => f32::from_bits(bits as u32),
+        _ => return Ok(None),
+    };
+    Ok(Some(DexExecutionResult::Value(DexValue::Float(value))))
+}

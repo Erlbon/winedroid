@@ -13,6 +13,27 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[FrameworkClassSpec {
     static_fields: &[],
     instance_fields: &[],
     methods: &[
+        // cite: frameworks-base EditText.java#EditText
+        MethodSpec {
+            name: "<init>",
+            proto: "(Landroid/content/Context;)V",
+            handler: noop_void,
+        },
+        MethodSpec {
+            name: "<init>",
+            proto: "(Landroid/content/Context;Landroid/util/AttributeSet;)V",
+            handler: noop_void,
+        },
+        MethodSpec {
+            name: "<init>",
+            proto: "(Landroid/content/Context;Landroid/util/AttributeSet;I)V",
+            handler: noop_void,
+        },
+        MethodSpec {
+            name: "<init>",
+            proto: "(Landroid/content/Context;Landroid/util/AttributeSet;II)V",
+            handler: noop_void,
+        },
         // cite: frameworks-base EditText.java#getText
         MethodSpec {
             name: "getText",
@@ -33,6 +54,10 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[FrameworkClassSpec {
         },
     ],
 }];
+
+fn noop_void(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Void))
+}
 
 fn get_text(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(invocation) = call.invocation() else {

@@ -7,7 +7,7 @@ use crate::dex_run::{DexPreferenceKind, DexPreferenceSnapshot};
 const PREFERENCE_KEY_MARKER: &str = ":key/";
 
 impl DexProgram {
-    pub(in crate::dex_run) fn run_pending_fragment(&self, depth: usize) -> Result<()> {
+    pub(crate) fn run_pending_fragment(&self, depth: usize) -> Result<()> {
         let Some(fragment) = self
             .runtime
             .borrow_mut()
@@ -77,7 +77,7 @@ impl DexProgram {
         Ok(())
     }
 
-    pub(in crate::dex_run) fn inflate_preferences_from_resource(
+    pub(crate) fn inflate_preferences_from_resource(
         &self,
         invocation: &DexInvocation,
     ) -> Result<Option<()>> {
@@ -277,10 +277,7 @@ impl DexProgram {
         }
     }
 
-    pub(in crate::dex_run) fn preference_find(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<DexValue> {
+    pub(crate) fn preference_find(&self, invocation: &DexInvocation) -> Option<DexValue> {
         let DexValue::String(key) = invocation.arguments.get(1)? else {
             return None;
         };
@@ -302,10 +299,7 @@ impl DexProgram {
         ))))
     }
 
-    pub(in crate::dex_run) fn preference_set_summary(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Result<Option<()>> {
+    pub(crate) fn preference_set_summary(&self, invocation: &DexInvocation) -> Result<Option<()>> {
         let Some(receiver) = invocation.arguments.first() else {
             return Ok(None);
         };
@@ -335,10 +329,7 @@ impl DexProgram {
         Ok(self.with_inflated_preference(&key, |preference| preference.summary = summary))
     }
 
-    pub(in crate::dex_run) fn preference_set_title(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Result<Option<()>> {
+    pub(crate) fn preference_set_title(&self, invocation: &DexInvocation) -> Result<Option<()>> {
         let Some(receiver) = invocation.arguments.first() else {
             return Ok(None);
         };
@@ -372,10 +363,7 @@ impl DexProgram {
         Ok(self.with_inflated_preference(&key, |preference| preference.title = title.to_string()))
     }
 
-    pub(in crate::dex_run) fn preference_get_summary(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<DexValue> {
+    pub(crate) fn preference_get_summary(&self, invocation: &DexInvocation) -> Option<DexValue> {
         let key = preference_reference_key(invocation.arguments.first()?)?;
         let summary = self
             .runtime
@@ -395,10 +383,7 @@ impl DexProgram {
         )
     }
 
-    pub(in crate::dex_run) fn list_preference_get_entry(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<DexValue> {
+    pub(crate) fn list_preference_get_entry(&self, invocation: &DexInvocation) -> Option<DexValue> {
         let key = preference_reference_key(invocation.arguments.first()?)?;
         let runtime = self.runtime.borrow();
         let preference = runtime
@@ -431,10 +416,7 @@ impl DexProgram {
         )
     }
 
-    pub(in crate::dex_run) fn list_preference_get_value(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<DexValue> {
+    pub(crate) fn list_preference_get_value(&self, invocation: &DexInvocation) -> Option<DexValue> {
         let key = preference_reference_key(invocation.arguments.first()?)?;
         let runtime = self.runtime.borrow();
         let preference = runtime

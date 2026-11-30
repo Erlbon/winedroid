@@ -275,21 +275,26 @@ PHASE 3: ONGOING DISCIPLINE & OPPORTUNISTIC MIGRATION QUEUE
 [x] 3.2  Migrate storage cluster: android/database/* (Cursor, AbstractCursor,
          AbstractWindowedCursor, SQLiteCursor, SQLiteDatabase, SQLiteOpenHelper,
          SQLiteProgram, SQLiteStatement, ContentValues) + SharedPreferences
-[ ] 3.3  Migrate remaining android/view/* + android/widget/* (ViewTreeObserver,
-         TextView + reentrant setText, EditText, ImageView, ImageButton migrated;
-         remaining: View.measure, View.performClick, ViewGroup.addView,
-         LayoutInflater.inflate, AdapterView.setAdapter out of invocation.rs)
-[ ] 3.4  Migrate android/app/* + android/content/* + android/os/* (Activity,
+[x] 3.3  Migrate android/view/* + android/widget/* (retired android_layout_menu.rs,
+         android_widget_adapters.rs, android_view_core.rs, view_widget.rs; moved
+         reentrant View.measure, View.performClick, TextView.setText,
+         LayoutInflater.inflate, MenuItem.onMenuItemClick out of invocation.rs)
+[x] 3.4  Migrate android/app/* + android/content/* + android/os/* (Activity,
          Application, Dialog, Context, Intent, Bundle, Handler, Looper, Build;
          android/net/* migrated & builtins/android_net.rs retired)
          and move reentrant Activity.runOnUiThread / Dialog.show / startActivity
          out of invocation.rs
-[ ] 3.5  Migrate java/lang/*, java/util/*, java/io/*, java/net/*, java/math/*,
-         java/text/* (splitting the remaining unrelated buckets out of
-         java_text.rs and moving reentrant Class.newInstance / Arrays.sort /
-         Collections.sort / ArrayList.<init>(Collection) out of invocation.rs)
+[x] 3.5  Migrate java/lang/*, java/util/*, java/io/*, java/net/*, java/math/*,
+         java/text/*, java/time/*, java/nio/*, org/json/*, org/xml/*, sun/*
+         (retired all remaining java/org legacy builtin files; moved reentrant
+         Class.forName/Class.newInstance/Constructor.newInstance/File.listFiles/
+         Executor.execute/FutureTask.get out of invocation.rs; moved core
+         static fields & java.time enums out of bootstrap_fields.rs)
 [x] 3.6  Audit fast_builtins.rs against profiles: keep only measured hot
          primitives; add contract tests verifying parity with FrameworkRegistry
-[ ] 3.7  Retire empty legacy files in src/dex_run/builtins/, bootstrap.rs,
+[x] 3.7  Retire empty legacy files in src/dex_run/builtins/, bootstrap.rs,
          bootstrap_fields.rs once all real classes have moved to src/framework/
-         (quarantining or deleting any remaining third_party_runtime.rs stubs)
+         (all legacy_bootstrap_* tables retired from bootstrap.rs; DisplayMetrics,
+         PackageInfo, ActivityInfo, ClipboardManager, DecorView, Parcelable
+         migrated to src/framework/; third_party_runtime.rs quarantined for
+         obfuscated R8/GMS/Firebase stubs only; dead legacy helpers removed)

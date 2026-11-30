@@ -1,6 +1,6 @@
 use super::*;
 
-pub(in crate::dex_run) fn boolean_value_of(invocation: &DexInvocation) -> Option<DexValue> {
+pub(crate) fn boolean_value_of(invocation: &DexInvocation) -> Option<DexValue> {
     if invocation.arguments.len() != 1 {
         return None;
     }
@@ -15,7 +15,7 @@ pub(in crate::dex_run) fn boolean_value_of(invocation: &DexInvocation) -> Option
     ))))
 }
 
-pub(in crate::dex_run) fn boolean_boolean_value(invocation: &DexInvocation) -> Option<i32> {
+pub(crate) fn boolean_boolean_value(invocation: &DexInvocation) -> Option<i32> {
     if invocation.arguments.len() != 1 {
         return None;
     }
@@ -35,7 +35,7 @@ pub(in crate::dex_run) fn boolean_boolean_value(invocation: &DexInvocation) -> O
     None
 }
 
-pub(in crate::dex_run) fn integer_value_of(invocation: &DexInvocation) -> Option<DexValue> {
+pub(crate) fn integer_value_of(invocation: &DexInvocation) -> Option<DexValue> {
     if invocation.arguments.len() != 1 {
         return None;
     }
@@ -49,7 +49,7 @@ pub(in crate::dex_run) fn integer_value_of(invocation: &DexInvocation) -> Option
     ))))
 }
 
-pub(in crate::dex_run) fn integer_parse_int(invocation: &DexInvocation, radix: i32) -> Option<i32> {
+pub(crate) fn integer_parse_int(invocation: &DexInvocation, radix: i32) -> Option<i32> {
     if invocation.arguments.is_empty() || !(2..=36).contains(&radix) {
         return None;
     }
@@ -61,7 +61,7 @@ pub(in crate::dex_run) fn integer_parse_int(invocation: &DexInvocation, radix: i
     i32::from_str_radix(value, u32::try_from(radix).ok()?).ok()
 }
 
-pub(in crate::dex_run) fn double_parse_double(invocation: &DexInvocation) -> Option<i64> {
+pub(crate) fn double_parse_double(invocation: &DexInvocation) -> Option<i64> {
     let DexValue::String(value) = invocation.arguments.first()? else {
         return None;
     };
@@ -72,7 +72,7 @@ pub(in crate::dex_run) fn double_parse_double(invocation: &DexInvocation) -> Opt
         .map(|parsed| parsed.to_bits() as i64)
 }
 
-pub(in crate::dex_run) fn integer_to_hex_string(invocation: &DexInvocation) -> Option<String> {
+pub(crate) fn integer_to_hex_string(invocation: &DexInvocation) -> Option<String> {
     if invocation.arguments.len() != 1 {
         return None;
     }
@@ -84,7 +84,7 @@ pub(in crate::dex_run) fn integer_to_hex_string(invocation: &DexInvocation) -> O
     Some(format!("{:x}", value as u32))
 }
 
-pub(in crate::dex_run) fn character_digit(invocation: &DexInvocation) -> Option<i32> {
+pub(crate) fn character_digit(invocation: &DexInvocation) -> Option<i32> {
     if invocation.arguments.len() != 2 {
         return None;
     }
@@ -109,7 +109,7 @@ pub(in crate::dex_run) fn character_digit(invocation: &DexInvocation) -> Option<
         .or(Some(-1))
 }
 
-pub(in crate::dex_run) fn character_value_of(invocation: &DexInvocation) -> Option<DexValue> {
+pub(crate) fn character_value_of(invocation: &DexInvocation) -> Option<DexValue> {
     if invocation.arguments.len() != 1 {
         return None;
     }
@@ -126,7 +126,7 @@ pub(in crate::dex_run) fn character_value_of(invocation: &DexInvocation) -> Opti
     ))))
 }
 
-pub(in crate::dex_run) fn character_char_value(invocation: &DexInvocation) -> Option<i32> {
+pub(crate) fn character_char_value(invocation: &DexInvocation) -> Option<i32> {
     if invocation.arguments.len() != 1 {
         return None;
     }
@@ -150,7 +150,7 @@ fn boxed_character_reference_value(reference: &str) -> Option<i32> {
     Some(code_unit)
 }
 
-pub(in crate::dex_run) fn character_char_count(invocation: &DexInvocation) -> Option<i32> {
+pub(crate) fn character_char_count(invocation: &DexInvocation) -> Option<i32> {
     if invocation.arguments.len() != 1 {
         return None;
     }
@@ -162,7 +162,7 @@ pub(in crate::dex_run) fn character_char_count(invocation: &DexInvocation) -> Op
     Some(if code_point >= 0x10000 { 2 } else { 1 })
 }
 
-pub(in crate::dex_run) fn character_is_digit(invocation: &DexInvocation) -> Option<i32> {
+pub(crate) fn character_is_digit(invocation: &DexInvocation) -> Option<i32> {
     if invocation.arguments.len() != 1 {
         return None;
     }
@@ -180,7 +180,7 @@ pub(in crate::dex_run) fn character_is_digit(invocation: &DexInvocation) -> Opti
     Some(i32::from(character.to_digit(10).is_some()))
 }
 
-pub(in crate::dex_run) fn character_is_whitespace(invocation: &DexInvocation) -> Option<i32> {
+pub(crate) fn character_is_whitespace(invocation: &DexInvocation) -> Option<i32> {
     if invocation.arguments.len() != 1 {
         return None;
     }
@@ -198,7 +198,7 @@ pub(in crate::dex_run) fn character_is_whitespace(invocation: &DexInvocation) ->
     Some(i32::from(character.is_whitespace()))
 }
 
-pub(in crate::dex_run) fn character_is_space_char(invocation: &DexInvocation) -> Option<i32> {
+pub(crate) fn character_is_space_char(invocation: &DexInvocation) -> Option<i32> {
     if invocation.arguments.len() != 1 {
         return None;
     }
@@ -218,7 +218,7 @@ pub(in crate::dex_run) fn character_is_space_char(invocation: &DexInvocation) ->
     Some(i32::from(is_space_char))
 }
 
-pub(in crate::dex_run) fn long_value_of(invocation: &DexInvocation) -> Option<DexValue> {
+pub(crate) fn long_value_of(invocation: &DexInvocation) -> Option<DexValue> {
     if invocation.arguments.len() != 2 {
         return None;
     }
@@ -239,7 +239,7 @@ pub(in crate::dex_run) fn long_value_of(invocation: &DexInvocation) -> Option<De
     ))))
 }
 
-pub(in crate::dex_run) fn long_to_string(
+pub(crate) fn long_to_string(
     invocation: &DexInvocation,
     radix_argument_index: Option<usize>,
 ) -> Option<String> {
@@ -304,7 +304,7 @@ pub(in crate::dex_run) fn format_signed_i64_radix(value: i64, radix: u32) -> Str
     String::from_utf8(digits).expect("radix digits are valid ASCII")
 }
 
-pub(in crate::dex_run) fn float_value_of(invocation: &DexInvocation) -> Option<DexValue> {
+pub(crate) fn float_value_of(invocation: &DexInvocation) -> Option<DexValue> {
     if invocation.arguments.len() != 1 {
         return None;
     }
@@ -325,7 +325,7 @@ pub(in crate::dex_run) fn float_value_of(invocation: &DexInvocation) -> Option<D
     ))))
 }
 
-pub(in crate::dex_run) fn long_get_long(invocation: &DexInvocation) -> Option<DexValue> {
+pub(crate) fn long_get_long(invocation: &DexInvocation) -> Option<DexValue> {
     if invocation.arguments.len() != 3 {
         return None;
     }
@@ -357,7 +357,7 @@ pub(in crate::dex_run) fn boxed_long_reference_value(reference: &str) -> Option<
     reference.strip_prefix("Ljava/lang/Long;:")?.parse().ok()
 }
 
-pub(in crate::dex_run) fn double_value_of(invocation: &DexInvocation) -> Option<DexValue> {
+pub(crate) fn double_value_of(invocation: &DexInvocation) -> Option<DexValue> {
     if invocation.arguments.len() != 2 {
         return None;
     }
@@ -383,7 +383,7 @@ pub(in crate::dex_run) fn boxed_double_reference_value(reference: &str) -> Optio
     Some(u64::from_str_radix(bits, 16).ok()? as i64)
 }
 
-pub(in crate::dex_run) fn object_equals(invocation: &DexInvocation) -> Option<i32> {
+pub(crate) fn object_equals(invocation: &DexInvocation) -> Option<i32> {
     if invocation.arguments.len() != 2 {
         return None;
     }
@@ -394,7 +394,7 @@ pub(in crate::dex_run) fn object_equals(invocation: &DexInvocation) -> Option<i3
 }
 
 impl DexProgram {
-    pub(super) fn comparable_compare_to(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn comparable_compare_to(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -527,7 +527,7 @@ fn float_value_compare_field() -> DexFieldId {
     }
 }
 
-pub(in crate::dex_run) fn objects_require_non_null(invocation: &DexInvocation) -> Option<DexValue> {
+pub(crate) fn objects_require_non_null(invocation: &DexInvocation) -> Option<DexValue> {
     if !matches!(invocation.arguments.len(), 1 | 2) {
         return None;
     }
@@ -541,7 +541,7 @@ pub(in crate::dex_run) fn objects_require_non_null(invocation: &DexInvocation) -
     }
 }
 
-pub(in crate::dex_run) fn locale_for_language_tag(invocation: &DexInvocation) -> Option<DexValue> {
+pub(crate) fn locale_for_language_tag(invocation: &DexInvocation) -> Option<DexValue> {
     if invocation.arguments.len() != 1 {
         return None;
     }
@@ -555,7 +555,7 @@ pub(in crate::dex_run) fn locale_for_language_tag(invocation: &DexInvocation) ->
     ))))
 }
 
-pub(in crate::dex_run) fn string_value_of_char(invocation: &DexInvocation) -> Option<String> {
+pub(crate) fn string_value_of_char(invocation: &DexInvocation) -> Option<String> {
     if invocation.arguments.len() != 1 {
         return None;
     }
@@ -567,7 +567,7 @@ pub(in crate::dex_run) fn string_value_of_char(invocation: &DexInvocation) -> Op
     Some(char::from_u32(value as u32)?.to_string())
 }
 
-pub(in crate::dex_run) fn string_value_of_int(invocation: &DexInvocation) -> Option<String> {
+pub(crate) fn string_value_of_int(invocation: &DexInvocation) -> Option<String> {
     if invocation.arguments.len() != 1 {
         return None;
     }
@@ -579,7 +579,7 @@ pub(in crate::dex_run) fn string_value_of_int(invocation: &DexInvocation) -> Opt
     Some(value.to_string())
 }
 
-pub(in crate::dex_run) fn string_value_of_long(invocation: &DexInvocation) -> Option<String> {
+pub(crate) fn string_value_of_long(invocation: &DexInvocation) -> Option<String> {
     if invocation.arguments.len() != 2 {
         return None;
     }
@@ -598,7 +598,7 @@ pub(in crate::dex_run) fn string_value_of_long(invocation: &DexInvocation) -> Op
     Some(value.to_string())
 }
 
-pub(in crate::dex_run) fn string_value_of_double(invocation: &DexInvocation) -> Option<String> {
+pub(crate) fn string_value_of_double(invocation: &DexInvocation) -> Option<String> {
     if invocation.arguments.len() != 2 {
         return None;
     }
@@ -617,7 +617,7 @@ pub(in crate::dex_run) fn string_value_of_double(invocation: &DexInvocation) -> 
     java_double_to_string(f64::from_bits(bits as u64))
 }
 
-pub(in crate::dex_run) fn math_min_int(invocation: &DexInvocation) -> Option<i32> {
+pub(crate) fn math_min_int(invocation: &DexInvocation) -> Option<i32> {
     if invocation.arguments.len() != 2 {
         return None;
     }
@@ -632,13 +632,13 @@ pub(in crate::dex_run) fn math_min_int(invocation: &DexInvocation) -> Option<i32
     Some(left.min(right))
 }
 
-pub(in crate::dex_run) fn math_min_long(invocation: &DexInvocation) -> Option<i64> {
+pub(crate) fn math_min_long(invocation: &DexInvocation) -> Option<i64> {
     let (left, right) = math_two_longs(invocation)?;
 
     Some(left.min(right))
 }
 
-pub(in crate::dex_run) fn math_min_float(invocation: &DexInvocation) -> Option<f32> {
+pub(crate) fn math_min_float(invocation: &DexInvocation) -> Option<f32> {
     if invocation.arguments.len() != 2 {
         return None;
     }
@@ -661,7 +661,7 @@ pub(in crate::dex_run) fn math_min_float(invocation: &DexInvocation) -> Option<f
     Some(if left < right { left } else { right })
 }
 
-pub(in crate::dex_run) fn math_max_int(invocation: &DexInvocation) -> Option<i32> {
+pub(crate) fn math_max_int(invocation: &DexInvocation) -> Option<i32> {
     if invocation.arguments.len() != 2 {
         return None;
     }
@@ -676,13 +676,13 @@ pub(in crate::dex_run) fn math_max_int(invocation: &DexInvocation) -> Option<i32
     Some(left.max(right))
 }
 
-pub(in crate::dex_run) fn math_max_long(invocation: &DexInvocation) -> Option<i64> {
+pub(crate) fn math_max_long(invocation: &DexInvocation) -> Option<i64> {
     let (left, right) = math_two_longs(invocation)?;
 
     Some(left.max(right))
 }
 
-pub(in crate::dex_run) fn math_max_float(invocation: &DexInvocation) -> Option<f32> {
+pub(crate) fn math_max_float(invocation: &DexInvocation) -> Option<f32> {
     if invocation.arguments.len() != 2 {
         return None;
     }
@@ -706,13 +706,13 @@ pub(in crate::dex_run) fn math_max_float(invocation: &DexInvocation) -> Option<f
 }
 
 // cite: libcore Math.java#atan2
-pub(in crate::dex_run) fn math_atan2_double(invocation: &DexInvocation) -> Option<i64> {
+pub(crate) fn math_atan2_double(invocation: &DexInvocation) -> Option<i64> {
     let (y, x) = double_pair_arguments(invocation)?;
 
     Some(y.atan2(x).to_bits() as i64)
 }
 
-pub(in crate::dex_run) fn math_max_double(invocation: &DexInvocation) -> Option<i64> {
+pub(crate) fn math_max_double(invocation: &DexInvocation) -> Option<i64> {
     let (left, right) = double_pair_arguments(invocation)?;
 
     let value = if left.is_nan() || right.is_nan() {
@@ -732,7 +732,7 @@ pub(in crate::dex_run) fn math_max_double(invocation: &DexInvocation) -> Option<
     Some(value.to_bits() as i64)
 }
 
-pub(in crate::dex_run) fn math_round_float(invocation: &DexInvocation) -> Option<i32> {
+pub(crate) fn math_round_float(invocation: &DexInvocation) -> Option<i32> {
     if invocation.arguments.len() != 1 {
         return None;
     }
@@ -756,7 +756,7 @@ pub(in crate::dex_run) fn math_round_float(invocation: &DexInvocation) -> Option
     Some((value + 0.5).floor() as i32)
 }
 
-pub(in crate::dex_run) fn math_round_double(invocation: &DexInvocation) -> Option<i64> {
+pub(crate) fn math_round_double(invocation: &DexInvocation) -> Option<i64> {
     let value = single_double_argument(invocation)?;
 
     if value.is_nan() {
@@ -772,7 +772,7 @@ pub(in crate::dex_run) fn math_round_double(invocation: &DexInvocation) -> Optio
     Some((value + 0.5).floor() as i64)
 }
 
-pub(in crate::dex_run) fn math_signum_float(invocation: &DexInvocation) -> Option<f32> {
+pub(crate) fn math_signum_float(invocation: &DexInvocation) -> Option<f32> {
     if invocation.arguments.len() != 1 {
         return None;
     }
@@ -785,7 +785,7 @@ pub(in crate::dex_run) fn math_signum_float(invocation: &DexInvocation) -> Optio
     Some(if value.is_sign_negative() { -1.0 } else { 1.0 })
 }
 
-pub(in crate::dex_run) fn single_long_argument(invocation: &DexInvocation) -> Option<i64> {
+pub(crate) fn single_long_argument(invocation: &DexInvocation) -> Option<i64> {
     if invocation.arguments.len() != 2 {
         return None;
     }
@@ -804,7 +804,7 @@ pub(in crate::dex_run) fn single_long_argument(invocation: &DexInvocation) -> Op
     Some(value)
 }
 
-pub(in crate::dex_run) fn math_two_longs(invocation: &DexInvocation) -> Option<(i64, i64)> {
+pub(crate) fn math_two_longs(invocation: &DexInvocation) -> Option<(i64, i64)> {
     if invocation.arguments.len() != 4 {
         return None;
     }
@@ -829,9 +829,7 @@ pub(in crate::dex_run) fn math_two_longs(invocation: &DexInvocation) -> Option<(
     Some((left, right))
 }
 
-pub(in crate::dex_run) fn integer_number_of_leading_zeros(
-    invocation: &DexInvocation,
-) -> Option<i32> {
+pub(crate) fn integer_number_of_leading_zeros(invocation: &DexInvocation) -> Option<i32> {
     if invocation.arguments.len() != 1 {
         return None;
     }
@@ -843,7 +841,7 @@ pub(in crate::dex_run) fn integer_number_of_leading_zeros(
     Some(value.leading_zeros() as i32)
 }
 
-pub(in crate::dex_run) fn integer_bit_count(invocation: &DexInvocation) -> Option<i32> {
+pub(crate) fn integer_bit_count(invocation: &DexInvocation) -> Option<i32> {
     if invocation.arguments.len() != 1 {
         return None;
     }
@@ -855,7 +853,7 @@ pub(in crate::dex_run) fn integer_bit_count(invocation: &DexInvocation) -> Optio
     Some(value.count_ones() as i32)
 }
 
-pub(in crate::dex_run) fn integer_lowest_one_bit(invocation: &DexInvocation) -> Option<i32> {
+pub(crate) fn integer_lowest_one_bit(invocation: &DexInvocation) -> Option<i32> {
     if invocation.arguments.len() != 1 {
         return None;
     }
@@ -867,7 +865,7 @@ pub(in crate::dex_run) fn integer_lowest_one_bit(invocation: &DexInvocation) -> 
     Some(value & value.wrapping_neg())
 }
 
-pub(in crate::dex_run) fn integer_highest_one_bit(invocation: &DexInvocation) -> Option<i32> {
+pub(crate) fn integer_highest_one_bit(invocation: &DexInvocation) -> Option<i32> {
     if invocation.arguments.len() != 1 {
         return None;
     }
@@ -883,7 +881,7 @@ pub(in crate::dex_run) fn integer_highest_one_bit(invocation: &DexInvocation) ->
     Some(1_i32.wrapping_shl(31 - value.leading_zeros()))
 }
 
-pub(in crate::dex_run) fn integer_hash_code(invocation: &DexInvocation) -> Option<i32> {
+pub(crate) fn integer_hash_code(invocation: &DexInvocation) -> Option<i32> {
     if invocation.arguments.len() != 1 {
         return None;
     }
@@ -895,7 +893,7 @@ pub(in crate::dex_run) fn integer_hash_code(invocation: &DexInvocation) -> Optio
     Some(value)
 }
 
-pub(in crate::dex_run) fn integer_signum(invocation: &DexInvocation) -> Option<i32> {
+pub(crate) fn integer_signum(invocation: &DexInvocation) -> Option<i32> {
     if invocation.arguments.len() != 1 {
         return None;
     }
@@ -911,7 +909,7 @@ pub(in crate::dex_run) fn integer_signum(invocation: &DexInvocation) -> Option<i
     })
 }
 
-pub(in crate::dex_run) fn long_number_of_trailing_zeros(invocation: &DexInvocation) -> Option<i32> {
+pub(crate) fn long_number_of_trailing_zeros(invocation: &DexInvocation) -> Option<i32> {
     if invocation.arguments.len() != 2 {
         return None;
     }
@@ -930,7 +928,7 @@ pub(in crate::dex_run) fn long_number_of_trailing_zeros(invocation: &DexInvocati
     Some(value.trailing_zeros() as i32)
 }
 
-pub(in crate::dex_run) fn long_number_of_leading_zeros(invocation: &DexInvocation) -> Option<i32> {
+pub(crate) fn long_number_of_leading_zeros(invocation: &DexInvocation) -> Option<i32> {
     if invocation.arguments.len() != 2 {
         return None;
     }
@@ -949,7 +947,7 @@ pub(in crate::dex_run) fn long_number_of_leading_zeros(invocation: &DexInvocatio
     Some(value.leading_zeros() as i32)
 }
 
-pub(in crate::dex_run) fn long_hash_code(invocation: &DexInvocation) -> Option<i32> {
+pub(crate) fn long_hash_code(invocation: &DexInvocation) -> Option<i32> {
     if invocation.arguments.len() != 2 {
         return None;
     }
@@ -969,7 +967,7 @@ pub(in crate::dex_run) fn long_hash_code(invocation: &DexInvocation) -> Option<i
     Some((unsigned ^ (unsigned >> 32)) as u32 as i32)
 }
 
-pub(in crate::dex_run) fn long_signum(invocation: &DexInvocation) -> Option<i32> {
+pub(crate) fn long_signum(invocation: &DexInvocation) -> Option<i32> {
     if invocation.arguments.len() != 2 {
         return None;
     }
@@ -992,7 +990,7 @@ pub(in crate::dex_run) fn long_signum(invocation: &DexInvocation) -> Option<i32>
     })
 }
 
-pub(in crate::dex_run) fn long_compare_unsigned(invocation: &DexInvocation) -> Option<i32> {
+pub(crate) fn long_compare_unsigned(invocation: &DexInvocation) -> Option<i32> {
     if invocation.arguments.len() != 4 {
         return None;
     }
@@ -1021,7 +1019,7 @@ pub(in crate::dex_run) fn long_compare_unsigned(invocation: &DexInvocation) -> O
     })
 }
 
-pub(in crate::dex_run) fn long_rotate_left(invocation: &DexInvocation) -> Option<i64> {
+pub(crate) fn long_rotate_left(invocation: &DexInvocation) -> Option<i64> {
     if invocation.arguments.len() != 3 {
         return None;
     }
@@ -1043,7 +1041,7 @@ pub(in crate::dex_run) fn long_rotate_left(invocation: &DexInvocation) -> Option
     Some(value.rotate_left(distance as u32))
 }
 
-pub(in crate::dex_run) fn long_rotate_right(invocation: &DexInvocation) -> Option<i64> {
+pub(crate) fn long_rotate_right(invocation: &DexInvocation) -> Option<i64> {
     if invocation.arguments.len() != 3 {
         return None;
     }
@@ -1065,7 +1063,7 @@ pub(in crate::dex_run) fn long_rotate_right(invocation: &DexInvocation) -> Optio
     Some(value.rotate_right(distance as u32))
 }
 
-pub(in crate::dex_run) fn float_int_bits_to_float(invocation: &DexInvocation) -> Option<f32> {
+pub(crate) fn float_int_bits_to_float(invocation: &DexInvocation) -> Option<f32> {
     if invocation.arguments.len() != 1 {
         return None;
     }
@@ -1077,7 +1075,7 @@ pub(in crate::dex_run) fn float_int_bits_to_float(invocation: &DexInvocation) ->
     Some(f32::from_bits(bits as u32))
 }
 
-pub(in crate::dex_run) fn float_to_raw_int_bits(invocation: &DexInvocation) -> Option<i32> {
+pub(crate) fn float_to_raw_int_bits(invocation: &DexInvocation) -> Option<i32> {
     if invocation.arguments.len() != 1 {
         return None;
     }
@@ -1085,7 +1083,7 @@ pub(in crate::dex_run) fn float_to_raw_int_bits(invocation: &DexInvocation) -> O
     Some(read_float_argument(&invocation.arguments[0])?.to_bits() as i32)
 }
 
-pub(in crate::dex_run) fn float_to_int_bits(invocation: &DexInvocation) -> Option<i32> {
+pub(crate) fn float_to_int_bits(invocation: &DexInvocation) -> Option<i32> {
     if invocation.arguments.len() != 1 {
         return None;
     }
@@ -1095,7 +1093,7 @@ pub(in crate::dex_run) fn float_to_int_bits(invocation: &DexInvocation) -> Optio
     )?))
 }
 
-pub(in crate::dex_run) fn float_compare(invocation: &DexInvocation) -> Option<i32> {
+pub(crate) fn float_compare(invocation: &DexInvocation) -> Option<i32> {
     if invocation.arguments.len() != 2 {
         return None;
     }
@@ -1115,7 +1113,7 @@ pub(in crate::dex_run) fn float_compare(invocation: &DexInvocation) -> Option<i3
     Some(left_bits.cmp(&right_bits) as i32)
 }
 
-pub(in crate::dex_run) fn float_is_nan(invocation: &DexInvocation) -> Option<i32> {
+pub(crate) fn float_is_nan(invocation: &DexInvocation) -> Option<i32> {
     if invocation.arguments.len() != 1 {
         return None;
     }
@@ -1125,7 +1123,7 @@ pub(in crate::dex_run) fn float_is_nan(invocation: &DexInvocation) -> Option<i32
     ))
 }
 
-pub(in crate::dex_run) fn float_is_infinite(invocation: &DexInvocation) -> Option<i32> {
+pub(crate) fn float_is_infinite(invocation: &DexInvocation) -> Option<i32> {
     if invocation.arguments.len() != 1 {
         return None;
     }
@@ -1135,11 +1133,11 @@ pub(in crate::dex_run) fn float_is_infinite(invocation: &DexInvocation) -> Optio
     ))
 }
 
-pub(in crate::dex_run) fn double_is_nan(invocation: &DexInvocation) -> Option<i32> {
+pub(crate) fn double_is_nan(invocation: &DexInvocation) -> Option<i32> {
     Some(i32::from(single_double_argument(invocation)?.is_nan()))
 }
 
-pub(in crate::dex_run) fn double_to_raw_long_bits(invocation: &DexInvocation) -> Option<i64> {
+pub(crate) fn double_to_raw_long_bits(invocation: &DexInvocation) -> Option<i64> {
     if invocation.arguments.len() != 2 {
         return None;
     }
@@ -1158,7 +1156,7 @@ pub(in crate::dex_run) fn double_to_raw_long_bits(invocation: &DexInvocation) ->
     Some(bits)
 }
 
-pub(in crate::dex_run) fn math_abs_float(invocation: &DexInvocation) -> Option<f32> {
+pub(crate) fn math_abs_float(invocation: &DexInvocation) -> Option<f32> {
     if invocation.arguments.len() != 1 {
         return None;
     }
@@ -1166,7 +1164,7 @@ pub(in crate::dex_run) fn math_abs_float(invocation: &DexInvocation) -> Option<f
     Some(read_float_argument(&invocation.arguments[0])?.abs())
 }
 
-pub(in crate::dex_run) fn math_abs_int(invocation: &DexInvocation) -> Option<i32> {
+pub(crate) fn math_abs_int(invocation: &DexInvocation) -> Option<i32> {
     if invocation.arguments.len() != 1 {
         return None;
     }
@@ -1219,7 +1217,7 @@ pub(in crate::dex_run) fn java_float_to_int_bits(value: f32) -> i32 {
     value.to_bits() as i32
 }
 
-pub(in crate::dex_run) fn thread_get_id(invocation: &DexInvocation) -> Option<()> {
+pub(crate) fn thread_get_id(invocation: &DexInvocation) -> Option<()> {
     if invocation.arguments.len() != 1 {
         return None;
     }
@@ -1238,55 +1236,55 @@ pub(in crate::dex_run) fn thread_get_id(invocation: &DexInvocation) -> Option<()
     }
 }
 
-pub(in crate::dex_run) fn math_abs_double(invocation: &DexInvocation) -> Option<i64> {
+pub(crate) fn math_abs_double(invocation: &DexInvocation) -> Option<i64> {
     let value = single_double_argument(invocation)?.abs();
 
     Some(value.to_bits() as i64)
 }
 
-pub(in crate::dex_run) fn math_ceil_double(invocation: &DexInvocation) -> Option<i64> {
+pub(crate) fn math_ceil_double(invocation: &DexInvocation) -> Option<i64> {
     let value = single_double_argument(invocation)?.ceil();
 
     Some(value.to_bits() as i64)
 }
 
-pub(in crate::dex_run) fn math_floor_double(invocation: &DexInvocation) -> Option<i64> {
+pub(crate) fn math_floor_double(invocation: &DexInvocation) -> Option<i64> {
     let value = single_double_argument(invocation)?.floor();
 
     Some(value.to_bits() as i64)
 }
 
-pub(in crate::dex_run) fn math_rint_double(invocation: &DexInvocation) -> Option<i64> {
+pub(crate) fn math_rint_double(invocation: &DexInvocation) -> Option<i64> {
     let value = single_double_argument(invocation)?.round_ties_even();
 
     Some(value.to_bits() as i64)
 }
 
-pub(in crate::dex_run) fn math_log_double(invocation: &DexInvocation) -> Option<i64> {
+pub(crate) fn math_log_double(invocation: &DexInvocation) -> Option<i64> {
     let value = single_double_argument(invocation)?.ln();
 
     Some(value.to_bits() as i64)
 }
 
-pub(in crate::dex_run) fn math_exp_double(invocation: &DexInvocation) -> Option<i64> {
+pub(crate) fn math_exp_double(invocation: &DexInvocation) -> Option<i64> {
     let value = single_double_argument(invocation)?.exp();
 
     Some(value.to_bits() as i64)
 }
 
-pub(in crate::dex_run) fn math_log10_double(invocation: &DexInvocation) -> Option<i64> {
+pub(crate) fn math_log10_double(invocation: &DexInvocation) -> Option<i64> {
     let value = single_double_argument(invocation)?.log10();
 
     Some(value.to_bits() as i64)
 }
 
-pub(in crate::dex_run) fn math_ulp_double(invocation: &DexInvocation) -> Option<i64> {
+pub(crate) fn math_ulp_double(invocation: &DexInvocation) -> Option<i64> {
     let value = java_math_ulp(single_double_argument(invocation)?);
 
     Some(value.to_bits() as i64)
 }
 
-pub(in crate::dex_run) fn math_sqrt_double(invocation: &DexInvocation) -> Option<i64> {
+pub(crate) fn math_sqrt_double(invocation: &DexInvocation) -> Option<i64> {
     let value = single_double_argument(invocation)?.sqrt();
 
     Some(value.to_bits() as i64)
@@ -1320,62 +1318,62 @@ pub(in crate::dex_run) fn java_math_ulp(value: f64) -> f64 {
     f64::from_bits(1_u64 << ((ulp_exponent + 1074) as u32))
 }
 
-pub(in crate::dex_run) fn math_to_radians_double(invocation: &DexInvocation) -> Option<i64> {
+pub(crate) fn math_to_radians_double(invocation: &DexInvocation) -> Option<i64> {
     let value = single_double_argument(invocation)?.to_radians();
 
     Some(value.to_bits() as i64)
 }
 
-pub(in crate::dex_run) fn math_to_degrees_double(invocation: &DexInvocation) -> Option<i64> {
+pub(crate) fn math_to_degrees_double(invocation: &DexInvocation) -> Option<i64> {
     let value = single_double_argument(invocation)?.to_degrees();
 
     Some(value.to_bits() as i64)
 }
 
-pub(in crate::dex_run) fn math_sin_double(invocation: &DexInvocation) -> Option<i64> {
+pub(crate) fn math_sin_double(invocation: &DexInvocation) -> Option<i64> {
     let value = single_double_argument(invocation)?.sin();
 
     Some(value.to_bits() as i64)
 }
 
-pub(in crate::dex_run) fn math_asin_double(invocation: &DexInvocation) -> Option<i64> {
+pub(crate) fn math_asin_double(invocation: &DexInvocation) -> Option<i64> {
     let value = single_double_argument(invocation)?.asin();
 
     Some(value.to_bits() as i64)
 }
 
-pub(in crate::dex_run) fn math_cos_double(invocation: &DexInvocation) -> Option<i64> {
+pub(crate) fn math_cos_double(invocation: &DexInvocation) -> Option<i64> {
     let value = single_double_argument(invocation)?.cos();
 
     Some(value.to_bits() as i64)
 }
 
-pub(in crate::dex_run) fn math_acos_double(invocation: &DexInvocation) -> Option<i64> {
+pub(crate) fn math_acos_double(invocation: &DexInvocation) -> Option<i64> {
     let value = single_double_argument(invocation)?.acos();
 
     Some(value.to_bits() as i64)
 }
 
-pub(in crate::dex_run) fn math_tan_double(invocation: &DexInvocation) -> Option<i64> {
+pub(crate) fn math_tan_double(invocation: &DexInvocation) -> Option<i64> {
     let value = single_double_argument(invocation)?.tan();
 
     Some(value.to_bits() as i64)
 }
 
-pub(in crate::dex_run) fn math_atan_double(invocation: &DexInvocation) -> Option<i64> {
+pub(crate) fn math_atan_double(invocation: &DexInvocation) -> Option<i64> {
     let value = single_double_argument(invocation)?.atan();
 
     Some(value.to_bits() as i64)
 }
 
-pub(in crate::dex_run) fn math_pow_double(invocation: &DexInvocation) -> Option<i64> {
+pub(crate) fn math_pow_double(invocation: &DexInvocation) -> Option<i64> {
     let (base, exponent) = double_pair_arguments(invocation)?;
     let value = base.powf(exponent);
 
     Some(value.to_bits() as i64)
 }
 
-pub(in crate::dex_run) fn math_hypot_double(invocation: &DexInvocation) -> Option<i64> {
+pub(crate) fn math_hypot_double(invocation: &DexInvocation) -> Option<i64> {
     let (left, right) = double_pair_arguments(invocation)?;
     let value = left.hypot(right);
 

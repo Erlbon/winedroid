@@ -17,7 +17,7 @@ enum SharedPreferencesStore {
 }
 
 impl DexProgram {
-    pub(super) fn register_component_callback(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn register_component_callback(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -44,7 +44,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(super) fn unregister_component_callback(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn unregister_component_callback(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -76,12 +76,12 @@ impl DexProgram {
         Some(())
     }
 
-    pub(super) fn default_shared_preferences_reference(&self) -> Option<DexValue> {
+    pub(crate) fn default_shared_preferences_reference(&self) -> Option<DexValue> {
         let context = self.active_context_value();
         self.default_shared_preferences_reference_for_context(&context)
     }
 
-    pub(super) fn default_shared_preferences_reference_for_context(
+    pub(crate) fn default_shared_preferences_reference_for_context(
         &self,
         context: &DexValue,
     ) -> Option<DexValue> {
@@ -89,7 +89,7 @@ impl DexProgram {
         self.shared_preferences_reference_for_context(context, &format!("{package}_preferences"))
     }
 
-    pub(super) fn shared_preferences_reference(
+    pub(crate) fn shared_preferences_reference(
         &self,
         invocation: &DexInvocation,
     ) -> Option<DexValue> {
@@ -138,7 +138,7 @@ impl DexProgram {
         Some(preferences)
     }
 
-    pub(super) fn put_intent_extra(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn put_intent_extra(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 3 {
             return None;
         }
@@ -157,7 +157,7 @@ impl DexProgram {
         Some(intent)
     }
 
-    pub(super) fn get_intent_extra(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn get_intent_extra(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 2 {
             return None;
         }

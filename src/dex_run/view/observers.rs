@@ -2,7 +2,7 @@ use super::helpers::*;
 use super::*;
 
 impl DexProgram {
-    pub(in crate::dex_run) fn read_view_tag(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn read_view_tag(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -28,7 +28,7 @@ impl DexProgram {
             .or(Some(DexValue::Null))
     }
 
-    pub(in crate::dex_run) fn write_view_tag(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn write_view_tag(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 3 {
             return None;
         }
@@ -68,10 +68,7 @@ impl DexProgram {
             .or(Some(fallback))
     }
 
-    pub(in crate::dex_run) fn read_default_view_tag(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<DexValue> {
+    pub(crate) fn read_default_view_tag(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -90,10 +87,7 @@ impl DexProgram {
         )
     }
 
-    pub(in crate::dex_run) fn write_default_view_tag(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn write_default_view_tag(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -111,10 +105,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(in crate::dex_run) fn add_view_attach_state_listener(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn add_view_attach_state_listener(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -139,7 +130,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(in crate::dex_run) fn remove_view_attach_state_listener(
+    pub(crate) fn remove_view_attach_state_listener(
         &self,
         invocation: &DexInvocation,
     ) -> Option<()> {
@@ -613,7 +604,7 @@ impl DexProgram {
 
 impl DexProgram {
     // cite: frameworks-base WindowOnBackInvokedDispatcher.java#registerOnBackInvokedCallbackUnchecked
-    pub(in crate::dex_run) fn register_on_back_invoked_callback(
+    pub(crate) fn register_on_back_invoked_callback(
         &self,
         invocation: &DexInvocation,
     ) -> Option<()> {
@@ -646,7 +637,7 @@ impl DexProgram {
     }
 
     // cite: frameworks-base WindowOnBackInvokedDispatcher.java#unregisterOnBackInvokedCallback
-    pub(in crate::dex_run) fn unregister_on_back_invoked_callback(
+    pub(crate) fn unregister_on_back_invoked_callback(
         &self,
         invocation: &DexInvocation,
     ) -> Option<()> {

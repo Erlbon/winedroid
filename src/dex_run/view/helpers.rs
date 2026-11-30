@@ -21,27 +21,6 @@ pub(in crate::dex_run) fn text_view_get_paint(invocation: &DexInvocation) -> Opt
     }
 }
 
-pub(in crate::dex_run) fn view_window_token(invocation: &DexInvocation) -> Option<DexValue> {
-    if invocation.arguments.len() != 1 {
-        return None;
-    }
-
-    match &invocation.arguments[0] {
-        DexValue::Object(_) | DexValue::Reference(_) => {
-            Some(DexValue::Reference(std::rc::Rc::from(format!(
-                "Landroid/os/IBinder;:window-token:{}",
-                map_identity_key(&invocation.arguments[0])
-            ))))
-        }
-        DexValue::Uninitialized
-        | DexValue::Null
-        | DexValue::Int(_)
-        | DexValue::Long(_)
-        | DexValue::Float(_)
-        | DexValue::String(_) => None,
-    }
-}
-
 pub(in crate::dex_run) fn view_reference(view_id: i32) -> DexValue {
     // cite: frameworks-base PhoneWindow.java#generateLayout, ID_ANDROID_CONTENT
     // cite: frameworks-base screen.xml#@android:id/content
@@ -82,28 +61,6 @@ pub(in crate::dex_run) fn dex_value_is_nullable_object_like(value: &DexValue) ->
         value,
         DexValue::Null | DexValue::Int(0) | DexValue::Object(_) | DexValue::Reference(_)
     )
-}
-
-pub(in crate::dex_run) fn view_save_attribute_data_for_styleable(
-    invocation: &DexInvocation,
-) -> Option<()> {
-    if invocation.arguments.len() != 7 {
-        return None;
-    }
-
-    if !dex_value_is_object_like(&invocation.arguments[0])
-        || !dex_value_is_object_like(&invocation.arguments[1])
-        || !dex_value_is_object_like(&invocation.arguments[2])
-        || !dex_value_is_nullable_object_like(&invocation.arguments[3])
-        || !dex_value_is_object_like(&invocation.arguments[4])
-    {
-        return None;
-    }
-
-    match (&invocation.arguments[5], &invocation.arguments[6]) {
-        (DexValue::Int(_), DexValue::Int(_)) => Some(()),
-        _ => None,
-    }
 }
 
 pub(in crate::dex_run) fn view_id_field() -> DexFieldId {
@@ -153,14 +110,6 @@ pub(in crate::dex_run) fn view_focusable_mode_field() -> DexFieldId {
     }
 }
 
-pub(in crate::dex_run) fn view_default_focus_highlight_enabled_field() -> DexFieldId {
-    DexFieldId {
-        class_descriptor: "Landroid/view/View;".to_owned(),
-        type_descriptor: "Z".to_owned(),
-        name: "defaultFocusHighlightEnabled".to_owned(),
-    }
-}
-
 pub(in crate::dex_run) fn view_focused_field() -> DexFieldId {
     DexFieldId {
         class_descriptor: "Landroid/view/View;".to_owned(),
@@ -169,35 +118,11 @@ pub(in crate::dex_run) fn view_focused_field() -> DexFieldId {
     }
 }
 
-pub(in crate::dex_run) fn view_force_dark_allowed_field() -> DexFieldId {
-    DexFieldId {
-        class_descriptor: "Landroid/view/View;".to_owned(),
-        type_descriptor: "Z".to_owned(),
-        name: "forceDarkAllowed".to_owned(),
-    }
-}
-
-pub(in crate::dex_run) fn view_over_scroll_mode_field() -> DexFieldId {
-    DexFieldId {
-        class_descriptor: "Landroid/view/View;".to_owned(),
-        type_descriptor: "I".to_owned(),
-        name: "overScrollMode".to_owned(),
-    }
-}
-
 pub(in crate::dex_run) fn view_layout_direction_field() -> DexFieldId {
     DexFieldId {
         class_descriptor: "Landroid/view/View;".to_owned(),
         type_descriptor: "I".to_owned(),
         name: "layoutDirection".to_owned(),
-    }
-}
-
-pub(in crate::dex_run) fn view_keep_screen_on_field() -> DexFieldId {
-    DexFieldId {
-        class_descriptor: "Landroid/view/View;".to_owned(),
-        type_descriptor: "Z".to_owned(),
-        name: "keepScreenOn".to_owned(),
     }
 }
 
@@ -214,22 +139,6 @@ pub(in crate::dex_run) fn view_long_clickable_field() -> DexFieldId {
         class_descriptor: "Landroid/view/View;".to_owned(),
         type_descriptor: "Z".to_owned(),
         name: "longClickable".to_owned(),
-    }
-}
-
-pub(in crate::dex_run) fn view_scroll_container_field() -> DexFieldId {
-    DexFieldId {
-        class_descriptor: "Landroid/view/View;".to_owned(),
-        type_descriptor: "Z".to_owned(),
-        name: "scrollContainer".to_owned(),
-    }
-}
-
-pub(in crate::dex_run) fn view_save_from_parent_enabled_field() -> DexFieldId {
-    DexFieldId {
-        class_descriptor: "Landroid/view/View;".to_owned(),
-        type_descriptor: "Z".to_owned(),
-        name: "saveFromParentEnabled".to_owned(),
     }
 }
 
@@ -283,30 +192,6 @@ pub(in crate::dex_run) fn view_window_focus_field() -> DexFieldId {
     }
 }
 
-pub(in crate::dex_run) fn view_important_for_accessibility_field() -> DexFieldId {
-    DexFieldId {
-        class_descriptor: "Landroid/view/View;".to_owned(),
-        type_descriptor: "I".to_owned(),
-        name: "importantForAccessibility".to_owned(),
-    }
-}
-
-pub(in crate::dex_run) fn view_important_for_autofill_field() -> DexFieldId {
-    DexFieldId {
-        class_descriptor: "Landroid/view/View;".to_owned(),
-        type_descriptor: "I".to_owned(),
-        name: "importantForAutofill".to_owned(),
-    }
-}
-
-pub(in crate::dex_run) fn view_important_for_content_capture_field() -> DexFieldId {
-    DexFieldId {
-        class_descriptor: "Landroid/view/View;".to_owned(),
-        type_descriptor: "I".to_owned(),
-        name: "importantForContentCapture".to_owned(),
-    }
-}
-
 pub(in crate::dex_run) fn view_layout_params_field() -> DexFieldId {
     DexFieldId {
         class_descriptor: "Landroid/view/View;".to_owned(),
@@ -346,55 +231,6 @@ pub(in crate::dex_run) fn linear_layout_params_weight_field() -> DexFieldId {
         class_descriptor: "Landroid/widget/LinearLayout$LayoutParams;".to_owned(),
         type_descriptor: "F".to_owned(),
         name: "weight".to_owned(),
-    }
-}
-
-pub(in crate::dex_run) fn frame_layout_foreground_gravity_field() -> DexFieldId {
-    // cite: frameworks-base FrameLayout.java#setForegroundGravity
-    DexFieldId {
-        class_descriptor: "Landroid/widget/FrameLayout;".to_owned(),
-        type_descriptor: "I".to_owned(),
-        name: "foregroundGravity".to_owned(),
-    }
-}
-
-pub(in crate::dex_run) fn linear_layout_gravity_field() -> DexFieldId {
-    // cite: frameworks-base LinearLayout.java#setGravity, mGravity
-    DexFieldId {
-        class_descriptor: "Landroid/widget/LinearLayout;".to_owned(),
-        type_descriptor: "I".to_owned(),
-        name: "gravity".to_owned(),
-    }
-}
-
-pub(in crate::dex_run) fn linear_layout_orientation_field() -> DexFieldId {
-    // cite: frameworks-base LinearLayout.java#setOrientation, mOrientation
-    DexFieldId {
-        class_descriptor: "Landroid/widget/LinearLayout;".to_owned(),
-        type_descriptor: "I".to_owned(),
-        name: "orientation".to_owned(),
-    }
-}
-
-pub(in crate::dex_run) fn view_group_descendant_focusability_field() -> DexFieldId {
-    DexFieldId {
-        class_descriptor: "Landroid/view/ViewGroup;".to_owned(),
-        type_descriptor: "I".to_owned(),
-        name: "descendantFocusability".to_owned(),
-    }
-}
-
-pub(in crate::dex_run) fn view_group_clip_field(method_name: &str) -> DexFieldId {
-    let name = match method_name {
-        "setClipChildren" | "getClipChildren" => "clipChildren",
-        "setClipToPadding" | "getClipToPadding" => "clipToPadding",
-        _ => method_name,
-    };
-
-    DexFieldId {
-        class_descriptor: "Landroid/view/ViewGroup;".to_owned(),
-        type_descriptor: "Z".to_owned(),
-        name: name.to_owned(),
     }
 }
 
@@ -618,20 +454,6 @@ pub(in crate::dex_run) fn drawable_visible_field() -> DexFieldId {
     }
 }
 
-pub(in crate::dex_run) fn window_bar_color_field(method_name: &str) -> DexFieldId {
-    let name = match method_name {
-        "setStatusBarColor" | "getStatusBarColor" => "statusBarColor",
-        "setNavigationBarColor" | "getNavigationBarColor" => "navigationBarColor",
-        _ => method_name,
-    };
-
-    DexFieldId {
-        class_descriptor: "Landroid/view/Window;".to_owned(),
-        type_descriptor: "I".to_owned(),
-        name: name.to_owned(),
-    }
-}
-
 pub(in crate::dex_run) fn window_callback_field() -> DexFieldId {
     DexFieldId {
         class_descriptor: "Landroid/view/Window;".to_owned(),
@@ -661,32 +483,6 @@ pub(in crate::dex_run) fn window_manager_layout_params_title_field() -> DexField
         class_descriptor: "Landroid/view/WindowManager$LayoutParams;".to_owned(),
         type_descriptor: "Ljava/lang/CharSequence;".to_owned(),
         name: "mTitle".to_owned(),
-    }
-}
-
-pub(in crate::dex_run) fn window_decor_fits_system_windows_field() -> DexFieldId {
-    DexFieldId {
-        class_descriptor: "Landroid/view/Window;".to_owned(),
-        type_descriptor: "Z".to_owned(),
-        name: "decorFitsSystemWindows".to_owned(),
-    }
-}
-
-pub(in crate::dex_run) fn window_contrast_enforced_field(method_name: &str) -> DexFieldId {
-    let name = match method_name {
-        "setStatusBarContrastEnforced" | "isStatusBarContrastEnforced" => {
-            "statusBarContrastEnforced"
-        }
-        "setNavigationBarContrastEnforced" | "isNavigationBarContrastEnforced" => {
-            "navigationBarContrastEnforced"
-        }
-        _ => method_name,
-    };
-
-    DexFieldId {
-        class_descriptor: "Landroid/view/Window;".to_owned(),
-        type_descriptor: "Z".to_owned(),
-        name: name.to_owned(),
     }
 }
 
@@ -896,15 +692,6 @@ pub(in crate::dex_run) fn intent_action_field() -> DexFieldId {
     }
 }
 
-// cite: frameworks-base Intent.java#mType
-pub(in crate::dex_run) fn intent_type_field() -> DexFieldId {
-    DexFieldId {
-        class_descriptor: "Landroid/content/Intent;".to_owned(),
-        type_descriptor: "Ljava/lang/String;".to_owned(),
-        name: "winedroidType".to_owned(),
-    }
-}
-
 pub(in crate::dex_run) fn intent_data_uri_field() -> DexFieldId {
     DexFieldId {
         class_descriptor: "Landroid/content/Intent;".to_owned(),
@@ -1070,14 +857,6 @@ pub(in crate::dex_run) fn view_translation_callback_field() -> DexFieldId {
         class_descriptor: "Landroid/view/View;".to_owned(),
         type_descriptor: "Landroid/view/translation/ViewTranslationCallback;".to_owned(),
         name: "viewTranslationCallback".to_owned(),
-    }
-}
-
-pub(in crate::dex_run) fn window_insets_animation_callback_dispatch_mode_field() -> DexFieldId {
-    DexFieldId {
-        class_descriptor: "Landroid/view/WindowInsetsAnimation$Callback;".to_owned(),
-        type_descriptor: "I".to_owned(),
-        name: "dispatchMode".to_owned(),
     }
 }
 
@@ -1664,29 +1443,6 @@ pub(in crate::dex_run) fn android_dimension_float_to_pixel_size(value: f32) -> i
     }
 }
 
-pub(in crate::dex_run) fn is_bootstrap_view_constructor_class(class_descriptor: &str) -> bool {
-    matches!(
-        class_descriptor,
-        "Landroid/view/View;"
-            | "Landroid/view/ViewGroup;"
-            | "Landroid/widget/AdapterView;"
-            | "Landroid/widget/AbsListView;"
-            | "Landroid/widget/ListView;"
-            | "Landroid/widget/FrameLayout;"
-            | "Landroid/widget/LinearLayout;"
-            | "Landroid/widget/TextView;"
-            | "Landroid/widget/EditText;"
-            | "Landroid/widget/Button;"
-            | "Landroid/widget/ImageButton;"
-            | "Landroid/widget/ImageView;"
-            | "Landroid/widget/RelativeLayout;"
-            | "Landroid/widget/TableLayout;"
-            | "Landroid/widget/TableRow;"
-            | "Landroid/widget/Space;"
-            | "Landroid/widget/HorizontalScrollView;"
-    )
-}
-
 pub(in crate::dex_run) fn android_complex_dimension_to_pixel_size(value: u32) -> i32 {
     android_dimension_float_to_pixel_size(android_complex_dimension_to_px_float(value))
 }
@@ -1742,20 +1498,6 @@ pub(in crate::dex_run) fn view_padding_field(name: &str) -> DexFieldId {
     }
 }
 
-pub(in crate::dex_run) fn is_view_padding_getter(name: &str) -> bool {
-    matches!(
-        name,
-        "getPaddingLeft" | "getPaddingTop" | "getPaddingRight" | "getPaddingBottom"
-    )
-}
-
-pub(in crate::dex_run) fn is_view_dimension_getter(name: &str) -> bool {
-    matches!(
-        name,
-        "getWidth" | "getHeight" | "getLeft" | "getTop" | "getRight" | "getBottom"
-    )
-}
-
 pub(in crate::dex_run::view) fn runtime_view_root_value(
     root: &DexRuntimeViewRoot,
 ) -> Option<DexValue> {
@@ -1790,40 +1532,6 @@ pub(in crate::dex_run::view) fn root_measure_spec(window_size: i32, measurement:
         -1 => exact_measure_spec(window_size),
         -2 => at_most_measure_spec(window_size),
         size => exact_measure_spec(size.max(0)),
-    }
-}
-
-pub(in crate::dex_run) fn view_configuration_int(name: &str) -> i32 {
-    match name {
-        "getScaledTouchSlop" => 8,
-        "getScaledMinimumFlingVelocity" => 50,
-        "getScaledMaximumFlingVelocity" => 8000,
-        "getTapTimeout" => 100,
-        "getLongPressTimeout" => 500,
-        _ => 0,
-    }
-}
-
-pub(in crate::dex_run) fn window_insets_builder_build(
-    invocation: &DexInvocation,
-) -> Option<DexValue> {
-    if invocation.arguments.len() != 1 {
-        return None;
-    }
-
-    match &invocation.arguments[0] {
-        DexValue::Object(_) | DexValue::Reference(_) => {
-            Some(DexValue::Reference(std::rc::Rc::from(format!(
-                "Landroid/view/WindowInsets;:builder:{}",
-                map_identity_key(&invocation.arguments[0])
-            ))))
-        }
-        DexValue::Uninitialized
-        | DexValue::Null
-        | DexValue::Int(_)
-        | DexValue::Long(_)
-        | DexValue::Float(_)
-        | DexValue::String(_) => None,
     }
 }
 
@@ -2027,4 +1735,115 @@ pub(in crate::dex_run) fn layout_element_class_descriptor(name: &str) -> Option<
     };
 
     Some(descriptor.to_owned())
+}
+
+#[cfg(test)]
+pub(in crate::dex_run) fn view_over_scroll_mode_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Landroid/view/View;".to_owned(),
+        type_descriptor: "I".to_owned(),
+        name: "overScrollMode".to_owned(),
+    }
+}
+
+#[cfg(test)]
+pub(in crate::dex_run) fn view_keep_screen_on_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Landroid/view/View;".to_owned(),
+        type_descriptor: "Z".to_owned(),
+        name: "keepScreenOn".to_owned(),
+    }
+}
+
+#[cfg(test)]
+pub(in crate::dex_run) fn view_scroll_container_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Landroid/view/View;".to_owned(),
+        type_descriptor: "Z".to_owned(),
+        name: "scrollContainer".to_owned(),
+    }
+}
+
+#[cfg(test)]
+pub(in crate::dex_run) fn view_save_from_parent_enabled_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Landroid/view/View;".to_owned(),
+        type_descriptor: "Z".to_owned(),
+        name: "saveFromParentEnabled".to_owned(),
+    }
+}
+
+#[cfg(test)]
+pub(in crate::dex_run) fn view_important_for_accessibility_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Landroid/view/View;".to_owned(),
+        type_descriptor: "I".to_owned(),
+        name: "importantForAccessibility".to_owned(),
+    }
+}
+
+#[cfg(test)]
+pub(in crate::dex_run) fn view_important_for_autofill_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Landroid/view/View;".to_owned(),
+        type_descriptor: "I".to_owned(),
+        name: "importantForAutofill".to_owned(),
+    }
+}
+
+#[cfg(test)]
+pub(in crate::dex_run) fn view_important_for_content_capture_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Landroid/view/View;".to_owned(),
+        type_descriptor: "I".to_owned(),
+        name: "importantForContentCapture".to_owned(),
+    }
+}
+
+#[cfg(test)]
+pub(in crate::dex_run) fn frame_layout_foreground_gravity_field() -> DexFieldId {
+    // cite: frameworks-base FrameLayout.java#setForegroundGravity
+    DexFieldId {
+        class_descriptor: "Landroid/widget/FrameLayout;".to_owned(),
+        type_descriptor: "I".to_owned(),
+        name: "foregroundGravity".to_owned(),
+    }
+}
+
+#[cfg(test)]
+pub(in crate::dex_run) fn linear_layout_gravity_field() -> DexFieldId {
+    // cite: frameworks-base LinearLayout.java#setGravity, mGravity
+    DexFieldId {
+        class_descriptor: "Landroid/widget/LinearLayout;".to_owned(),
+        type_descriptor: "I".to_owned(),
+        name: "gravity".to_owned(),
+    }
+}
+
+#[cfg(test)]
+pub(in crate::dex_run) fn linear_layout_orientation_field() -> DexFieldId {
+    // cite: frameworks-base LinearLayout.java#setOrientation, mOrientation
+    DexFieldId {
+        class_descriptor: "Landroid/widget/LinearLayout;".to_owned(),
+        type_descriptor: "I".to_owned(),
+        name: "orientation".to_owned(),
+    }
+}
+
+#[cfg(test)]
+pub(in crate::dex_run) fn view_group_descendant_focusability_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Landroid/view/ViewGroup;".to_owned(),
+        type_descriptor: "I".to_owned(),
+        name: "descendantFocusability".to_owned(),
+    }
+}
+
+#[cfg(test)]
+pub(in crate::dex_run) fn window_decor_fits_system_windows_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Landroid/view/Window;".to_owned(),
+        type_descriptor: "Z".to_owned(),
+        name: "decorFitsSystemWindows".to_owned(),
+    }
 }

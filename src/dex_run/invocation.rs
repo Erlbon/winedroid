@@ -102,45 +102,11 @@ impl DexRunInvocationHandler<'_> {
             .method_proto_descriptor(self.current_dex_file_index, invocation.method_index)?;
         let proto_descriptor: &str = &proto_descriptor;
 
-        if method.class_descriptor == "Landroid/app/Activity;"
-            && method.name == "runOnUiThread"
-            && proto_descriptor == "(Ljava/lang/Runnable;)V"
-        {
-            self.run_on_ui_thread(&invocation)?;
-            return Ok(DexInvocationResult::Void);
-        }
-
-        if method.class_descriptor == "Landroid/os/Handler;"
-            && method.name == "post"
-            && proto_descriptor == "(Ljava/lang/Runnable;)Z"
-        {
-            self.post_handler_runnable(&invocation)?;
-            return Ok(DexInvocationResult::Value(DexValue::Int(1)));
-        }
-
-        // cite: frameworks-base HandlerExecutor.java#execute
-        if method.class_descriptor == "Ljava/util/concurrent/Executor;"
-            && method.name == "execute"
-            && proto_descriptor == "(Ljava/lang/Runnable;)V"
-        {
-            self.post_handler_runnable(&invocation)?;
-            return Ok(DexInvocationResult::Void);
-        }
-
         if method.class_descriptor == "Ljava/lang/Thread;"
             && method.name == "start"
             && proto_descriptor == "()V"
         {
             self.start_thread(&invocation)?;
-            return Ok(DexInvocationResult::Void);
-        }
-
-        if method.class_descriptor == "Landroid/util/Xml;"
-            && method.name == "parse"
-            && proto_descriptor
-                == "(Ljava/io/InputStream;Landroid/util/Xml$Encoding;Lorg/xml/sax/ContentHandler;)V"
-        {
-            self.program.sax_parse(&invocation, self.depth)?;
             return Ok(DexInvocationResult::Void);
         }
 
@@ -247,24 +213,6 @@ impl DexRunInvocationHandler<'_> {
             return Ok(DexInvocationResult::Value(DexValue::Int(added)));
         }
 
-        if method.class_descriptor == "Landroid/view/View;"
-            && method.name == "performClick"
-            && proto_descriptor == "()Z"
-        {
-            let handled = self.program.perform_view_click(&invocation, self.depth)?;
-            return Ok(DexInvocationResult::Value(DexValue::Int(handled)));
-        }
-
-        if method.class_descriptor == "Landroid/view/MenuItem$OnMenuItemClickListener;"
-            && method.name == "onMenuItemClick"
-            && proto_descriptor == "(Landroid/view/MenuItem;)Z"
-        {
-            let handled = self
-                .program
-                .dispatch_menu_item_declared_on_click_handler(&invocation, self.depth)?;
-            return Ok(DexInvocationResult::Value(DexValue::Int(handled)));
-        }
-
         if method.name == "finish"
             && proto_descriptor == "()V"
             && self.program.is_activity_class(&method.class_descriptor)
@@ -310,95 +258,6 @@ impl DexRunInvocationHandler<'_> {
             let result_intent = invocation.arguments.get(2).cloned();
             self.program.set_activity_result(result_code, result_intent);
             return Ok(DexInvocationResult::Void);
-        }
-
-        if matches!(
-            method.class_descriptor.as_str(),
-            "Landroid/app/FragmentTransaction;" | "Landroidx/fragment/app/FragmentTransaction;"
-        ) && matches!(
-            method.name.as_str(),
-            "commit" | "commitAllowingStateLoss" | "commitNow" | "commitNowAllowingStateLoss"
-        ) {
-            self.program.run_pending_fragment(self.depth)?;
-            return Ok(DexInvocationResult::Value(DexValue::Int(0)));
-        }
-
-        if method.class_descriptor == "Ljava/lang/Class;"
-            && method.name == "forName"
-            && proto_descriptor == "(Ljava/lang/String;)Ljava/lang/Class;"
-        {
-            let result = self.program.class_for_name(&invocation, self.depth)?;
-            return Ok(invocation_result_from_execution(result));
-        }
-
-        if method.class_descriptor == "Ljava/lang/Class;"
-            && method.name == "forName"
-            && proto_descriptor == "(Ljava/lang/String;ZLjava/lang/ClassLoader;)Ljava/lang/Class;"
-        {
-            let result = self
-                .program
-                .class_for_name_with_loader(&invocation, self.depth)?;
-            return Ok(invocation_result_from_execution(result));
-        }
-
-        if method.class_descriptor == "Ljava/lang/Class;"
-            && method.name == "newInstance"
-            && proto_descriptor == "()Ljava/lang/Object;"
-        {
-            let result = self.program.class_new_instance(
-                &invocation,
-                self.current_class_descriptor.as_deref(),
-                self.depth,
-            )?;
-            return Ok(invocation_result_from_execution(result));
-        }
-
-        if method.class_descriptor == "Ljava/lang/reflect/Constructor;"
-            && method.name == "newInstance"
-            && proto_descriptor == "([Ljava/lang/Object;)Ljava/lang/Object;"
-        {
-            let value = self
-                .program
-                .reflect_constructor_new_instance(&invocation, self.depth)?;
-            return Ok(DexInvocationResult::Value(value));
-        }
-
-        if method.class_descriptor == "Ljava/util/concurrent/FutureTask;"
-            && method.name == "get"
-            && proto_descriptor == "()Ljava/lang/Object;"
-        {
-            let result = self.program.future_task_get(&invocation, self.depth)?;
-            return Ok(invocation_result_from_execution(result));
-        }
-
-        if method.class_descriptor == "Ljava/io/File;"
-            && method.name == "listFiles"
-            && proto_descriptor == "(Ljava/io/FileFilter;)[Ljava/io/File;"
-        {
-            let value = self
-                .program
-                .file_list_files_with_filter(&invocation, self.depth)?;
-            return Ok(DexInvocationResult::Value(value));
-        }
-
-        if method.class_descriptor == "Landroid/view/LayoutInflater;"
-            && method.name == "inflate"
-            && proto_descriptor == "(ILandroid/view/ViewGroup;Z)Landroid/view/View;"
-        {
-            let value =
-                self.program
-                    .layout_inflater_inflate_and_finish(&invocation, 4, self.depth)?;
-            return Ok(DexInvocationResult::Value(value));
-        }
-
-        if method.class_descriptor == "Landroid/view/LayoutInflater;"
-            && method.name == "inflate"
-            && proto_descriptor == "(ILandroid/view/ViewGroup;)Landroid/view/View;"
-        {
-            let value =
-                self.program
-                    .layout_inflater_inflate_and_finish(&invocation, 3, self.depth)?;
-            return Ok(DexInvocationResult::Value(value));
         }
 
         if java_lang_object_equals_method(&method) {
@@ -497,32 +356,13 @@ impl DexRunInvocationHandler<'_> {
             return Ok(invocation_result_from_execution(result));
         }
 
-        if method.class_descriptor == "Landroid/view/View;"
-            && method.name == "measure"
-            && proto_descriptor == "(II)V"
+        if method.class_descriptor == "Landroid/view/inputmethod/InputConnectionWrapper;"
+            && !matches!(
+                (method.name.as_str(), proto_descriptor),
+                ("<init>", "(Landroid/view/inputmethod/InputConnection;Z)V")
+                    | ("setTarget", "(Landroid/view/inputmethod/InputConnection;)V")
+            )
         {
-            if let Some(()) = self
-                .program
-                .measure_view_with_dispatch(&invocation, self.depth + 1)?
-            {
-                return Ok(DexInvocationResult::Void);
-            }
-        }
-
-        if method.class_descriptor == "Landroid/view/inputmethod/InputConnectionWrapper;" {
-            if method.name == "<init>"
-                && proto_descriptor == "(Landroid/view/inputmethod/InputConnection;Z)V"
-            {
-                self.program.input_connection_wrapper_init(&invocation);
-                return Ok(DexInvocationResult::Void);
-            }
-            if method.name == "setTarget"
-                && proto_descriptor == "(Landroid/view/inputmethod/InputConnection;)V"
-            {
-                self.program
-                    .input_connection_wrapper_set_target(&invocation);
-                return Ok(DexInvocationResult::Void);
-            }
             if let Some(result) = self.program.input_connection_wrapper_delegate(
                 &method,
                 &invocation,

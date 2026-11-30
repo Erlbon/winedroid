@@ -1,0 +1,178 @@
+use crate::dex_interpreter::{DexExecutionResult, DexValue};
+use crate::error::Result;
+use crate::framework::{
+    FrameworkCall, FrameworkClassSpec, FrameworkNewInstanceKind, MethodSpec, ACC_ABSTRACT,
+    ACC_FINAL, ACC_INTERFACE, ACC_PUBLIC,
+};
+
+// cite: frameworks-base AccessibilityManager.java#AccessibilityManager
+// cite: frameworks-base AccessibilityNodeProvider.java#AccessibilityNodeProvider
+// cite: frameworks-base AccessibilityEventSource.java#AccessibilityEventSource
+pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
+    FrameworkClassSpec {
+        descriptor: "Landroid/view/accessibility/AccessibilityManager;",
+        superclass: Some("Ljava/lang/Object;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC | ACC_FINAL,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[
+            // cite: frameworks-base AccessibilityManager.java#isEnabled, isTouchExplorationEnabled
+            MethodSpec {
+                name: "isEnabled",
+                proto: "()Z",
+                handler: return_zero,
+            },
+            MethodSpec {
+                name: "isTouchExplorationEnabled",
+                proto: "()Z",
+                handler: return_zero,
+            },
+            // cite: frameworks-base AccessibilityManager.java#getEnabledAccessibilityServiceList
+            MethodSpec {
+                name: "getEnabledAccessibilityServiceList",
+                proto: "(I)Ljava/util/List;",
+                handler: get_enabled_accessibility_service_list,
+            },
+            // cite: frameworks-base AccessibilityManager.java#getRecommendedTimeoutMillis
+            MethodSpec {
+                name: "getRecommendedTimeoutMillis",
+                proto: "(II)I",
+                handler: get_recommended_timeout_millis,
+            },
+            // cite: frameworks-base AccessibilityManager.java#addAccessibilityStateChangeListener, removeAccessibilityStateChangeListener
+            MethodSpec {
+                name: "addAccessibilityStateChangeListener",
+                proto: "(Landroid/view/accessibility/AccessibilityManager$AccessibilityStateChangeListener;)Z",
+                handler: add_state_change_listener,
+            },
+            MethodSpec {
+                name: "removeAccessibilityStateChangeListener",
+                proto: "(Landroid/view/accessibility/AccessibilityManager$AccessibilityStateChangeListener;)Z",
+                handler: remove_state_change_listener,
+            },
+            // cite: frameworks-base AccessibilityManager.java#addTouchExplorationStateChangeListener, removeTouchExplorationStateChangeListener
+            MethodSpec {
+                name: "addTouchExplorationStateChangeListener",
+                proto: "(Landroid/view/accessibility/AccessibilityManager$TouchExplorationStateChangeListener;)Z",
+                handler: add_touch_exploration_listener,
+            },
+            MethodSpec {
+                name: "removeTouchExplorationStateChangeListener",
+                proto: "(Landroid/view/accessibility/AccessibilityManager$TouchExplorationStateChangeListener;)Z",
+                handler: remove_touch_exploration_listener,
+            },
+        ],
+    },
+    FrameworkClassSpec {
+        descriptor: "Landroid/view/accessibility/AccessibilityNodeProvider;",
+        superclass: Some("Ljava/lang/Object;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC | ACC_ABSTRACT,
+        new_instance: Some(FrameworkNewInstanceKind::Abstract),
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[
+            // cite: frameworks-base AccessibilityNodeProvider.java#AccessibilityNodeProvider
+            MethodSpec {
+                name: "<init>",
+                proto: "()V",
+                handler: noop_void,
+            },
+        ],
+    },
+    FrameworkClassSpec {
+        descriptor: "Landroid/view/accessibility/AccessibilityEventSource;",
+        superclass: None,
+        interfaces: &[],
+        modifiers: ACC_PUBLIC | ACC_INTERFACE | ACC_ABSTRACT,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[],
+    },
+];
+
+fn noop_void(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn return_zero(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Int(0)))
+}
+
+fn get_enabled_accessibility_service_list(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 2
+        || !call.value_is_object_like(&args[0])
+        || !matches!(args[1], DexValue::Int(_))
+    {
+        return Ok(None);
+    }
+    Ok(Some(DexExecutionResult::Value(
+        call.program().collections_empty_list(),
+    )))
+}
+
+fn get_recommended_timeout_millis(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(DexValue::Int(original_timeout)) = call.arg(1) else {
+        return Ok(None);
+    };
+    Ok(Some(DexExecutionResult::Int(*original_timeout)))
+}
+
+fn add_state_change_listener(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .add_accessibility_state_change_listener(invocation)
+        .map(DexExecutionResult::Int))
+}
+
+fn remove_state_change_listener(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .remove_accessibility_state_change_listener(invocation)
+        .map(DexExecutionResult::Int))
+}
+
+fn add_touch_exploration_listener(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .add_accessibility_touch_exploration_state_change_listener(invocation)
+        .map(DexExecutionResult::Int))
+}
+
+fn remove_touch_exploration_listener(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .remove_accessibility_touch_exploration_state_change_listener(invocation)
+        .map(DexExecutionResult::Int))
+}

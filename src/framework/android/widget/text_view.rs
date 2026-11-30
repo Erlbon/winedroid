@@ -16,6 +16,27 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         static_fields: &[],
         instance_fields: &[],
         methods: &[
+            // cite: frameworks-base TextView.java#TextView
+            MethodSpec {
+                name: "<init>",
+                proto: "(Landroid/content/Context;)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "<init>",
+                proto: "(Landroid/content/Context;Landroid/util/AttributeSet;)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "<init>",
+                proto: "(Landroid/content/Context;Landroid/util/AttributeSet;I)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "<init>",
+                proto: "(Landroid/content/Context;Landroid/util/AttributeSet;II)V",
+                handler: noop_void,
+            },
             // cite: frameworks-base TextView.java#setText
             MethodSpec {
                 name: "setText",

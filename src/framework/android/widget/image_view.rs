@@ -17,6 +17,27 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         static_fields: &[],
         instance_fields: &[],
         methods: &[
+            // cite: frameworks-base ImageView.java#ImageView
+            MethodSpec {
+                name: "<init>",
+                proto: "(Landroid/content/Context;)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "<init>",
+                proto: "(Landroid/content/Context;Landroid/util/AttributeSet;)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "<init>",
+                proto: "(Landroid/content/Context;Landroid/util/AttributeSet;I)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "<init>",
+                proto: "(Landroid/content/Context;Landroid/util/AttributeSet;II)V",
+                handler: noop_void,
+            },
             // cite: frameworks-base ImageView.java#setAdjustViewBounds
             MethodSpec {
                 name: "setAdjustViewBounds",
@@ -112,6 +133,10 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         methods: &[],
     },
 ];
+
+fn noop_void(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Void))
+}
 
 fn adjust_view_bounds_field() -> DexFieldId {
     DexFieldId {

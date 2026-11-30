@@ -1,6 +1,6 @@
 use super::super::*;
 
-pub(in crate::dex_run) trait MethodIntrinsicArguments {
+pub(crate) trait MethodIntrinsicArguments {
     fn invocation_kind(&self) -> DexInvokeKind;
     fn argument_count(&self) -> usize;
     fn argument_value(&self, index: usize) -> Result<Option<DexValue>>;

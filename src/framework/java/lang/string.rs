@@ -1,0 +1,929 @@
+use crate::dex_interpreter::{DexExecutionResult, DexValue};
+use crate::dex_run::{java_primitives, java_text};
+use crate::error::Result;
+use crate::framework::{
+    FrameworkCall, FrameworkClassSpec, FrameworkNewInstanceKind, MethodSpec, ACC_ABSTRACT,
+    ACC_FINAL, ACC_PUBLIC,
+};
+
+const STRING_METHODS: &[MethodSpec] = &[
+    MethodSpec {
+        name: "<init>",
+        proto: "([CII)V",
+        handler: string_init_char_array_range,
+    },
+    MethodSpec {
+        name: "<init>",
+        proto: "([C)V",
+        handler: string_init_char_array,
+    },
+    MethodSpec {
+        name: "toString",
+        proto: "()Ljava/lang/String;",
+        handler: string_to_string,
+    },
+    MethodSpec {
+        name: "valueOf",
+        proto: "(Ljava/lang/Object;)Ljava/lang/String;",
+        handler: string_value_of_object,
+    },
+    MethodSpec {
+        name: "valueOf",
+        proto: "(C)Ljava/lang/String;",
+        handler: string_value_of_char,
+    },
+    MethodSpec {
+        name: "valueOf",
+        proto: "(I)Ljava/lang/String;",
+        handler: string_value_of_int,
+    },
+    MethodSpec {
+        name: "valueOf",
+        proto: "(J)Ljava/lang/String;",
+        handler: string_value_of_long,
+    },
+    MethodSpec {
+        name: "valueOf",
+        proto: "(D)Ljava/lang/String;",
+        handler: string_value_of_double,
+    },
+    MethodSpec {
+        name: "format",
+        proto: "(Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;",
+        handler: string_format,
+    },
+    MethodSpec {
+        name: "format",
+        proto: "(Ljava/util/Locale;Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;",
+        handler: string_format,
+    },
+    MethodSpec {
+        name: "equals",
+        proto: "(Ljava/lang/Object;)Z",
+        handler: string_equals,
+    },
+    MethodSpec {
+        name: "contentEquals",
+        proto: "(Ljava/lang/CharSequence;)Z",
+        handler: string_content_equals,
+    },
+    MethodSpec {
+        name: "contentEquals",
+        proto: "(Ljava/lang/StringBuffer;)Z",
+        handler: string_content_equals,
+    },
+    MethodSpec {
+        name: "equalsIgnoreCase",
+        proto: "(Ljava/lang/String;)Z",
+        handler: string_equals_ignore_case,
+    },
+    MethodSpec {
+        name: "contains",
+        proto: "(Ljava/lang/CharSequence;)Z",
+        handler: string_contains,
+    },
+    MethodSpec {
+        name: "compareToIgnoreCase",
+        proto: "(Ljava/lang/String;)I",
+        handler: string_compare_to_ignore_case,
+    },
+    MethodSpec {
+        name: "startsWith",
+        proto: "(Ljava/lang/String;)Z",
+        handler: string_starts_with,
+    },
+    MethodSpec {
+        name: "endsWith",
+        proto: "(Ljava/lang/String;)Z",
+        handler: string_ends_with,
+    },
+    MethodSpec {
+        name: "length",
+        proto: "()I",
+        handler: string_length,
+    },
+    MethodSpec {
+        name: "getChars",
+        proto: "(II[CI)V",
+        handler: string_get_chars,
+    },
+    MethodSpec {
+        name: "hashCode",
+        proto: "()I",
+        handler: string_hash_code,
+    },
+    MethodSpec {
+        name: "charAt",
+        proto: "(I)C",
+        handler: string_char_at,
+    },
+    MethodSpec {
+        name: "isEmpty",
+        proto: "()Z",
+        handler: string_is_empty,
+    },
+    MethodSpec {
+        name: "substring",
+        proto: "(I)Ljava/lang/String;",
+        handler: string_substring,
+    },
+    MethodSpec {
+        name: "substring",
+        proto: "(II)Ljava/lang/String;",
+        handler: string_substring_range,
+    },
+    MethodSpec {
+        name: "indexOf",
+        proto: "(Ljava/lang/String;)I",
+        handler: string_index_of,
+    },
+    MethodSpec {
+        name: "indexOf",
+        proto: "(Ljava/lang/String;I)I",
+        handler: string_index_of,
+    },
+    MethodSpec {
+        name: "indexOf",
+        proto: "(I)I",
+        handler: string_index_of_code_point,
+    },
+    MethodSpec {
+        name: "indexOf",
+        proto: "(II)I",
+        handler: string_index_of_code_point,
+    },
+    MethodSpec {
+        name: "lastIndexOf",
+        proto: "(I)I",
+        handler: string_last_index_of_code_point,
+    },
+    MethodSpec {
+        name: "lastIndexOf",
+        proto: "(II)I",
+        handler: string_last_index_of_code_point,
+    },
+    MethodSpec {
+        name: "lastIndexOf",
+        proto: "(Ljava/lang/String;)I",
+        handler: string_last_index_of,
+    },
+    MethodSpec {
+        name: "lastIndexOf",
+        proto: "(Ljava/lang/String;I)I",
+        handler: string_last_index_of,
+    },
+    MethodSpec {
+        name: "split",
+        proto: "(Ljava/lang/String;)[Ljava/lang/String;",
+        handler: string_split,
+    },
+    MethodSpec {
+        name: "split",
+        proto: "(Ljava/lang/String;I)[Ljava/lang/String;",
+        handler: string_split,
+    },
+    MethodSpec {
+        name: "replace",
+        proto: "(CC)Ljava/lang/String;",
+        handler: string_replace_chars,
+    },
+    MethodSpec {
+        name: "concat",
+        proto: "(Ljava/lang/String;)Ljava/lang/String;",
+        handler: string_concat,
+    },
+    MethodSpec {
+        name: "toLowerCase",
+        proto: "(Ljava/util/Locale;)Ljava/lang/String;",
+        handler: string_to_lower_case_locale,
+    },
+    MethodSpec {
+        name: "toUpperCase",
+        proto: "(Ljava/util/Locale;)Ljava/lang/String;",
+        handler: string_to_upper_case_locale,
+    },
+    MethodSpec {
+        name: "toLowerCase",
+        proto: "()Ljava/lang/String;",
+        handler: string_to_lower_case,
+    },
+    MethodSpec {
+        name: "toUpperCase",
+        proto: "()Ljava/lang/String;",
+        handler: string_to_upper_case,
+    },
+    MethodSpec {
+        name: "subSequence",
+        proto: "(II)Ljava/lang/CharSequence;",
+        handler: string_sub_sequence,
+    },
+];
+
+const STRING_BUILDER_METHODS: &[MethodSpec] = &[
+    MethodSpec {
+        name: "<init>",
+        proto: "(Ljava/lang/String;)V",
+        handler: sb_init,
+    },
+    MethodSpec {
+        name: "<init>",
+        proto: "(Ljava/lang/CharSequence;)V",
+        handler: sb_init,
+    },
+    MethodSpec {
+        name: "<init>",
+        proto: "()V",
+        handler: sb_init,
+    },
+    MethodSpec {
+        name: "<init>",
+        proto: "(I)V",
+        handler: sb_init_capacity,
+    },
+    MethodSpec {
+        name: "append",
+        proto: "(Ljava/lang/String;)Ljava/lang/StringBuilder;",
+        handler: sb_append,
+    },
+    MethodSpec {
+        name: "append",
+        proto: "(Ljava/lang/Object;)Ljava/lang/StringBuilder;",
+        handler: sb_append,
+    },
+    MethodSpec {
+        name: "append",
+        proto: "(I)Ljava/lang/StringBuilder;",
+        handler: sb_append,
+    },
+    MethodSpec {
+        name: "append",
+        proto: "(Ljava/lang/CharSequence;)Ljava/lang/Appendable;",
+        handler: sb_append_char_sequence,
+    },
+    MethodSpec {
+        name: "append",
+        proto: "(Ljava/lang/CharSequence;)Ljava/lang/StringBuilder;",
+        handler: sb_append_char_sequence,
+    },
+    MethodSpec {
+        name: "append",
+        proto: "(F)Ljava/lang/StringBuilder;",
+        handler: sb_append_float,
+    },
+    MethodSpec {
+        name: "append",
+        proto: "(J)Ljava/lang/StringBuilder;",
+        handler: sb_append_long,
+    },
+    MethodSpec {
+        name: "append",
+        proto: "(Ljava/lang/CharSequence;II)Ljava/lang/StringBuilder;",
+        handler: sb_append_char_sequence_range,
+    },
+    MethodSpec {
+        name: "append",
+        proto: "(C)Ljava/lang/Appendable;",
+        handler: sb_append_char,
+    },
+    MethodSpec {
+        name: "append",
+        proto: "(C)Ljava/lang/StringBuilder;",
+        handler: sb_append_char,
+    },
+    MethodSpec {
+        name: "append",
+        proto: "([CII)Ljava/lang/StringBuilder;",
+        handler: sb_append_char_array_range,
+    },
+    MethodSpec {
+        name: "appendCodePoint",
+        proto: "(I)Ljava/lang/StringBuilder;",
+        handler: sb_append_code_point,
+    },
+    MethodSpec {
+        name: "append",
+        proto: "(Z)Ljava/lang/StringBuilder;",
+        handler: sb_append_boolean,
+    },
+    MethodSpec {
+        name: "insert",
+        proto: "(IC)Ljava/lang/StringBuilder;",
+        handler: sb_insert_char,
+    },
+    MethodSpec {
+        name: "reverse",
+        proto: "()Ljava/lang/StringBuilder;",
+        handler: sb_reverse,
+    },
+    MethodSpec {
+        name: "toString",
+        proto: "()Ljava/lang/String;",
+        handler: sb_to_string,
+    },
+    MethodSpec {
+        name: "length",
+        proto: "()I",
+        handler: sb_length,
+    },
+];
+
+// cite: libcore AbstractStringBuilder.java#AbstractStringBuilder
+// cite: libcore String.java#String
+// cite: libcore StringBuilder.java#StringBuilder
+// cite: libcore StringBuffer.java#StringBuffer
+pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
+    FrameworkClassSpec {
+        descriptor: "Ljava/lang/AbstractStringBuilder;",
+        superclass: Some("Ljava/lang/Object;"),
+        interfaces: &["Ljava/lang/Appendable;", "Ljava/lang/CharSequence;"],
+        modifiers: ACC_ABSTRACT,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[],
+    },
+    FrameworkClassSpec {
+        descriptor: "Ljava/lang/String;",
+        superclass: Some("Ljava/lang/Object;"),
+        interfaces: &[
+            "Ljava/io/Serializable;",
+            "Ljava/lang/Comparable;",
+            "Ljava/lang/CharSequence;",
+        ],
+        modifiers: ACC_PUBLIC | ACC_FINAL,
+        new_instance: Some(FrameworkNewInstanceKind::PublicZeroArgumentConstructor),
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: STRING_METHODS,
+    },
+    FrameworkClassSpec {
+        descriptor: "Ljava/lang/StringBuilder;",
+        superclass: Some("Ljava/lang/AbstractStringBuilder;"),
+        interfaces: &[
+            "Ljava/io/Serializable;",
+            "Ljava/lang/Comparable;",
+            "Ljava/lang/CharSequence;",
+        ],
+        modifiers: ACC_PUBLIC | ACC_FINAL,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: STRING_BUILDER_METHODS,
+    },
+    FrameworkClassSpec {
+        descriptor: "Ljava/lang/StringBuffer;",
+        superclass: Some("Ljava/lang/AbstractStringBuilder;"),
+        interfaces: &[
+            "Ljava/io/Serializable;",
+            "Ljava/lang/Comparable;",
+            "Ljava/lang/CharSequence;",
+        ],
+        modifiers: ACC_PUBLIC | ACC_FINAL,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[],
+    },
+];
+
+fn string_init_char_array_range(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    if call
+        .program()
+        .initialize_string_from_char_array(invocation)
+        .is_none()
+    {
+        return Ok(None);
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn string_init_char_array(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    if call
+        .program()
+        .initialize_string_from_full_char_array(invocation)
+        .is_none()
+    {
+        return Ok(None);
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn string_to_string(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .string_text(&invocation.arguments[0])
+        .map(|value| DexExecutionResult::Value(DexValue::String(std::rc::Rc::from(value)))))
+}
+
+fn string_value_of_object(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .objects_to_string(invocation)
+        .map(|value| DexExecutionResult::Value(DexValue::String(std::rc::Rc::from(value)))))
+}
+
+fn string_value_of_char(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(java_primitives::string_value_of_char(invocation)
+        .map(|value| DexExecutionResult::Value(DexValue::String(std::rc::Rc::from(value)))))
+}
+
+fn string_value_of_int(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(java_primitives::string_value_of_int(invocation)
+        .map(|value| DexExecutionResult::Value(DexValue::String(std::rc::Rc::from(value)))))
+}
+
+fn string_value_of_long(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(java_primitives::string_value_of_long(invocation)
+        .map(|value| DexExecutionResult::Value(DexValue::String(std::rc::Rc::from(value)))))
+}
+
+fn string_value_of_double(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(java_primitives::string_value_of_double(invocation)
+        .map(|value| DexExecutionResult::Value(DexValue::String(std::rc::Rc::from(value)))))
+}
+
+fn string_format(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .string_format(invocation)
+        .map(|value| DexExecutionResult::Value(DexValue::String(std::rc::Rc::from(value)))))
+}
+
+fn string_equals(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .string_equals(invocation)
+        .map(DexExecutionResult::Int))
+}
+
+fn string_content_equals(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    // cite: libcore String.java#contentEquals
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    let Some(this) = call
+        .program()
+        .char_sequence_full_text(&invocation.arguments[0])
+    else {
+        return Ok(None);
+    };
+    let Some(other) = call
+        .program()
+        .char_sequence_full_text(&invocation.arguments[1])
+    else {
+        return Ok(Some(DexExecutionResult::Int(0)));
+    };
+    Ok(Some(DexExecutionResult::Int(i32::from(this == other))))
+}
+
+fn string_equals_ignore_case(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .string_equals_ignore_case(invocation)
+        .map(DexExecutionResult::Int))
+}
+
+fn string_contains(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .string_contains(invocation)
+        .map(DexExecutionResult::Int))
+}
+
+fn string_compare_to_ignore_case(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .string_compare_to_ignore_case(invocation)
+        .map(DexExecutionResult::Int))
+}
+
+fn string_starts_with(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .string_starts_with(invocation)
+        .map(DexExecutionResult::Int))
+}
+
+fn string_ends_with(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .string_ends_with(invocation)
+        .map(DexExecutionResult::Int))
+}
+
+fn string_length(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .string_length(invocation)
+        .map(DexExecutionResult::Int))
+}
+
+fn string_get_chars(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    // cite: libcore String.java#getChars
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    if call.program().string_get_chars(invocation).is_none() {
+        return Ok(None);
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn string_hash_code(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .string_hash_code(invocation)
+        .map(DexExecutionResult::Int))
+}
+
+fn string_char_at(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .string_char_at(invocation)
+        .map(DexExecutionResult::Int))
+}
+
+fn string_is_empty(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .string_is_empty(invocation)
+        .map(DexExecutionResult::Int))
+}
+
+fn string_substring(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .string_substring(invocation)
+        .map(DexExecutionResult::Value))
+}
+
+fn string_substring_range(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .string_substring_range(invocation)
+        .map(DexExecutionResult::Value))
+}
+
+fn string_index_of(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .string_index_of(invocation)
+        .map(DexExecutionResult::Int))
+}
+
+fn string_index_of_code_point(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .string_index_of_code_point(invocation)
+        .map(DexExecutionResult::Int))
+}
+
+fn string_last_index_of_code_point(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .string_last_index_of_code_point(invocation)
+        .map(DexExecutionResult::Int))
+}
+
+fn string_last_index_of(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .string_last_index_of(invocation)
+        .map(DexExecutionResult::Int))
+}
+
+fn string_split(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .string_split(invocation)
+        .map(DexExecutionResult::Value))
+}
+
+fn string_replace_chars(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .string_replace_chars(invocation)
+        .map(|value| DexExecutionResult::Value(DexValue::String(std::rc::Rc::from(value)))))
+}
+
+fn string_concat(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .string_concat(invocation)
+        .map(DexExecutionResult::Value))
+}
+
+fn string_to_lower_case_locale(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .string_to_lower_case_locale(invocation)
+        .map(|value| DexExecutionResult::Value(DexValue::String(std::rc::Rc::from(value)))))
+}
+
+fn string_to_upper_case_locale(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .string_to_upper_case_locale(invocation)
+        .map(|value| DexExecutionResult::Value(DexValue::String(std::rc::Rc::from(value)))))
+}
+
+fn string_to_lower_case(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    // cite: libcore String.java#toLowerCase
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .string_text(&invocation.arguments[0])
+        .map(|value| {
+            DexExecutionResult::Value(DexValue::String(std::rc::Rc::from(value.to_lowercase())))
+        }))
+}
+
+fn string_to_upper_case(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    // cite: libcore String.java#toUpperCase
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .string_text(&invocation.arguments[0])
+        .map(|value| {
+            DexExecutionResult::Value(DexValue::String(std::rc::Rc::from(value.to_uppercase())))
+        }))
+}
+
+fn string_sub_sequence(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .char_sequence_sub_sequence(invocation)
+        .map(DexExecutionResult::Value))
+}
+
+fn sb_init(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    if call
+        .program()
+        .initialize_string_builder(invocation)
+        .is_none()
+    {
+        return Ok(None);
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn sb_init_capacity(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    if java_text::string_builder_capacity_constructor(invocation).is_none() {
+        return Ok(None);
+    }
+    if call
+        .program()
+        .initialize_string_builder(invocation)
+        .is_none()
+    {
+        return Ok(None);
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn sb_append(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .append_string_builder(invocation)
+        .map(DexExecutionResult::Value))
+}
+
+fn sb_append_char_sequence(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .append_string_builder_char_sequence(invocation)
+        .map(DexExecutionResult::Value))
+}
+
+fn sb_append_float(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .append_string_builder_float(invocation)
+        .map(DexExecutionResult::Value))
+}
+
+fn sb_append_long(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    // cite: libcore AbstractStringBuilder.java#append
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .append_string_builder_long(invocation)
+        .map(DexExecutionResult::Value))
+}
+
+fn sb_append_char_sequence_range(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .append_string_builder_char_sequence_range(invocation)
+        .map(DexExecutionResult::Value))
+}
+
+fn sb_append_char(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .append_string_builder_char(invocation)
+        .map(DexExecutionResult::Value))
+}
+
+fn sb_append_char_array_range(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    // cite: libcore AbstractStringBuilder.java#append
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .append_string_builder_char_array_range(invocation)
+        .map(DexExecutionResult::Value))
+}
+
+fn sb_append_code_point(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .append_string_builder_code_point(invocation)
+        .map(DexExecutionResult::Value))
+}
+
+fn sb_append_boolean(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .append_string_builder_boolean(invocation)
+        .map(DexExecutionResult::Value))
+}
+
+fn sb_insert_char(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .insert_string_builder_char(invocation)
+        .map(DexExecutionResult::Value))
+}
+
+fn sb_reverse(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .reverse_string_builder(invocation)
+        .map(DexExecutionResult::Value))
+}
+
+fn sb_to_string(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .string_builder_to_string(invocation)
+        .map(|value| DexExecutionResult::Value(DexValue::String(std::rc::Rc::from(value)))))
+}
+
+fn sb_length(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .string_builder_length(invocation)
+        .map(DexExecutionResult::Int))
+}

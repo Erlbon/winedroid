@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use super::*;
 
 impl DexProgram {
-    pub(super) fn initialize_big_integer_from_string(
+    pub(crate) fn initialize_big_integer_from_string(
         &self,
         invocation: &DexInvocation,
     ) -> Option<()> {
@@ -38,7 +38,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(super) fn big_integer_to_string(&self, invocation: &DexInvocation) -> Option<String> {
+    pub(crate) fn big_integer_to_string(&self, invocation: &DexInvocation) -> Option<String> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -46,7 +46,7 @@ impl DexProgram {
         self.big_integer_value(&invocation.arguments[0])
     }
 
-    pub(super) fn big_integer_value_of_long(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn big_integer_value_of_long(&self, invocation: &DexInvocation) -> Option<DexValue> {
         let value = match invocation.arguments.as_slice() {
             [DexValue::Long(value)] | [DexValue::Long(value), DexValue::Long(_)] => *value,
             _ => return None,
@@ -64,7 +64,7 @@ impl DexProgram {
         Some(result)
     }
 
-    pub(super) fn big_integer_multiply(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn big_integer_multiply(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -117,7 +117,7 @@ impl DexProgram {
             .map(str::to_owned)
     }
 
-    pub(super) fn initialize_math_context(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn initialize_math_context(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 3 {
             return None;
         }
@@ -153,7 +153,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(super) fn initialize_big_decimal_from_string(
+    pub(crate) fn initialize_big_decimal_from_string(
         &self,
         invocation: &DexInvocation,
     ) -> Option<()> {
@@ -189,7 +189,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(super) fn initialize_big_decimal_from_big_integer(
+    pub(crate) fn initialize_big_decimal_from_big_integer(
         &self,
         invocation: &DexInvocation,
     ) -> Option<()> {
@@ -219,7 +219,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(super) fn initialize_big_decimal_from_int(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn initialize_big_decimal_from_int(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -248,7 +248,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(super) fn initialize_big_decimal_from_double(
+    pub(crate) fn initialize_big_decimal_from_double(
         &self,
         invocation: &DexInvocation,
     ) -> Option<()> {
@@ -280,7 +280,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(super) fn big_decimal_value_of_double(
+    pub(crate) fn big_decimal_value_of_double(
         &self,
         invocation: &DexInvocation,
     ) -> Option<DexValue> {
@@ -302,7 +302,7 @@ impl DexProgram {
         Some(result)
     }
 
-    pub(super) fn big_decimal_to_string(&self, invocation: &DexInvocation) -> Option<String> {
+    pub(crate) fn big_decimal_to_string(&self, invocation: &DexInvocation) -> Option<String> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -310,7 +310,7 @@ impl DexProgram {
         self.big_decimal_value(&invocation.arguments[0])
     }
 
-    pub(super) fn big_decimal_float_value(&self, invocation: &DexInvocation) -> Option<f32> {
+    pub(crate) fn big_decimal_float_value(&self, invocation: &DexInvocation) -> Option<f32> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -320,7 +320,7 @@ impl DexProgram {
             .ok()
     }
 
-    pub(super) fn big_decimal_double_value(&self, invocation: &DexInvocation) -> Option<i64> {
+    pub(crate) fn big_decimal_double_value(&self, invocation: &DexInvocation) -> Option<i64> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -333,7 +333,7 @@ impl DexProgram {
         Some(value.to_bits() as i64)
     }
 
-    pub(super) fn big_decimal_int_value(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn big_decimal_int_value(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -375,7 +375,7 @@ impl DexProgram {
             .map(str::to_owned)
     }
 
-    pub(super) fn big_decimal_set_scale(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn big_decimal_set_scale(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 3 {
             return None;
         }
@@ -408,7 +408,7 @@ impl DexProgram {
         Some(result)
     }
 
-    pub(super) fn big_decimal_add(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn big_decimal_add(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -429,7 +429,7 @@ impl DexProgram {
         Some(result)
     }
 
-    pub(super) fn big_decimal_subtract(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn big_decimal_subtract(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -450,7 +450,7 @@ impl DexProgram {
         Some(result)
     }
 
-    pub(super) fn big_decimal_multiply(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn big_decimal_multiply(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -471,7 +471,7 @@ impl DexProgram {
         Some(result)
     }
 
-    pub(super) fn big_decimal_divide(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn big_decimal_divide(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -492,7 +492,7 @@ impl DexProgram {
         Some(result)
     }
 
-    pub(super) fn big_decimal_sqrt(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn big_decimal_sqrt(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -521,7 +521,7 @@ impl DexProgram {
         Some(result)
     }
 
-    pub(super) fn big_decimal_pow(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn big_decimal_pow(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 3 {
             return None;
         }
@@ -554,7 +554,7 @@ impl DexProgram {
         Some(result)
     }
 
-    pub(super) fn big_decimal_compare_to(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn big_decimal_compare_to(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 2 {
             return None;
         }

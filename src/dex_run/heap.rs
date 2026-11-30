@@ -15,7 +15,7 @@ pub(super) enum ClassInitializationStart {
 }
 
 impl DexProgram {
-    pub(super) fn allocate_object(&self, class_descriptor: String) -> DexValue {
+    pub(crate) fn allocate_object(&self, class_descriptor: String) -> DexValue {
         let mut runtime = self.runtime.borrow_mut();
         let id = runtime.heap.next_object_id;
         runtime.heap.next_object_id += 1;
@@ -57,7 +57,7 @@ impl DexProgram {
         object
     }
 
-    pub(super) fn allocate_filled_array(
+    pub(crate) fn allocate_filled_array(
         &self,
         class_descriptor: String,
         values: Vec<DexValue>,
@@ -110,7 +110,7 @@ impl DexProgram {
         Some(array)
     }
 
-    pub(super) fn clone_array_object(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn clone_array_object(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -158,7 +158,7 @@ impl DexProgram {
         .then_some(())
     }
 
-    pub(super) fn read_stored_instance_field(
+    pub(crate) fn read_stored_instance_field(
         &self,
         object: &DexValue,
         field: &DexFieldId,
@@ -187,7 +187,7 @@ impl DexProgram {
         }
     }
 
-    pub(super) fn write_stored_instance_field(
+    pub(crate) fn write_stored_instance_field(
         &self,
         object: &DexValue,
         field: &DexFieldId,
@@ -703,7 +703,7 @@ impl DexProgram {
         }
     }
 
-    pub(super) fn initialize_enum(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn initialize_enum(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 3 {
             return None;
         }
@@ -729,7 +729,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(super) fn enum_compare_to(&self, arguments: &[DexValue]) -> Option<i32> {
+    pub(crate) fn enum_compare_to(&self, arguments: &[DexValue]) -> Option<i32> {
         let left = arguments.first()?;
         let right = arguments.get(1)?;
         let left_class = value_class_descriptor(left)?;
@@ -741,7 +741,7 @@ impl DexProgram {
         Some(self.enum_ordinal_value(left)? - self.enum_ordinal_value(right)?)
     }
 
-    pub(super) fn enum_ordinal(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn enum_ordinal(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -749,7 +749,7 @@ impl DexProgram {
         self.enum_ordinal_value(&invocation.arguments[0])
     }
 
-    pub(super) fn enum_name(&self, invocation: &DexInvocation) -> Option<String> {
+    pub(crate) fn enum_name(&self, invocation: &DexInvocation) -> Option<String> {
         if invocation.arguments.len() != 1 {
             return None;
         }

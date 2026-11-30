@@ -10,7 +10,7 @@ pub(in crate::dex_run::view) struct RuntimeRootGeometry {
 }
 
 impl DexProgram {
-    pub(in crate::dex_run) fn read_view_id(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn read_view_id(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -19,10 +19,7 @@ impl DexProgram {
             .or(Some(-1))
     }
 
-    pub(in crate::dex_run) fn view_unique_drawing_id(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<i64> {
+    pub(crate) fn view_unique_drawing_id(&self, invocation: &DexInvocation) -> Option<i64> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -52,7 +49,7 @@ impl DexProgram {
         None
     }
 
-    pub(in crate::dex_run) fn write_view_id(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn write_view_id(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -69,10 +66,7 @@ impl DexProgram {
         .then_some(())
     }
 
-    pub(in crate::dex_run) fn read_view_visibility(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<i32> {
+    pub(crate) fn read_view_visibility(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -98,7 +92,7 @@ impl DexProgram {
     }
 
     // cite: frameworks-base View.java#isShown
-    pub(in crate::dex_run) fn view_is_shown(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn view_is_shown(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -142,10 +136,7 @@ impl DexProgram {
         Some(0)
     }
 
-    pub(in crate::dex_run) fn write_view_visibility(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn write_view_visibility(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -163,10 +154,7 @@ impl DexProgram {
     }
 
     // cite: frameworks-base View.java#getSystemUiVisibility
-    pub(in crate::dex_run) fn read_view_system_ui_visibility(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<i32> {
+    pub(crate) fn read_view_system_ui_visibility(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -189,10 +177,7 @@ impl DexProgram {
     }
 
     // cite: frameworks-base View.java#setSystemUiVisibility
-    pub(in crate::dex_run) fn write_view_system_ui_visibility(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn write_view_system_ui_visibility(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -209,7 +194,7 @@ impl DexProgram {
         .then_some(())
     }
 
-    pub(in crate::dex_run) fn read_view_bool_field(
+    pub(crate) fn read_view_bool_field(
         &self,
         invocation: &DexInvocation,
         field: &DexFieldId,
@@ -239,7 +224,7 @@ impl DexProgram {
         Some(if value == 0 { 0 } else { 1 })
     }
 
-    pub(in crate::dex_run) fn write_view_bool_field(
+    pub(crate) fn write_view_bool_field(
         &self,
         invocation: &DexInvocation,
         field: &DexFieldId,
@@ -269,7 +254,7 @@ impl DexProgram {
         .then_some(())
     }
 
-    pub(in crate::dex_run) fn write_view_system_gesture_exclusion_rects(
+    pub(crate) fn write_view_system_gesture_exclusion_rects(
         &self,
         invocation: &DexInvocation,
     ) -> Option<()> {
@@ -288,7 +273,7 @@ impl DexProgram {
         .then_some(())
     }
 
-    pub(in crate::dex_run) fn read_view_int_field(
+    pub(crate) fn read_view_int_field(
         &self,
         invocation: &DexInvocation,
         field: &DexFieldId,
@@ -318,7 +303,7 @@ impl DexProgram {
         Some(value)
     }
 
-    pub(in crate::dex_run) fn write_view_int_field(
+    pub(crate) fn write_view_int_field(
         &self,
         invocation: &DexInvocation,
         field: &DexFieldId,
@@ -344,10 +329,7 @@ impl DexProgram {
             .then_some(())
     }
 
-    pub(in crate::dex_run) fn write_view_layout_direction(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn write_view_layout_direction(&self, invocation: &DexInvocation) -> Option<()> {
         const LAYOUT_DIRECTION_INHERIT: i32 = 2;
 
         if invocation.arguments.len() != 2 {
@@ -397,10 +379,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(in crate::dex_run) fn write_view_layout_requested(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn write_view_layout_requested(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -435,10 +414,7 @@ impl DexProgram {
         wrote.then_some(())
     }
 
-    pub(in crate::dex_run) fn write_view_requested_frame_rate(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn write_view_requested_frame_rate(&self, invocation: &DexInvocation) -> Option<()> {
         self.write_view_float_field(invocation, &view_float_field("requestedFrameRate"))
     }
 
@@ -467,7 +443,7 @@ impl DexProgram {
 
     // cite: frameworks-base View.java#setAlpha, setElevation, invalidateViewProperty, damageInParent
     // cite: frameworks-base RenderNode.java#setAlpha, setElevation
-    pub(in crate::dex_run) fn write_view_render_node_float_property(
+    pub(crate) fn write_view_render_node_float_property(
         &self,
         invocation: &DexInvocation,
         view_field: &DexFieldId,
@@ -518,7 +494,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(in crate::dex_run) fn read_view_float_field(
+    pub(crate) fn read_view_float_field(
         &self,
         invocation: &DexInvocation,
         field: &DexFieldId,
@@ -542,10 +518,7 @@ impl DexProgram {
         Some(value)
     }
 
-    pub(in crate::dex_run) fn read_view_drawing_time(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<i64> {
+    pub(crate) fn read_view_drawing_time(&self, invocation: &DexInvocation) -> Option<i64> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -564,10 +537,7 @@ impl DexProgram {
         Some(value)
     }
 
-    pub(in crate::dex_run) fn write_view_invalidated(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn write_view_invalidated(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -592,7 +562,7 @@ impl DexProgram {
     // cite: frameworks-base ViewParent.java#onDescendantInvalidated
     // cite: frameworks-base ViewRootImpl.java#onDescendantInvalidated, invalidate
     // cite: androidx RenderNodeLayer.android.kt#triggerRepaint
-    pub(in crate::dex_run) fn view_parent_on_descendant_invalidated(
+    pub(crate) fn view_parent_on_descendant_invalidated(
         &self,
         invocation: &DexInvocation,
     ) -> Option<()> {
@@ -611,10 +581,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(in crate::dex_run) fn write_view_focusable_bool(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn write_view_focusable_bool(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -627,10 +594,7 @@ impl DexProgram {
         self.write_view_focusable_state(invocation, mode)
     }
 
-    pub(in crate::dex_run) fn write_view_focusable_mode(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn write_view_focusable_mode(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -673,7 +637,7 @@ impl DexProgram {
         .then_some(())
     }
 
-    pub(in crate::dex_run) fn clear_view_focus(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn clear_view_focus(&self, invocation: &DexInvocation) -> Option<()> {
         let [view] = invocation.arguments.as_slice() else {
             return None;
         };
@@ -692,7 +656,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(in crate::dex_run) fn request_view_focus(&self, invocation: &DexInvocation) -> Option<i32> {
+    pub(crate) fn request_view_focus(&self, invocation: &DexInvocation) -> Option<i32> {
         match invocation.arguments.as_slice() {
             [view] if dex_value_is_object_like(view) => {}
             [view, DexValue::Int(_)] if dex_value_is_object_like(view) => {}
@@ -705,10 +669,7 @@ impl DexProgram {
         Some(1)
     }
 
-    pub(in crate::dex_run) fn read_view_layout_params(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<DexValue> {
+    pub(crate) fn read_view_layout_params(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -729,10 +690,7 @@ impl DexProgram {
         )
     }
 
-    pub(in crate::dex_run) fn write_view_layout_params(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn write_view_layout_params(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -755,10 +713,7 @@ impl DexProgram {
         .then_some(())
     }
 
-    pub(in crate::dex_run) fn view_group_remove_all_views(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn view_group_remove_all_views(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -803,10 +758,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(in crate::dex_run) fn view_group_remove_view_at(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn view_group_remove_view_at(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -847,10 +799,7 @@ impl DexProgram {
     }
 
     // cite: frameworks-base ViewGroup.java#removeView, removeViewInternal
-    pub(in crate::dex_run) fn view_group_remove_view(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn view_group_remove_view(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -888,7 +837,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(in crate::dex_run) fn view_group_add_view(&self, invocation: &DexInvocation) -> Option<()> {
+    pub(crate) fn view_group_add_view(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -937,10 +886,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(in crate::dex_run) fn read_view_parent(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<DexValue> {
+    pub(crate) fn read_view_parent(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -970,10 +916,7 @@ impl DexProgram {
         )
     }
 
-    pub(in crate::dex_run) fn read_view_root(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<DexValue> {
+    pub(crate) fn read_view_root(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 1 || !dex_value_is_object_like(&invocation.arguments[0]) {
             return None;
         }
@@ -1016,10 +959,7 @@ impl DexProgram {
         Some(current)
     }
 
-    pub(in crate::dex_run) fn view_root_window_insets(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<DexValue> {
+    pub(crate) fn view_root_window_insets(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 1 || !dex_value_is_object_like(&invocation.arguments[0]) {
             return None;
         }
@@ -1035,7 +975,7 @@ impl DexProgram {
         ))))
     }
 
-    pub(in crate::dex_run) fn view_handler(&self, invocation: &DexInvocation) -> Option<DexValue> {
+    pub(crate) fn view_handler(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -1068,7 +1008,7 @@ impl DexProgram {
         Some(handler)
     }
 
-    pub(in crate::dex_run) fn post_view_runnable(
+    pub(crate) fn post_view_runnable(
         &self,
         invocation: &DexInvocation,
         delay_millis: Option<i64>,
@@ -1118,10 +1058,7 @@ impl DexProgram {
         Some(1)
     }
 
-    pub(in crate::dex_run) fn remove_view_callbacks(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<i32> {
+    pub(crate) fn remove_view_callbacks(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -1150,10 +1087,7 @@ impl DexProgram {
         Some(1)
     }
 
-    pub(in crate::dex_run) fn view_unschedule_drawable(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn view_unschedule_drawable(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -1167,10 +1101,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(in crate::dex_run) fn view_autofill_id(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<DexValue> {
+    pub(crate) fn view_autofill_id(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -1185,10 +1116,7 @@ impl DexProgram {
         ))))
     }
 
-    pub(in crate::dex_run) fn view_is_attached_to_window(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<i32> {
+    pub(crate) fn view_is_attached_to_window(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -1201,10 +1129,7 @@ impl DexProgram {
         Some(i32::from(attached))
     }
 
-    pub(in crate::dex_run) fn view_is_hardware_accelerated(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<i32> {
+    pub(crate) fn view_is_hardware_accelerated(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -1219,10 +1144,7 @@ impl DexProgram {
         ))
     }
 
-    pub(in crate::dex_run) fn view_has_window_focus(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<i32> {
+    pub(crate) fn view_has_window_focus(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 1 {
             return None;
         }
@@ -1754,7 +1676,7 @@ impl DexProgram {
         Ok(())
     }
 
-    pub(in crate::dex_run) fn measure_view_with_dispatch(
+    pub(crate) fn measure_view_with_dispatch(
         &self,
         invocation: &DexInvocation,
         depth: usize,

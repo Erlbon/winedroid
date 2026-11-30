@@ -46,6 +46,17 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "()Landroid/content/SharedPreferences$Editor;",
                 handler: prefs_edit,
             },
+            // cite: frameworks-base SharedPreferences.java#registerOnSharedPreferenceChangeListener, unregisterOnSharedPreferenceChangeListener
+            MethodSpec {
+                name: "registerOnSharedPreferenceChangeListener",
+                proto: "(Landroid/content/SharedPreferences$OnSharedPreferenceChangeListener;)V",
+                handler: prefs_noop_void,
+            },
+            MethodSpec {
+                name: "unregisterOnSharedPreferenceChangeListener",
+                proto: "(Landroid/content/SharedPreferences$OnSharedPreferenceChangeListener;)V",
+                handler: prefs_noop_void,
+            },
         ],
     },
     FrameworkClassSpec {
@@ -112,6 +123,10 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         ],
     },
 ];
+
+fn prefs_noop_void(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Void))
+}
 
 fn prefs_contains(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(invocation) = call.invocation() else {

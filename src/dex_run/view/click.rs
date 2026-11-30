@@ -38,10 +38,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(in crate::dex_run) fn write_view_click_listener(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn write_view_click_listener(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -88,10 +85,7 @@ impl DexProgram {
         Some(())
     }
 
-    pub(in crate::dex_run) fn write_view_key_listener(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn write_view_key_listener(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -124,10 +118,7 @@ impl DexProgram {
         .then_some(())
     }
 
-    pub(in crate::dex_run) fn write_view_touch_listener(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn write_view_touch_listener(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -160,10 +151,7 @@ impl DexProgram {
         .then_some(())
     }
 
-    pub(in crate::dex_run) fn write_view_drag_listener(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn write_view_drag_listener(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -196,7 +184,7 @@ impl DexProgram {
         .then_some(())
     }
 
-    pub(in crate::dex_run) fn write_view_window_insets_animation_callback(
+    pub(crate) fn write_view_window_insets_animation_callback(
         &self,
         invocation: &DexInvocation,
     ) -> Option<()> {
@@ -218,10 +206,7 @@ impl DexProgram {
         .then_some(())
     }
 
-    pub(in crate::dex_run) fn write_view_translation_callback(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<()> {
+    pub(crate) fn write_view_translation_callback(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -240,7 +225,7 @@ impl DexProgram {
         .then_some(())
     }
 
-    pub(in crate::dex_run) fn perform_view_click(
+    pub(crate) fn perform_view_click(
         &self,
         invocation: &DexInvocation,
         depth: usize,
@@ -878,10 +863,7 @@ impl DexProgram {
         }
     }
 
-    pub(in crate::dex_run) fn motion_event_action(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<i32> {
+    pub(crate) fn motion_event_action(&self, invocation: &DexInvocation) -> Option<i32> {
         let event = invocation.arguments.first()?;
         let DexValue::Int(action) =
             self.read_stored_instance_field(event, &motion_event_action_field())?
@@ -892,10 +874,7 @@ impl DexProgram {
         Some(action)
     }
 
-    pub(in crate::dex_run) fn motion_event_meta_state(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<i32> {
+    pub(crate) fn motion_event_meta_state(&self, invocation: &DexInvocation) -> Option<i32> {
         let event = invocation.arguments.first()?;
         let DexValue::Int(meta_state) =
             self.read_stored_instance_field(event, &motion_event_meta_state_field())?
@@ -906,7 +885,7 @@ impl DexProgram {
         Some(meta_state)
     }
 
-    pub(in crate::dex_run) fn motion_event_time(
+    pub(crate) fn motion_event_time(
         &self,
         invocation: &DexInvocation,
         field: &DexFieldId,
@@ -919,17 +898,11 @@ impl DexProgram {
         Some(time_millis)
     }
 
-    pub(in crate::dex_run) fn motion_event_action_masked(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<i32> {
+    pub(crate) fn motion_event_action_masked(&self, invocation: &DexInvocation) -> Option<i32> {
         Some(self.motion_event_action(invocation)? & MOTION_EVENT_ACTION_MASK)
     }
 
-    pub(in crate::dex_run) fn view_on_touch_event(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<i32> {
+    pub(crate) fn view_on_touch_event(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 2
             || !dex_value_is_object_like(&invocation.arguments[0])
             || !dex_value_is_object_like(&invocation.arguments[1])
@@ -965,7 +938,7 @@ impl DexProgram {
         Some(i32::from(value != 0))
     }
 
-    pub(in crate::dex_run) fn motion_event_axis_value(
+    pub(crate) fn motion_event_axis_value(
         &self,
         invocation: &DexInvocation,
         field: &DexFieldId,
@@ -978,10 +951,7 @@ impl DexProgram {
         Some(value)
     }
 
-    pub(in crate::dex_run) fn motion_event_pressure(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<f32> {
+    pub(crate) fn motion_event_pressure(&self, invocation: &DexInvocation) -> Option<f32> {
         let event = invocation.arguments.first()?;
         let DexValue::Float(value) =
             self.read_stored_instance_field(event, &motion_event_pressure_field())?
@@ -992,10 +962,7 @@ impl DexProgram {
         Some(value)
     }
 
-    pub(in crate::dex_run) fn motion_event_source(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<i32> {
+    pub(crate) fn motion_event_source(&self, invocation: &DexInvocation) -> Option<i32> {
         let event = invocation.arguments.first()?;
         let DexValue::Int(source) =
             self.read_stored_instance_field(event, &motion_event_source_field())?
@@ -1006,10 +973,7 @@ impl DexProgram {
         Some(source)
     }
 
-    pub(in crate::dex_run) fn input_event_is_from_source(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<i32> {
+    pub(crate) fn input_event_is_from_source(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 2 {
             return None;
         }
@@ -1022,7 +986,7 @@ impl DexProgram {
         Some(i32::from((source & *requested_source) == *requested_source))
     }
 
-    pub(in crate::dex_run) fn motion_event_obtain_no_history(
+    pub(crate) fn motion_event_obtain_no_history(
         &self,
         invocation: &DexInvocation,
     ) -> Option<DexValue> {
@@ -1488,7 +1452,7 @@ impl DexProgram {
         }
     }
 
-    pub(in crate::dex_run) fn dispatch_menu_item_declared_on_click_handler(
+    pub(crate) fn dispatch_menu_item_declared_on_click_handler(
         &self,
         invocation: &DexInvocation,
         depth: usize,

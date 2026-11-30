@@ -24,16 +24,6 @@ pub(crate) fn fw_value_class_descriptor(value: &DexValue) -> Option<&str> {
     value_class_descriptor(value)
 }
 
-#[cfg(test)]
-pub(crate) fn is_known_bootstrap_class(descriptor: &str) -> bool {
-    super::bootstrap::is_bootstrap_class_descriptor(descriptor)
-}
-
-#[cfg(test)]
-pub(crate) fn is_legacy_bootstrap_class_overlap(descriptor: &str) -> bool {
-    super::bootstrap::is_legacy_bootstrap_class_descriptor(descriptor)
-}
-
 #[allow(dead_code)]
 impl DexProgram {
     #[cfg(test)]
@@ -1291,6 +1281,27 @@ impl DexProgram {
         depth: usize,
         caller_class: Option<&str>,
     ) -> Result<Option<DexExecutionResult>> {
+        if method.name == "getClass" && method.proto.descriptor_is("()Ljava/lang/Class;") {
+            let Some(invocation) = invocation else {
+                return Ok(None);
+            };
+            return Ok(
+                super::reflection::object_get_class(invocation).map(DexExecutionResult::Value)
+            );
+        }
+
+        if method.name == "clone"
+            && method.proto.descriptor_is("()Ljava/lang/Object;")
+            && method.class_descriptor.starts_with('[')
+        {
+            let Some(invocation) = invocation else {
+                return Ok(None);
+            };
+            return Ok(self
+                .clone_array_object(invocation)
+                .map(DexExecutionResult::Value));
+        }
+
         let proto = method.proto.descriptor();
         let Some(handler) = FrameworkRegistry::global().method(
             method.class_descriptor.as_str(),

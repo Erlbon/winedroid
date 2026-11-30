@@ -1,0 +1,545 @@
+use std::rc::Rc;
+
+use crate::dex_interpreter::{DexExecutionResult, DexValue};
+use crate::error::Result;
+use crate::framework::android::content::context::obtain_attribute_set_styled_attributes;
+use crate::framework::{
+    FrameworkCall, FrameworkClassSpec, MethodSpec, ACC_FINAL, ACC_INTERFACE, ACC_PUBLIC,
+};
+
+// cite: frameworks-base Resources.java#Resources, Theme, NotFoundException
+// cite: frameworks-base XmlResourceParser.java#XmlResourceParser
+pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
+    FrameworkClassSpec {
+        descriptor: "Landroid/content/res/Resources;",
+        superclass: Some("Ljava/lang/Object;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[
+            // cite: frameworks-base Resources.java#getDrawable
+            // cite: androidx ImageResources.android.kt#imageResource
+            MethodSpec {
+                name: "getDrawable",
+                proto: "(I)Landroid/graphics/drawable/Drawable;",
+                handler: get_drawable,
+            },
+            MethodSpec {
+                name: "getDrawable",
+                proto:
+                    "(ILandroid/content/res/Resources$Theme;)Landroid/graphics/drawable/Drawable;",
+                handler: get_drawable,
+            },
+            // cite: frameworks-base Resources.java#getSystem
+            MethodSpec {
+                name: "getSystem",
+                proto: "()Landroid/content/res/Resources;",
+                handler: get_system,
+            },
+            // cite: frameworks-base Resources.java#openRawResource
+            MethodSpec {
+                name: "openRawResource",
+                proto: "(I)Ljava/io/InputStream;",
+                handler: open_raw_resource,
+            },
+            // cite: frameworks-base Resources.java#getIdentifier
+            MethodSpec {
+                name: "getIdentifier",
+                proto: "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I",
+                handler: get_identifier,
+            },
+            // cite: frameworks-base Resources.java#getDimension
+            MethodSpec {
+                name: "getDimension",
+                proto: "(I)F",
+                handler: get_dimension,
+            },
+            // cite: frameworks-base Resources.java#getDimensionPixelOffset
+            MethodSpec {
+                name: "getDimensionPixelOffset",
+                proto: "(I)I",
+                handler: get_dimension_pixel_offset,
+            },
+            // cite: frameworks-base Resources.java#getDimensionPixelSize
+            MethodSpec {
+                name: "getDimensionPixelSize",
+                proto: "(I)I",
+                handler: get_dimension_pixel_size,
+            },
+            // cite: frameworks-base Resources.java#getBoolean
+            MethodSpec {
+                name: "getBoolean",
+                proto: "(I)Z",
+                handler: get_boolean,
+            },
+            // cite: frameworks-base Resources.java#getString
+            MethodSpec {
+                name: "getString",
+                proto: "(I)Ljava/lang/String;",
+                handler: get_string,
+            },
+            MethodSpec {
+                name: "getString",
+                proto: "(I[Ljava/lang/Object;)Ljava/lang/String;",
+                handler: get_formatted_string,
+            },
+            // cite: frameworks-base Resources.java#getStringArray
+            MethodSpec {
+                name: "getStringArray",
+                proto: "(I)[Ljava/lang/String;",
+                handler: get_string_array,
+            },
+            // cite: frameworks-base Resources.java#getText
+            MethodSpec {
+                name: "getText",
+                proto: "(I)Ljava/lang/CharSequence;",
+                handler: get_text,
+            },
+            // cite: frameworks-base Resources.java#getColor
+            MethodSpec {
+                name: "getColor",
+                proto: "(I)I",
+                handler: get_color,
+            },
+            MethodSpec {
+                name: "getColor",
+                proto: "(ILandroid/content/res/Resources$Theme;)I",
+                handler: get_color,
+            },
+            // cite: frameworks-base Resources.java#getDisplayMetrics
+            MethodSpec {
+                name: "getDisplayMetrics",
+                proto: "()Landroid/util/DisplayMetrics;",
+                handler: get_display_metrics,
+            },
+            // cite: frameworks-base Resources.java#getResourceName
+            MethodSpec {
+                name: "getResourceName",
+                proto: "(I)Ljava/lang/String;",
+                handler: get_resource_name,
+            },
+            // cite: frameworks-base Resources.java#getValue
+            MethodSpec {
+                name: "getValue",
+                proto: "(ILandroid/util/TypedValue;Z)V",
+                handler: get_value,
+            },
+            // cite: frameworks-base Resources.java#getLayout, getXml
+            MethodSpec {
+                name: "getLayout",
+                proto: "(I)Landroid/content/res/XmlResourceParser;",
+                handler: get_layout,
+            },
+            MethodSpec {
+                name: "getXml",
+                proto: "(I)Landroid/content/res/XmlResourceParser;",
+                handler: get_layout,
+            },
+            // cite: frameworks-base Resources.java#getConfiguration
+            MethodSpec {
+                name: "getConfiguration",
+                proto: "()Landroid/content/res/Configuration;",
+                handler: get_configuration,
+            },
+            // cite: frameworks-base Resources.java#updateConfiguration
+            MethodSpec {
+                name: "updateConfiguration",
+                proto: "(Landroid/content/res/Configuration;Landroid/util/DisplayMetrics;)V",
+                handler: noop_void,
+            },
+        ],
+    },
+    FrameworkClassSpec {
+        descriptor: "Landroid/content/res/Resources$Theme;",
+        superclass: Some("Ljava/lang/Object;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC | ACC_FINAL,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[
+            // cite: frameworks-base Resources.java#resolveAttribute
+            MethodSpec {
+                name: "resolveAttribute",
+                proto: "(ILandroid/util/TypedValue;Z)Z",
+                handler: theme_resolve_attribute,
+            },
+            // cite: frameworks-base Resources.java#applyStyle
+            MethodSpec {
+                name: "applyStyle",
+                proto: "(IZ)V",
+                handler: theme_apply_style,
+            },
+            // cite: frameworks-base Resources.java#obtainStyledAttributes
+            MethodSpec {
+                name: "obtainStyledAttributes",
+                proto: "([I)Landroid/content/res/TypedArray;",
+                handler: theme_obtain_styled_attributes,
+            },
+            MethodSpec {
+                name: "obtainStyledAttributes",
+                proto: "(I[I)Landroid/content/res/TypedArray;",
+                handler: theme_obtain_styled_attributes_for_style,
+            },
+            MethodSpec {
+                name: "obtainStyledAttributes",
+                proto: "(Landroid/util/AttributeSet;[III)Landroid/content/res/TypedArray;",
+                handler: obtain_attribute_set_styled_attributes,
+            },
+        ],
+    },
+    FrameworkClassSpec {
+        descriptor: "Landroid/content/res/Resources$NotFoundException;",
+        superclass: Some("Ljava/lang/RuntimeException;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[],
+    },
+    FrameworkClassSpec {
+        descriptor: "Landroid/content/res/XmlResourceParser;",
+        superclass: None,
+        interfaces: &[
+            "Lorg/xmlpull/v1/XmlPullParser;",
+            "Landroid/util/AttributeSet;",
+            "Ljava/lang/AutoCloseable;",
+        ],
+        modifiers: ACC_PUBLIC | ACC_INTERFACE,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[
+            // cite: frameworks-base XmlResourceParser.java#close
+            MethodSpec {
+                name: "close",
+                proto: "()V",
+                handler: xml_parser_close,
+            },
+        ],
+    },
+];
+
+fn noop_void(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn get_drawable(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if !matches!(args.len(), 2 | 3) {
+        return Ok(None);
+    }
+    let DexValue::Int(resource_id) = args[1] else {
+        return Ok(None);
+    };
+    Ok(Some(DexExecutionResult::Value(
+        call.program().drawable_resource_value(resource_id as u32),
+    )))
+}
+
+fn get_system(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Value(DexValue::Reference(
+        Rc::from("Landroid/content/res/Resources;.bootstrap"),
+    ))))
+}
+
+fn open_raw_resource(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .open_raw_resource(invocation)
+        .map(DexExecutionResult::Value))
+}
+
+fn get_identifier(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    let name = match args.get(1) {
+        Some(DexValue::String(name)) => name.as_ref(),
+        _ => "",
+    };
+    let def_type = match args.get(2) {
+        Some(DexValue::String(def_type)) => def_type.as_ref(),
+        _ => "",
+    };
+    let def_package = match args.get(3) {
+        Some(DexValue::String(def_package)) => def_package.as_ref(),
+        _ => "",
+    };
+    Ok(Some(DexExecutionResult::Int(
+        call.program()
+            .resource_identifier(name, def_type, def_package),
+    )))
+}
+
+fn get_dimension(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    match call.program().resources_get_dimension(invocation) {
+        Ok(Some(value)) => Ok(Some(DexExecutionResult::Value(DexValue::Float(value)))),
+        Ok(None) => Ok(Some(DexExecutionResult::Throw(
+            call.program()
+                .resource_not_found_for_request(invocation, "dimension"),
+        ))),
+        Err(error) => Ok(Some(DexExecutionResult::Throw(
+            call.program().resource_not_found_exception(error),
+        ))),
+    }
+}
+
+fn get_dimension_pixel_offset(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    match call
+        .program()
+        .resources_get_dimension_pixel_offset(invocation)
+    {
+        Ok(Some(value)) => Ok(Some(DexExecutionResult::Int(value))),
+        Ok(None) => Ok(Some(DexExecutionResult::Throw(
+            call.program()
+                .resource_not_found_for_request(invocation, "dimension"),
+        ))),
+        Err(error) => Ok(Some(DexExecutionResult::Throw(
+            call.program().resource_not_found_exception(error),
+        ))),
+    }
+}
+
+fn get_dimension_pixel_size(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    match call
+        .program()
+        .resources_get_dimension_pixel_size(invocation)
+    {
+        Ok(Some(value)) => Ok(Some(DexExecutionResult::Int(value))),
+        Ok(None) => Ok(Some(DexExecutionResult::Throw(
+            call.program()
+                .resource_not_found_for_request(invocation, "dimension"),
+        ))),
+        Err(error) => Ok(Some(DexExecutionResult::Throw(
+            call.program().resource_not_found_exception(error),
+        ))),
+    }
+}
+
+fn get_boolean(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    match call.program().resources_get_boolean(invocation) {
+        Ok(Some(value)) => Ok(Some(DexExecutionResult::Int(value))),
+        Ok(None) => Ok(Some(DexExecutionResult::Throw(
+            call.program()
+                .resource_not_found_for_request(invocation, "boolean"),
+        ))),
+        Err(error) => Ok(Some(DexExecutionResult::Throw(
+            call.program().resource_not_found_exception(error),
+        ))),
+    }
+}
+
+fn get_string(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    match call.program().context_string_resource(invocation) {
+        Ok(Some(value)) => Ok(Some(DexExecutionResult::Value(value))),
+        Ok(None) => Ok(Some(DexExecutionResult::Throw(
+            call.program()
+                .resource_not_found_for_request(invocation, "string"),
+        ))),
+        Err(error) => Ok(Some(DexExecutionResult::Throw(
+            call.program().resource_not_found_exception(error),
+        ))),
+    }
+}
+
+fn get_formatted_string(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    match call.program().context_formatted_string_resource(invocation) {
+        Ok(Some(value)) => Ok(Some(DexExecutionResult::Value(value))),
+        Ok(None) => Ok(Some(DexExecutionResult::Throw(
+            call.program()
+                .resource_not_found_for_request(invocation, "string"),
+        ))),
+        Err(error) => Ok(Some(DexExecutionResult::Throw(
+            call.program().resource_not_found_exception(error),
+        ))),
+    }
+}
+
+fn get_string_array(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    match call.program().resources_get_string_array(invocation) {
+        Ok(Some(value)) => Ok(Some(DexExecutionResult::Value(value))),
+        Ok(None) => Ok(Some(DexExecutionResult::Throw(
+            call.program()
+                .resource_not_found_for_request(invocation, "string array"),
+        ))),
+        Err(error) => Ok(Some(DexExecutionResult::Throw(
+            call.program().resource_not_found_exception(error),
+        ))),
+    }
+}
+
+fn get_text(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    match call.program().context_string_resource(invocation) {
+        Ok(Some(value)) => Ok(Some(DexExecutionResult::Value(value))),
+        Ok(None) => Ok(Some(DexExecutionResult::Throw(
+            call.program()
+                .resource_not_found_for_request(invocation, "text"),
+        ))),
+        Err(error) => Ok(Some(DexExecutionResult::Throw(
+            call.program().resource_not_found_exception(error),
+        ))),
+    }
+}
+
+fn get_color(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    match call.program().resources_get_color(invocation) {
+        Ok(Some(result)) => Ok(Some(result)),
+        Ok(None) => Ok(None),
+        Err(error) => Ok(Some(DexExecutionResult::Throw(
+            call.program().resource_not_found_exception(error),
+        ))),
+    }
+}
+
+fn get_display_metrics(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Value(DexValue::Reference(
+        Rc::from("Landroid/util/DisplayMetrics;.bootstrap"),
+    ))))
+}
+
+fn get_resource_name(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 2 {
+        return Ok(None);
+    }
+    let DexValue::Int(resource_id) = args[1] else {
+        return Ok(None);
+    };
+    Ok(Some(DexExecutionResult::Value(DexValue::String(Rc::from(
+        format!("resource:{resource_id}"),
+    )))))
+}
+
+fn get_value(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    match call.program().resources_get_value(invocation) {
+        Ok(Some(())) => Ok(Some(DexExecutionResult::Void)),
+        Ok(None) => Ok(Some(DexExecutionResult::Throw(
+            call.program()
+                .resource_not_found_for_request(invocation, "typed value"),
+        ))),
+        Err(error) => Ok(Some(DexExecutionResult::Throw(
+            call.program().resource_not_found_exception(error),
+        ))),
+    }
+}
+
+fn get_layout(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .resources_get_layout(invocation)
+        .map(DexExecutionResult::Value))
+}
+
+fn get_configuration(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Value(DexValue::Reference(
+        Rc::from("Landroid/content/res/Configuration;.bootstrap"),
+    ))))
+}
+
+fn theme_resolve_attribute(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    match call.program().theme_resolve_attribute(invocation) {
+        Ok(Some(value)) => Ok(Some(DexExecutionResult::Int(value))),
+        Ok(None) => Ok(Some(DexExecutionResult::Throw(
+            call.program()
+                .resource_not_found_for_request(invocation, "theme attribute"),
+        ))),
+        Err(error) => Ok(Some(DexExecutionResult::Throw(
+            call.program().resource_not_found_exception(error),
+        ))),
+    }
+}
+
+fn theme_apply_style(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .theme_apply_style(invocation)
+        .map(|()| DexExecutionResult::Void))
+}
+
+fn theme_obtain_styled_attributes(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .theme_obtain_styled_attributes(invocation)
+        .map(DexExecutionResult::Value))
+}
+
+fn theme_obtain_styled_attributes_for_style(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .theme_obtain_styled_attributes_for_style(invocation)
+        .map(DexExecutionResult::Value))
+}
+
+fn xml_parser_close(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .program()
+        .xml_resource_parser_close(invocation)
+        .map(|()| DexExecutionResult::Void))
+}

@@ -1,34 +1,6 @@
 use super::*;
 
-mod activity_window;
-mod android_content_resources;
-mod android_content_storage;
-mod android_layout_menu;
-mod android_platform_misc;
-mod android_preferences;
-mod android_view_core;
-mod android_widget_adapters;
-mod androidx_runtime_widget;
-mod concurrency_json_androidx;
-mod content_resource_storage;
-mod java_box_locale;
-mod java_collection;
-mod java_concurrency_atomic;
-mod java_core_runtime;
-mod java_core_text;
-mod java_date;
-mod java_io;
-mod java_json_collection_extra;
-mod java_math;
-mod java_math_regex_reflection_io;
-mod java_net;
-mod java_number_format;
-mod java_reflection;
-mod java_regex_util;
-mod java_string_text;
-mod org_xml_sax;
 mod third_party_runtime;
-mod view_widget;
 
 impl DexMethodId {
     fn matches_builtin_signature(
@@ -40,25 +12,6 @@ impl DexMethodId {
         self.name == name
             && self.class_descriptor == class_descriptor
             && self.proto.descriptor_is(proto_descriptor)
-    }
-
-    fn matches_any_builtin_signature(
-        &self,
-        class_descriptor: &str,
-        name: &str,
-        proto_descriptors: &[&str],
-    ) -> bool {
-        if self.class_descriptor != class_descriptor || self.name != name {
-            return false;
-        }
-
-        proto_descriptors
-            .iter()
-            .any(|descriptor| self.proto.descriptor_is(descriptor))
-    }
-
-    fn matches_builtin_member(&self, name: &str, proto_descriptor: &str) -> bool {
-        self.name == name && self.proto.descriptor_is(proto_descriptor)
     }
 }
 
@@ -149,20 +102,7 @@ impl DexProgram {
         &DexProgram,
         &DexMethodId,
         Option<&DexInvocation>,
-    ) -> Option<DexExecutionResult>; 12] = [
-        DexProgram::invoke_android_activity_window_builtin,
-        DexProgram::invoke_android_preferences_builtin,
-        DexProgram::invoke_android_view_widget_builtin,
-        DexProgram::invoke_android_content_resource_storage_builtin,
-        DexProgram::invoke_java_collection_builtin,
-        DexProgram::invoke_java_math_regex_reflection_io_builtin,
-        DexProgram::invoke_java_number_format_builtin,
-        DexProgram::invoke_org_xml_sax_builtin,
-        DexProgram::invoke_java_date_builtin,
-        DexProgram::invoke_java_net_builtin,
-        DexProgram::invoke_concurrency_json_androidx_builtin,
-        DexProgram::invoke_java_core_text_builtin,
-    ];
+    ) -> Option<DexExecutionResult>; 1] = [DexProgram::invoke_third_party_runtime_builtin];
 
     pub(super) fn invoke_builtin_method(
         &self,
