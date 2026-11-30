@@ -1049,14 +1049,13 @@ impl dyn FrameworkVm + '_ {
         Some(())
     }
 
+    // cite: libcore Reference.java#get
     pub(crate) fn weak_reference_get(
         &self,
         invocation: Option<&DexInvocation>,
     ) -> Option<DexValue> {
         let Some(invocation) = invocation else {
-            return Some(DexValue::Reference(std::rc::Rc::from(
-                "Landroidx/lifecycle/LifecycleOwner;",
-            )));
+            return Some(DexValue::Null);
         };
 
         if invocation.arguments.len() != 1 {
@@ -1070,9 +1069,7 @@ impl dyn FrameworkVm + '_ {
                 .weak_reference_values
                 .get_value(&invocation.arguments[0])
                 .cloned()
-                .unwrap_or(DexValue::Reference(std::rc::Rc::from(
-                    "Landroidx/lifecycle/LifecycleOwner;",
-                ))),
+                .unwrap_or(DexValue::Null),
         )
     }
 

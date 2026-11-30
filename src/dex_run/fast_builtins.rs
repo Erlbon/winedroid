@@ -564,14 +564,12 @@ fn resolve_fast_frame_builtin(method: &DexMethodId) -> CachedFastBuiltin {
     match (class, name, proto) {
         // cite: libcore Object.java#Object
         // cite: libcore HashMap.java#HashMap
-        // cite: frameworks-base Canvas.java#Canvas
         ("Ljava/lang/Object;", "<init>", "()V")
         | ("Ljava/util/HashMap;", "<init>", "()V")
         | ("Ljava/util/AbstractMap;", "<init>", "()V")
         | ("Ljava/util/AbstractCollection;", "<init>", "()V")
         | ("Ljava/util/AbstractList;", "<init>", "()V")
         | ("Ljava/util/AbstractSet;", "<init>", "()V")
-        | ("Landroid/graphics/Canvas;", "<init>", "()V")
         | ("Ljava/util/concurrent/locks/ReentrantLock;", "<init>", "()V" | "(Z)V")
         | (
             "Ljava/util/concurrent/locks/Lock;" | "Ljava/util/concurrent/locks/ReentrantLock;",
@@ -1029,48 +1027,6 @@ fn resolve_fast_frame_builtin(method: &DexMethodId) -> CachedFastBuiltin {
             "remove",
             "(Ljava/lang/Object;)Ljava/lang/Object;",
         ) => CachedFastBuiltin::Func(fast_map_remove),
-
-        // cite: frameworks-base Matrix.java#Matrix, reset, setTranslate, preTranslate, postTranslate, setValues, getValues
-        ("Landroid/graphics/Matrix;", "<init>" | "reset", "()V") => {
-            CachedFastBuiltin::Func(fast_matrix_reset)
-        }
-        ("Landroid/graphics/Matrix;", "setTranslate", "(FF)V") => {
-            CachedFastBuiltin::Func(fast_matrix_set_translate)
-        }
-        ("Landroid/graphics/Matrix;", "preTranslate" | "postTranslate", "(FF)Z") => {
-            CachedFastBuiltin::Func(fast_matrix_translate)
-        }
-        ("Landroid/graphics/Matrix;", "setValues", "([F)V") => {
-            CachedFastBuiltin::Func(fast_matrix_set_values)
-        }
-        ("Landroid/graphics/Matrix;", "getValues", "([F)V") => {
-            CachedFastBuiltin::Func(fast_matrix_get_values)
-        }
-
-        // cite: frameworks-base Canvas.java#translate, rotate, concat, drawRenderNode
-        ("Landroid/graphics/Canvas;", "translate", "(FF)V") => {
-            CachedFastBuiltin::Func(fast_canvas_translate)
-        }
-        ("Landroid/graphics/Canvas;", "rotate", "(F)V") => {
-            CachedFastBuiltin::Func(fast_canvas_rotate)
-        }
-        ("Landroid/graphics/Canvas;", "concat", "(Landroid/graphics/Matrix;)V") => {
-            CachedFastBuiltin::Func(fast_canvas_concat)
-        }
-        ("Landroid/graphics/Canvas;", "drawRenderNode", "(Landroid/graphics/RenderNode;)V") => {
-            CachedFastBuiltin::Func(fast_canvas_draw_render_node)
-        }
-
-        // cite: frameworks-base RenderNode.java#hasDisplayList, discardDisplayList, getUniqueId
-        ("Landroid/graphics/RenderNode;", "hasDisplayList", "()Z") => {
-            CachedFastBuiltin::Func(fast_render_node_has_display_list)
-        }
-        ("Landroid/graphics/RenderNode;", "discardDisplayList", "()V") => {
-            CachedFastBuiltin::Func(fast_render_node_discard_display_list)
-        }
-        ("Landroid/graphics/RenderNode;", "getUniqueId", "()J") => {
-            CachedFastBuiltin::Func(fast_render_node_get_unique_id)
-        }
 
         _ => CachedFastBuiltin::None,
     }
@@ -3720,7 +3676,7 @@ fn fast_reference_get(
         .weak_reference_values
         .get_id(id)
         .cloned()
-        .unwrap_or_else(|| DexValue::Reference(Rc::from("Landroidx/lifecycle/LifecycleOwner;")));
+        .unwrap_or(DexValue::Null);
     raw_value(value)
 }
 
@@ -4308,20 +4264,6 @@ fn fast_direct_map_key(program: &DexProgram, frame: &DexFrame, reg: u16) -> Opti
             {
                 return None;
             }
-            drop(collections);
-            if let Some(fields) = program
-                .runtime
-                .heap
-                .borrow()
-                .instance_fields
-                .fields_of_object(word)
-            {
-                for (field, _) in fields.iter() {
-                    if field.ends_with(".a:Ljava/lang/Class;") {
-                        return None;
-                    }
-                }
-            }
             let mut buf = [0u8; 32];
             Some(format_object_id_key(word, &mut buf).to_owned())
         }
@@ -4533,355 +4475,6 @@ fn fast_map_remove(
     }
 }
 
-// cite: frameworks-base Matrix.java#Matrix, reset
-fn fast_matrix_reset(
-    handler: &mut DexRunInvocationHandler<'_>,
-    frame: &DexFrame,
-    args: &[u16],
-    _kind: DexInvokeKind,
-) -> Result<Option<DexInvocationResult>> {
-    if args.len() != 1 {
-        return Ok(None);
-    }
-    let Some(id) = frame.read_object_id(args[0]) else {
-        return Ok(None);
-    };
-    handler
-        .program
-        .runtime
-        .framework
-        .graphics
-        .borrow_mut()
-        .matrix_values
-        .insert_id(id, AndroidMatrixState::identity());
-    Ok(Some(DexInvocationResult::Void))
-}
-
-// cite: frameworks-base Matrix.java#setTranslate
-fn fast_matrix_set_translate(
-    handler: &mut DexRunInvocationHandler<'_>,
-    frame: &DexFrame,
-    args: &[u16],
-    _kind: DexInvokeKind,
-) -> Result<Option<DexInvocationResult>> {
-    if args.len() != 3 {
-        return Ok(None);
-    }
-    let (Some(id), Some(dx), Some(dy)) = (
-        frame.read_object_id(args[0]),
-        read_float_arg(frame, args[1]),
-        read_float_arg(frame, args[2]),
-    ) else {
-        return Ok(None);
-    };
-    handler
-        .program
-        .runtime
-        .framework
-        .graphics
-        .borrow_mut()
-        .matrix_values
-        .insert_id(
-            id,
-            AndroidMatrixState {
-                values: [1.0, 0.0, dx, 0.0, 1.0, dy, 0.0, 0.0, 1.0],
-            },
-        );
-    Ok(Some(DexInvocationResult::Void))
-}
-
-// cite: frameworks-base Matrix.java#preTranslate, postTranslate
-fn fast_matrix_translate(
-    handler: &mut DexRunInvocationHandler<'_>,
-    frame: &DexFrame,
-    args: &[u16],
-    _kind: DexInvokeKind,
-) -> Result<Option<DexInvocationResult>> {
-    if args.len() != 3 {
-        return Ok(None);
-    }
-    let (Some(id), Some(dx), Some(dy)) = (
-        frame.read_object_id(args[0]),
-        read_float_arg(frame, args[1]),
-        read_float_arg(frame, args[2]),
-    ) else {
-        return Ok(None);
-    };
-    let mut runtime = handler.program.runtime.framework.graphics.borrow_mut();
-    let matrix = runtime
-        .matrix_values
-        .entry_id_or_insert(id, AndroidMatrixState::identity());
-    matrix.values[2] += dx;
-    matrix.values[5] += dy;
-    raw_int(1)
-}
-
-// cite: frameworks-base Matrix.java#setValues
-fn fast_matrix_set_values(
-    handler: &mut DexRunInvocationHandler<'_>,
-    frame: &DexFrame,
-    args: &[u16],
-    _kind: DexInvokeKind,
-) -> Result<Option<DexInvocationResult>> {
-    if args.len() != 2 {
-        return Ok(None);
-    }
-    let (Some(matrix_id), Some(arr_id)) =
-        (frame.read_object_id(args[0]), frame.read_object_id(args[1]))
-    else {
-        return Ok(None);
-    };
-    let mut values = [0.0f32; 9];
-    {
-        let runtime = handler.program.runtime.heap.borrow();
-        let Some(arr) = runtime.array_entries.get_by_id(arr_id) else {
-            return Ok(None);
-        };
-        if arr.len() < 9 {
-            return Ok(None);
-        }
-        for (i, slot) in values.iter_mut().enumerate() {
-            match arr.get_value(i) {
-                Some(DexValue::Float(v)) => *slot = v,
-                Some(DexValue::Int(v)) => *slot = v as f32,
-                _ => return Ok(None),
-            }
-        }
-    }
-    handler
-        .program
-        .runtime
-        .framework
-        .graphics
-        .borrow_mut()
-        .matrix_values
-        .insert_id(matrix_id, AndroidMatrixState { values });
-    Ok(Some(DexInvocationResult::Void))
-}
-
-// cite: frameworks-base Matrix.java#getValues
-fn fast_matrix_get_values(
-    handler: &mut DexRunInvocationHandler<'_>,
-    frame: &DexFrame,
-    args: &[u16],
-    _kind: DexInvokeKind,
-) -> Result<Option<DexInvocationResult>> {
-    if args.len() != 2 {
-        return Ok(None);
-    }
-    let (Some(matrix_id), Some(arr_id)) =
-        (frame.read_object_id(args[0]), frame.read_object_id(args[1]))
-    else {
-        return Ok(None);
-    };
-    let values = handler
-        .program
-        .runtime
-        .framework
-        .graphics
-        .borrow()
-        .matrix_values
-        .get_id(matrix_id)
-        .cloned()
-        .unwrap_or_else(AndroidMatrixState::identity)
-        .values;
-    let mut heap = handler.program.runtime.heap.borrow_mut();
-    if heap
-        .array_entries
-        .len_by_id(arr_id)
-        .is_none_or(|len| len < 9)
-    {
-        return Ok(None);
-    }
-    for (i, v) in values.iter().copied().enumerate() {
-        if !heap
-            .array_entries
-            .set_value_by_id(arr_id, i, DexValue::Float(v))
-        {
-            return Ok(None);
-        }
-    }
-    Ok(Some(DexInvocationResult::Void))
-}
-
-#[inline]
-fn fast_record_canvas_op_by_id(graphics: &mut GraphicsState, canvas_id: u64, op: CanvasDrawOp) {
-    let mut buf = [0u8; 32];
-    let key = format_object_id_key(canvas_id, &mut buf);
-    if graphics.active_canvas_key.as_deref() != Some(key) {
-        graphics.active_canvas_key = Some(key.to_owned());
-    }
-    graphics
-        .canvas_draw_ops
-        .entry_id_or_default(canvas_id)
-        .push(op);
-}
-
-// cite: frameworks-base Canvas.java#translate
-fn fast_canvas_translate(
-    handler: &mut DexRunInvocationHandler<'_>,
-    frame: &DexFrame,
-    args: &[u16],
-    _kind: DexInvokeKind,
-) -> Result<Option<DexInvocationResult>> {
-    if args.len() != 3 {
-        return Ok(None);
-    }
-    let (Some(id), Some(dx), Some(dy)) = (
-        frame.read_object_id(args[0]),
-        read_float_arg(frame, args[1]),
-        read_float_arg(frame, args[2]),
-    ) else {
-        return Ok(None);
-    };
-    let mut graphics = handler.program.runtime.framework.graphics.borrow_mut();
-    fast_record_canvas_op_by_id(&mut graphics, id, CanvasDrawOp::Translate { dx, dy });
-    Ok(Some(DexInvocationResult::Void))
-}
-
-// cite: frameworks-base Canvas.java#rotate
-fn fast_canvas_rotate(
-    handler: &mut DexRunInvocationHandler<'_>,
-    frame: &DexFrame,
-    args: &[u16],
-    _kind: DexInvokeKind,
-) -> Result<Option<DexInvocationResult>> {
-    if args.len() != 2 {
-        return Ok(None);
-    }
-    let (Some(id), Some(degrees)) = (
-        frame.read_object_id(args[0]),
-        read_float_arg(frame, args[1]),
-    ) else {
-        return Ok(None);
-    };
-    let mut graphics = handler.program.runtime.framework.graphics.borrow_mut();
-    fast_record_canvas_op_by_id(&mut graphics, id, CanvasDrawOp::Rotate { degrees });
-    Ok(Some(DexInvocationResult::Void))
-}
-
-// cite: frameworks-base Canvas.java#concat
-fn fast_canvas_concat(
-    handler: &mut DexRunInvocationHandler<'_>,
-    frame: &DexFrame,
-    args: &[u16],
-    _kind: DexInvokeKind,
-) -> Result<Option<DexInvocationResult>> {
-    if args.len() != 2 {
-        return Ok(None);
-    }
-    let Some(canvas_id) = frame.read_object_id(args[0]) else {
-        return Ok(None);
-    };
-    let Ok(matrix) = frame.read_value(args[1]) else {
-        return Ok(None);
-    };
-    if !dex_value_is_object_like(&matrix) {
-        return Ok(None);
-    }
-    let mut graphics = handler.program.runtime.framework.graphics.borrow_mut();
-    fast_record_canvas_op_by_id(
-        &mut graphics,
-        canvas_id,
-        CanvasDrawOp::ConcatMatrix { matrix },
-    );
-    Ok(Some(DexInvocationResult::Void))
-}
-
-// cite: frameworks-base Canvas.java#drawRenderNode
-fn fast_canvas_draw_render_node(
-    handler: &mut DexRunInvocationHandler<'_>,
-    frame: &DexFrame,
-    args: &[u16],
-    _kind: DexInvokeKind,
-) -> Result<Option<DexInvocationResult>> {
-    if args.len() != 2 {
-        return Ok(None);
-    }
-    let Some(canvas_id) = frame.read_object_id(args[0]) else {
-        return Ok(None);
-    };
-    let Ok(render_node) = frame.read_value(args[1]) else {
-        return Ok(None);
-    };
-    if !dex_value_is_object_like(&render_node) {
-        return Ok(None);
-    }
-    let mut graphics = handler.program.runtime.framework.graphics.borrow_mut();
-    fast_record_canvas_op_by_id(
-        &mut graphics,
-        canvas_id,
-        CanvasDrawOp::RenderNode { render_node },
-    );
-    Ok(Some(DexInvocationResult::Void))
-}
-
-// cite: frameworks-base RenderNode.java#hasDisplayList
-fn fast_render_node_has_display_list(
-    handler: &mut DexRunInvocationHandler<'_>,
-    frame: &DexFrame,
-    args: &[u16],
-    _kind: DexInvokeKind,
-) -> Result<Option<DexInvocationResult>> {
-    if args.len() != 1 {
-        return Ok(None);
-    }
-    let Some(id) = frame.read_object_id(args[0]) else {
-        return Ok(None);
-    };
-    let has = handler
-        .program
-        .runtime
-        .framework
-        .graphics
-        .borrow()
-        .render_node_draw_ops
-        .contains_id(id);
-    raw_int(i32::from(has))
-}
-
-// cite: frameworks-base RenderNode.java#discardDisplayList
-fn fast_render_node_discard_display_list(
-    handler: &mut DexRunInvocationHandler<'_>,
-    frame: &DexFrame,
-    args: &[u16],
-    _kind: DexInvokeKind,
-) -> Result<Option<DexInvocationResult>> {
-    if args.len() != 1 {
-        return Ok(None);
-    }
-    let Some(id) = frame.read_object_id(args[0]) else {
-        return Ok(None);
-    };
-    let mut runtime = handler.program.runtime.framework.graphics.borrow_mut();
-    runtime.render_node_draw_ops.remove_id(id);
-    runtime.render_node_generations.remove_id(id);
-    Ok(Some(DexInvocationResult::Void))
-}
-
-// cite: frameworks-base RenderNode.java#getUniqueId
-fn fast_render_node_get_unique_id(
-    _handler: &mut DexRunInvocationHandler<'_>,
-    frame: &DexFrame,
-    args: &[u16],
-    _kind: DexInvokeKind,
-) -> Result<Option<DexInvocationResult>> {
-    if args.len() != 1 {
-        return Ok(None);
-    }
-    let Some(id) = frame.read_object_id(args[0]) else {
-        return Ok(None);
-    };
-    let mut buf = [0u8; 32];
-    let key = format_object_id_key(id, &mut buf);
-    let mut hash = 0xcbf2_9ce4_8422_2325u64;
-    for byte in key.as_bytes() {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    raw_long((hash & 0x7fff_ffff_ffff_ffff) as i64)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5047,8 +4640,6 @@ mod tests {
         let _scope = program.enter_object_class_scope();
         let sb = program.allocate_object("Ljava/lang/StringBuilder;".to_owned());
         let map = program.allocate_object("Ljava/util/HashMap;".to_owned());
-        let matrix = program.allocate_object("Landroid/graphics/Matrix;".to_owned());
-        let rn = program.allocate_object("Landroid/graphics/RenderNode;".to_owned());
         let mut frame = DexFrame::new_zeroed(10);
         frame.set_register(0, sb.clone()).unwrap();
         frame
@@ -5225,80 +4816,6 @@ mod tests {
             ),
             Some(DexValue::Int(0))
         );
-
-        frame.set_register(6, matrix).unwrap();
-        frame.set_float(7, 10.0).unwrap();
-        frame.set_float(8, 20.0).unwrap();
-        invoke_fast(
-            &program,
-            "Landroid/graphics/Matrix;",
-            "setTranslate",
-            "V",
-            &["F", "F"],
-            DexInvokeKind::Virtual,
-            &frame,
-            &[6, 7, 8],
-        )
-        .unwrap();
-        invoke_fast(
-            &program,
-            "Landroid/graphics/Matrix;",
-            "preTranslate",
-            "Z",
-            &["F", "F"],
-            DexInvokeKind::Virtual,
-            &frame,
-            &[6, 7, 8],
-        )
-        .unwrap();
-        let mat_id = frame.read_object_id(6).unwrap();
-        let mat = program
-            .runtime
-            .framework
-            .graphics
-            .borrow()
-            .matrix_values
-            .get_id(mat_id)
-            .cloned()
-            .unwrap();
-        assert_eq!(mat.values[2], 20.0);
-        assert_eq!(mat.values[5], 40.0);
-
-        frame.set_register(9, rn.clone()).unwrap();
-        assert_eq!(
-            invoke_fast(
-                &program,
-                "Landroid/graphics/RenderNode;",
-                "hasDisplayList",
-                "Z",
-                &[],
-                DexInvokeKind::Virtual,
-                &frame,
-                &[9],
-            ),
-            Some(DexValue::Int(0))
-        );
-        let fast_uid = invoke_fast(
-            &program,
-            "Landroid/graphics/RenderNode;",
-            "getUniqueId",
-            "J",
-            &[],
-            DexInvokeKind::Virtual,
-            &frame,
-            &[9],
-        );
-        let slow_uid = program
-            .fw()
-            .render_node_get_unique_id(&DexInvocation {
-                kind: DexInvokeKind::Virtual,
-                range: false,
-                method_index: 0,
-                argument_registers: smallvec::smallvec![9],
-                arguments: smallvec::smallvec![rn],
-            })
-            .map(DexValue::Long);
-        assert_eq!(fast_uid, slow_uid);
     }
 
     // cite: libcore ArrayList.java#subList, size, get, add, remove
@@ -5458,6 +4975,22 @@ mod tests {
                 &[2],
             ),
             Some(referent.clone())
+        );
+
+        let empty_weak = program.allocate_object("Ljava/lang/ref/WeakReference;".to_owned());
+        frame.set_register(7, empty_weak).unwrap();
+        assert_eq!(
+            invoke_fast(
+                &program,
+                "Ljava/lang/ref/WeakReference;",
+                "get",
+                "Ljava/lang/Object;",
+                &[],
+                DexInvokeKind::Virtual,
+                &frame,
+                &[7],
+            ),
+            Some(DexValue::Null)
         );
 
         frame.set_register(3, arr.clone()).unwrap();

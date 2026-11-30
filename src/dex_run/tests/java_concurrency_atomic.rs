@@ -2134,8 +2134,9 @@ fn builtin_unsafe_int_and_long_volatile_and_cas_update_instance_fields() {
     );
 }
 
+// cite: libcore Reference.java#get
 #[test]
-fn builtin_weak_reference_get_returns_lifecycle_owner_reference() {
+fn builtin_weak_reference_get_returns_null_when_unset_and_referent_when_initialized() {
     let program = DexProgram::new(Vec::new());
     let constructor = DexMethodId {
         class_descriptor: "Ljava/lang/ref/WeakReference;".to_owned(),
@@ -2171,15 +2172,11 @@ fn builtin_weak_reference_get_returns_lifecycle_owner_reference() {
 
     assert_eq!(
         program.invoke_builtin_method(&weak_reference_get, None),
-        Some(DexExecutionResult::Value(DexValue::Reference(
-            std::rc::Rc::from("Landroidx/lifecycle/LifecycleOwner;")
-        )))
+        Some(DexExecutionResult::Value(DexValue::Null))
     );
     assert_eq!(
         program.invoke_builtin_method(&reference_get, None),
-        Some(DexExecutionResult::Value(DexValue::Reference(
-            std::rc::Rc::from("Landroidx/lifecycle/LifecycleOwner;")
-        )))
+        Some(DexExecutionResult::Value(DexValue::Null))
     );
     assert_eq!(
         program.invoke_builtin_method(&constructor, Some(&constructor_invocation)),

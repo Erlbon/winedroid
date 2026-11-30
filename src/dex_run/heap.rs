@@ -360,25 +360,6 @@ impl DexProgram {
         self.ensure_class_initialized_inner(class_descriptor, depth, &mut HashSet::new())
     }
 
-    pub(super) fn ensure_class_initialized_synchronously(
-        &self,
-        class_descriptor: &str,
-        depth: usize,
-    ) -> Result<()> {
-        match self.ensure_class_initialized(class_descriptor, depth)? {
-            ClassInitializationResult::Complete => Ok(()),
-            ClassInitializationResult::Throw(exception) => Err(WinedroidError::new(format!(
-                "class initialization threw during synchronous field access\nclass: {class_descriptor}\nexception: {exception}"
-            ))),
-            ClassInitializationResult::Parked(execution) => {
-                self.discard_parked_execution(&execution);
-                Err(WinedroidError::new(format!(
-                    "class initialization parked during synchronous field access\nclass: {class_descriptor}"
-                )))
-            }
-        }
-    }
-
     pub(super) fn discard_parked_execution(&self, execution: &DexParkedExecution) {
         self.runtime.discard_parked_runtime_actions(execution);
     }

@@ -87,11 +87,6 @@ impl<V> ObjectMap<V> {
     }
 
     #[inline]
-    pub(crate) fn remove_id(&mut self, id: u64) -> Option<V> {
-        self.by_id.remove(&id)
-    }
-
-    #[inline]
     pub(crate) fn entry_id_or_default(&mut self, id: u64) -> &mut V
     where
         V: Default,

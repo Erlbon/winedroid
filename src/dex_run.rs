@@ -37,7 +37,6 @@ mod fast_builtins;
 mod framework_bridge;
 mod heap;
 mod host_actions;
-mod intrinsics;
 mod invocation;
 #[cfg(all(feature = "jit", not(target_family = "wasm")))]
 mod jit_trampolines;
@@ -72,7 +71,7 @@ use crate::framework::java::util::impls::*;
 use crate::framework::vm::{FrameworkVm, MainLoopDispatchResult};
 use bootstrap_fields::*;
 use heap::*;
-use intrinsics::*;
+use invocation::*;
 #[cfg(all(feature = "jit", not(target_family = "wasm")))]
 use jit_trampolines::*;
 use method_filters::*;
@@ -776,27 +775,6 @@ impl DexProgram {
             .insert(key, Rc::clone(&code));
 
         Ok(code)
-    }
-
-    fn method_intrinsic(&self, resolved: &ResolvedMethod) -> Result<Option<MethodIntrinsic>> {
-        let key = method_intrinsic_key(resolved);
-        if let Some(intrinsic) = self.caches.borrow().method_intrinsics.get(&key).copied() {
-            return Ok(intrinsic);
-        }
-
-        let intrinsic = if resolved.encoded_method.code_offset == 0 {
-            None
-        } else {
-            let code = self.code_item(resolved)?;
-            detect_method_intrinsic(self, resolved, &code)?
-        };
-
-        self.caches
-            .borrow_mut()
-            .method_intrinsics
-            .insert(key, intrinsic);
-
-        Ok(intrinsic)
     }
 
     fn type_descriptor(&self, dex_file_index: usize, type_index: u32) -> Result<String> {
@@ -4141,7 +4119,6 @@ impl DexRunInvocationHandler<'_> {
         &self,
         method: &DexMethodId,
         invocation: &DexInvocation,
-        records_menu_inflate: bool,
     ) -> Result<Option<DexInvocationResult>> {
         let Some(receiver_descriptor) = receiver_dispatch_descriptor(invocation) else {
             return Ok(None);
@@ -4179,21 +4156,12 @@ impl DexRunInvocationHandler<'_> {
         };
 
         if let Some(resolved) = resolved {
-            if let Some(result) = self.invoke_resolved_intrinsic(&resolved, invocation)? {
-                if records_menu_inflate {
-                    self.program.fw().sync_inflated_menu_items(invocation)?;
-                }
-                return Ok(Some(result));
-            }
             let result = self.program.execute_method(
                 None,
                 &resolved,
                 Some(&invocation.arguments),
                 self.depth + 1,
             )?;
-            if records_menu_inflate {
-                self.program.fw().sync_inflated_menu_items(invocation)?;
-            }
             return Ok(Some(invocation_result_from_execution(result)));
         }
 
@@ -4205,90 +4173,16 @@ impl DexRunInvocationHandler<'_> {
             .program
             .resolve_interface_method_in_class_hierarchy(receiver_descriptor, method)?
         {
-            if let Some(result) = self.invoke_resolved_intrinsic(&resolved, invocation)? {
-                if records_menu_inflate {
-                    self.program.fw().sync_inflated_menu_items(invocation)?;
-                }
-                return Ok(Some(result));
-            }
             let result = self.program.execute_method(
                 None,
                 &resolved,
                 Some(&invocation.arguments),
                 self.depth + 1,
             )?;
-            if records_menu_inflate {
-                self.program.fw().sync_inflated_menu_items(invocation)?;
-            }
             return Ok(Some(invocation_result_from_execution(result)));
         }
 
         Ok(None)
-    }
-
-    fn invoke_receiver_intrinsic_only(
-        &self,
-        dex_file_index: usize,
-        method_index: u32,
-        kind: DexInvokeKind,
-        arguments: Vec<DexValue>,
-    ) -> Result<Option<DexInvocationResult>> {
-        let method = self.program.method_id(dex_file_index, method_index)?;
-        let invocation = DexInvocation {
-            kind,
-            range: false,
-            method_index,
-            argument_registers: Default::default(),
-            arguments: arguments.into_iter().collect(),
-        };
-        let Some(receiver_descriptor) = receiver_dispatch_descriptor(&invocation) else {
-            return Ok(None);
-        };
-
-        let method_key = method_cache_key(dex_file_index, method_index);
-        let cached = self
-            .program
-            .caches
-            .borrow()
-            .virtual_resolved_methods
-            .get(&method_key)
-            .and_then(|by_receiver| by_receiver.get(receiver_descriptor))
-            .cloned();
-        let resolved = match cached {
-            Some(resolved) => Some(resolved),
-            None => {
-                let resolved = self
-                    .program
-                    .resolve_exact_method_in_class_hierarchy(receiver_descriptor, &method)?;
-                if let Some(resolved) = &resolved {
-                    self.program
-                        .caches
-                        .borrow_mut()
-                        .virtual_resolved_methods
-                        .entry(method_key)
-                        .or_default()
-                        .insert(receiver_descriptor.to_owned(), resolved.clone());
-                }
-                resolved
-            }
-        };
-
-        if let Some(resolved) = resolved {
-            return self.invoke_resolved_intrinsic(&resolved, &invocation);
-        }
-
-        if kind != DexInvokeKind::Interface {
-            return Ok(None);
-        }
-
-        let Some(resolved) = self
-            .program
-            .resolve_interface_method_in_class_hierarchy(receiver_descriptor, &method)?
-        else {
-            return Ok(None);
-        };
-
-        self.invoke_resolved_intrinsic(&resolved, &invocation)
     }
 }
 
@@ -4379,7 +4273,7 @@ fn invoke_uncached_code_from_frame(
         .program
         .method_id(handler.current_dex_file_index, invocation.method_index())?;
 
-    if is_menu_inflater_inflate_method(&method) || records_content_view_method(&method) {
+    if crate::framework::method_has_host_observer(&method) {
         return Ok(None);
     }
     if let Some(result) = invoke_frame_runtime_contract(handler, invocation, &method)? {
@@ -4468,22 +4362,6 @@ fn invoke_resolved_code_from_frame(
                 direct_kind,
             );
             return Ok(Some(DexInvocationResult::Void));
-        }
-    }
-
-    if let Some(intrinsic) = handler.program.method_intrinsic(&resolved)? {
-        if let Some(result) =
-            handler.invoke_resolved_intrinsic_from_frame(&resolved, intrinsic, invocation)?
-        {
-            cache_resolved_frame_code_method(
-                handler,
-                method_key,
-                receiver_descriptor,
-                &resolved,
-                None,
-                direct_kind,
-            );
-            return Ok(Some(result));
         }
     }
 
@@ -5582,10 +5460,6 @@ fn null_assert_invocation(
     Some((method_index, argument_registers))
 }
 
-fn method_intrinsic_key(resolved: &ResolvedMethod) -> MethodCacheKey {
-    method_cache_key(resolved.dex_file_index, resolved.encoded_method.code_offset)
-}
-
 fn requested_compiled_runtime_flag() -> Option<&'static str> {
     if std::env::var_os("WD_NO_JIT").is_some() {
         return None;
@@ -6395,6 +6269,7 @@ fn resolved_method(
         class_descriptor: class_def.descriptor.clone(),
         encoded_method,
         method: method.clone(),
+        has_host_observer: crate::framework::method_has_host_observer(method),
     }
 }
 

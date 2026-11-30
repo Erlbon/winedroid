@@ -20,6 +20,7 @@ use crate::error::Result;
 use crate::fxhash::FxHashMap;
 
 pub(crate) use call::{FrameworkCall, FrameworkFieldContext};
+pub(crate) use pre_dispatch::method_has_host_observer;
 
 pub(crate) const ACC_PUBLIC: u32 = 0x0001;
 pub(crate) const ACC_STATIC: u32 = 0x0008;

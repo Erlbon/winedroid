@@ -21,6 +21,7 @@ pub(crate) struct ResolvedMethod {
     pub(crate) class_descriptor: String,
     pub(crate) encoded_method: DexEncodedMethod,
     pub(crate) method: DexMethodId,
+    pub(crate) has_host_observer: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,9 +46,6 @@ pub(crate) trait MethodIntrinsicArguments {
     fn invocation_kind(&self) -> DexInvokeKind;
     fn argument_count(&self) -> usize;
     fn argument_value(&self, index: usize) -> Result<Option<DexValue>>;
-    fn argument_object_id(&self, _index: usize) -> Option<u64> {
-        None
-    }
 }
 
 impl MethodIntrinsicArguments for DexInvocation {
@@ -61,13 +59,6 @@ impl MethodIntrinsicArguments for DexInvocation {
 
     fn argument_value(&self, index: usize) -> Result<Option<DexValue>> {
         Ok(self.arguments.get(index).cloned())
-    }
-
-    fn argument_object_id(&self, index: usize) -> Option<u64> {
-        match self.arguments.get(index) {
-            Some(DexValue::Object(object)) => Some(object.id),
-            _ => None,
-        }
     }
 }
 

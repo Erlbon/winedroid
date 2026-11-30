@@ -1,6 +1,54 @@
 use crate::framework::prelude::*;
 
+// cite: frameworks-base MenuInflater.java#inflate
+fn is_menu_inflater_inflate_method(method: &DexMethodId) -> bool {
+    method.name == "inflate" && method.proto.descriptor_is("(ILandroid/view/Menu;)V")
+}
+
+// cite: frameworks-base Activity.java#setContentView
+fn records_content_view_method(method: &DexMethodId) -> bool {
+    method.name == "setContentView"
+        && matches!(
+            method.proto.descriptor().as_str(),
+            "(Landroid/view/View;)V"
+                | "(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V"
+        )
+}
+
+pub(crate) fn method_has_host_observer(method: &DexMethodId) -> bool {
+    is_menu_inflater_inflate_method(method) || records_content_view_method(method)
+}
+
 impl dyn FrameworkVm + '_ {
+    pub(crate) fn observe_method_before(
+        &self,
+        method: &DexMethodId,
+        invocation: &DexInvocation,
+    ) -> Result<Option<DexExecutionResult>> {
+        if is_menu_inflater_inflate_method(method) {
+            self.record_menu_inflate(invocation)?;
+            if self.resolve_exact_method(method)?.is_none() {
+                self.sync_inflated_menu_items(invocation)?;
+                return Ok(Some(DexExecutionResult::Void));
+            }
+        }
+        if records_content_view_method(method) {
+            self.record_content_view_argument(invocation, 1);
+        }
+        Ok(None)
+    }
+
+    pub(crate) fn observe_method_after(
+        &self,
+        method: &DexMethodId,
+        invocation: &DexInvocation,
+    ) -> Result<()> {
+        if is_menu_inflater_inflate_method(method) {
+            self.sync_inflated_menu_items(invocation)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn dispatch_pre_virtual_framework_method(
         &self,
         method: &DexMethodId,

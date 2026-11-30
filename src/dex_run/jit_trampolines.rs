@@ -65,9 +65,8 @@ pub(super) struct JitInvokeCache {
     pub(super) class_descriptor: Rc<str>,
     pub(super) resolved: Rc<ResolvedMethod>,
     pub(super) code: Rc<CachedCodeItem>,
-    pub(super) intrinsic: Option<MethodIntrinsic>,
-    pub(super) compiled: Option<crate::jit::CompiledObjectFn>,
-    pub(super) meta: Option<Rc<crate::jit::CompiledMeta>>,
+    pub(super) compiled: crate::jit::CompiledObjectFn,
+    pub(super) meta: Rc<crate::jit::CompiledMeta>,
     pub(super) register_count: u16,
     pub(super) first_param_reg: u16,
 }
@@ -156,10 +155,7 @@ where
     };
     let program_ref: &DexProgram = unsafe { &*program };
     let cached = unsafe { &*(direct.callee_target as *const JitInvokeCache) };
-    let Some(meta) = cached.meta.as_deref() else {
-        direct.resume_pc = 0;
-        return 1;
-    };
+    let meta = &*cached.meta;
     let mut direct_frame = unsafe {
         DexFrame::from_direct_stack(
             direct.callee_tags,
@@ -251,13 +247,7 @@ pub(super) extern "C" fn jit_rt_direct_finish(
         return crate::jit::JIT_STATUS_DIRECT_ERROR;
     }
     let program_ref: &DexProgram = unsafe { &*program };
-    let Some(meta) = cached.meta.as_deref() else {
-        unsafe {
-            DexFrame::free_direct_boxed(direct.callee_boxed, cached.register_count);
-        }
-        direct.callee_boxed = std::ptr::null_mut();
-        return crate::jit::JIT_STATUS_DIRECT_ERROR;
-    };
+    let meta = &*cached.meta;
     let callee_frame = unsafe {
         let frame = DexFrame::from_direct_copy(
             direct.callee_tags,
@@ -1849,85 +1839,46 @@ pub(super) fn jit_seed_invoke_cache(
         }
         return;
     };
-    if resolved.encoded_method.code_offset == 0
-        || is_menu_inflater_inflate_method(&resolved.method)
-        || records_content_view_method(&resolved.method)
-    {
+    if resolved.encoded_method.code_offset == 0 || resolved.has_host_observer {
         return;
     }
-    let intrinsic = match program.method_intrinsic(&resolved) {
-        Ok(intrinsic) => intrinsic,
-        Err(_) => return,
-    };
     let Ok(code) = program.code_item(&resolved) else {
         return;
     };
-    let (
-        compiled,
-        meta,
-        entry,
-        callee_field_caches,
-        callee_invoke_caches,
-        register_count,
-        first_param_reg,
-        direct_safe,
-    ) = if intrinsic.is_some() {
-        (
-            None,
-            None,
-            std::ptr::null(),
-            std::ptr::null(),
-            std::ptr::null(),
-            0u16,
-            0u16,
-            0u8,
-        )
-    } else {
-        if code.jit_state.get() != JIT_STATE_COMPILED_OBJ {
-            return;
-        }
-        let Some((compiled, meta)) = code
-            .jit_obj
-            .borrow()
-            .as_ref()
-            .map(|(compiled, meta)| (*compiled, Rc::clone(meta)))
-        else {
-            return;
-        };
-        if code.ins_size as usize != invoke.argument_registers.len() {
-            return;
-        }
-        let Some(first_param_reg) = code.registers_size.checked_sub(code.ins_size) else {
-            return;
-        };
-        let register_count = meta.register_count.max(code.registers_size);
-        let callee_field_caches = meta.field_caches_ptr();
-        let callee_invoke_caches = meta.invoke_caches_ptr();
-        let direct_safe = if register_count <= crate::jit::DIRECT_CALL_MAX_REGS
-            && invoke.argument_registers.len() <= DIRECT_INVOKE_MAX_ARGS
-        {
-            meta.direct_safe
-        } else {
-            0
-        };
-        (
-            Some(compiled),
-            Some(meta),
-            compiled.entry_ptr(),
-            callee_field_caches,
-            callee_invoke_caches,
-            register_count,
-            first_param_reg,
-            direct_safe,
-        )
+    if code.jit_state.get() != JIT_STATE_COMPILED_OBJ {
+        return;
+    }
+    let Some((compiled, meta)) = code
+        .jit_obj
+        .borrow()
+        .as_ref()
+        .map(|(compiled, meta)| (*compiled, Rc::clone(meta)))
+    else {
+        return;
     };
+    if code.ins_size as usize != invoke.argument_registers.len() {
+        return;
+    }
+    let Some(first_param_reg) = code.registers_size.checked_sub(code.ins_size) else {
+        return;
+    };
+    let register_count = meta.register_count.max(code.registers_size);
+    let callee_field_caches = meta.field_caches_ptr();
+    let callee_invoke_caches = meta.invoke_caches_ptr();
+    let direct_safe = if register_count <= crate::jit::DIRECT_CALL_MAX_REGS
+        && invoke.argument_registers.len() <= DIRECT_INVOKE_MAX_ARGS
+    {
+        meta.direct_safe
+    } else {
+        0
+    };
+    let entry = compiled.entry_ptr();
     let class_descriptor: Rc<str> = Rc::from(resolved.class_descriptor.as_str());
     let boxed = Box::new(JitInvokeCache {
         expected_layout,
         class_descriptor,
         resolved,
         code,
-        intrinsic,
         compiled,
         meta,
         register_count,
@@ -2059,39 +2010,8 @@ pub(super) extern "C" fn jit_rt_invoke(
                             })
                         };
                         if let Some(cached) = cached_hit {
-                            if let Some(intrinsic) = cached.intrinsic {
-                                let frame_invocation = DexInvocationFrame::new(
-                                    invoke.kind,
-                                    invoke.range,
-                                    invoke.method_index,
-                                    invoke.argument_registers.clone(),
-                                    env.frame,
-                                );
-                                match env.handler.invoke_resolved_intrinsic_from_frame(
-                                    &cached.resolved,
-                                    intrinsic,
-                                    &frame_invocation,
-                                ) {
-                                    Ok(Some(res)) => {
-                                        return jit_apply_invoke_result(
-                                            env,
-                                            packed_result,
-                                            pc,
-                                            Ok(res),
-                                        );
-                                    }
-                                    Ok(None) => {}
-                                    Err(err) => {
-                                        return jit_apply_invoke_result(
-                                            env,
-                                            packed_result,
-                                            pc,
-                                            Err(err),
-                                        );
-                                    }
-                                }
-                            } else if let (Some(compiled), Some(meta)) =
-                                (cached.compiled, cached.meta.as_ref())
+                            let compiled = cached.compiled;
+                            let meta = &cached.meta;
                             {
                                 if let Ok(mut callee_frame) = DexFrame::new_zeroed_from_registers(
                                     cached.first_param_reg,

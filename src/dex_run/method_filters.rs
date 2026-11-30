@@ -23,19 +23,6 @@ pub(in crate::dex_run) fn java_lang_object_virtual_method(method: &DexMethodId) 
         )
 }
 
-pub(in crate::dex_run) fn is_menu_inflater_inflate_method(method: &DexMethodId) -> bool {
-    method.name == "inflate" && method.proto.descriptor_is("(ILandroid/view/Menu;)V")
-}
-
-pub(in crate::dex_run) fn records_content_view_method(method: &DexMethodId) -> bool {
-    method.name == "setContentView"
-        && matches!(
-            method.proto.descriptor().as_str(),
-            "(Landroid/view/View;)V"
-                | "(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V"
-        )
-}
-
 pub(in crate::dex_run) fn view_group_should_delay_child_pressed_state_method(
     method: &DexMethodId,
 ) -> bool {
