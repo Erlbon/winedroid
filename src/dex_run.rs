@@ -681,6 +681,7 @@ impl DexProgram {
             #[cfg(all(feature = "jit", not(target_family = "wasm")))]
             {
                 let view = program.jit_heap_view.get();
+                heap.attach_jit_heap_view(view);
                 heap.instance_fields.attach_jit_heap_view(view);
                 heap.array_entries.attach_jit_heap_view(view);
             }
@@ -1758,7 +1759,7 @@ impl DexProgram {
         dex_file_index: usize,
         method_index: u32,
         declaring_class_descriptor: &str,
-    ) -> Result<Rc<CachedCodeItem>> {
+    ) -> Result<(usize, Rc<CachedCodeItem>)> {
         let mut id = self
             .method_id(dex_file_index, method_index)?
             .as_ref()
@@ -1767,7 +1768,7 @@ impl DexProgram {
         let resolved = self
             .resolve_exact_method(&id)?
             .ok_or_else(|| WinedroidError::new("inlined callee unresolved on deopt"))?;
-        self.code_item(&resolved)
+        Ok((resolved.dex_file_index, self.code_item(&resolved)?))
     }
 
     // cite: art interpreter.cc#Execute
@@ -1807,12 +1808,14 @@ impl DexProgram {
         handler: &mut DexRunInvocationHandler,
     ) -> Result<DexExecutionResult> {
         let saved_class_descriptor = handler.current_class_descriptor.clone();
+        let saved_dex_file_index = handler.current_dex_file_index;
         let result = (|| {
             let inner_idx = stack
                 .len()
                 .checked_sub(1)
                 .ok_or_else(|| WinedroidError::new("empty deopt stack"))?;
             let mut codes: Vec<Option<Rc<CachedCodeItem>>> = Vec::with_capacity(stack.len());
+            let mut frame_dex: Vec<usize> = Vec::with_capacity(stack.len());
             let mut class_descriptors: Vec<Rc<str>> = Vec::with_capacity(stack.len());
             for (idx, frame) in stack.iter().enumerate() {
                 let class_descriptor = match frame.declaring_class_descriptor.as_ref() {
@@ -1826,15 +1829,19 @@ impl DexProgram {
                         ))
                     }
                 };
-                codes.push(if idx == 0 {
-                    None
+                if idx == 0 {
+                    codes.push(None);
+                    frame_dex.push(dex_file_index);
                 } else {
-                    Some(self.code_for_inlined_method(
-                        dex_file_index,
+                    let caller_dex = frame_dex[idx - 1];
+                    let (callee_dex, callee_code) = self.code_for_inlined_method(
+                        caller_dex,
                         frame.method_index,
                         &class_descriptor,
-                    )?)
-                });
+                    )?;
+                    codes.push(Some(callee_code));
+                    frame_dex.push(callee_dex);
+                }
                 class_descriptors.push(class_descriptor);
             }
             let code_at = |idx: usize| -> &DexCodeItem {
@@ -1845,10 +1852,11 @@ impl DexProgram {
 
             let inner = &stack[inner_idx];
             handler.current_class_descriptor = Some(Rc::clone(&class_descriptors[inner_idx]));
+            handler.current_dex_file_index = frame_dex[inner_idx];
             let mut result = match innermost_result {
                 Some(invocation_result) => dex_interpreter::complete_invocation_from_pc(
                     code_at(inner_idx),
-                    dex_file_index,
+                    frame_dex[inner_idx],
                     Self::frame_window(flat, inner)?,
                     inner.dex_pc,
                     invocation_result,
@@ -1856,7 +1864,7 @@ impl DexProgram {
                 )?,
                 None => dex_interpreter::interpret_code_from_pc(
                     code_at(inner_idx),
-                    dex_file_index,
+                    frame_dex[inner_idx],
                     Self::frame_window(flat, inner)?,
                     inner.dex_pc,
                     handler,
@@ -1864,9 +1872,10 @@ impl DexProgram {
             };
             for idx in (0..inner_idx).rev() {
                 handler.current_class_descriptor = Some(Rc::clone(&class_descriptors[idx]));
+                handler.current_dex_file_index = frame_dex[idx];
                 result = dex_interpreter::complete_invocation_from_pc(
                     code_at(idx),
-                    dex_file_index,
+                    frame_dex[idx],
                     Self::frame_window(flat, &stack[idx])?,
                     stack[idx].dex_pc,
                     Self::exec_to_invocation(result),
@@ -1876,6 +1885,7 @@ impl DexProgram {
             Ok(result)
         })();
         handler.current_class_descriptor = saved_class_descriptor;
+        handler.current_dex_file_index = saved_dex_file_index;
         result
     }
 
@@ -1930,17 +1940,31 @@ impl DexProgram {
         if ready.is_empty() {
             return;
         }
-        let caches = self.caches.borrow();
-        for ((dex_file_index, code_offset), result) in ready {
-            let key = CodeItemKey {
-                dex_file_index,
-                code_offset,
-            };
-            let Some(code) = caches.code_items.get(&key) else {
-                continue;
-            };
+        let ready_items: Vec<(
+            usize,
+            Rc<CachedCodeItem>,
+            Option<(crate::jit::CompiledObjectFn, Rc<crate::jit::CompiledMeta>)>,
+        )> = {
+            let caches = self.caches.borrow();
+            ready
+                .into_iter()
+                .filter_map(|((dex_file_index, code_offset), result)| {
+                    let key = CodeItemKey {
+                        dex_file_index,
+                        code_offset,
+                    };
+                    caches
+                        .code_items
+                        .get(&key)
+                        .cloned()
+                        .map(|code| (dex_file_index, code, result))
+                })
+                .collect()
+        };
+        for (dex_file_index, code, result) in ready_items {
             match result {
                 Some((compiled, meta)) => {
+                    pre_seed_invoke_caches_from_profile(self, dex_file_index, &meta);
                     *code.jit_obj.borrow_mut() = Some((compiled, meta));
                     code.jit_state.set(JIT_STATE_COMPILED_OBJ);
                 }
@@ -2167,6 +2191,8 @@ impl DexProgram {
             filled_new_array: jit_rt_filled_new_array,
             fill_array_data: jit_rt_fill_array_data,
             values_eq: jit_rt_values_eq,
+            enum_ordinal: jit_rt_enum_ordinal,
+            enum_compare_to: jit_rt_enum_compare_to,
             invoke: jit_rt_invoke,
             move_result: jit_rt_move_result,
             return_int: jit_rt_return_int,
@@ -2508,33 +2534,49 @@ impl DexProgram {
                 Some(DexInvocationResult::Parked(mut execution)) => {
                     match meta.deopt.get(&stop_pc).filter(|s| s.len() > 1) {
                         Some(stack) => {
-                            for idx in (0..stack.len()).rev() {
+                            let mut frame_dex_and_codes: Vec<(
+                                usize,
+                                String,
+                                Option<Rc<CachedCodeItem>>,
+                            )> = Vec::with_capacity(stack.len());
+                            for (idx, frame_info) in stack.iter().enumerate() {
                                 let frame_class_descriptor =
-                                    match stack[idx].declaring_class_descriptor.as_deref() {
+                                    match frame_info.declaring_class_descriptor.as_deref() {
                                         Some(descriptor) => descriptor.to_owned(),
                                         None if idx == 0 => resolved.class_descriptor.clone(),
                                         None => return Some(Err(WinedroidError::new(
                                             "parked deopt frame has no declaring class metadata",
                                         ))),
                                     };
-                                let resolved_code = if idx == 0 {
-                                    None
-                                } else {
-                                    match self.code_for_inlined_method(
+                                if idx == 0 {
+                                    frame_dex_and_codes.push((
                                         resolved.dex_file_index,
-                                        stack[idx].method_index,
+                                        frame_class_descriptor,
+                                        None,
+                                    ));
+                                } else {
+                                    let caller_dex = frame_dex_and_codes[idx - 1].0;
+                                    match self.code_for_inlined_method(
+                                        caller_dex,
+                                        frame_info.method_index,
                                         &frame_class_descriptor,
                                     ) {
-                                        Ok(code) => Some(code),
+                                        Ok((callee_dex, callee_code)) => frame_dex_and_codes.push(
+                                            (callee_dex, frame_class_descriptor, Some(callee_code)),
+                                        ),
                                         Err(error) => return Some(Err(error)),
                                     }
-                                };
+                                }
+                            }
+                            for idx in (0..stack.len()).rev() {
+                                let (frame_dex, ref frame_class_descriptor, ref resolved_code) =
+                                    frame_dex_and_codes[idx];
                                 let frame_code: &DexCodeItem =
                                     resolved_code.as_deref().map_or(code, |cached| &cached.code);
                                 dex_interpreter::park_caller_from_registers(
                                     &mut execution,
-                                    resolved.dex_file_index,
-                                    Some(&frame_class_descriptor),
+                                    frame_dex,
+                                    Some(frame_class_descriptor),
                                     frame_code,
                                     match Self::frame_window(frame, &stack[idx]) {
                                         Ok(registers) => registers,
@@ -4230,13 +4272,17 @@ impl DexRunInvocationHandler<'_> {
                 if let (Some(cache_receiver), Some(resolved)) =
                     (object_receiver_dispatch_descriptor(invocation), &resolved)
                 {
-                    self.program
-                        .caches
-                        .borrow_mut()
+                    let mut caches = self.program.caches.borrow_mut();
+                    caches
                         .virtual_resolved_methods
                         .entry(method_key)
                         .or_default()
                         .insert(cache_receiver.to_owned(), resolved.clone());
+                    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+                    caches.profile.add_invoke_info(
+                        (self.current_dex_file_index, invocation.method_index, 0),
+                        cache_receiver,
+                    );
                 }
                 resolved
             }
@@ -4261,13 +4307,17 @@ impl DexRunInvocationHandler<'_> {
             .resolve_interface_method_in_class_hierarchy(receiver_descriptor, method)?
         {
             if let Some(cache_receiver) = object_receiver_dispatch_descriptor(invocation) {
-                self.program
-                    .caches
-                    .borrow_mut()
+                let mut caches = self.program.caches.borrow_mut();
+                caches
                     .virtual_resolved_methods
                     .entry(method_key)
                     .or_default()
                     .insert(cache_receiver.to_owned(), resolved.clone());
+                #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+                caches.profile.add_invoke_info(
+                    (self.current_dex_file_index, invocation.method_index, 0),
+                    cache_receiver,
+                );
             }
             let result = self.program.execute_method(
                 None,
@@ -4536,6 +4586,11 @@ fn cache_resolved_frame_code_method(
                     .entry(method_key)
                     .or_default()
                     .insert(receiver_descriptor.to_owned());
+                #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+                caches.profile.add_invoke_info(
+                    ((method_key >> 32) as usize, method_key as u32, 0),
+                    receiver_descriptor,
+                );
             }
         }
     }
@@ -5012,7 +5067,8 @@ impl DexInvocationHandler for DexRunInvocationHandler<'_> {
             .borrow()
             .instance_fields
             .object_field_tag_word_if_layout(object_id, ic_layout, ic_slot)?;
-        ((FIELD_TAG_NULL..=FIELD_TAG_FLOAT).contains(&tag) || tag == FIELD_TAG_OBJECT)
+        (FIELD_TAG_NULL..=FIELD_TAG_OBJECT)
+            .contains(&tag)
             .then_some((tag, word))
     }
 
@@ -5045,7 +5101,8 @@ impl DexInvocationHandler for DexRunInvocationHandler<'_> {
         let runtime = self.program.runtime.heap.borrow();
         let entry = runtime.array_entries.get_by_id(object_id)?;
         let (tag, word) = entry.get_tag_word(idx)?;
-        ((FIELD_TAG_NULL..=FIELD_TAG_FLOAT).contains(&tag) || tag == FIELD_TAG_OBJECT)
+        (FIELD_TAG_NULL..=FIELD_TAG_OBJECT)
+            .contains(&tag)
             .then_some((tag, word))
     }
 
@@ -5065,6 +5122,9 @@ impl DexInvocationHandler for DexRunInvocationHandler<'_> {
                 .array_entries
                 .set_object_id_by_id(object_id, idx, word),
             FIELD_TAG_NULL => runtime.array_entries.set_null_by_id(object_id, idx),
+            FIELD_TAG_STRING | FIELD_TAG_REFERENCE => runtime
+                .array_entries
+                .set_unboxed_tag_word_by_id(object_id, idx, tag, word),
             _ => false,
         }
     }

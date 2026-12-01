@@ -87,6 +87,10 @@ pub enum JitIntIntrinsic1 {
     BitCount,
     Clz,
     Ctz,
+    Signum,
+    HighestOneBit,
+    LowestOneBit,
+    BoolHashCode,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,6 +99,7 @@ pub enum JitIntIntrinsic2 {
     Rotr,
     Min,
     Max,
+    Compare,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,6 +107,30 @@ pub enum JitLongToIntIntrinsic {
     Ctz,
     Clz,
     BitCount,
+    HashCode,
+    Signum,
+    DoubleIsNaN,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JitFloatToIntIntrinsic {
+    ToIntBits,
+    IsNaN,
+    IsInfinite,
+    Round,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JitFloatUnOp {
+    Abs,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JitDoubleUnOp {
+    Floor,
+    Ceil,
+    Sqrt,
+    ToLongBits,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -969,6 +998,9 @@ pub struct ObjectMethodAbi {
         extern "C" fn(env: *mut std::ffi::c_void, pc: u32, packed_result: u32) -> i32,
     pub fill_array_data: extern "C" fn(env: *mut std::ffi::c_void, array: u32, pc: u32) -> i32,
     pub values_eq: extern "C" fn(env: *mut std::ffi::c_void, a: u32, b: u32, pc: u32) -> i32,
+    pub enum_ordinal: extern "C" fn(env: *mut std::ffi::c_void, obj: u32, pc: u32) -> i64,
+    pub enum_compare_to:
+        extern "C" fn(env: *mut std::ffi::c_void, dst: u32, a: u32, b: u32, pc: u32) -> i32,
     pub invoke: extern "C" fn(env: *mut std::ffi::c_void, site: u32, packed_result: u32) -> i32,
     pub move_result: extern "C" fn(env: *mut std::ffi::c_void, dst: u32, wide: u32, pc: u32) -> i32,
     pub return_int: extern "C" fn(env: *mut std::ffi::c_void, src: u32, pc: u32) -> i32,
@@ -1045,7 +1077,9 @@ const ABI_SYM_DREM: u32 = 35;
 const ABI_SYM_FILLED_NEW_ARRAY: u32 = 36;
 const ABI_SYM_FILL_ARRAY_DATA: u32 = 37;
 const ABI_SYM_VALUES_EQ: u32 = 38;
-const ABI_SYM_COUNT: usize = 39;
+const ABI_SYM_ENUM_ORDINAL: u32 = 39;
+const ABI_SYM_ENUM_COMPARE_TO: u32 = 40;
+const ABI_SYM_COUNT: usize = 41;
 
 impl ObjectMethodAbi {
     fn symbol_table(&self, direct_invoke: *const u8) -> [*const u8; ABI_SYM_COUNT] {
@@ -1089,6 +1123,8 @@ impl ObjectMethodAbi {
             self.filled_new_array as *const u8,
             self.fill_array_data as *const u8,
             self.values_eq as *const u8,
+            self.enum_ordinal as *const u8,
+            self.enum_compare_to as *const u8,
         ]
     }
 }
@@ -1483,6 +1519,42 @@ pub enum ObjectOp {
         kind: JitConvKind,
         pc: u32,
     },
+    FloatToIntIntrinsic {
+        dst: u16,
+        src: u16,
+        kind: JitFloatToIntIntrinsic,
+        pc: u32,
+    },
+    FloatUnOp {
+        dst: u16,
+        src: u16,
+        kind: JitFloatUnOp,
+        pc: u32,
+    },
+    DoubleUnOp {
+        dst: u16,
+        src: u16,
+        kind: JitDoubleUnOp,
+        pc: u32,
+    },
+    LongCmpIntrinsic {
+        dst: u16,
+        a: u16,
+        b: u16,
+        unsigned: bool,
+        pc: u32,
+    },
+    EnumOrdinal {
+        dst: u16,
+        obj: u16,
+        pc: u32,
+    },
+    EnumCompareTo {
+        dst: u16,
+        a: u16,
+        b: u16,
+        pc: u32,
+    },
     Switch {
         reg: u16,
         cases: Vec<(i32, usize)>,
@@ -1498,6 +1570,8 @@ pub enum JitFloatOp {
     Mul,
     Div,
     Rem,
+    Min,
+    Max,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1781,18 +1855,33 @@ fn object_int_stable_registers(
                     note(*b);
                     note(b.saturating_add(1));
                 }
-                ObjectOp::DoubleNeg { dst, src, .. } => {
+                ObjectOp::DoubleNeg { dst, src, .. } | ObjectOp::DoubleUnOp { dst, src, .. } => {
                     note(*dst);
                     note(dst.saturating_add(1));
                     note(*src);
                     note(src.saturating_add(1));
                 }
-                ObjectOp::CmpDouble { dst, a, b, .. } => {
+                ObjectOp::CmpDouble { dst, a, b, .. }
+                | ObjectOp::LongCmpIntrinsic { dst, a, b, .. } => {
                     note(*dst);
                     note(*a);
                     note(a.saturating_add(1));
                     note(*b);
                     note(b.saturating_add(1));
+                }
+                ObjectOp::FloatToIntIntrinsic { dst, src, .. }
+                | ObjectOp::FloatUnOp { dst, src, .. } => {
+                    note(*dst);
+                    note(*src);
+                }
+                ObjectOp::EnumOrdinal { dst, obj, .. } => {
+                    note(*dst);
+                    note(*obj);
+                }
+                ObjectOp::EnumCompareTo { dst, a, b, .. } => {
+                    note(*dst);
+                    note(*a);
+                    note(*b);
                 }
                 ObjectOp::SputField { val, wide, .. } => {
                     note(*val);
@@ -1890,9 +1979,13 @@ fn object_int_stable_registers(
             | ObjectOp::CmpFloat { dst, .. }
             | ObjectOp::CmpDouble { dst, .. }
             | ObjectOp::CmpLong { dst, .. }
+            | ObjectOp::LongCmpIntrinsic { dst, .. }
             | ObjectOp::LongToInt { dst, .. }
             | ObjectOp::LongToIntIntrinsic { dst, .. }
-            | ObjectOp::FloatBits { dst, .. } => int_use[*dst as usize] = true,
+            | ObjectOp::FloatBits { dst, .. }
+            | ObjectOp::FloatToIntIntrinsic { dst, .. }
+            | ObjectOp::EnumOrdinal { dst, .. }
+            | ObjectOp::EnumCompareTo { dst, .. } => int_use[*dst as usize] = true,
             ObjectOp::BinOp { dst, a, b, .. }
             | ObjectOp::IntDivRem { dst, a, b, .. }
             | ObjectOp::IntIntrinsic2 { dst, a, b, .. } => {
@@ -2016,11 +2109,20 @@ fn object_int_stable_registers(
             ObjectOp::CheckCast { reg, .. } | ObjectOp::CheckNonNull { reg, .. } => {
                 disqualified[*reg as usize] = true;
             }
-            ObjectOp::CmpLong { a, b, .. } | ObjectOp::CmpDouble { a, b, .. } => {
+            ObjectOp::CmpLong { a, b, .. }
+            | ObjectOp::CmpDouble { a, b, .. }
+            | ObjectOp::LongCmpIntrinsic { a, b, .. } => {
                 disqualified[*a as usize] = true;
                 disqualified[a.saturating_add(1) as usize] = true;
                 disqualified[*b as usize] = true;
                 disqualified[b.saturating_add(1) as usize] = true;
+            }
+            ObjectOp::EnumOrdinal { obj, .. } => {
+                disqualified[*obj as usize] = true;
+            }
+            ObjectOp::EnumCompareTo { a, b, .. } => {
+                disqualified[*a as usize] = true;
+                disqualified[*b as usize] = true;
             }
             ObjectOp::IputField { val, obj, .. } => {
                 disqualified[*val as usize] = true;
@@ -2070,7 +2172,8 @@ fn object_int_stable_registers(
             }
             ObjectOp::LongShift { dst, src, .. }
             | ObjectOp::LongUnOp { dst, src, .. }
-            | ObjectOp::DoubleNeg { dst, src, .. } => {
+            | ObjectOp::DoubleNeg { dst, src, .. }
+            | ObjectOp::DoubleUnOp { dst, src, .. } => {
                 disqualified[*dst as usize] = true;
                 disqualified[dst.saturating_add(1) as usize] = true;
                 disqualified[*src as usize] = true;
@@ -2084,7 +2187,13 @@ fn object_int_stable_registers(
                 disqualified[*src as usize] = true;
                 disqualified[src.saturating_add(1) as usize] = true;
             }
-            ObjectOp::FloatBits { src, .. } => disqualified[*src as usize] = true,
+            ObjectOp::FloatBits { src, .. } | ObjectOp::FloatToIntIntrinsic { src, .. } => {
+                disqualified[*src as usize] = true;
+            }
+            ObjectOp::FloatUnOp { dst, src, .. } => {
+                disqualified[*dst as usize] = true;
+                disqualified[*src as usize] = true;
+            }
             ObjectOp::BitsToFloat { dst, .. } => disqualified[*dst as usize] = true,
             ObjectOp::FloatBinOp { dst, a, b, .. } => {
                 disqualified[*dst as usize] = true;
@@ -2260,10 +2369,21 @@ fn object_long_stable_registers(
             ObjectOp::CheckCast { reg, .. } | ObjectOp::CheckNonNull { reg, .. } => {
                 note_non_long(&mut has_non_long_touch, *reg);
             }
-            ObjectOp::CmpLong { dst, a, b, .. } | ObjectOp::CmpDouble { dst, a, b, .. } => {
+            ObjectOp::CmpLong { dst, a, b, .. }
+            | ObjectOp::CmpDouble { dst, a, b, .. }
+            | ObjectOp::LongCmpIntrinsic { dst, a, b, .. } => {
                 note_non_long(&mut has_non_long_touch, *dst);
                 note_long(&mut is_long, *a);
                 note_long(&mut is_long, *b);
+            }
+            ObjectOp::EnumOrdinal { dst, obj, .. } => {
+                note_non_long(&mut has_non_long_touch, *dst);
+                note_non_long(&mut has_non_long_touch, *obj);
+            }
+            ObjectOp::EnumCompareTo { dst, a, b, .. } => {
+                note_non_long(&mut has_non_long_touch, *dst);
+                note_non_long(&mut has_non_long_touch, *a);
+                note_non_long(&mut has_non_long_touch, *b);
             }
             ObjectOp::IputField { val, obj, .. } | ObjectOp::IputInt { val, obj, .. } => {
                 note_non_long(&mut has_non_long_touch, *val);
@@ -2316,7 +2436,9 @@ fn object_long_stable_registers(
                 note_long(&mut is_long, *src);
                 note_non_long(&mut has_non_long_touch, *amount);
             }
-            ObjectOp::LongUnOp { dst, src, .. } | ObjectOp::DoubleNeg { dst, src, .. } => {
+            ObjectOp::LongUnOp { dst, src, .. }
+            | ObjectOp::DoubleNeg { dst, src, .. }
+            | ObjectOp::DoubleUnOp { dst, src, .. } => {
                 note_long(&mut is_long, *dst);
                 note_long(&mut is_long, *src);
             }
@@ -2329,7 +2451,9 @@ fn object_long_stable_registers(
                 note_non_long(&mut has_non_long_touch, *dst);
                 note_long(&mut is_long, *src);
             }
-            ObjectOp::FloatBits { dst, src, .. } => {
+            ObjectOp::FloatBits { dst, src, .. }
+            | ObjectOp::FloatToIntIntrinsic { dst, src, .. }
+            | ObjectOp::FloatUnOp { dst, src, .. } => {
                 note_non_long(&mut has_non_long_touch, *dst);
                 note_non_long(&mut has_non_long_touch, *src);
             }
@@ -2732,6 +2856,8 @@ struct ObjectFuncRefs {
     filled_new_array_ref: cranelift_codegen::ir::FuncRef,
     fill_array_data_ref: cranelift_codegen::ir::FuncRef,
     values_eq_ref: cranelift_codegen::ir::FuncRef,
+    enum_ordinal_ref: cranelift_codegen::ir::FuncRef,
+    enum_compare_to_ref: cranelift_codegen::ir::FuncRef,
     invoke_ref: cranelift_codegen::ir::FuncRef,
     move_result_ref: cranelift_codegen::ir::FuncRef,
     return_int_ref: cranelift_codegen::ir::FuncRef,
@@ -2840,6 +2966,8 @@ fn declare_object_user_helpers(
         filled_new_array_ref: imp(ABI_SYM_FILLED_NEW_ARRAY, &sig_p2_r),
         fill_array_data_ref: imp(ABI_SYM_FILL_ARRAY_DATA, &sig_p2_r),
         values_eq_ref: imp(ABI_SYM_VALUES_EQ, &sig_p3_r),
+        enum_ordinal_ref: imp(ABI_SYM_ENUM_ORDINAL, &sig_p2_rl),
+        enum_compare_to_ref: imp(ABI_SYM_ENUM_COMPARE_TO, &sig_p4_r),
         invoke_ref: imp(ABI_SYM_INVOKE, &sig_p2_r),
         move_result_ref: imp(ABI_SYM_MOVE_RESULT, &sig_p3_r),
         return_int_ref: imp(ABI_SYM_RETURN_INT, &sig_p2_r),
@@ -2947,7 +3075,9 @@ impl BlobCompiler {
 
     // cite: art quick_trampoline_entrypoints.cc#artQuickToInterpreterBridge
     fn compile_direct_invoke_stub(&mut self) -> Option<CompiledCodeBlob> {
-        use crate::vm_abi::{DIRECT_INVOKE_MAX_ARGS, INVOKE_CACHE_NOOP_VOID};
+        use crate::vm_abi::{
+            DIRECT_INVOKE_MAX_ARGS, INVOKE_CACHE_NOOP_VOID, INVOKE_CACHE_NULL_ASSERT,
+        };
         use cranelift_codegen::ir::condcodes::IntCC;
         use cranelift_codegen::ir::{ExtFuncData, ExternalName, Signature, UserExternalName};
         use cranelift_codegen::FinalizedRelocTarget;
@@ -3035,6 +3165,8 @@ impl BlobCompiler {
         let site_and_packed = fb.block_params(entry)[5];
 
         let b_ret_ok = fb.create_block();
+        let b_check_null_assert = fb.create_block();
+        let b_do_null_assert = fb.create_block();
         let b_check_direct = fb.create_block();
         let b_check_virt = fb.create_block();
         let b_virt = fb.create_block();
@@ -3079,7 +3211,46 @@ impl BlobCompiler {
             exp_layout,
             i64::from(INVOKE_CACHE_NOOP_VOID as i32),
         );
-        fb.ins().brif(is_noop, b_ret_ok, &[], b_check_direct, &[]);
+        fb.ins()
+            .brif(is_noop, b_ret_ok, &[], b_check_null_assert, &[]);
+
+        fb.switch_to_block(b_check_null_assert);
+        fb.seal_block(b_check_null_assert);
+        let is_null_assert = fb.ins().icmp_imm(
+            IntCC::Equal,
+            exp_layout,
+            i64::from(INVOKE_CACHE_NULL_ASSERT as i32),
+        );
+        fb.ins()
+            .brif(is_null_assert, b_do_null_assert, &[], b_check_direct, &[]);
+
+        fb.switch_to_block(b_do_null_assert);
+        fb.seal_block(b_do_null_assert);
+        let na_arg_idx_u16 = fb.ins().load(
+            types::I16,
+            MemFlags::trusted(),
+            t0_ptr,
+            std::mem::offset_of!(JitInvokeCacheTarget, first_param_reg) as i32,
+        );
+        let na_arg_idx = fb.ins().uextend(ptr, na_arg_idx_u16);
+        let na_reg_off = fb.ins().ishl_imm(na_arg_idx, 1);
+        let na_arg_regs_base = fb.ins().iadd_imm(
+            slot_ptr,
+            std::mem::offset_of!(JitInvokeCacheSlot, arg_regs) as i64,
+        );
+        let na_reg_ptr = fb.ins().iadd(na_arg_regs_base, na_reg_off);
+        let na_reg_u16 = fb
+            .ins()
+            .load(types::I16, MemFlags::trusted(), na_reg_ptr, 0);
+        let na_reg = fb.ins().uextend(ptr, na_reg_u16);
+        let na_tag_addr = fb.ins().iadd(tags_ptr, na_reg);
+        let na_tag = fb
+            .ins()
+            .load(types::I8, MemFlags::trusted(), na_tag_addr, 0);
+        let na_non_null =
+            fb.ins()
+                .icmp_imm(IntCC::UnsignedGreaterThanOrEqual, na_tag, REG_TAG_STRING);
+        fb.ins().brif(na_non_null, b_ret_ok, &[], slow_invoke, &[]);
 
         fb.switch_to_block(b_check_direct);
         fb.seal_block(b_check_direct);
@@ -3273,11 +3444,9 @@ impl BlobCompiler {
         let atag_addr = fb.ins().iadd(tags_ptr, arg_reg);
         let atag = fb.ins().load(types::I8, MemFlags::trusted(), atag_addr, 0);
         let shifted = fb.ins().iadd_imm(atag, -1);
-        let is_prim = fb
+        let arg_ok = fb
             .ins()
-            .icmp_imm(IntCC::UnsignedLessThanOrEqual, shifted, 3);
-        let is_aobj = fb.ins().icmp_imm(IntCC::Equal, atag, REG_TAG_OBJECT);
-        let arg_ok = fb.ins().bor(is_prim, is_aobj);
+            .icmp_imm(IntCC::UnsignedLessThanOrEqual, shifted, 6);
         fb.ins().brif(arg_ok, b_arg_store, &[], slow_invoke, &[]);
 
         fb.switch_to_block(b_arg_store);
@@ -3575,7 +3744,7 @@ impl Drop for BackgroundObjectCompiler {
 }
 
 const AOT_CACHE_MAGIC: &[u8; 4] = b"WJTA";
-const AOT_CACHE_VERSION: u32 = 8;
+const AOT_CACHE_VERSION: u32 = 10;
 
 fn aot_arch_tag() -> u32 {
     if cfg!(target_arch = "x86_64") {
@@ -3901,6 +4070,8 @@ struct ObjectHelperIds {
     filled_new_array_id: cranelift_module::FuncId,
     fill_array_data_id: cranelift_module::FuncId,
     values_eq_id: cranelift_module::FuncId,
+    enum_ordinal_id: cranelift_module::FuncId,
+    enum_compare_to_id: cranelift_module::FuncId,
     invoke_id: cranelift_module::FuncId,
     move_result_id: cranelift_module::FuncId,
     return_int_id: cranelift_module::FuncId,
@@ -3950,6 +4121,8 @@ fn init_object_module(abi: ObjectMethodAbi) -> Option<(JITModule, ObjectHelperId
     builder.symbol("rt_filled_new_array", abi.filled_new_array as *const u8);
     builder.symbol("rt_fill_array_data", abi.fill_array_data as *const u8);
     builder.symbol("rt_values_eq", abi.values_eq as *const u8);
+    builder.symbol("rt_enum_ordinal", abi.enum_ordinal as *const u8);
+    builder.symbol("rt_enum_compare_to", abi.enum_compare_to as *const u8);
     builder.symbol("rt_invoke", abi.invoke as *const u8);
     builder.symbol("rt_move_result", abi.move_result as *const u8);
     builder.symbol("rt_return_int", abi.return_int as *const u8);
@@ -4103,6 +4276,12 @@ fn init_object_module(abi: ObjectMethodAbi) -> Option<(JITModule, ObjectHelperId
         values_eq_id: module
             .declare_function("rt_values_eq", Linkage::Import, &sig_p3_r)
             .ok()?,
+        enum_ordinal_id: module
+            .declare_function("rt_enum_ordinal", Linkage::Import, &sig_p2_rl)
+            .ok()?,
+        enum_compare_to_id: module
+            .declare_function("rt_enum_compare_to", Linkage::Import, &sig_p4_r)
+            .ok()?,
         invoke_id: module
             .declare_function("rt_invoke", Linkage::Import, &sig_p2_r)
             .ok()?,
@@ -4217,6 +4396,9 @@ pub fn compile_object_method(
         fill_array_data_ref: module
             .declare_func_in_func(helper_ids.fill_array_data_id, &mut ctx.func),
         values_eq_ref: module.declare_func_in_func(helper_ids.values_eq_id, &mut ctx.func),
+        enum_ordinal_ref: module.declare_func_in_func(helper_ids.enum_ordinal_id, &mut ctx.func),
+        enum_compare_to_ref: module
+            .declare_func_in_func(helper_ids.enum_compare_to_id, &mut ctx.func),
         invoke_ref: module.declare_func_in_func(helper_ids.invoke_id, &mut ctx.func),
         move_result_ref: module.declare_func_in_func(helper_ids.move_result_id, &mut ctx.func),
         return_int_ref: module.declare_func_in_func(helper_ids.return_int_id, &mut ctx.func),
@@ -4367,6 +4549,8 @@ fn build_object_function_ir(
     let filled_new_array_ref = helpers.filled_new_array_ref;
     let fill_array_data_ref = helpers.fill_array_data_ref;
     let values_eq_ref = helpers.values_eq_ref;
+    let enum_ordinal_ref = helpers.enum_ordinal_ref;
+    let enum_compare_to_ref = helpers.enum_compare_to_ref;
     let invoke_ref = helpers.invoke_ref;
     let move_result_ref = helpers.move_result_ref;
     let return_int_ref = helpers.return_int_ref;
@@ -4783,6 +4967,12 @@ fn build_object_function_ir(
             | ObjectOp::CheckCast { pc, .. }
             | ObjectOp::CheckNonNull { pc, .. }
             | ObjectOp::CmpLong { pc, .. }
+            | ObjectOp::LongCmpIntrinsic { pc, .. }
+            | ObjectOp::FloatToIntIntrinsic { pc, .. }
+            | ObjectOp::FloatUnOp { pc, .. }
+            | ObjectOp::DoubleUnOp { pc, .. }
+            | ObjectOp::EnumOrdinal { pc, .. }
+            | ObjectOp::EnumCompareTo { pc, .. }
             | ObjectOp::IputField { pc, .. }
             | ObjectOp::IputInt { pc, .. }
             | ObjectOp::SgetInt { pc, .. }
@@ -5077,6 +5267,32 @@ fn build_object_function_ir(
                     JitIntIntrinsic1::BitCount => fb.ins().popcnt(val),
                     JitIntIntrinsic1::Clz => fb.ins().clz(val),
                     JitIntIntrinsic1::Ctz => fb.ins().ctz(val),
+                    // cite: libcore Integer.java#signum
+                    JitIntIntrinsic1::Signum => {
+                        let neg_v = fb.ins().ineg(val);
+                        let s = fb.ins().sshr_imm(val, 31);
+                        let p = fb.ins().ushr_imm(neg_v, 31);
+                        fb.ins().bor(s, p)
+                    }
+                    // cite: libcore Integer.java#highestOneBit
+                    JitIntIntrinsic1::HighestOneBit => {
+                        let clz = fb.ins().clz(val);
+                        let min_val = fb.ins().iconst(types::I32, i64::from(i32::MIN));
+                        let shifted = fb.ins().ushr(min_val, clz);
+                        fb.ins().band(val, shifted)
+                    }
+                    // cite: libcore Integer.java#lowestOneBit
+                    JitIntIntrinsic1::LowestOneBit => {
+                        let neg_v = fb.ins().ineg(val);
+                        fb.ins().band(val, neg_v)
+                    }
+                    // cite: libcore Boolean.java#hashCode
+                    JitIntIntrinsic1::BoolHashCode => {
+                        let nz = fb.ins().icmp_imm(IntCC::NotEqual, val, 0);
+                        let t = fb.ins().iconst(types::I32, 1231);
+                        let f = fb.ins().iconst(types::I32, 1237);
+                        fb.ins().select(nz, t, f)
+                    }
                 };
                 write_reg(&mut fb, *dst, out);
                 bb_obj_hdr.remove(dst);
@@ -5091,19 +5307,368 @@ fn build_object_function_ir(
                     JitIntIntrinsic2::Rotr => fb.ins().rotr(lhs, rhs),
                     JitIntIntrinsic2::Min => fb.ins().smin(lhs, rhs),
                     JitIntIntrinsic2::Max => fb.ins().smax(lhs, rhs),
+                    // cite: libcore Integer.java#compare
+                    JitIntIntrinsic2::Compare => {
+                        let gt = fb.ins().icmp(IntCC::SignedGreaterThan, lhs, rhs);
+                        let lt = fb.ins().icmp(IntCC::SignedLessThan, lhs, rhs);
+                        let gt_i = fb.ins().uextend(types::I32, gt);
+                        let lt_i = fb.ins().uextend(types::I32, lt);
+                        fb.ins().isub(gt_i, lt_i)
+                    }
                 };
                 write_reg(&mut fb, *dst, out);
                 bb_obj_hdr.remove(dst);
             }
             ObjectOp::LongToIntIntrinsic { dst, src, kind, .. } => {
                 let val = read_wide(&mut fb, *src, pc);
-                let out64 = match kind {
-                    JitLongToIntIntrinsic::Ctz => fb.ins().ctz(val),
-                    JitLongToIntIntrinsic::Clz => fb.ins().clz(val),
-                    JitLongToIntIntrinsic::BitCount => fb.ins().popcnt(val),
+                let out32 = match kind {
+                    JitLongToIntIntrinsic::Ctz => {
+                        let out64 = fb.ins().ctz(val);
+                        fb.ins().ireduce(types::I32, out64)
+                    }
+                    JitLongToIntIntrinsic::Clz => {
+                        let out64 = fb.ins().clz(val);
+                        fb.ins().ireduce(types::I32, out64)
+                    }
+                    JitLongToIntIntrinsic::BitCount => {
+                        let out64 = fb.ins().popcnt(val);
+                        fb.ins().ireduce(types::I32, out64)
+                    }
+                    // cite: libcore Long.java#hashCode
+                    JitLongToIntIntrinsic::HashCode => {
+                        let hi = fb.ins().ushr_imm(val, 32);
+                        let x = fb.ins().bxor(val, hi);
+                        fb.ins().ireduce(types::I32, x)
+                    }
+                    // cite: libcore Long.java#signum
+                    JitLongToIntIntrinsic::Signum => {
+                        let neg_v = fb.ins().ineg(val);
+                        let s = fb.ins().sshr_imm(val, 63);
+                        let p = fb.ins().ushr_imm(neg_v, 63);
+                        let r = fb.ins().bor(s, p);
+                        fb.ins().ireduce(types::I32, r)
+                    }
+                    // cite: libcore Double.java#isNaN
+                    JitLongToIntIntrinsic::DoubleIsNaN => {
+                        let abs_mask = fb.ins().iconst(types::I64, 0x7fff_ffff_ffff_ffffu64 as i64);
+                        let abs_bits = fb.ins().band(val, abs_mask);
+                        let inf_bits = fb.ins().iconst(types::I64, 0x7ff0_0000_0000_0000u64 as i64);
+                        let nan = fb
+                            .ins()
+                            .icmp(IntCC::UnsignedGreaterThan, abs_bits, inf_bits);
+                        fb.ins().uextend(types::I32, nan)
+                    }
                 };
-                let out32 = fb.ins().ireduce(types::I32, out64);
                 write_reg(&mut fb, *dst, out32);
+                bb_obj_hdr.remove(dst);
+            }
+            ObjectOp::LongCmpIntrinsic {
+                dst,
+                a,
+                b,
+                unsigned,
+                ..
+            } => {
+                // cite: libcore Long.java#compare, compareUnsigned
+                let lhs = read_wide(&mut fb, *a, pc);
+                let rhs = read_wide(&mut fb, *b, pc);
+                let (gt_cc, lt_cc) = if *unsigned {
+                    (IntCC::UnsignedGreaterThan, IntCC::UnsignedLessThan)
+                } else {
+                    (IntCC::SignedGreaterThan, IntCC::SignedLessThan)
+                };
+                let gt = fb.ins().icmp(gt_cc, lhs, rhs);
+                let lt = fb.ins().icmp(lt_cc, lhs, rhs);
+                let gt_i = fb.ins().uextend(types::I32, gt);
+                let lt_i = fb.ins().uextend(types::I32, lt);
+                let out = fb.ins().isub(gt_i, lt_i);
+                write_reg(&mut fb, *dst, out);
+                bb_obj_hdr.remove(dst);
+            }
+            ObjectOp::FloatToIntIntrinsic { dst, src, kind, .. } => {
+                let bits = read_float_bits(&mut fb, *src, pc);
+                let out = match kind {
+                    // cite: libcore Float.java#floatToIntBits, hashCode
+                    JitFloatToIntIntrinsic::ToIntBits => {
+                        let abs_bits = fb.ins().band_imm(bits, 0x7fff_ffff);
+                        let nan =
+                            fb.ins()
+                                .icmp_imm(IntCC::UnsignedGreaterThan, abs_bits, 0x7f80_0000);
+                        let canon = fb.ins().iconst(types::I32, 0x7fc0_0000);
+                        fb.ins().select(nan, canon, bits)
+                    }
+                    // cite: libcore Float.java#isNaN
+                    JitFloatToIntIntrinsic::IsNaN => {
+                        let abs_bits = fb.ins().band_imm(bits, 0x7fff_ffff);
+                        let nan =
+                            fb.ins()
+                                .icmp_imm(IntCC::UnsignedGreaterThan, abs_bits, 0x7f80_0000);
+                        fb.ins().uextend(types::I32, nan)
+                    }
+                    // cite: libcore Float.java#isInfinite
+                    JitFloatToIntIntrinsic::IsInfinite => {
+                        let abs_bits = fb.ins().band_imm(bits, 0x7fff_ffff);
+                        let inf = fb.ins().icmp_imm(IntCC::Equal, abs_bits, 0x7f80_0000);
+                        fb.ins().uextend(types::I32, inf)
+                    }
+                    // cite: libcore Math.java#round
+                    JitFloatToIntIntrinsic::Round => {
+                        let f = fb.ins().bitcast(types::F32, MemFlags::new(), bits);
+                        let half = fb.ins().f32const(0.5);
+                        let shifted = fb.ins().fadd(f, half);
+                        let floored = fb.ins().floor(shifted);
+                        fb.ins().fcvt_to_sint_sat(types::I32, floored)
+                    }
+                };
+                write_reg(&mut fb, *dst, out);
+                bb_obj_hdr.remove(dst);
+            }
+            ObjectOp::FloatUnOp { dst, src, kind, .. } => {
+                let bits = read_float_bits(&mut fb, *src, pc);
+                let out = match kind {
+                    // cite: libcore Math.java#abs
+                    JitFloatUnOp::Abs => fb.ins().band_imm(bits, 0x7fff_ffff),
+                };
+                write_float_bits(&mut fb, *dst, out);
+                bb_obj_hdr.remove(dst);
+            }
+            ObjectOp::DoubleUnOp { dst, src, kind, .. } => {
+                let bits = read_wide(&mut fb, *src, pc);
+                let out = match kind {
+                    // cite: libcore Math.java#floor
+                    JitDoubleUnOp::Floor => {
+                        let d = fb.ins().bitcast(types::F64, MemFlags::new(), bits);
+                        let r = fb.ins().floor(d);
+                        fb.ins().bitcast(types::I64, MemFlags::new(), r)
+                    }
+                    // cite: libcore Math.java#ceil
+                    JitDoubleUnOp::Ceil => {
+                        let d = fb.ins().bitcast(types::F64, MemFlags::new(), bits);
+                        let r = fb.ins().ceil(d);
+                        fb.ins().bitcast(types::I64, MemFlags::new(), r)
+                    }
+                    // cite: libcore Math.java#sqrt
+                    JitDoubleUnOp::Sqrt => {
+                        let d = fb.ins().bitcast(types::F64, MemFlags::new(), bits);
+                        let r = fb.ins().sqrt(d);
+                        fb.ins().bitcast(types::I64, MemFlags::new(), r)
+                    }
+                    // cite: libcore Double.java#doubleToLongBits
+                    JitDoubleUnOp::ToLongBits => {
+                        let abs_mask = fb.ins().iconst(types::I64, 0x7fff_ffff_ffff_ffffu64 as i64);
+                        let abs_bits = fb.ins().band(bits, abs_mask);
+                        let inf_bits = fb.ins().iconst(types::I64, 0x7ff0_0000_0000_0000u64 as i64);
+                        let nan = fb
+                            .ins()
+                            .icmp(IntCC::UnsignedGreaterThan, abs_bits, inf_bits);
+                        let canon = fb.ins().iconst(types::I64, 0x7ff8_0000_0000_0000u64 as i64);
+                        fb.ins().select(nan, canon, bits)
+                    }
+                };
+                write_wide(&mut fb, *dst, out);
+                bb_obj_hdr.remove(dst);
+                bb_obj_hdr.remove(&dst.saturating_add(1));
+            }
+            // cite: libcore Enum.java#ordinal
+            ObjectOp::EnumOrdinal { dst, obj, .. } => {
+                if let (Some((tags_ptr, words_ptr)), Some((heap_ptr, _))) = (frame_ptrs, heap_ptrs)
+                {
+                    let obj_tag =
+                        fb.ins()
+                            .load(types::I8, MemFlags::trusted(), tags_ptr, i32::from(*obj));
+                    let obj_id =
+                        fb.ins()
+                            .load(ptr, MemFlags::trusted(), words_ptr, i32::from(*obj) * 8);
+                    let ords_ptr = fb.ins().load(
+                        ptr,
+                        MemFlags::trusted(),
+                        heap_ptr,
+                        std::mem::offset_of!(JitHeapView, enum_ordinals_ptr) as i32,
+                    );
+                    let ords_len = fb.ins().load(
+                        ptr,
+                        MemFlags::trusted(),
+                        heap_ptr,
+                        std::mem::offset_of!(JitHeapView, enum_ordinals_len) as i32,
+                    );
+                    let is_obj = fb.ins().icmp_imm(IntCC::Equal, obj_tag, REG_TAG_OBJECT);
+                    let in_ords = fb.ins().icmp(IntCC::UnsignedLessThan, obj_id, ords_len);
+                    let pre_ok = fb.ins().band(is_obj, in_ords);
+                    let b_load = fb.create_block();
+                    let b_slow = fb.create_block();
+                    fb.set_cold_block(b_slow);
+                    let b_done = fb.create_block();
+                    let result_val = fb.append_block_param(b_done, types::I32);
+                    fb.ins().brif(pre_ok, b_load, &[], b_slow, &[]);
+
+                    fb.switch_to_block(b_load);
+                    fb.seal_block(b_load);
+                    let ord_off = fb.ins().ishl_imm(obj_id, 2);
+                    let ord_addr = fb.ins().iadd(ords_ptr, ord_off);
+                    let ord = fb.ins().load(types::I32, MemFlags::trusted(), ord_addr, 0);
+                    let ord_ok = fb.ins().icmp_imm(IntCC::SignedGreaterThanOrEqual, ord, 0);
+                    fb.ins().brif(ord_ok, b_done, &[ord.into()], b_slow, &[]);
+
+                    fb.switch_to_block(b_slow);
+                    fb.seal_block(b_slow);
+                    guard_direct_slow(&mut fb);
+                    let o = reg(&mut fb, *obj);
+                    let pcv = fb.ins().iconst(types::I32, i64::from(pc));
+                    let call = fb.ins().call(enum_ordinal_ref, &[env, o, pcv]);
+                    let res64 = fb.inst_results(call)[0];
+                    let err = fb.ins().icmp_imm(IntCC::SignedLessThan, res64, 0);
+                    let b_bail = fb.create_block();
+                    fb.set_cold_block(b_bail);
+                    let b_slow_ok = fb.create_block();
+                    fb.ins().brif(err, b_bail, &[], b_slow_ok, &[]);
+
+                    fb.switch_to_block(b_bail);
+                    fb.seal_block(b_bail);
+                    emit_bail_jump(&mut fb, pc);
+
+                    fb.switch_to_block(b_slow_ok);
+                    fb.seal_block(b_slow_ok);
+                    let slow_ord = fb.ins().ireduce(types::I32, res64);
+                    fb.ins().jump(b_done, &[slow_ord.into()]);
+
+                    fb.switch_to_block(b_done);
+                    fb.seal_block(b_done);
+                    write_reg(&mut fb, *dst, result_val);
+                } else {
+                    let o = reg(&mut fb, *obj);
+                    let pcv = fb.ins().iconst(types::I32, i64::from(pc));
+                    let call = fb.ins().call(enum_ordinal_ref, &[env, o, pcv]);
+                    let res64 = fb.inst_results(call)[0];
+                    let err = fb.ins().icmp_imm(IntCC::SignedLessThan, res64, 0);
+                    let b_bail = fb.create_block();
+                    fb.set_cold_block(b_bail);
+                    let b_ok = fb.create_block();
+                    fb.ins().brif(err, b_bail, &[], b_ok, &[]);
+                    fb.switch_to_block(b_bail);
+                    fb.seal_block(b_bail);
+                    emit_bail_jump(&mut fb, pc);
+                    fb.switch_to_block(b_ok);
+                    fb.seal_block(b_ok);
+                    let ord = fb.ins().ireduce(types::I32, res64);
+                    write_reg(&mut fb, *dst, ord);
+                }
+                bb_obj_hdr.remove(dst);
+            }
+            // cite: libcore Enum.java#compareTo
+            ObjectOp::EnumCompareTo { dst, a, b, .. } => {
+                if let (Some((tags_ptr, words_ptr)), Some((heap_ptr, _))) = (frame_ptrs, heap_ptrs)
+                {
+                    let a_tag =
+                        fb.ins()
+                            .load(types::I8, MemFlags::trusted(), tags_ptr, i32::from(*a));
+                    let b_tag =
+                        fb.ins()
+                            .load(types::I8, MemFlags::trusted(), tags_ptr, i32::from(*b));
+                    let a_id =
+                        fb.ins()
+                            .load(ptr, MemFlags::trusted(), words_ptr, i32::from(*a) * 8);
+                    let b_id =
+                        fb.ins()
+                            .load(ptr, MemFlags::trusted(), words_ptr, i32::from(*b) * 8);
+                    let (objects_ptr, objects_len) =
+                        load_objects_view(&mut fb, heap_ptr, &mut bb_objects_view);
+                    let ords_ptr = fb.ins().load(
+                        ptr,
+                        MemFlags::trusted(),
+                        heap_ptr,
+                        std::mem::offset_of!(JitHeapView, enum_ordinals_ptr) as i32,
+                    );
+                    let ords_len = fb.ins().load(
+                        ptr,
+                        MemFlags::trusted(),
+                        heap_ptr,
+                        std::mem::offset_of!(JitHeapView, enum_ordinals_len) as i32,
+                    );
+                    let a_obj = fb.ins().icmp_imm(IntCC::Equal, a_tag, REG_TAG_OBJECT);
+                    let b_obj = fb.ins().icmp_imm(IntCC::Equal, b_tag, REG_TAG_OBJECT);
+                    let a_in_obj = fb.ins().icmp(IntCC::UnsignedLessThan, a_id, objects_len);
+                    let b_in_obj = fb.ins().icmp(IntCC::UnsignedLessThan, b_id, objects_len);
+                    let a_in_ord = fb.ins().icmp(IntCC::UnsignedLessThan, a_id, ords_len);
+                    let b_in_ord = fb.ins().icmp(IntCC::UnsignedLessThan, b_id, ords_len);
+                    let p0 = fb.ins().band(a_obj, b_obj);
+                    let p1 = fb.ins().band(a_in_obj, b_in_obj);
+                    let p2 = fb.ins().band(a_in_ord, b_in_ord);
+                    let p01 = fb.ins().band(p0, p1);
+                    let pre_ok = fb.ins().band(p01, p2);
+                    let b_check = fb.create_block();
+                    let b_slow = fb.create_block();
+                    fb.set_cold_block(b_slow);
+                    let b_done = fb.create_block();
+                    fb.ins().brif(pre_ok, b_check, &[], b_slow, &[]);
+
+                    fb.switch_to_block(b_check);
+                    fb.seal_block(b_check);
+                    let a_hoff = fb
+                        .ins()
+                        .imul_imm(a_id, std::mem::size_of::<JitObjectHeader>() as i64);
+                    let a_hptr = fb.ins().iadd(objects_ptr, a_hoff);
+                    let a_layout = fb.ins().load(
+                        types::I32,
+                        MemFlags::trusted(),
+                        a_hptr,
+                        std::mem::offset_of!(JitObjectHeader, layout) as i32,
+                    );
+                    let b_hoff = fb
+                        .ins()
+                        .imul_imm(b_id, std::mem::size_of::<JitObjectHeader>() as i64);
+                    let b_hptr = fb.ins().iadd(objects_ptr, b_hoff);
+                    let b_layout = fb.ins().load(
+                        types::I32,
+                        MemFlags::trusted(),
+                        b_hptr,
+                        std::mem::offset_of!(JitObjectHeader, layout) as i32,
+                    );
+                    let a_ooff = fb.ins().ishl_imm(a_id, 2);
+                    let a_oaddr = fb.ins().iadd(ords_ptr, a_ooff);
+                    let a_ord = fb.ins().load(types::I32, MemFlags::trusted(), a_oaddr, 0);
+                    let b_ooff = fb.ins().ishl_imm(b_id, 2);
+                    let b_oaddr = fb.ins().iadd(ords_ptr, b_ooff);
+                    let b_ord = fb.ins().load(types::I32, MemFlags::trusted(), b_oaddr, 0);
+                    let same_cls = fb.ins().icmp(IntCC::Equal, a_layout, b_layout);
+                    let both_nonneg = fb.ins().bor(a_ord, b_ord);
+                    let ords_ok =
+                        fb.ins()
+                            .icmp_imm(IntCC::SignedGreaterThanOrEqual, both_nonneg, 0);
+                    let fast_ok = fb.ins().band(same_cls, ords_ok);
+                    let b_fast = fb.create_block();
+                    fb.ins().brif(fast_ok, b_fast, &[], b_slow, &[]);
+
+                    fb.switch_to_block(b_fast);
+                    fb.seal_block(b_fast);
+                    let diff = fb.ins().isub(a_ord, b_ord);
+                    write_reg(&mut fb, *dst, diff);
+                    fb.ins().jump(b_done, &[]);
+
+                    fb.switch_to_block(b_slow);
+                    fb.seal_block(b_slow);
+                    guard_direct_slow(&mut fb);
+                    let d = reg(&mut fb, *dst);
+                    let ra = reg(&mut fb, *a);
+                    let rb = reg(&mut fb, *b);
+                    let pcv = fb.ins().iconst(types::I32, i64::from(pc));
+                    let call = fb.ins().call(enum_compare_to_ref, &[env, d, ra, rb, pcv]);
+                    let status = fb.inst_results(call)[0];
+                    check_status(&mut fb, status, exit_block);
+                    reload(&mut fb, *dst);
+                    fb.ins().jump(b_done, &[]);
+
+                    fb.switch_to_block(b_done);
+                    fb.seal_block(b_done);
+                } else {
+                    let d = reg(&mut fb, *dst);
+                    let ra = reg(&mut fb, *a);
+                    let rb = reg(&mut fb, *b);
+                    let pcv = fb.ins().iconst(types::I32, i64::from(pc));
+                    let call = fb.ins().call(enum_compare_to_ref, &[env, d, ra, rb, pcv]);
+                    let status = fb.inst_results(call)[0];
+                    check_status(&mut fb, status, exit_block);
+                    reload(&mut fb, *dst);
+                }
                 bb_obj_hdr.remove(dst);
             }
             ObjectOp::CheckNonNull {
@@ -5168,6 +5733,9 @@ fn build_object_function_ir(
                         let call = fb.ins().call(frem_ref, &[af, bf]);
                         fb.inst_results(call)[0]
                     }
+                    // cite: libcore Math.java#min, max
+                    JitFloatOp::Min => fb.ins().fmin(af, bf),
+                    JitFloatOp::Max => fb.ins().fmax(af, bf),
                 };
                 let r_bits = fb.ins().bitcast(types::I32, MemFlags::new(), rf);
                 write_float_bits(&mut fb, *dst, r_bits);
@@ -5189,6 +5757,9 @@ fn build_object_function_ir(
                         let call = fb.ins().call(drem_ref, &[ad, bd]);
                         fb.inst_results(call)[0]
                     }
+                    // cite: libcore Math.java#min, max
+                    JitFloatOp::Min => fb.ins().fmin(ad, bd),
+                    JitFloatOp::Max => fb.ins().fmax(ad, bd),
                 };
                 let r_bits = fb.ins().bitcast(types::I64, MemFlags::new(), rd);
                 write_wide(&mut fb, *dst, r_bits);
@@ -5660,10 +6231,11 @@ fn build_object_function_ir(
                     let etag_addr = fb.ins().iadd(arr_tags_ptr, idx_ext_obj);
                     let etag = fb.ins().load(types::I8, MemFlags::trusted(), etag_addr, 0);
                     let e_null = fb.ins().icmp_imm(IntCC::Equal, etag, REG_TAG_NULL);
-                    let e_obj = fb.ins().icmp_imm(IntCC::Equal, etag, REG_TAG_OBJECT);
-                    let e_flt = fb.ins().icmp_imm(IntCC::Equal, etag, REG_TAG_FLOAT);
-                    let e_ok0 = fb.ins().bor(e_null, e_obj);
-                    let e_ok = fb.ins().bor(e_ok0, e_flt);
+                    let e_shift = fb.ins().iadd_imm(etag, -REG_TAG_FLOAT);
+                    let e_flt_ref = fb
+                        .ins()
+                        .icmp_imm(IntCC::UnsignedLessThanOrEqual, e_shift, 3);
+                    let e_ok = fb.ins().bor(e_null, e_flt_ref);
                     let b_fast_obj = fb.create_block();
                     fb.ins().brif(e_ok, b_fast_obj, &[], slow_block, &[]);
 
@@ -5885,8 +6457,11 @@ fn build_object_function_ir(
                     let etag_addr = fb.ins().iadd(arr_tags_ptr, idx_ext_obj);
                     let etag = fb.ins().load(types::I8, MemFlags::trusted(), etag_addr, 0);
                     let e_null = fb.ins().icmp_imm(IntCC::Equal, etag, REG_TAG_NULL);
-                    let e_obj = fb.ins().icmp_imm(IntCC::Equal, etag, REG_TAG_OBJECT);
-                    let e_ok = fb.ins().bor(e_null, e_obj);
+                    let e_shift = fb.ins().iadd_imm(etag, -REG_TAG_STRING);
+                    let e_ref = fb
+                        .ins()
+                        .icmp_imm(IntCC::UnsignedLessThanOrEqual, e_shift, 2);
+                    let e_ok = fb.ins().bor(e_null, e_ref);
                     let b_fast_obj = fb.create_block();
                     fb.ins().brif(e_ok, b_fast_obj, &[], slow_block, &[]);
 
@@ -6194,8 +6769,11 @@ fn build_object_function_ir(
                     let tag_addr = fb.ins().iadd(obj_tags_ptr, slot_ext);
                     let ftag = fb.ins().load(types::I8, MemFlags::trusted(), tag_addr, 0);
                     let is_null = fb.ins().icmp_imm(IntCC::Equal, ftag, REG_TAG_NULL);
-                    let is_obj_val = fb.ins().icmp_imm(IntCC::Equal, ftag, REG_TAG_OBJECT);
-                    let tag_ok = fb.ins().bor(is_null, is_obj_val);
+                    let ref_shift = fb.ins().iadd_imm(ftag, -REG_TAG_STRING);
+                    let is_ref = fb
+                        .ins()
+                        .icmp_imm(IntCC::UnsignedLessThanOrEqual, ref_shift, 2);
+                    let tag_ok = fb.ins().bor(is_null, is_ref);
                     let b_fast = fb.create_block();
                     fb.ins().brif(tag_ok, b_fast, &[], slow_block, &[]);
 
@@ -6562,11 +7140,9 @@ fn build_object_function_ir(
                         fb.ins()
                             .icmp_imm(IntCC::Equal, kind, i64::from(ARRAY_KIND_OBJECT));
                     let shifted_src = fb.ins().iadd_imm(src_tag, -1);
-                    let src_is_prim =
+                    let src_unboxed =
                         fb.ins()
-                            .icmp_imm(IntCC::UnsignedLessThanOrEqual, shifted_src, 3);
-                    let src_is_obj = fb.ins().icmp_imm(IntCC::Equal, src_tag, REG_TAG_OBJECT);
-                    let src_unboxed = fb.ins().bor(src_is_prim, src_is_obj);
+                            .icmp_imm(IntCC::UnsignedLessThanOrEqual, shifted_src, 6);
                     let try_obj_ok = fb.ins().band(is_obj_arr, src_unboxed);
                     let b_obj_old_tag = fb.create_block();
                     fb.ins()
@@ -6583,11 +7159,9 @@ fn build_object_function_ir(
                     let idx_ext_obj = fb.ins().uextend(ptr, idx_u32);
                     let etag_addr = fb.ins().iadd(arr_tags_ptr, idx_ext_obj);
                     let old_etag = fb.ins().load(types::I8, MemFlags::trusted(), etag_addr, 0);
-                    let old_prim =
+                    let old_unboxed =
                         fb.ins()
-                            .icmp_imm(IntCC::UnsignedLessThanOrEqual, old_etag, REG_TAG_FLOAT);
-                    let old_obj = fb.ins().icmp_imm(IntCC::Equal, old_etag, REG_TAG_OBJECT);
-                    let old_unboxed = fb.ins().bor(old_prim, old_obj);
+                            .icmp_imm(IntCC::UnsignedLessThanOrEqual, old_etag, REG_TAG_OBJECT);
                     let b_store_obj = fb.create_block();
                     fb.ins()
                         .brif(old_unboxed, b_store_obj, &[], slow_block, &[]);
@@ -6848,11 +7422,9 @@ fn build_object_function_ir(
                     let arr_ok = fb.ins().icmp_imm(IntCC::Equal, arr_tag, REG_TAG_OBJECT);
                     let in_arrs = fb.ins().icmp(IntCC::UnsignedLessThan, arr_id, arrays_len);
                     let shifted_src = fb.ins().iadd_imm(src_tag, -1);
-                    let src_is_prim =
+                    let src_unboxed =
                         fb.ins()
-                            .icmp_imm(IntCC::UnsignedLessThanOrEqual, shifted_src, 3);
-                    let src_is_obj = fb.ins().icmp_imm(IntCC::Equal, src_tag, REG_TAG_OBJECT);
-                    let src_unboxed = fb.ins().bor(src_is_prim, src_is_obj);
+                            .icmp_imm(IntCC::UnsignedLessThanOrEqual, shifted_src, 6);
                     let pre0 = fb.ins().band(arr_ok, in_arrs);
                     let pre_ok = fb.ins().band(pre0, src_unboxed);
                     let slow_block = fb.create_block();
@@ -6898,11 +7470,9 @@ fn build_object_function_ir(
                     let idx_ext_obj = fb.ins().uextend(ptr, idx_u32);
                     let etag_addr = fb.ins().iadd(arr_tags_ptr, idx_ext_obj);
                     let old_etag = fb.ins().load(types::I8, MemFlags::trusted(), etag_addr, 0);
-                    let old_prim =
+                    let old_unboxed =
                         fb.ins()
-                            .icmp_imm(IntCC::UnsignedLessThanOrEqual, old_etag, REG_TAG_FLOAT);
-                    let old_obj = fb.ins().icmp_imm(IntCC::Equal, old_etag, REG_TAG_OBJECT);
-                    let old_unboxed = fb.ins().bor(old_prim, old_obj);
+                            .icmp_imm(IntCC::UnsignedLessThanOrEqual, old_etag, REG_TAG_OBJECT);
                     let b_store_obj = fb.create_block();
                     fb.ins()
                         .brif(old_unboxed, b_store_obj, &[], slow_block, &[]);
@@ -7085,11 +7655,9 @@ fn build_object_function_ir(
                         fb.ins()
                             .load(types::I8, MemFlags::trusted(), tags_ptr, i32::from(*val));
                     let shifted_tag = fb.ins().iadd_imm(new_tag, -1);
-                    let val_is_prim =
+                    let val_unboxed =
                         fb.ins()
-                            .icmp_imm(IntCC::UnsignedLessThanOrEqual, shifted_tag, 3);
-                    let val_is_obj = fb.ins().icmp_imm(IntCC::Equal, new_tag, REG_TAG_OBJECT);
-                    let val_unboxed = fb.ins().bor(val_is_prim, val_is_obj);
+                            .icmp_imm(IntCC::UnsignedLessThanOrEqual, shifted_tag, 6);
                     let pre_ok = fb.ins().band(val_unboxed, valid);
                     let slow_block = fb.create_block();
                     fb.set_cold_block(slow_block);
@@ -7128,11 +7696,9 @@ fn build_object_function_ir(
                     let slot_ext = fb.ins().uextend(ptr, slot);
                     let tag_addr = fb.ins().iadd(obj_tags_ptr, slot_ext);
                     let old_tag = fb.ins().load(types::I8, MemFlags::trusted(), tag_addr, 0);
-                    let old_prim =
+                    let old_unboxed =
                         fb.ins()
-                            .icmp_imm(IntCC::UnsignedLessThanOrEqual, old_tag, REG_TAG_FLOAT);
-                    let old_obj = fb.ins().icmp_imm(IntCC::Equal, old_tag, REG_TAG_OBJECT);
-                    let old_unboxed = fb.ins().bor(old_prim, old_obj);
+                            .icmp_imm(IntCC::UnsignedLessThanOrEqual, old_tag, REG_TAG_OBJECT);
                     let b_fast = fb.create_block();
                     fb.ins().brif(old_unboxed, b_fast, &[], slow_block, &[]);
 
@@ -7404,8 +7970,11 @@ fn build_object_function_ir(
                         cache_off + (std::mem::offset_of!(JitFieldCacheSlot, layout) as i32),
                     );
                     let is_null = fb.ins().icmp_imm(IntCC::Equal, cached_tag, REG_TAG_NULL);
-                    let is_obj = fb.ins().icmp_imm(IntCC::Equal, cached_tag, REG_TAG_OBJECT);
-                    let tag_ok = fb.ins().bor(is_null, is_obj);
+                    let ref_shift = fb.ins().iadd_imm(cached_tag, -REG_TAG_STRING);
+                    let is_ref = fb
+                        .ins()
+                        .icmp_imm(IntCC::UnsignedLessThanOrEqual, ref_shift, 2);
+                    let tag_ok = fb.ins().bor(is_null, is_ref);
                     let slow_block = fb.create_block();
                     fb.set_cold_block(slow_block);
                     let done_block = fb.create_block();
@@ -7732,11 +8301,9 @@ fn build_object_function_ir(
                         fb.ins()
                             .load(types::I8, MemFlags::trusted(), tags_ptr, i32::from(*src));
                     let shifted = fb.ins().iadd_imm(tag, -1);
-                    let is_prim = fb
+                    let is_unboxed = fb
                         .ins()
-                        .icmp_imm(IntCC::UnsignedLessThanOrEqual, shifted, 3);
-                    let is_obj = fb.ins().icmp_imm(IntCC::Equal, tag, REG_TAG_OBJECT);
-                    let is_unboxed = fb.ins().bor(is_prim, is_obj);
+                        .icmp_imm(IntCC::UnsignedLessThanOrEqual, shifted, 6);
                     let fast_block = fb.create_block();
                     let slow_block = fb.create_block();
                     fb.set_cold_block(slow_block);
@@ -7964,12 +8531,16 @@ fn build_object_function_ir(
 
                     fb.switch_to_block(ref_check);
                     fb.seal_block(ref_check);
-                    let a_obj = fb.ins().icmp_imm(IntCC::Equal, tag_a, REG_TAG_OBJECT);
-                    let b_obj = fb.ins().icmp_imm(IntCC::Equal, tag_b, REG_TAG_OBJECT);
-                    let both_obj = fb.ins().band(a_obj, b_obj);
+                    let a_shift = fb.ins().iadd_imm(tag_a, -REG_TAG_STRING);
+                    let a_in_5_7 = fb
+                        .ins()
+                        .icmp_imm(IntCC::UnsignedLessThanOrEqual, a_shift, 2);
+                    let same_tag = fb.ins().icmp(IntCC::Equal, tag_a, tag_b);
+                    let both_same_ref = fb.ins().band(a_in_5_7, same_tag);
                     let obj_block = fb.create_block();
                     let null_check = fb.create_block();
-                    fb.ins().brif(both_obj, obj_block, &[], null_check, &[]);
+                    fb.ins()
+                        .brif(both_same_ref, obj_block, &[], null_check, &[]);
 
                     fb.switch_to_block(obj_block);
                     fb.seal_block(obj_block);
@@ -8007,10 +8578,16 @@ fn build_object_function_ir(
                     let a_null_b_ref = fb.ins().band(a_null, b_ref);
                     let b_null_a_ref = fb.ins().band(b_null, a_ref);
                     let null_vs_ref = fb.ins().bor(a_null_b_ref, b_null_a_ref);
+                    let b_shift = fb.ins().iadd_imm(tag_b, -REG_TAG_STRING);
+                    let b_in_5_7 = fb
+                        .ins()
+                        .icmp_imm(IntCC::UnsignedLessThanOrEqual, b_shift, 2);
+                    let diff_unboxed_ref = fb.ins().band(a_in_5_7, b_in_5_7);
+                    let definitely_ne = fb.ins().bor(null_vs_ref, diff_unboxed_ref);
                     let slow_eq_block = fb.create_block();
                     fb.set_cold_block(slow_eq_block);
                     fb.ins()
-                        .brif(null_vs_ref, ne_block, &[], slow_eq_block, &[]);
+                        .brif(definitely_ne, ne_block, &[], slow_eq_block, &[]);
 
                     fb.switch_to_block(slow_eq_block);
                     fb.seal_block(slow_eq_block);
@@ -9532,6 +10109,18 @@ mod tests {
         let env = unsafe { &*(env as *const MockEnv) };
         i32::from(env.regs[a as usize] == env.regs[b as usize])
     }
+    extern "C" fn mock_enum_ordinal(_env: *mut std::ffi::c_void, _obj: u32, _pc: u32) -> i64 {
+        -1
+    }
+    extern "C" fn mock_enum_compare_to(
+        _env: *mut std::ffi::c_void,
+        _dst: u32,
+        _a: u32,
+        _b: u32,
+        _pc: u32,
+    ) -> i32 {
+        1
+    }
     extern "C" fn mock_invoke(env: *mut std::ffi::c_void, pc: u32, _packed_result: u32) -> i32 {
         let env = unsafe { &mut *(env as *mut MockEnv) };
         env.invoked_at.push(pc);
@@ -9674,6 +10263,8 @@ mod tests {
             filled_new_array: mock_filled_new_array,
             fill_array_data: mock_fill_array_data,
             values_eq: mock_values_eq,
+            enum_ordinal: mock_enum_ordinal,
+            enum_compare_to: mock_enum_compare_to,
             invoke: mock_invoke,
             move_result: mock_move_result,
             return_int: mock_return_int,
@@ -10402,6 +10993,8 @@ mod tests {
             objects_len: 0,
             arrays_ptr: arrays.as_ptr(),
             arrays_len: arrays.len(),
+            enum_ordinals_ptr: std::ptr::null(),
+            enum_ordinals_len: 0,
         };
         #[repr(C)]
         struct TestEnv {
@@ -10499,6 +11092,8 @@ mod tests {
             objects_len: objects.len(),
             arrays_ptr: std::ptr::null(),
             arrays_len: 0,
+            enum_ordinals_ptr: std::ptr::null(),
+            enum_ordinals_len: 0,
         };
         test_env.invoked = 0;
         let mut tags = [0u8, 0, 0, 0, REG_TAG_OBJECT as u8];
@@ -10657,6 +11252,8 @@ mod tests {
             objects_len: objects.len(),
             arrays_ptr: arrays.as_ptr(),
             arrays_len: arrays.len(),
+            enum_ordinals_ptr: std::ptr::null(),
+            enum_ordinals_len: 0,
         };
         #[repr(C)]
         struct TestEnv {
@@ -10800,6 +11397,8 @@ mod tests {
             objects_len: objects.len(),
             arrays_ptr: std::ptr::null(),
             arrays_len: 0,
+            enum_ordinals_ptr: std::ptr::null(),
+            enum_ordinals_len: 0,
         };
         let getter_fc = [JitFieldCacheSlot::mono(4, 0)];
         let setter_fc = [JitFieldCacheSlot::mono(4, 0)];
@@ -10914,6 +11513,8 @@ mod tests {
             objects_len: objects.len(),
             arrays_ptr: std::ptr::null(),
             arrays_len: 0,
+            enum_ordinals_ptr: std::ptr::null(),
+            enum_ordinals_len: 0,
         };
         let field_caches = [JitFieldCacheSlot::mono(12, 1)];
         #[repr(C)]
@@ -11319,6 +11920,8 @@ mod tests {
             objects_len: objects.len(),
             arrays_ptr: std::ptr::null(),
             arrays_len: 0,
+            enum_ordinals_ptr: std::ptr::null(),
+            enum_ordinals_len: 0,
         };
         let callee_fc = [JitFieldCacheSlot::mono(4, 0)];
         let caller_ic = [JitInvokeCacheSlot {
@@ -11635,6 +12238,8 @@ mod tests {
             objects_len: objects.len(),
             arrays_ptr: std::ptr::null(),
             arrays_len: 0,
+            enum_ordinals_ptr: std::ptr::null(),
+            enum_ordinals_len: 0,
         };
         let poly_fc = [JitFieldCacheSlot {
             layout: 10,
@@ -11760,6 +12365,8 @@ mod tests {
             objects_len: 0,
             arrays_ptr: arrays.as_ptr(),
             arrays_len: arrays.len(),
+            enum_ordinals_ptr: std::ptr::null(),
+            enum_ordinals_len: 0,
         };
         let mut env = mock_env([0, 0, 0, 0, 11, 22, 11, 0], &[]);
         let mut tags = [
@@ -11851,6 +12458,558 @@ mod tests {
         eprintln!(
             "[jit-measure] loop n={n} x{iterations}: interpreter={:?} jit={:?} speedup={ratio:.1}x",
             interp, jit
+        );
+    }
+
+    // cite: libcore Float.java#floatToIntBits, isNaN, isInfinite
+    // cite: libcore Double.java#doubleToLongBits, isNaN
+    // cite: libcore Long.java#hashCode, compare, compareUnsigned, signum
+    // cite: libcore Integer.java#compare, signum, highestOneBit, lowestOneBit
+    // cite: libcore Boolean.java#hashCode
+    // cite: libcore Math.java#abs, min, max, round, floor, ceil, sqrt
+    // cite: libcore Enum.java#ordinal, compareTo
+    #[test]
+    fn direct_jit_executes_c1_math_bit_enum_and_null_assert_intrinsics() {
+        use crate::vm_abi::{JitInvokeCacheSlot, JitInvokeCacheTarget, INVOKE_CACHE_NULL_ASSERT};
+        let mut cache = JitCache::new();
+        let abi = mock_abi();
+
+        let ops = vec![
+            ObjectOp::FloatToIntIntrinsic {
+                dst: 1,
+                src: 0,
+                kind: JitFloatToIntIntrinsic::ToIntBits,
+                pc: 0,
+            },
+            ObjectOp::FloatToIntIntrinsic {
+                dst: 2,
+                src: 0,
+                kind: JitFloatToIntIntrinsic::IsNaN,
+                pc: 1,
+            },
+            ObjectOp::FloatToIntIntrinsic {
+                dst: 3,
+                src: 4,
+                kind: JitFloatToIntIntrinsic::IsInfinite,
+                pc: 2,
+            },
+            ObjectOp::FloatUnOp {
+                dst: 5,
+                src: 6,
+                kind: JitFloatUnOp::Abs,
+                pc: 3,
+            },
+            ObjectOp::FloatBinOp {
+                dst: 7,
+                a: 8,
+                b: 9,
+                kind: JitFloatOp::Min,
+                pc: 4,
+            },
+            ObjectOp::FloatBinOp {
+                dst: 10,
+                a: 8,
+                b: 9,
+                kind: JitFloatOp::Max,
+                pc: 5,
+            },
+            ObjectOp::FloatToIntIntrinsic {
+                dst: 11,
+                src: 6,
+                kind: JitFloatToIntIntrinsic::Round,
+                pc: 6,
+            },
+            ObjectOp::IntIntrinsic1 {
+                dst: 12,
+                src: 13,
+                kind: JitIntIntrinsic1::Signum,
+                pc: 7,
+            },
+            ObjectOp::IntIntrinsic1 {
+                dst: 14,
+                src: 15,
+                kind: JitIntIntrinsic1::HighestOneBit,
+                pc: 8,
+            },
+            ObjectOp::IntIntrinsic1 {
+                dst: 16,
+                src: 15,
+                kind: JitIntIntrinsic1::LowestOneBit,
+                pc: 9,
+            },
+            ObjectOp::IntIntrinsic1 {
+                dst: 17,
+                src: 18,
+                kind: JitIntIntrinsic1::BoolHashCode,
+                pc: 10,
+            },
+            ObjectOp::IntIntrinsic2 {
+                dst: 19,
+                a: 13,
+                b: 15,
+                kind: JitIntIntrinsic2::Compare,
+                pc: 11,
+            },
+            ObjectOp::LongToIntIntrinsic {
+                dst: 22,
+                src: 20,
+                kind: JitLongToIntIntrinsic::HashCode,
+                pc: 12,
+            },
+            ObjectOp::LongToIntIntrinsic {
+                dst: 23,
+                src: 20,
+                kind: JitLongToIntIntrinsic::Signum,
+                pc: 13,
+            },
+            ObjectOp::LongCmpIntrinsic {
+                dst: 26,
+                a: 20,
+                b: 24,
+                unsigned: false,
+                pc: 14,
+            },
+            ObjectOp::LongCmpIntrinsic {
+                dst: 27,
+                a: 20,
+                b: 24,
+                unsigned: true,
+                pc: 15,
+            },
+            ObjectOp::DoubleUnOp {
+                dst: 28,
+                src: 30,
+                kind: JitDoubleUnOp::Sqrt,
+                pc: 16,
+            },
+            ObjectOp::DoubleUnOp {
+                dst: 32,
+                src: 34,
+                kind: JitDoubleUnOp::Floor,
+                pc: 17,
+            },
+            ObjectOp::DoubleUnOp {
+                dst: 36,
+                src: 34,
+                kind: JitDoubleUnOp::Ceil,
+                pc: 18,
+            },
+            ObjectOp::LongToIntIntrinsic {
+                dst: 38,
+                src: 39,
+                kind: JitLongToIntIntrinsic::DoubleIsNaN,
+                pc: 19,
+            },
+            ObjectOp::EnumOrdinal {
+                dst: 41,
+                obj: 42,
+                pc: 20,
+            },
+            ObjectOp::EnumCompareTo {
+                dst: 43,
+                a: 42,
+                b: 44,
+                pc: 21,
+            },
+            ObjectOp::Invoke { pc: 22 },
+            ObjectOp::ReturnVoid,
+        ];
+        let invokes = vec![CompiledInvoke {
+            pc: 22,
+            method_index: 1,
+            declaring_class_descriptor: None,
+            kind: crate::dex_interpreter::DexInvokeKind::Static,
+            range: false,
+            argument_registers: smallvec::smallvec![42],
+            can_direct_call: true,
+        }];
+        let meta = CompiledMeta::new(HashMap::new(), invokes, 48);
+        let (compiled, _) = cache
+            .compile_object_ops_now(0, 0x300, 0, abi, ops, meta)
+            .expect("compile c1 ops");
+
+        let mut tags = [REG_TAG_INT as u8; 48];
+        let mut words = [0u64; 48];
+        tags[0] = REG_TAG_FLOAT as u8;
+        words[0] = 0x7fc0_0001u64;
+        tags[4] = REG_TAG_FLOAT as u8;
+        words[4] = f32::INFINITY.to_bits() as u64;
+        tags[6] = REG_TAG_FLOAT as u8;
+        words[6] = (-2.4f32).to_bits() as u64;
+        tags[8] = REG_TAG_FLOAT as u8;
+        words[8] = (-0.0f32).to_bits() as u64;
+        tags[9] = REG_TAG_FLOAT as u8;
+        words[9] = 0.0f32.to_bits() as u64;
+        words[13] = (-42i32 as u32) as u64;
+        words[15] = 0x0018_0020u64;
+        words[18] = 1;
+        tags[20] = REG_TAG_LONG as u8;
+        tags[21] = REG_TAG_LONG as u8;
+        words[20] = (-5i64) as u64;
+        tags[24] = REG_TAG_LONG as u8;
+        tags[25] = REG_TAG_LONG as u8;
+        words[24] = 3u64;
+        tags[30] = REG_TAG_LONG as u8;
+        tags[31] = REG_TAG_LONG as u8;
+        words[30] = 9.0f64.to_bits();
+        tags[34] = REG_TAG_LONG as u8;
+        tags[35] = REG_TAG_LONG as u8;
+        words[34] = (-2.3f64).to_bits();
+        tags[39] = REG_TAG_LONG as u8;
+        tags[40] = REG_TAG_LONG as u8;
+        words[39] = 0x7ff8_0000_0000_0005u64;
+        tags[42] = REG_TAG_OBJECT as u8;
+        words[42] = 1;
+        tags[44] = REG_TAG_OBJECT as u8;
+        words[44] = 2;
+
+        let obj_hdrs = [
+            JitObjectHeader::default(),
+            JitObjectHeader {
+                tags: std::ptr::null_mut(),
+                words: std::ptr::null_mut(),
+                layout: 77,
+                len: 0,
+            },
+            JitObjectHeader {
+                tags: std::ptr::null_mut(),
+                words: std::ptr::null_mut(),
+                layout: 77,
+                len: 0,
+            },
+        ];
+        let enum_ordinals = [-1i32, 3, 1];
+        let heap = JitHeapView {
+            objects_ptr: obj_hdrs.as_ptr(),
+            objects_len: obj_hdrs.len(),
+            arrays_ptr: std::ptr::null(),
+            arrays_len: 0,
+            enum_ordinals_ptr: enum_ordinals.as_ptr(),
+            enum_ordinals_len: enum_ordinals.len(),
+        };
+        let mut invoke_cache = JitInvokeCacheSlot::with_site(22, false, &[42]);
+        invoke_cache.entries[0] = JitInvokeCacheTarget {
+            expected_layout: INVOKE_CACHE_NULL_ASSERT,
+            first_param_reg: 0,
+            ..JitInvokeCacheTarget::empty()
+        };
+        let mut mock_env = mock_env([0; 8], &[]);
+        let status = unsafe {
+            compiled.call_direct(
+                (&mut mock_env as *mut MockEnv).cast(),
+                tags.as_mut_ptr(),
+                words.as_mut_ptr(),
+                &heap,
+                std::ptr::null(),
+                &invoke_cache,
+            )
+        };
+        assert_eq!(status, JIT_STATUS_RETURN_VOID);
+        assert!(mock_env.invoked_at.is_empty());
+        assert_eq!(words[1] as u32, 0x7fc0_0000);
+        assert_eq!(words[2] as i32, 1);
+        assert_eq!(words[3] as i32, 1);
+        assert_eq!(f32::from_bits(words[5] as u32), 2.4f32);
+        assert_eq!(words[7] as u32, (-0.0f32).to_bits());
+        assert_eq!(words[10] as u32, (0.0f32).to_bits());
+        assert_eq!(words[11] as i32, -2);
+        assert_eq!(words[12] as i32, -1);
+        assert_eq!(words[14] as i32, 0x0010_0000);
+        assert_eq!(words[16] as i32, 0x0000_0020);
+        assert_eq!(words[17] as i32, 1231);
+        assert_eq!(words[19] as i32, -1);
+        let expected_lhash = ((-5i64) ^ (((-5i64) as u64 >> 32) as i64)) as i32;
+        assert_eq!(words[22] as i32, expected_lhash);
+        assert_eq!(words[23] as i32, -1);
+        assert_eq!(words[26] as i32, -1);
+        assert_eq!(words[27] as i32, 1);
+        assert_eq!(f64::from_bits(words[28]), 3.0);
+        assert_eq!(f64::from_bits(words[32]), -3.0);
+        assert_eq!(f64::from_bits(words[36]), -2.0);
+        assert_eq!(words[38] as i32, 1);
+        assert_eq!(words[41] as i32, 3);
+        assert_eq!(words[43] as i32, 2);
+    }
+
+    // cite: art intern_table.cc#InternStrong
+    // cite: art interpreter_switch_impl-inl.h#IF_EQ, IF_NE, IGET_OBJECT, IPUT_OBJECT, AGET_OBJECT, APUT_OBJECT
+    #[test]
+    fn direct_jit_executes_unboxed_interned_string_and_reference_fast_paths() {
+        extern "C" fn fail_move(_: *mut std::ffi::c_void, _: u32, _: u32) {
+            panic!("move slow path should not run for interned strings");
+        }
+        extern "C" fn fail_iget(
+            _: *mut std::ffi::c_void,
+            _: u32,
+            _: u32,
+            _: u32,
+            _: u32,
+            _: u32,
+        ) -> i32 {
+            panic!("iget slow path should not run for interned strings");
+        }
+        extern "C" fn fail_iput(
+            _: *mut std::ffi::c_void,
+            _: u32,
+            _: u32,
+            _: u32,
+            _: u32,
+            _: u32,
+        ) -> i32 {
+            panic!("iput slow path should not run for interned strings");
+        }
+        extern "C" fn fail_aget(_: *mut std::ffi::c_void, _: u32, _: u32, _: u32, _: u32) -> i32 {
+            panic!("aget slow path should not run for interned strings");
+        }
+        extern "C" fn fail_aput(_: *mut std::ffi::c_void, _: u32, _: u32, _: u32, _: u32) -> i32 {
+            panic!("aput slow path should not run for interned strings");
+        }
+        extern "C" fn fail_sget(_: *mut std::ffi::c_void, _: u32, _: u32, _: u32, _: u32) -> i32 {
+            panic!("sget slow path should not run for cached interned references");
+        }
+        extern "C" fn fail_eq(_: *mut std::ffi::c_void, _: u32, _: u32, _: u32) -> i32 {
+            panic!("values_eq slow path should not run for interned strings/references");
+        }
+        extern "C" fn fail_take_ret(
+            _: *mut std::ffi::c_void,
+            _: *mut std::ffi::c_void,
+            _: u32,
+            _: u32,
+            _: i32,
+        ) -> i32 {
+            panic!("take_direct_return slow path should not run for interned strings");
+        }
+
+        let mut cache = JitCache::new();
+        let mut abi = mock_abi();
+        abi.move_reg = fail_move;
+        abi.iget_object = fail_iget;
+        abi.iput_field = fail_iput;
+        abi.aget = fail_aget;
+        abi.aput = fail_aput;
+        abi.sget_object = fail_sget;
+        abi.values_eq = fail_eq;
+        abi.take_direct_return = fail_take_ret;
+
+        let callee_ops = vec![
+            ObjectOp::Move { dst: 1, src: 0 },
+            ObjectOp::ReturnObject { src: 1 },
+        ];
+        let (callee_fn, _) = cache
+            .compile_object_ops_now(
+                0,
+                0x401,
+                0,
+                abi,
+                callee_ops,
+                CompiledMeta::new(HashMap::new(), Vec::new(), 2),
+            )
+            .expect("compile callee");
+
+        let caller_ops = vec![
+            ObjectOp::Move { dst: 1, src: 0 },
+            ObjectOp::IputField {
+                val: 1,
+                obj: 2,
+                field_index: 0,
+                pc: 1,
+            },
+            ObjectOp::IgetObject {
+                dst: 3,
+                obj: 2,
+                field_index: 0,
+                pc: 2,
+            },
+            ObjectOp::ArraySetObject {
+                array: 4,
+                index: 5,
+                src: 3,
+                pc: 3,
+            },
+            ObjectOp::ArrayGetObject {
+                dst: 6,
+                array: 4,
+                index: 5,
+                pc: 4,
+            },
+            ObjectOp::SgetObject {
+                dst: 7,
+                field_index: 1,
+                pc: 5,
+            },
+            ObjectOp::Invoke { pc: 6 },
+            ObjectOp::MoveResult {
+                dst: 8,
+                wide: false,
+                pc: 7,
+            },
+            ObjectOp::IfCmp {
+                a: 0,
+                b: 8,
+                cmp: JitCmp::Ne,
+                target: 13,
+                pc: 8,
+            },
+            ObjectOp::IfCmp {
+                a: 8,
+                b: 7,
+                cmp: JitCmp::Eq,
+                target: 13,
+                pc: 9,
+            },
+            ObjectOp::IfCmp {
+                a: 8,
+                b: 2,
+                cmp: JitCmp::Eq,
+                target: 13,
+                pc: 10,
+            },
+            ObjectOp::Const { dst: 9, literal: 1 },
+            ObjectOp::Return { src: 9, pc: 11 },
+            ObjectOp::Const { dst: 9, literal: 0 },
+            ObjectOp::Return { src: 9, pc: 12 },
+        ];
+        let invokes = vec![CompiledInvoke {
+            pc: 6,
+            method_index: 0,
+            declaring_class_descriptor: None,
+            kind: crate::dex_interpreter::DexInvokeKind::Static,
+            range: false,
+            argument_registers: smallvec::smallvec![6],
+            can_direct_call: true,
+        }];
+        let (caller_fn, _) = cache
+            .compile_object_ops_now(
+                0,
+                0x402,
+                0,
+                abi,
+                caller_ops,
+                CompiledMeta::new(HashMap::new(), invokes, 10),
+            )
+            .expect("compile caller");
+
+        let str_handle = crate::dex_interpreter::intern_str(&std::rc::Rc::<str>::from("hello"));
+        let ref_handle = crate::dex_interpreter::intern_str(&std::rc::Rc::<str>::from(
+            "class:Ljava/lang/String;",
+        ));
+        let prev_handle = crate::dex_interpreter::intern_str(&std::rc::Rc::<str>::from("old"));
+        assert_ne!(str_handle, 0);
+        assert_ne!(ref_handle, 0);
+
+        let mut tags = [REG_TAG_NULL as u8; 10];
+        let mut words = [0u64; 10];
+        tags[0] = REG_TAG_STRING as u8;
+        words[0] = str_handle;
+        tags[2] = REG_TAG_OBJECT as u8;
+        words[2] = 1;
+        tags[4] = REG_TAG_OBJECT as u8;
+        words[4] = 1;
+        tags[5] = REG_TAG_INT as u8;
+        words[5] = 0;
+
+        let mut obj_field_tags = [6u8];
+        let mut obj_field_words = [prev_handle];
+        let obj_hdrs = [
+            JitObjectHeader::default(),
+            JitObjectHeader {
+                tags: obj_field_tags.as_mut_ptr(),
+                words: obj_field_words.as_mut_ptr(),
+                layout: 11,
+                len: 1,
+            },
+        ];
+        let mut arr_tags = [REG_TAG_STRING as u8];
+        let mut arr_words = [prev_handle];
+        let arr_hdrs = [
+            JitArrayHeader::default(),
+            JitArrayHeader {
+                data: arr_words.as_mut_ptr() as *mut u8,
+                tags: arr_tags.as_mut_ptr(),
+                len: 1,
+                kind: ARRAY_KIND_OBJECT,
+            },
+        ];
+        let heap = JitHeapView {
+            objects_ptr: obj_hdrs.as_ptr(),
+            objects_len: obj_hdrs.len(),
+            arrays_ptr: arr_hdrs.as_ptr(),
+            arrays_len: arr_hdrs.len(),
+            enum_ordinals_ptr: std::ptr::null(),
+            enum_ordinals_len: 0,
+        };
+        let field_caches = [
+            JitFieldCacheSlot {
+                layout: 11,
+                slot: 0,
+                layout2: u32::MAX,
+                slot2: 0,
+            },
+            JitFieldCacheSlot {
+                layout: 11,
+                slot: 0,
+                layout2: u32::MAX,
+                slot2: 0,
+            },
+            JitFieldCacheSlot {
+                layout: 6,
+                slot: ref_handle as u32,
+                layout2: u32::MAX,
+                slot2: 0,
+            },
+        ];
+        let mut invoke_cache = JitInvokeCacheSlot::with_site(6, false, &[6]);
+        invoke_cache.entries[0] = JitInvokeCacheTarget {
+            expected_layout: crate::vm_abi::INVOKE_CACHE_DIRECT,
+            register_count: 2,
+            first_param_reg: 0,
+            direct_safe: 1,
+            _pad: [0; 7],
+            entry: callee_fn.entry_ptr(),
+            target: std::ptr::null(),
+            callee_field_caches: std::ptr::null(),
+            callee_invoke_caches: std::ptr::null(),
+        };
+
+        let mut mock_env = mock_env([0; 8], &[]);
+        let status = unsafe {
+            caller_fn.call_direct(
+                (&mut mock_env as *mut MockEnv).cast(),
+                tags.as_mut_ptr(),
+                words.as_mut_ptr(),
+                &heap,
+                field_caches.as_ptr(),
+                &invoke_cache,
+            )
+        };
+        assert_eq!(status, (JIT_STATUS_RETURN_PRIM_TAG << 16) | 9);
+        assert_eq!(words[9] as i32, 1);
+        assert_eq!(tags[8], REG_TAG_STRING as u8);
+        assert_eq!(words[8], str_handle);
+        assert_eq!(tags[7], 6u8);
+        assert_eq!(words[7], ref_handle);
+        assert_eq!(obj_field_tags[0], REG_TAG_STRING as u8);
+        assert_eq!(obj_field_words[0], str_handle);
+        assert_eq!(arr_tags[0], REG_TAG_STRING as u8);
+        assert_eq!(arr_words[0], str_handle);
+        assert!(mock_env.invoked_at.is_empty());
+
+        let mut overflow_frame = crate::dex_interpreter::DexFrame::new_zeroed(2);
+        let huge = std::rc::Rc::<str>::from("x".repeat(5000));
+        overflow_frame
+            .set_register(0, crate::dex_interpreter::DexValue::String(huge.clone()))
+            .expect("set huge string");
+        assert_eq!(
+            overflow_frame.read_tag_word(0),
+            Some((crate::dex_interpreter::RegTag::BoxedString, 0))
+        );
+        assert_eq!(overflow_frame.read_boxed_str(0), Some(huge.as_ref()));
+        overflow_frame
+            .copy_register(1, 0)
+            .expect("copy huge string");
+        assert_eq!(
+            overflow_frame.read_value(1).expect("read huge string"),
+            crate::dex_interpreter::DexValue::String(huge)
         );
     }
 }

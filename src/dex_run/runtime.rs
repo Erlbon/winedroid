@@ -16,6 +16,9 @@ pub(crate) struct VmHeap {
     pub(crate) static_fields: StaticFieldStore,
     pub(crate) array_entries: ArrayStore,
     pub(crate) enum_values: HashMap<String, EnumRuntimeValue>,
+    pub(crate) enum_ordinals: Vec<i32>,
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    jit_heap_view: *mut JitHeapView,
     pub(crate) bootstrap_field_owners: HashMap<String, BootstrapFieldOwner>,
     pub(crate) unsafe_field_offsets: HashMap<i64, DexFieldId>,
     pub(crate) annotation_elements: HashMap<(String, String), DexValue>,
@@ -30,10 +33,48 @@ impl VmHeap {
             static_fields: StaticFieldStore::default(),
             array_entries: ArrayStore::default(),
             enum_values: HashMap::new(),
+            enum_ordinals: Vec::new(),
+            #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+            jit_heap_view: std::ptr::null_mut(),
             bootstrap_field_owners: HashMap::new(),
             unsafe_field_offsets: HashMap::new(),
             annotation_elements: HashMap::new(),
         }
+    }
+
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    pub(in crate::dex_run) fn attach_jit_heap_view(&mut self, view: *mut JitHeapView) {
+        self.jit_heap_view = view;
+        self.sync_enum_ordinals_view();
+    }
+
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    fn sync_enum_ordinals_view(&self) {
+        if !self.jit_heap_view.is_null() {
+            unsafe {
+                (*self.jit_heap_view).enum_ordinals_ptr = self.enum_ordinals.as_ptr();
+                (*self.jit_heap_view).enum_ordinals_len = self.enum_ordinals.len();
+            }
+        }
+    }
+
+    // cite: libcore Enum.java#ordinal
+    pub(in crate::dex_run) fn set_enum_ordinal(&mut self, object_id: u64, ordinal: i32) {
+        let idx = object_id as usize;
+        if idx >= self.enum_ordinals.len() {
+            self.enum_ordinals.resize(idx + 1, -1);
+        }
+        self.enum_ordinals[idx] = ordinal;
+        #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+        self.sync_enum_ordinals_view();
+    }
+
+    #[inline]
+    pub(in crate::dex_run) fn enum_ordinal_by_id(&self, object_id: u64) -> Option<i32> {
+        self.enum_ordinals
+            .get(object_id as usize)
+            .copied()
+            .filter(|&ordinal| ordinal >= 0)
     }
 
     pub(super) fn field(&self, owner_key: &str, field_signature: &str) -> Option<DexValue> {

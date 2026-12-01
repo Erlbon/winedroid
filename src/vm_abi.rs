@@ -72,6 +72,8 @@ pub(crate) struct JitHeapView {
     pub(crate) objects_len: usize,
     pub(crate) arrays_ptr: *const JitArrayHeader,
     pub(crate) arrays_len: usize,
+    pub(crate) enum_ordinals_ptr: *const i32,
+    pub(crate) enum_ordinals_len: usize,
 }
 
 impl Default for JitHeapView {
@@ -81,6 +83,8 @@ impl Default for JitHeapView {
             objects_len: 0,
             arrays_ptr: std::ptr::null(),
             arrays_len: 0,
+            enum_ordinals_ptr: std::ptr::null(),
+            enum_ordinals_len: 0,
         }
     }
 }

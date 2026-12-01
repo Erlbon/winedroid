@@ -1259,6 +1259,12 @@ fn fast_object_equals(
             if tag1 != RegTag::String {
                 return raw_int(0);
             }
+            raw_int(i32::from(word0 == word1))
+        }
+        RegTag::BoxedString => {
+            if tag1 != RegTag::BoxedString {
+                return raw_int(0);
+            }
             let (Some(s0), Some(s1)) =
                 (frame.read_boxed_str(args[0]), frame.read_boxed_str(args[1]))
             else {
@@ -1266,11 +1272,11 @@ fn fast_object_equals(
             };
             raw_int(i32::from(s0 == s1))
         }
-        RegTag::Reference => {
+        RegTag::Reference | RegTag::BoxedReference => {
             let Some(r0) = frame.read_boxed_str(args[0]) else {
                 return Ok(None);
             };
-            if tag1 == RegTag::Reference {
+            if matches!(tag1, RegTag::Reference | RegTag::BoxedReference) {
                 let Some(r1) = frame.read_boxed_str(args[1]) else {
                     return Ok(None);
                 };
@@ -2302,7 +2308,7 @@ fn fast_thread_get_id(
     };
     if matches!(
         tag,
-        RegTag::Object | RegTag::BoxedObject | RegTag::Reference
+        RegTag::Object | RegTag::BoxedObject | RegTag::Reference | RegTag::BoxedReference
     ) {
         return raw_long(1);
     }
@@ -2696,7 +2702,13 @@ fn read_atomic_ref_value_from_frame(frame: &DexFrame, reg: u16) -> Option<DexVal
     let (tag, _) = frame.read_tag_word(reg)?;
     if matches!(
         tag,
-        RegTag::Null | RegTag::Object | RegTag::BoxedObject | RegTag::Reference | RegTag::String
+        RegTag::Null
+            | RegTag::Object
+            | RegTag::BoxedObject
+            | RegTag::Reference
+            | RegTag::String
+            | RegTag::BoxedString
+            | RegTag::BoxedReference
     ) {
         frame.read_value(reg).ok()
     } else {
@@ -3714,20 +3726,32 @@ fn fast_string_equals(
     if args.len() != 2 {
         return Ok(None);
     }
-    let Some((RegTag::String, _)) = frame.read_tag_word(args[0]) else {
+    let Some((tag0, word0)) = frame.read_tag_word(args[0]) else {
         return Ok(None);
     };
-    let Some((tag1, _)) = frame.read_tag_word(args[1]) else {
+    let Some((tag1, word1)) = frame.read_tag_word(args[1]) else {
         return Ok(None);
     };
-    if tag1 != RegTag::String {
-        return raw_int(0);
+    match tag0 {
+        RegTag::String => {
+            if tag1 != RegTag::String {
+                return raw_int(0);
+            }
+            raw_int(i32::from(word0 == word1))
+        }
+        RegTag::BoxedString => {
+            if tag1 != RegTag::BoxedString {
+                return raw_int(0);
+            }
+            let (Some(s0), Some(s1)) =
+                (frame.read_boxed_str(args[0]), frame.read_boxed_str(args[1]))
+            else {
+                return Ok(None);
+            };
+            raw_int(i32::from(s0 == s1))
+        }
+        _ => Ok(None),
     }
-    let (Some(s0), Some(s1)) = (frame.read_boxed_str(args[0]), frame.read_boxed_str(args[1]))
-    else {
-        return Ok(None);
-    };
-    raw_int(i32::from(s0 == s1))
 }
 
 // cite: libcore Arrays.java#fill
@@ -3876,17 +3900,22 @@ fn fast_arrays_fill_object_range(
 fn fast_enum_ordinal_for_reg(program: &DexProgram, frame: &DexFrame, reg: u16) -> Option<i32> {
     let (tag, word) = frame.read_tag_word(reg)?;
     match tag {
-        RegTag::Object | RegTag::BoxedObject => {
-            let mut buf = [0u8; 32];
-            let key = format_object_id_key(word, &mut buf);
-            program
-                .runtime
-                .heap
-                .borrow()
-                .enum_values
-                .get(key)
-                .map(|v| v.ordinal)
-        }
+        RegTag::Object | RegTag::BoxedObject => program
+            .runtime
+            .heap
+            .borrow()
+            .enum_ordinal_by_id(word)
+            .or_else(|| {
+                let mut buf = [0u8; 32];
+                let key = format_object_id_key(word, &mut buf);
+                program
+                    .runtime
+                    .heap
+                    .borrow()
+                    .enum_values
+                    .get(key)
+                    .map(|v| v.ordinal)
+            }),
         RegTag::Reference => {
             let value = frame.read_value(reg).ok()?;
             program.enum_ordinal_value(&value)

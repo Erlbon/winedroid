@@ -823,6 +823,69 @@ fn lookup_active_object_class_str<'a>(id: u64) -> Option<&'a str> {
     }
 }
 
+const MAX_INTERNED_STRINGS: usize = 262_144;
+const MAX_INTERNED_STRING_LEN: usize = 4096;
+
+struct StringRefPool {
+    entries: Vec<DexStr>,
+    index: crate::fxhash::FxHashMap<DexStr, u64>,
+}
+
+impl StringRefPool {
+    fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+            index: crate::fxhash::FxHashMap::default(),
+        }
+    }
+
+    fn intern(&mut self, value: &DexStr) -> u64 {
+        if value.len() > MAX_INTERNED_STRING_LEN {
+            return 0;
+        }
+        if let Some(&handle) = self.index.get(value) {
+            return handle;
+        }
+        if self.entries.len() >= MAX_INTERNED_STRINGS {
+            return 0;
+        }
+        let handle = (self.entries.len() + 1) as u64;
+        self.entries.push(std::rc::Rc::clone(value));
+        self.index.insert(std::rc::Rc::clone(value), handle);
+        handle
+    }
+}
+
+thread_local! {
+    static STRING_REF_POOL: std::cell::UnsafeCell<StringRefPool> =
+        std::cell::UnsafeCell::new(StringRefPool::new());
+}
+
+// cite: art intern_table.cc#InternStrong
+#[inline]
+pub(crate) fn intern_str(value: &DexStr) -> u64 {
+    STRING_REF_POOL.with(|cell| unsafe { (&mut *cell.get()).intern(value) })
+}
+
+#[inline]
+pub(crate) fn lookup_interned_str_rc(handle: u64) -> Option<DexStr> {
+    let idx = usize::try_from(handle.checked_sub(1)?).ok()?;
+    STRING_REF_POOL.with(|cell| unsafe {
+        let pool = &*cell.get();
+        pool.entries.get(idx).cloned()
+    })
+}
+
+#[inline]
+pub(crate) fn lookup_interned_str_ref<'a>(handle: u64) -> Option<&'a str> {
+    let idx = usize::try_from(handle.checked_sub(1)?).ok()?;
+    STRING_REF_POOL.with(|cell| unsafe {
+        let pool = &*cell.get();
+        let ptr = std::rc::Rc::as_ptr(pool.entries.get(idx)?);
+        Some(&*ptr)
+    })
+}
+
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum RegTag {
@@ -836,6 +899,8 @@ pub(crate) enum RegTag {
     Reference = 6,
     Object = 7,
     BoxedObject = 8,
+    BoxedString = 9,
+    BoxedReference = 10,
 }
 
 // cite: art shadow_frame.h#GetVReg, SetVReg, GetVRegReference, SetVRegReference, vregs_
@@ -854,8 +919,22 @@ impl DexRawValue {
             DexValue::Int(value) => (RegTag::Int, u64::from(value as u32), None),
             DexValue::Long(value) => (RegTag::Long, value as u64, None),
             DexValue::Float(value) => (RegTag::Float, u64::from(value.to_bits()), None),
-            DexValue::String(value) => (RegTag::String, 0, Some(value)),
-            DexValue::Reference(value) => (RegTag::Reference, 0, Some(value)),
+            DexValue::String(value) => {
+                let handle = intern_str(&value);
+                if handle != 0 {
+                    (RegTag::String, handle, None)
+                } else {
+                    (RegTag::BoxedString, 0, Some(value))
+                }
+            }
+            DexValue::Reference(value) => {
+                let handle = intern_str(&value);
+                if handle != 0 {
+                    (RegTag::Reference, handle, None)
+                } else {
+                    (RegTag::BoxedReference, 0, Some(value))
+                }
+            }
             DexValue::Object(value) => {
                 if is_registered_object_class_in_view(
                     active_object_class_view(),
@@ -880,12 +959,25 @@ impl DexRawValue {
             RegTag::Int => Ok(DexValue::Int(self.word as u32 as i32)),
             RegTag::Long => Ok(DexValue::Long(self.word as i64)),
             RegTag::Float => Ok(DexValue::Float(f32::from_bits(self.word as u32))),
-            RegTag::String => Ok(DexValue::String(self.boxed.ok_or_else(|| {
-                WinedroidError::new("DEX raw value lost its string payload")
-            })?)),
-            RegTag::Reference => Ok(DexValue::Reference(self.boxed.ok_or_else(|| {
-                WinedroidError::new("DEX raw value lost its reference payload")
-            })?)),
+            RegTag::String => Ok(DexValue::String(
+                lookup_interned_str_rc(self.word)
+                    .ok_or_else(|| WinedroidError::new("DEX raw value lost its string payload"))?,
+            )),
+            RegTag::BoxedString => {
+                Ok(DexValue::String(self.boxed.ok_or_else(|| {
+                    WinedroidError::new("DEX raw value lost its string payload")
+                })?))
+            }
+            RegTag::Reference => Ok(DexValue::Reference(
+                lookup_interned_str_rc(self.word).ok_or_else(|| {
+                    WinedroidError::new("DEX raw value lost its reference payload")
+                })?,
+            )),
+            RegTag::BoxedReference => {
+                Ok(DexValue::Reference(self.boxed.ok_or_else(|| {
+                    WinedroidError::new("DEX raw value lost its reference payload")
+                })?))
+            }
             RegTag::Object => Ok(DexValue::Object(DexObjectRef {
                 id: self.word,
                 class_descriptor: lookup_active_object_class(self.word)
@@ -987,12 +1079,23 @@ impl DexPendingResult {
 
     #[inline]
     pub(crate) fn from_reference(value: DexStr) -> Self {
-        Self {
-            value: DexRawValue {
-                tag: RegTag::Reference,
-                word: 0,
-                boxed: Some(value),
-            },
+        let handle = intern_str(&value);
+        if handle != 0 {
+            Self {
+                value: DexRawValue {
+                    tag: RegTag::Reference,
+                    word: handle,
+                    boxed: None,
+                },
+            }
+        } else {
+            Self {
+                value: DexRawValue {
+                    tag: RegTag::BoxedReference,
+                    word: 0,
+                    boxed: Some(value),
+                },
+            }
         }
     }
 
@@ -1175,7 +1278,7 @@ impl PartialEq for DexFrame {
                 }
             } else if a != b || sw[i] != ow[i] {
                 return false;
-            } else if matches!(a, RegTag::String | RegTag::Reference)
+            } else if matches!(a, RegTag::BoxedString | RegTag::BoxedReference)
                 && self.boxed_slice()[i] != other.boxed_slice()[i]
             {
                 return false;
@@ -1407,6 +1510,20 @@ impl DexFrame {
             DexValue::Int(v) => self.set_int(register, *v).is_ok(),
             DexValue::Long(v) => self.set_long(register, *v).is_ok(),
             DexValue::Float(v) => self.set_float(register, *v).is_ok(),
+            DexValue::String(s) => {
+                let handle = intern_str(s);
+                handle != 0
+                    && self
+                        .set_unboxed_tag_word(register, RegTag::String as u8, handle)
+                        .is_ok()
+            }
+            DexValue::Reference(r) => {
+                let handle = intern_str(r);
+                handle != 0
+                    && self
+                        .set_unboxed_tag_word(register, RegTag::Reference as u8, handle)
+                        .is_ok()
+            }
             DexValue::Object(obj)
                 if is_registered_object_class_in_view(
                     active_object_class_view(),
@@ -1621,9 +1738,21 @@ impl DexFrame {
             DexValue::Int(value) => self.set_int(register, *value),
             DexValue::Long(value) => self.set_long(register, *value),
             DexValue::Float(value) => self.set_float(register, *value),
-            DexValue::String(value) => self.set_register(register, DexValue::String(value.clone())),
+            DexValue::String(value) => {
+                let handle = intern_str(value);
+                if handle != 0 {
+                    self.set_unboxed_tag_word(register, RegTag::String as u8, handle)
+                } else {
+                    self.set_register(register, DexValue::String(value.clone()))
+                }
+            }
             DexValue::Reference(value) => {
-                self.set_register(register, DexValue::Reference(value.clone()))
+                let handle = intern_str(value);
+                if handle != 0 {
+                    self.set_unboxed_tag_word(register, RegTag::Reference as u8, handle)
+                } else {
+                    self.set_register(register, DexValue::Reference(value.clone()))
+                }
             }
             DexValue::Object(value) => {
                 if is_registered_object_class_in_view(
@@ -1762,11 +1891,9 @@ impl DexFrame {
     pub(crate) fn read_unboxed_tag_word(&self, register: u16) -> Option<(u8, u64)> {
         let index = usize::from(register);
         let tag = *self.tags_slice().get(index)?;
-        if matches!(
-            tag,
-            RegTag::Null | RegTag::Int | RegTag::Long | RegTag::Float | RegTag::Object
-        ) {
-            Some((tag as u8, self.words_slice()[index]))
+        let raw = tag as u8;
+        if (1..=7).contains(&raw) {
+            Some((raw, self.words_slice()[index]))
         } else {
             None
         }
@@ -1785,6 +1912,8 @@ impl DexFrame {
             2 => RegTag::Int,
             3 => RegTag::Long,
             4 => RegTag::Float,
+            5 => RegTag::String,
+            6 => RegTag::Reference,
             7 => RegTag::Object,
             _ => {
                 return Err(WinedroidError::new(format!(
@@ -1827,22 +1956,23 @@ impl DexFrame {
     pub(crate) fn read_boxed_str(&self, register: u16) -> Option<&str> {
         let index = usize::from(register);
         let tag = *self.tags_slice().get(index)?;
-        if matches!(tag, RegTag::String | RegTag::Reference) && !self.boxed_ptr.is_null() {
-            self.boxed_slice().get(index)?.as_deref()
-        } else {
-            None
+        match tag {
+            RegTag::String | RegTag::Reference => {
+                lookup_interned_str_ref(self.words_slice()[index])
+            }
+            RegTag::BoxedString | RegTag::BoxedReference if !self.boxed_ptr.is_null() => {
+                self.boxed_slice().get(index)?.as_deref()
+            }
+            _ => None,
         }
     }
 
     #[inline]
     pub(crate) fn is_non_null_reference(&self, register: u16) -> bool {
         let index = usize::from(register);
-        self.tags_slice().get(index).is_some_and(|tag| {
-            matches!(
-                tag,
-                RegTag::Object | RegTag::BoxedObject | RegTag::String | RegTag::Reference
-            )
-        })
+        self.tags_slice()
+            .get(index)
+            .is_some_and(|tag| (*tag as u8) >= RegTag::String as u8)
     }
 
     #[cfg(all(feature = "jit", not(target_family = "wasm")))]
@@ -1881,10 +2011,7 @@ impl DexFrame {
             )));
         }
         let word = self.words_slice()[source_index];
-        if matches!(
-            tag,
-            RegTag::String | RegTag::Reference | RegTag::BoxedObject
-        ) {
+        if (tag as u8) >= RegTag::BoxedObject as u8 {
             if self.boxed_ptr.is_null() {
                 return Err(WinedroidError::new(
                     "direct stack frame cannot copy boxed slot",
@@ -1933,10 +2060,8 @@ impl DexFrame {
                 "DEX register v{destination} is outside the frame"
             )));
         }
-        if matches!(
-            tag,
-            RegTag::String | RegTag::Reference | RegTag::BoxedObject
-        ) {
+        let word = source_frame.words_slice()[source_index];
+        if (tag as u8) >= RegTag::BoxedObject as u8 {
             if source_frame.boxed_ptr.is_null() {
                 return Err(WinedroidError::new(
                     "direct stack frame cannot copy boxed slot",
@@ -1948,11 +2073,11 @@ impl DexFrame {
                 self.has_boxed = true;
             }
             self.tags_slice_mut()[destination_index] = tag;
-            self.words_slice_mut()[destination_index] = source_frame.words_slice()[source_index];
+            self.words_slice_mut()[destination_index] = word;
             self.boxed_slice_mut()[destination_index] = payload;
         } else {
             self.tags_slice_mut()[destination_index] = tag;
-            self.words_slice_mut()[destination_index] = source_frame.words_slice()[source_index];
+            self.words_slice_mut()[destination_index] = word;
             if self.has_boxed {
                 let slot = &mut self.boxed_slice_mut()[destination_index];
                 if slot.is_some() {
@@ -1979,7 +2104,10 @@ impl DexFrame {
             RegTag::Int => Ok(DexValue::Int(word as u32 as i32)),
             RegTag::Long => Ok(DexValue::Long(word as i64)),
             RegTag::Float => Ok(DexValue::Float(f32::from_bits(word as u32))),
-            RegTag::String => Ok(DexValue::String(
+            RegTag::String => Ok(DexValue::String(lookup_interned_str_rc(word).ok_or_else(
+                || WinedroidError::new(format!("DEX register v{register} lost its string payload")),
+            )?)),
+            RegTag::BoxedString => Ok(DexValue::String(
                 self.boxed_slice()
                     .get(index)
                     .and_then(|v| v.clone())
@@ -1990,6 +2118,13 @@ impl DexFrame {
                     })?,
             )),
             RegTag::Reference => Ok(DexValue::Reference(
+                lookup_interned_str_rc(word).ok_or_else(|| {
+                    WinedroidError::new(format!(
+                        "DEX register v{register} lost its reference payload"
+                    ))
+                })?,
+            )),
+            RegTag::BoxedReference => Ok(DexValue::Reference(
                 self.boxed_slice()
                     .get(index)
                     .and_then(|v| v.clone())
@@ -2052,7 +2187,9 @@ impl DexFrame {
             | RegTag::Long
             | RegTag::Float
             | RegTag::String
-            | RegTag::Reference => Ok(None),
+            | RegTag::Reference
+            | RegTag::BoxedString
+            | RegTag::BoxedReference => Ok(None),
         }
     }
 
@@ -2081,6 +2218,15 @@ impl DexFrame {
                     })?,
             )),
             RegTag::Reference => {
+                let reference =
+                    lookup_interned_str_ref(self.words_slice()[index]).ok_or_else(|| {
+                        WinedroidError::new(format!(
+                            "DEX register v{register} lost its reference payload"
+                        ))
+                    })?;
+                Ok(reference_descriptor(reference))
+            }
+            RegTag::BoxedReference => {
                 let reference = self
                     .boxed_slice()
                     .get(index)
@@ -2092,7 +2238,7 @@ impl DexFrame {
                     })?;
                 Ok(reference_descriptor(reference))
             }
-            RegTag::String => Ok(Some("Ljava/lang/String;")),
+            RegTag::String | RegTag::BoxedString => Ok(Some("Ljava/lang/String;")),
             RegTag::Uninitialized => Err(WinedroidError::new(format!(
                 "DEX register v{register} is uninitialized"
             ))),
@@ -2177,7 +2323,9 @@ impl DexFrame {
             Some(RegTag::String)
             | Some(RegTag::Object)
             | Some(RegTag::BoxedObject)
-            | Some(RegTag::Reference) => Ok(false),
+            | Some(RegTag::Reference)
+            | Some(RegTag::BoxedString)
+            | Some(RegTag::BoxedReference) => Ok(false),
             Some(RegTag::Uninitialized) => Err(WinedroidError::new(format!(
                 "DEX register v{register} is uninitialized"
             ))),
@@ -7290,6 +7438,15 @@ mod tests {
         a.set_int(0, 11).unwrap();
         a.set_register(1, DexValue::String(std::rc::Rc::from("hello")))
             .unwrap();
+        assert!(!a.has_boxed);
+        a.set_register(
+            2,
+            DexValue::Object(DexObjectRef {
+                id: 999_999,
+                class_descriptor: std::rc::Rc::from("Ltest/Unregistered;"),
+            }),
+        )
+        .unwrap();
         assert!(a.has_boxed);
 
         let cloned = a.clone();

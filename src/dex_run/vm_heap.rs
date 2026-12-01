@@ -22,6 +22,8 @@ pub(in crate::dex_run) const FIELD_TAG_STRING: u8 = 5;
 pub(in crate::dex_run) const FIELD_TAG_REFERENCE: u8 = 6;
 pub(in crate::dex_run) const FIELD_TAG_OBJECT: u8 = 7;
 pub(in crate::dex_run) const FIELD_TAG_BOXED_OBJECT: u8 = 8;
+pub(in crate::dex_run) const FIELD_TAG_BOXED_STRING: u8 = 9;
+pub(in crate::dex_run) const FIELD_TAG_BOXED_REFERENCE: u8 = 10;
 
 #[derive(Debug, Clone)]
 pub(crate) enum RuntimeArray {
@@ -57,8 +59,14 @@ fn decode_array_slot(
         FIELD_TAG_INT => Some(DexValue::Int(word as u32 as i32)),
         FIELD_TAG_LONG => Some(DexValue::Long(word as i64)),
         FIELD_TAG_FLOAT => Some(DexValue::Float(f32::from_bits(word as u32))),
-        FIELD_TAG_STRING => Some(DexValue::String(boxed.get(index)?.as_ref()?.clone())),
-        FIELD_TAG_REFERENCE => Some(DexValue::Reference(boxed.get(index)?.as_ref()?.clone())),
+        FIELD_TAG_STRING => Some(DexValue::String(
+            crate::dex_interpreter::lookup_interned_str_rc(word)?,
+        )),
+        FIELD_TAG_BOXED_STRING => Some(DexValue::String(boxed.get(index)?.as_ref()?.clone())),
+        FIELD_TAG_REFERENCE => Some(DexValue::Reference(
+            crate::dex_interpreter::lookup_interned_str_rc(word)?,
+        )),
+        FIELD_TAG_BOXED_REFERENCE => Some(DexValue::Reference(boxed.get(index)?.as_ref()?.clone())),
         FIELD_TAG_OBJECT => {
             let class_descriptor =
                 crate::dex_interpreter::lookup_object_class_from_view(object_classes, word)?;
@@ -121,20 +129,38 @@ fn encode_array_slot(
             }
         }
         DexValue::String(s) => {
-            if boxed.len() <= index {
-                boxed.resize_with(index + 1, || None);
+            let handle = crate::dex_interpreter::intern_str(&s);
+            if handle != 0 {
+                tags[index] = FIELD_TAG_STRING;
+                words[index] = handle;
+                if let Some(entry) = boxed.get_mut(index) {
+                    *entry = None;
+                }
+            } else {
+                if boxed.len() <= index {
+                    boxed.resize_with(index + 1, || None);
+                }
+                tags[index] = FIELD_TAG_BOXED_STRING;
+                words[index] = 0;
+                boxed[index] = Some(s);
             }
-            tags[index] = FIELD_TAG_STRING;
-            words[index] = 0;
-            boxed[index] = Some(s);
         }
         DexValue::Reference(r) => {
-            if boxed.len() <= index {
-                boxed.resize_with(index + 1, || None);
+            let handle = crate::dex_interpreter::intern_str(&r);
+            if handle != 0 {
+                tags[index] = FIELD_TAG_REFERENCE;
+                words[index] = handle;
+                if let Some(entry) = boxed.get_mut(index) {
+                    *entry = None;
+                }
+            } else {
+                if boxed.len() <= index {
+                    boxed.resize_with(index + 1, || None);
+                }
+                tags[index] = FIELD_TAG_BOXED_REFERENCE;
+                words[index] = 0;
+                boxed[index] = Some(r);
             }
-            tags[index] = FIELD_TAG_REFERENCE;
-            words[index] = 0;
-            boxed[index] = Some(r);
         }
         DexValue::Object(obj) => {
             if crate::dex_interpreter::is_registered_object_class_in_view(
@@ -434,6 +460,31 @@ impl RuntimeArray {
                 }
                 tags[index] = FIELD_TAG_NULL;
                 words[index] = 0;
+                if let Some(entry) = boxed.get_mut(index) {
+                    *entry = None;
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    #[inline]
+    pub(in crate::dex_run) fn set_unboxed_tag_word(
+        &mut self,
+        index: usize,
+        tag: u8,
+        word: u64,
+    ) -> bool {
+        match self {
+            Self::Object {
+                tags, words, boxed, ..
+            } => {
+                if index >= tags.len() {
+                    return false;
+                }
+                tags[index] = tag;
+                words[index] = word;
                 if let Some(entry) = boxed.get_mut(index) {
                     *entry = None;
                 }
@@ -938,6 +989,20 @@ impl ArrayStore {
         array.set_null(index)
     }
 
+    #[inline]
+    pub(in crate::dex_run) fn set_unboxed_tag_word_by_id(
+        &mut self,
+        id: u64,
+        index: usize,
+        tag: u8,
+        word: u64,
+    ) -> bool {
+        let Some(array) = self.get_by_id_mut(id) else {
+            return false;
+        };
+        array.set_unboxed_tag_word(index, tag, word)
+    }
+
     pub(in crate::dex_run) fn set_value_for_array(
         &mut self,
         array: &DexValue,
@@ -1047,8 +1112,14 @@ fn decode_slot_value(
         FIELD_TAG_INT => Some(DexValue::Int(word as u32 as i32)),
         FIELD_TAG_LONG => Some(DexValue::Long(word as i64)),
         FIELD_TAG_FLOAT => Some(DexValue::Float(f32::from_bits(word as u32))),
-        FIELD_TAG_STRING => Some(DexValue::String(boxed.get(slot)?.as_ref()?.clone())),
-        FIELD_TAG_REFERENCE => Some(DexValue::Reference(boxed.get(slot)?.as_ref()?.clone())),
+        FIELD_TAG_STRING => Some(DexValue::String(
+            crate::dex_interpreter::lookup_interned_str_rc(word)?,
+        )),
+        FIELD_TAG_BOXED_STRING => Some(DexValue::String(boxed.get(slot)?.as_ref()?.clone())),
+        FIELD_TAG_REFERENCE => Some(DexValue::Reference(
+            crate::dex_interpreter::lookup_interned_str_rc(word)?,
+        )),
+        FIELD_TAG_BOXED_REFERENCE => Some(DexValue::Reference(boxed.get(slot)?.as_ref()?.clone())),
         FIELD_TAG_OBJECT => {
             let class_descriptor = object_classes.get(word as usize)?.as_ref()?.clone();
             Some(DexValue::Object(DexObjectRef {
@@ -1118,20 +1189,38 @@ fn write_slot_value(
             }
         }
         DexValue::String(s) => {
-            if boxed.len() <= slot {
-                boxed.resize_with(slot + 1, || None);
+            let handle = crate::dex_interpreter::intern_str(&s);
+            if handle != 0 {
+                tags[slot] = FIELD_TAG_STRING;
+                words[slot] = handle;
+                if let Some(entry) = boxed.get_mut(slot) {
+                    *entry = None;
+                }
+            } else {
+                if boxed.len() <= slot {
+                    boxed.resize_with(slot + 1, || None);
+                }
+                tags[slot] = FIELD_TAG_BOXED_STRING;
+                words[slot] = 0;
+                boxed[slot] = Some(s);
             }
-            tags[slot] = FIELD_TAG_STRING;
-            words[slot] = 0;
-            boxed[slot] = Some(s);
         }
         DexValue::Reference(r) => {
-            if boxed.len() <= slot {
-                boxed.resize_with(slot + 1, || None);
+            let handle = crate::dex_interpreter::intern_str(&r);
+            if handle != 0 {
+                tags[slot] = FIELD_TAG_REFERENCE;
+                words[slot] = handle;
+                if let Some(entry) = boxed.get_mut(slot) {
+                    *entry = None;
+                }
+            } else {
+                if boxed.len() <= slot {
+                    boxed.resize_with(slot + 1, || None);
+                }
+                tags[slot] = FIELD_TAG_BOXED_REFERENCE;
+                words[slot] = 0;
+                boxed[slot] = Some(r);
             }
-            tags[slot] = FIELD_TAG_REFERENCE;
-            words[slot] = 0;
-            boxed[slot] = Some(r);
         }
         DexValue::Object(obj) => {
             let registered = usize::try_from(obj.id)

@@ -102,6 +102,8 @@ pub(super) struct DexRuntimeCaches {
     pub(super) class_references: Vec<Vec<Option<Rc<str>>>>,
     #[cfg(all(feature = "jit", not(target_family = "wasm")))]
     pub(super) type_layouts: Vec<Vec<Option<u32>>>,
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    pub(super) profile: crate::dex3oat::profile::Profile,
     pub(super) resource_values: BTreeMap<u32, Option<ResourceValue>>,
     pub(super) resource_files: BTreeMap<u32, Option<ResourceFile>>,
     pub(super) exact_methods: BTreeMap<MethodLookupKey, Option<Rc<ResolvedMethod>>>,

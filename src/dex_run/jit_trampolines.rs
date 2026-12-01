@@ -759,6 +759,19 @@ pub(super) extern "C" fn jit_rt_aget(
                                         }
                                     };
                                 }
+                                FIELD_TAG_STRING | FIELD_TAG_REFERENCE => {
+                                    drop(runtime);
+                                    return match env
+                                        .frame
+                                        .set_unboxed_tag_word(dst as u16, tag, word)
+                                    {
+                                        Ok(()) => 0,
+                                        Err(_) => {
+                                            env.resume_pc = Some(pc);
+                                            1
+                                        }
+                                    };
+                                }
                                 _ => {}
                             }
                         }
@@ -901,7 +914,15 @@ pub(super) extern "C" fn jit_rt_iget_object(
                             .instance_fields
                             .object_field_tag_word_if_layout(object_id, ic_layout, ic_slot)
                         {
-                            Some((FIELD_TAG_OBJECT, word)) => Some(Ok(Some(word))),
+                            Some((FIELD_TAG_OBJECT, word)) => {
+                                Some(Ok(Some((FIELD_TAG_OBJECT, word))))
+                            }
+                            Some((FIELD_TAG_STRING, word)) => {
+                                Some(Ok(Some((FIELD_TAG_STRING, word))))
+                            }
+                            Some((FIELD_TAG_REFERENCE, word)) => {
+                                Some(Ok(Some((FIELD_TAG_REFERENCE, word))))
+                            }
                             Some((FIELD_TAG_NULL, _)) => Some(Ok(None)),
                             _ => runtime
                                 .instance_fields
@@ -910,8 +931,8 @@ pub(super) extern "C" fn jit_rt_iget_object(
                         }
                     };
                     match fast {
-                        Some(Ok(Some(word))) => {
-                            let _ = env.frame.set_object_id(dst_reg, word);
+                        Some(Ok(Some((tag, word)))) => {
+                            let _ = env.frame.set_unboxed_tag_word(dst_reg, tag, word);
                             jit_update_field_cache(env, site, ic_layout, ic_slot);
                             return 0;
                         }
@@ -1108,6 +1129,23 @@ pub(super) fn jit_seed_static_final_cache(
         }
         DexValue::Object(obj) if obj.id <= u64::from(u32::MAX) => {
             jit_update_field_cache_u32(env, site, u32::from(FIELD_TAG_OBJECT), obj.id as u32)
+        }
+        DexValue::String(s) => {
+            let handle = dex_interpreter::intern_str(s);
+            if handle != 0 && handle <= u64::from(u32::MAX) {
+                jit_update_field_cache_u32(env, site, u32::from(FIELD_TAG_STRING), handle as u32);
+            }
+        }
+        DexValue::Reference(r) => {
+            let handle = dex_interpreter::intern_str(r);
+            if handle != 0 && handle <= u64::from(u32::MAX) {
+                jit_update_field_cache_u32(
+                    env,
+                    site,
+                    u32::from(FIELD_TAG_REFERENCE),
+                    handle as u32,
+                );
+            }
         }
         DexValue::Long(v) => {
             jit_update_field_cache_u64(env, site, u32::from(FIELD_TAG_LONG), *v as u64)
@@ -1341,6 +1379,52 @@ pub(super) extern "C" fn jit_rt_filled_new_array(
             .allocate_filled_array(array)
             .map(DexInvocationResult::Value);
         jit_apply_invoke_result(env, packed_result, pc, outcome)
+    })
+}
+
+// cite: libcore Enum.java#ordinal
+#[cfg(all(feature = "jit", not(target_family = "wasm")))]
+pub(super) extern "C" fn jit_rt_enum_ordinal(env: *mut std::ffi::c_void, obj: u32, pc: u32) -> i64 {
+    i64::from(with_jit_env(env, |env| {
+        let Ok(value) = env.frame.read_value(obj as u16) else {
+            env.resume_pc = Some(pc);
+            return -1;
+        };
+        match env.handler.program.enum_ordinal_value(&value) {
+            Some(ord) if ord >= 0 => ord,
+            _ => {
+                env.resume_pc = Some(pc);
+                -1
+            }
+        }
+    }))
+}
+
+// cite: libcore Enum.java#compareTo
+#[cfg(all(feature = "jit", not(target_family = "wasm")))]
+pub(super) extern "C" fn jit_rt_enum_compare_to(
+    env: *mut std::ffi::c_void,
+    dst: u32,
+    a: u32,
+    b: u32,
+    pc: u32,
+) -> i32 {
+    with_jit_env(env, |env| {
+        let (Ok(va), Ok(vb)) = (
+            env.frame.read_value(a as u16),
+            env.frame.read_value(b as u16),
+        ) else {
+            env.resume_pc = Some(pc);
+            return 1;
+        };
+        let args = [va, vb];
+        match env.handler.program.enum_compare_to(&args) {
+            Some(diff) => jit_store_value(env, dst, DexValue::Int(diff), pc),
+            None => {
+                env.resume_pc = Some(pc);
+                1
+            }
+        }
     })
 }
 
@@ -1900,6 +1984,119 @@ pub(super) fn jit_apply_invoke_result(
     }
 }
 
+// cite: art profiling_info.cc#GetInlineCache
+// cite: art inliner.cc#TryInlineMonomorphicCall
+#[cfg(all(feature = "jit", not(target_family = "wasm")))]
+pub(super) fn pre_seed_invoke_caches_from_profile(
+    program: &DexProgram,
+    dex_file_index: usize,
+    meta: &crate::jit::CompiledMeta,
+) {
+    let slots = &meta.invoke_caches;
+    let targets = &meta.invoke_targets;
+    for (site_idx, invoke) in meta.invokes.iter().enumerate() {
+        if !matches!(
+            invoke.kind,
+            DexInvokeKind::Virtual | DexInvokeKind::Interface
+        ) {
+            continue;
+        }
+        let Some(slot_cell) = slots.get(site_idx) else {
+            continue;
+        };
+        let Some(target_cell) = targets.get(site_idx) else {
+            continue;
+        };
+        if unsafe { (*slot_cell.get()).entries[0].expected_layout != INVOKE_CACHE_EMPTY } {
+            continue;
+        }
+        let method_key = method_cache_key(dex_file_index, invoke.method_index);
+        let (receiver, resolved) = {
+            let caches = program.caches.borrow();
+            let Some(receiver) =
+                caches
+                    .profile
+                    .monomorphic((dex_file_index, invoke.method_index, 0))
+            else {
+                continue;
+            };
+            let Some(resolved) = caches
+                .virtual_resolved_methods
+                .get(&method_key)
+                .and_then(|by_recv| by_recv.get(receiver))
+                .cloned()
+            else {
+                continue;
+            };
+            (receiver.to_owned(), resolved)
+        };
+        if resolved.encoded_method.code_offset == 0 || resolved.has_host_observer {
+            continue;
+        }
+        let Ok(code) = program.code_item(&resolved) else {
+            continue;
+        };
+        if code.jit_state.get() != JIT_STATE_COMPILED_OBJ
+            || code.ins_size as usize != invoke.argument_registers.len()
+        {
+            continue;
+        }
+        let Some(first_param_reg) = code.registers_size.checked_sub(code.ins_size) else {
+            continue;
+        };
+        let Some((compiled, callee_meta)) = code
+            .jit_obj
+            .borrow()
+            .as_ref()
+            .map(|(compiled, meta)| (*compiled, Rc::clone(meta)))
+        else {
+            continue;
+        };
+        let register_count = callee_meta.register_count.max(code.registers_size);
+        let direct_safe = if register_count <= crate::jit::DIRECT_CALL_MAX_REGS
+            && invoke.argument_registers.len() <= DIRECT_INVOKE_MAX_ARGS
+        {
+            callee_meta.direct_safe
+        } else {
+            0
+        };
+        let layout = program
+            .runtime
+            .heap
+            .borrow_mut()
+            .instance_fields
+            .layout_index_for_class(&receiver);
+        let callee_field_caches = callee_meta.field_caches_ptr();
+        let callee_invoke_caches = callee_meta.invoke_caches_ptr();
+        let entry = compiled.entry_ptr();
+        let class_descriptor: Rc<str> = Rc::from(resolved.class_descriptor.as_str());
+        let boxed = Box::new(JitInvokeCache {
+            class_descriptor,
+            resolved,
+            code,
+            compiled,
+            meta: callee_meta,
+            register_count,
+            first_param_reg,
+        });
+        let target_ptr = (&*boxed as *const JitInvokeCache) as *const std::ffi::c_void;
+        unsafe {
+            (*target_cell.get())[0] = Some(boxed);
+            (*slot_cell.get()).entries[0] = JitInvokeCacheTarget {
+                expected_layout: layout,
+                register_count,
+                first_param_reg,
+                direct_safe,
+                _pad: [0; 7],
+                entry,
+                callee_field_caches,
+                callee_invoke_caches,
+                target: target_ptr,
+            };
+        }
+    }
+}
+
 #[cfg(all(feature = "jit", not(target_family = "wasm")))]
 pub(super) fn jit_seed_invoke_cache(
     env: &JitObjectEnv,
@@ -1938,13 +2135,15 @@ pub(super) fn jit_seed_invoke_cache(
             }
             let caches = program.caches.borrow();
             if let Some(Some(arg_index)) = caches.null_assert_args.get(&method_key).copied() {
-                if let Ok(arg_index) = u16::try_from(arg_index) {
-                    unsafe {
-                        (*slot_cell.get()).entries[0] = JitInvokeCacheTarget {
-                            expected_layout: INVOKE_CACHE_NULL_ASSERT,
-                            first_param_reg: arg_index,
-                            ..JitInvokeCacheTarget::empty()
-                        };
+                if arg_index < DIRECT_INVOKE_MAX_ARGS {
+                    if let Ok(arg_index) = u16::try_from(arg_index) {
+                        unsafe {
+                            (*slot_cell.get()).entries[0] = JitInvokeCacheTarget {
+                                expected_layout: INVOKE_CACHE_NULL_ASSERT,
+                                first_param_reg: arg_index,
+                                ..JitInvokeCacheTarget::empty()
+                            };
+                        }
                     }
                 }
                 return;

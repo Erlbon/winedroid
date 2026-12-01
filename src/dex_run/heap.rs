@@ -704,7 +704,11 @@ impl DexProgram {
             return None;
         };
 
-        self.runtime.heap.borrow_mut().enum_values.insert(
+        let mut heap = self.runtime.heap.borrow_mut();
+        if let DexValue::Object(object_ref) = &invocation.arguments[0] {
+            heap.set_enum_ordinal(object_ref.id, ordinal);
+        }
+        heap.enum_values.insert(
             enum_key,
             EnumRuntimeValue {
                 class_descriptor,
