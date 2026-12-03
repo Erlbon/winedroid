@@ -596,8 +596,14 @@ impl dyn FrameworkVm + '_ {
             ),
         );
 
+        // cite: androidx PreferenceGroupAdapter.java#PreferenceGroupAdapter
+        let is_preference_group_adapter = value_class_descriptor(adapter)
+            .is_some_and(|desc| desc == "Landroidx/preference/PreferenceGroupAdapter;");
+
         match (adapter_view_id, item_layout_id) {
-            (Some(adapter_view_id), Some(item_layout_id)) if !captured_rows.is_empty() => {
+            (Some(adapter_view_id), Some(item_layout_id))
+                if !captured_rows.is_empty() && !is_preference_group_adapter =>
+            {
                 self.store_adapter_rows(DexAdapterRows {
                     adapter_view_id,
                     item_layout_id,
@@ -772,7 +778,11 @@ impl dyn FrameworkVm + '_ {
         }
 
         let content_view = self.dialog_content_view(invocation);
-        let is_runtime_view_content = matches!(content_view, Some(DexValue::Object(_)));
+        let is_runtime_view_content = content_view
+            .as_ref()
+            .filter(|view| matches!(view, DexValue::Object(_)))
+            .and_then(value_class_descriptor)
+            .is_some_and(|desc| self.load_class(desc).is_some());
 
         self.dialog_show_with_overlay(invocation, !is_runtime_view_content)
             .ok_or_else(|| WinedroidError::new("Dialog.show() received invalid arguments"))?;

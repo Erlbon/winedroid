@@ -207,6 +207,8 @@ fn run_installed(
         };
         crate::apk::CachedApk::open_with_resources(&installed_app.source_apk, preloaded_resources)?
     };
+    let gui_back_button = config.gui_back_button();
+    let back_shortcut = config.back_shortcut();
     let preloaded_resources = cached_apk.resources()?;
     let activity_runtime = {
         let _span = trace::span("runtime", "start activity runtime worker");
@@ -229,7 +231,9 @@ fn run_installed(
         display_size,
     )
     .with_frame_interval_nanos(frame_interval_nanos)
-    .with_screenshots_dir(Some(crate::external_storage::screenshots_dir(prefix)?));
+    .with_screenshots_dir(Some(crate::external_storage::screenshots_dir(prefix)?))
+    .with_gui_back_button(gui_back_button)
+    .with_back_shortcut(back_shortcut);
     {
         let _span = trace::span("ui", "settle runtime view frames");
         settle_runtime_view_frames(
@@ -545,6 +549,7 @@ mod tests {
             view_text_cursors: Vec::new(),
             view_images: Vec::new(),
             view_visibilities: Vec::new(),
+            view_enabled_states: Vec::new(),
             click_listeners: Vec::new(),
             declared_on_click_handlers: Vec::new(),
             adapter_rows: Vec::new(),
@@ -622,6 +627,7 @@ mod tests {
                     background_color: None,
                     alignment: layout_render::LayoutTextAlignment::Start,
                     editable: true,
+                    enabled: true,
                     depth: 2,
                     frame: Some(layout_render::LayoutFrame {
                         x: 24,
@@ -651,6 +657,7 @@ mod tests {
                     background_color: None,
                     alignment: layout_render::LayoutTextAlignment::Start,
                     editable: false,
+                    enabled: true,
                     depth: 1,
                     frame: None,
                     clip: None,
@@ -681,6 +688,7 @@ mod tests {
                     background_color: None,
                     alignment: host_window::ActivityTextAlignment::Start,
                     editable: true,
+                    enabled: true,
                     cursor: None,
                     x: 24,
                     y: 100,
@@ -706,6 +714,7 @@ mod tests {
                     background_color: None,
                     alignment: host_window::ActivityTextAlignment::Start,
                     editable: false,
+                    enabled: true,
                     cursor: None,
                     x: 32,
                     y: 86,
@@ -743,6 +752,7 @@ mod tests {
                 background_color: None,
                 alignment: layout_render::LayoutTextAlignment::Start,
                 editable: true,
+                enabled: true,
                 depth: 2,
                 frame: Some(layout_render::LayoutFrame {
                     x: 8,
@@ -776,6 +786,7 @@ mod tests {
                 background_color: None,
                 alignment: host_window::ActivityTextAlignment::Start,
                 editable: true,
+                enabled: true,
                 cursor: None,
                 x: 40,
                 y: 52,
@@ -807,6 +818,7 @@ mod tests {
             background_color: None,
             alignment: host_window::ActivityTextAlignment::Start,
             editable: false,
+            enabled: true,
             cursor: None,
             x: 8,
             y: 0,
@@ -845,6 +857,7 @@ mod tests {
             background_color: None,
             alignment: host_window::ActivityTextAlignment::Start,
             editable: false,
+            enabled: true,
             cursor: None,
             x: 8,
             y: 0,
@@ -916,6 +929,7 @@ mod tests {
                     background_color: None,
                     alignment: host_window::ActivityTextAlignment::Start,
                     editable: false,
+                    enabled: true,
                     cursor: None,
                     x: 0,
                     y: 8,
@@ -946,6 +960,7 @@ mod tests {
                     background_color: None,
                     alignment: host_window::ActivityTextAlignment::Start,
                     editable: false,
+                    enabled: true,
                     cursor: None,
                     x: 0,
                     y: 50,
@@ -983,6 +998,7 @@ mod tests {
                 background_color: Some(0xff15_1b2c),
                 alignment: host_window::ActivityTextAlignment::Start,
                 editable: false,
+                enabled: true,
                 cursor: None,
                 x: 0,
                 y: 0,
@@ -1008,6 +1024,7 @@ mod tests {
                 background_color: None,
                 alignment: host_window::ActivityTextAlignment::Start,
                 editable: false,
+                enabled: true,
                 cursor: None,
                 x: 52,
                 y: 704,
@@ -1064,6 +1081,7 @@ mod tests {
                 background_color: None,
                 alignment: host_window::ActivityTextAlignment::Start,
                 editable: false,
+                enabled: true,
                 cursor: None,
                 x: 52,
                 y: 0,
@@ -1089,6 +1107,7 @@ mod tests {
                 background_color: Some(0xff12_1212),
                 alignment: host_window::ActivityTextAlignment::Start,
                 editable: false,
+                enabled: true,
                 cursor: None,
                 x: 48,
                 y: 154,

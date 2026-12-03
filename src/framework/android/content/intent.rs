@@ -47,6 +47,37 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "()I",
                 handler: return_zero,
             },
+            // cite: frameworks-base Intent.java#putExtra, getStringExtra, getIntExtra, getBooleanExtra
+            MethodSpec {
+                name: "putExtra",
+                proto: "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;",
+                handler: put_extra,
+            },
+            MethodSpec {
+                name: "putExtra",
+                proto: "(Ljava/lang/String;I)Landroid/content/Intent;",
+                handler: put_extra,
+            },
+            MethodSpec {
+                name: "putExtra",
+                proto: "(Ljava/lang/String;Z)Landroid/content/Intent;",
+                handler: put_extra,
+            },
+            MethodSpec {
+                name: "getStringExtra",
+                proto: "(Ljava/lang/String;)Ljava/lang/String;",
+                handler: get_extra,
+            },
+            MethodSpec {
+                name: "getIntExtra",
+                proto: "(Ljava/lang/String;I)I",
+                handler: get_int_extra,
+            },
+            MethodSpec {
+                name: "getBooleanExtra",
+                proto: "(Ljava/lang/String;Z)Z",
+                handler: get_int_extra,
+            },
             // cite: frameworks-base Intent.java#putIntegerArrayListExtra, getIntegerArrayListExtra
             MethodSpec {
                 name: "putIntegerArrayListExtra",
@@ -248,6 +279,27 @@ fn get_extra(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>>
         .cloned()
         .unwrap_or(DexValue::Null);
     Ok(Some(DexExecutionResult::Value(value)))
+}
+
+fn get_int_extra(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 3 {
+        return Ok(None);
+    }
+    let DexValue::String(name) = &args[1] else {
+        return Ok(None);
+    };
+    let DexValue::Int(default_value) = args[2] else {
+        return Ok(None);
+    };
+    let key = (call.value_identity_key(&args[0]), name.to_string());
+    let value = match call.app().intent_extras.get(&key) {
+        Some(DexValue::Int(v)) => *v,
+        _ => default_value,
+    };
+    Ok(Some(DexExecutionResult::Int(value)))
 }
 
 fn get_data(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

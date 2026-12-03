@@ -186,12 +186,7 @@ fn set_on_item_long_click_listener(
     };
     Ok(call
         .vm()
-        .write_view_listener_field(
-            invocation,
-            "Landroid/widget/AdapterView;",
-            "Landroid/widget/AdapterView$OnItemLongClickListener;",
-            "onItemLongClickListener",
-        )
+        .write_adapter_view_item_long_click_listener(invocation)
         .map(|()| DexExecutionResult::Void))
 }
 

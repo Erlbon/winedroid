@@ -603,7 +603,7 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(Landroid/view/translation/ViewTranslationCallback;)V",
                 handler: set_view_translation_callback,
             },
-            // cite: frameworks-base View.java#setOnClickListener, setOnLongClickListener, setOnKeyListener, setOnTouchListener, setOnHoverListener, setOnGenericMotionListener, setOnDragListener, setPointerIcon, getPointerIcon, onResolvePointerIcon, playSoundEffect, setAccessibilityDelegate
+            // cite: frameworks-base View.java#setOnClickListener, setOnLongClickListener, setOnCreateContextMenuListener, setOnKeyListener, setOnTouchListener, setOnHoverListener, setOnGenericMotionListener, setOnDragListener, setPointerIcon, getPointerIcon, onResolvePointerIcon, playSoundEffect, setAccessibilityDelegate
             MethodSpec {
                 name: "setOnClickListener",
                 proto: "(Landroid/view/View$OnClickListener;)V",
@@ -613,6 +613,11 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 name: "setOnLongClickListener",
                 proto: "(Landroid/view/View$OnLongClickListener;)V",
                 handler: set_on_long_click_listener,
+            },
+            MethodSpec {
+                name: "setOnCreateContextMenuListener",
+                proto: "(Landroid/view/View$OnCreateContextMenuListener;)V",
+                handler: set_on_create_context_menu_listener,
             },
             MethodSpec {
                 name: "setOnKeyListener",
@@ -982,7 +987,7 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "()Landroid/view/contentcapture/ContentCaptureSession;",
                 handler: return_null,
             },
-            // cite: frameworks-base View.java#setWillNotDraw, setEnabled, setClickable, isClickable, setLongClickable, isLongClickable, setScrollContainer, isScrollContainer, setSaveFromParentEnabled, isSaveFromParentEnabled, setSystemGestureExclusionRects
+            // cite: frameworks-base View.java#setWillNotDraw, setEnabled, isEnabled, setAccessibilityHeading, isAccessibilityHeading, setClickable, isClickable, setLongClickable, isLongClickable, setScrollContainer, isScrollContainer, setSaveFromParentEnabled, isSaveFromParentEnabled, setSystemGestureExclusionRects
             MethodSpec {
                 name: "setWillNotDraw",
                 proto: "(Z)V",
@@ -991,7 +996,22 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
             MethodSpec {
                 name: "setEnabled",
                 proto: "(Z)V",
-                handler: noop_void,
+                handler: set_enabled,
+            },
+            MethodSpec {
+                name: "isEnabled",
+                proto: "()Z",
+                handler: is_enabled,
+            },
+            MethodSpec {
+                name: "setAccessibilityHeading",
+                proto: "(Z)V",
+                handler: set_accessibility_heading,
+            },
+            MethodSpec {
+                name: "isAccessibilityHeading",
+                proto: "()Z",
+                handler: is_accessibility_heading,
             },
             MethodSpec {
                 name: "setClickable",
@@ -1248,6 +1268,17 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
     },
     FrameworkClassSpec {
         descriptor: "Landroid/view/View$OnLongClickListener;",
+        superclass: None,
+        interfaces: &[],
+        modifiers: ACC_PUBLIC | ACC_INTERFACE | ACC_ABSTRACT,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[],
+    },
+    FrameworkClassSpec {
+        descriptor: "Landroid/view/View$OnCreateContextMenuListener;",
         superclass: None,
         interfaces: &[],
         modifiers: ACC_PUBLIC | ACC_INTERFACE | ACC_ABSTRACT,
@@ -2538,6 +2569,48 @@ fn get_important_for_content_capture(
         .map(DexExecutionResult::Int))
 }
 
+// cite: frameworks-base View.java#setEnabled, isEnabled
+fn set_enabled(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .vm()
+        .write_view_bool_field(invocation, &view_field("Z", "enabled"))
+        .map(|()| DexExecutionResult::Void))
+}
+
+fn is_enabled(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .vm()
+        .read_view_bool_field(invocation, &view_field("Z", "enabled"), 1)
+        .map(DexExecutionResult::Int))
+}
+
+// cite: frameworks-base View.java#setAccessibilityHeading, isAccessibilityHeading
+fn set_accessibility_heading(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .vm()
+        .write_view_bool_field(invocation, &view_field("Z", "accessibilityHeading"))
+        .map(|()| DexExecutionResult::Void))
+}
+
+fn is_accessibility_heading(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .vm()
+        .read_view_bool_field(invocation, &view_field("Z", "accessibilityHeading"), 0)
+        .map(DexExecutionResult::Int))
+}
+
 fn set_clickable(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(invocation) = call.invocation() else {
         return Ok(None);
@@ -3064,6 +3137,24 @@ fn on_generic_motion_event(call: &mut FrameworkCall<'_>) -> Result<Option<DexExe
         &args[1],
     )?;
     Ok(Some(DexExecutionResult::Int(handled)))
+}
+
+// cite: frameworks-base View.java#setOnCreateContextMenuListener
+fn set_on_create_context_menu_listener(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .vm()
+        .write_view_listener_field(
+            invocation,
+            "Landroid/view/View;",
+            "Landroid/view/View$OnCreateContextMenuListener;",
+            "onCreateContextMenuListener",
+        )
+        .map(|()| DexExecutionResult::Void))
 }
 
 fn set_on_long_click_listener(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

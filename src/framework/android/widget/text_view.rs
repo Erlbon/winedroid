@@ -110,10 +110,11 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 handler: noop_void,
             },
             // cite: frameworks-base TextView.java#setEnabled
+            // cite: frameworks-base View.java#setEnabled
             MethodSpec {
                 name: "setEnabled",
                 proto: "(Z)V",
-                handler: noop_void,
+                handler: set_enabled,
             },
             // cite: frameworks-base TextView.java#setMinWidth
             MethodSpec {
@@ -287,6 +288,19 @@ fn is_cursor_visible(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecution
         .vm()
         .read_text_view_cursor_visible(invocation)
         .map(DexExecutionResult::Int))
+}
+
+fn set_enabled(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .vm()
+        .write_view_bool_field(
+            invocation,
+            &crate::framework::android::view::impls::helpers::view_enabled_field(),
+        )
+        .map(|()| DexExecutionResult::Void))
 }
 
 fn set_width(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

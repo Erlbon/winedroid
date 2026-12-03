@@ -1949,6 +1949,10 @@ fn builtin_dialog_set_content_view_by_resource_inflates_and_links_decor() {
     let content_view =
         DexValue::Reference(std::rc::Rc::from("Landroid/view/View;:layout/2131492910"));
 
+    let expected_decor = DexValue::Reference(std::rc::Rc::from(format!(
+        "Lcom/android/internal/policy/DecorView;:dialog:{}",
+        crate::framework::helpers::map_identity_key(&dialog)
+    )));
     assert_eq!(
         program.invoke_builtin_method(
             &set_content_view,
@@ -1958,9 +1962,7 @@ fn builtin_dialog_set_content_view_by_resource_inflates_and_links_decor() {
     );
     assert_eq!(
         program.invoke_builtin_method(&get_parent, Some(&test_invocation(vec![content_view]))),
-        Some(DexExecutionResult::Value(DexValue::Reference(
-            std::rc::Rc::from("Lcom/android/internal/policy/DecorView;.decor")
-        )))
+        Some(DexExecutionResult::Value(expected_decor))
     );
 }
 
@@ -2150,6 +2152,10 @@ fn builtin_dialog_set_content_view_links_content_view_to_decor() {
         },
     };
 
+    let expected_decor = DexValue::Reference(std::rc::Rc::from(format!(
+        "Lcom/android/internal/policy/DecorView;:dialog:{}",
+        crate::framework::helpers::map_identity_key(&dialog)
+    )));
     assert_eq!(
         program.invoke_builtin_method(
             &set_content_view,
@@ -2159,9 +2165,7 @@ fn builtin_dialog_set_content_view_links_content_view_to_decor() {
     );
     assert_eq!(
         program.invoke_builtin_method(&get_parent, Some(&test_invocation(vec![content_view]))),
-        Some(DexExecutionResult::Value(DexValue::Reference(
-            std::rc::Rc::from("Lcom/android/internal/policy/DecorView;.decor")
-        )))
+        Some(DexExecutionResult::Value(expected_decor))
     );
 }
 

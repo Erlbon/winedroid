@@ -308,6 +308,7 @@ pub struct ActivityTextElement {
     pub elevation_px: u32,
     pub alignment: ActivityTextAlignment,
     pub editable: bool,
+    pub enabled: bool,
     pub cursor: Option<ActivityTextCursor>,
     pub x: u32,
     pub y: i32,
@@ -490,6 +491,11 @@ impl ActivityRect {
 }
 
 pub(crate) fn text_element_view_click_target(element: &ActivityTextElement) -> Option<i32> {
+    // cite: frameworks-base View.java#onTouchEvent, isEnabled
+    if !element.enabled {
+        return None;
+    }
+
     if element.kind == ActivityTextKind::ListItem && element.preference_key.is_some() {
         return None;
     }

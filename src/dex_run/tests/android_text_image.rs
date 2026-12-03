@@ -338,7 +338,13 @@ fn builtin_text_view_set_typeface_returns_void() {
         )))
     );
     assert_eq!(
-        program.invoke_builtin_method(&enabled, None),
+        program.invoke_builtin_method(
+            &enabled,
+            Some(&test_invocation(vec![
+                view_reference(0x7f09_0001),
+                DexValue::Int(0),
+            ]))
+        ),
         Some(DexExecutionResult::Void)
     );
     assert_eq!(

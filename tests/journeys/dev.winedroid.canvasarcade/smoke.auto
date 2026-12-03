@@ -1,6 +1,21 @@
 0    waittext "Mode: Play" 8000
 0    assert text "Score:"
 0    screenshot arcade-play.png
+150  key dpad_right
+0    waittext "Steer: 1" 4000
+150  key space
+0    waittext "Pulse: 1" 4000
+150  hover 210:380
+0    waittext "Hover: 2" 4000
+150  pointer down 0 180:420
+50   pointer down 1 260:420
+50   pointer up 1 260:420
+50   pointer up 0 180:420
+0    waittext "Pulse: 2" 4000
+150  key back
+0    waittext "Paused" 4000
+200  tap text "Resume"
+0    assert notext "Paused"
 200  tap text "Mode: Play"
 0    waittext "Mode: Stress" 4000
 0    waittext "Sprites: 200" 4000

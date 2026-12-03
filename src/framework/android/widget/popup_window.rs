@@ -1,4 +1,4 @@
-use crate::dex::{DexFieldId, DexMethodId, DexProto};
+use crate::dex::DexFieldId;
 use crate::dex_interpreter::{DexExecutionResult, DexValue};
 use crate::error::Result;
 use crate::framework::{
@@ -772,49 +772,15 @@ fn update(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
 }
 
 fn dismiss(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    let Some(invocation) = call.invocation() else {
+    let Some(receiver) = call.args().and_then(|args| args.first()).cloned() else {
         return Ok(None);
     };
-    let was_showing = call.vm().popup_window_is_showing(invocation) == Some(1);
-    let receiver = invocation.arguments.first().cloned();
-    if call.vm().dismiss_popup_window(invocation).is_none() {
+    let depth = call.depth();
+    if !call
+        .vm()
+        .dismiss_popup_window_with_callback(&receiver, depth)?
+    {
         return Ok(None);
-    }
-    if was_showing {
-        if let Some(receiver) = receiver {
-            let listener = call.read_field(
-                &receiver,
-                &popup_field(
-                    "mOnDismissListener",
-                    "Landroid/widget/PopupWindow$OnDismissListener;",
-                ),
-            );
-            if let Some(listener) = listener {
-                if let Some(class_descriptor) = call.value_class_descriptor(&listener) {
-                    let method = DexMethodId {
-                        class_descriptor: class_descriptor.to_owned(),
-                        name: "onDismiss".to_owned(),
-                        proto: DexProto {
-                            shorty: "V".to_owned(),
-                            return_type: "V".to_owned(),
-                            parameters: Vec::new(),
-                        },
-                    };
-                    if let Some(resolved) = call
-                        .vm()
-                        .resolve_exact_method_in_class_hierarchy(class_descriptor, &method)?
-                    {
-                        let depth = call.depth();
-                        let _ = call.vm().execute_method(
-                            None,
-                            &resolved,
-                            Some(&[listener]),
-                            depth + 1,
-                        )?;
-                    }
-                }
-            }
-        }
     }
     Ok(Some(DexExecutionResult::Void))
 }

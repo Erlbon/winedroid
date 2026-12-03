@@ -1130,6 +1130,19 @@ impl dyn FrameworkVm + '_ {
         )
     }
 
+    // cite: libcore ArrayDeque.java#descendingIterator
+    pub(crate) fn collection_descending_iterator(&self, collection: &DexValue) -> Option<DexValue> {
+        let collection_key = map_identity_key(collection);
+        let mut values =
+            runtime_list_values(&self.framework().collections.borrow(), &collection_key)
+                .unwrap_or_default();
+        if values.is_empty() {
+            return Some(empty_iterator());
+        }
+        values.reverse();
+        self.create_value_iterator_with_position(values, 0, "Ljava/util/Iterator;", None)
+    }
+
     pub(crate) fn list_iterator(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 1 {
             return None;
@@ -3460,8 +3473,13 @@ impl dyn FrameworkVm + '_ {
         Some(())
     }
 
+    // cite: frameworks-base SparseArray.java#SparseArray
+    // cite: frameworks-base SparseBooleanArray.java#SparseBooleanArray
     pub(crate) fn initialize_sparse_array(&self, invocation: &DexInvocation) -> Option<()> {
-        if invocation.arguments.len() != 1 {
+        if !matches!(invocation.arguments.len(), 1 | 2) {
+            return None;
+        }
+        if invocation.arguments.len() == 2 && !matches!(invocation.arguments[1], DexValue::Int(_)) {
             return None;
         }
 

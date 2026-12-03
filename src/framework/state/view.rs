@@ -44,6 +44,7 @@ pub(crate) struct ViewState {
     pub(crate) adapter_item_clicks: HashMap<i32, AdapterItemClick>,
     pub(crate) next_adapter_item_click_id: i32,
     pub(crate) adapter_item_click_listeners: HashMap<(String, i32), DexValue>,
+    pub(crate) adapter_item_long_click_listeners: HashMap<(String, i32), DexValue>,
     // cite: frameworks-base View.java#setOnClickListener
     pub(crate) dynamic_view_click_targets: HashMap<i32, DexValue>,
     pub(crate) focused_view: Option<DexValue>,
@@ -82,6 +83,7 @@ impl ViewState {
             adapter_item_clicks: HashMap::new(),
             next_adapter_item_click_id: ADAPTER_ITEM_CLICK_ID_BASE,
             adapter_item_click_listeners: HashMap::new(),
+            adapter_item_long_click_listeners: HashMap::new(),
             dynamic_view_click_targets: HashMap::new(),
             focused_view: None,
             back_invoked_callbacks: HashMap::new(),

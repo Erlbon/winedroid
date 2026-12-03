@@ -202,6 +202,7 @@ pub(crate) struct RuntimeActivity {
     // cite: frameworks-base ActivityThread.java#performLaunchActivity
     pub(crate) adapter_rows_snapshot: HashMap<i32, DexAdapterRows>,
     pub(crate) adapter_item_clicks_snapshot: HashMap<i32, AdapterItemClick>,
+    pub(crate) content_view_children_snapshot: Vec<DexValue>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

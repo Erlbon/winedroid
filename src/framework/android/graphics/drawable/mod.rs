@@ -9,8 +9,13 @@ use crate::framework::{
 // cite: frameworks-base Drawable.java#Drawable, Callback
 // cite: frameworks-base BitmapDrawable.java#BitmapDrawable
 // cite: frameworks-base ColorDrawable.java#ColorDrawable
+// cite: frameworks-base GradientDrawable.java#GradientDrawable
+// cite: frameworks-base InsetDrawable.java#InsetDrawable
 // cite: frameworks-base LayerDrawable.java#LayerDrawable
 // cite: frameworks-base RippleDrawable.java#RippleDrawable
+// cite: frameworks-base StateListDrawable.java#StateListDrawable
+// cite: frameworks-base VectorDrawable.java#VectorDrawable
+// cite: frameworks-base AnimatedVectorDrawable.java#AnimatedVectorDrawable
 pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
     FrameworkClassSpec {
         descriptor: "Landroid/graphics/drawable/Drawable$Callback;",
@@ -141,6 +146,61 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 handler: ripple_drawable_set_color,
             },
         ],
+    },
+    FrameworkClassSpec {
+        descriptor: "Landroid/graphics/drawable/VectorDrawable;",
+        superclass: Some("Landroid/graphics/drawable/Drawable;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[],
+    },
+    FrameworkClassSpec {
+        descriptor: "Landroid/graphics/drawable/AnimatedVectorDrawable;",
+        superclass: Some("Landroid/graphics/drawable/Drawable;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[],
+    },
+    FrameworkClassSpec {
+        descriptor: "Landroid/graphics/drawable/GradientDrawable;",
+        superclass: Some("Landroid/graphics/drawable/Drawable;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[],
+    },
+    FrameworkClassSpec {
+        descriptor: "Landroid/graphics/drawable/StateListDrawable;",
+        superclass: Some("Landroid/graphics/drawable/Drawable;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[],
+    },
+    FrameworkClassSpec {
+        descriptor: "Landroid/graphics/drawable/InsetDrawable;",
+        superclass: Some("Landroid/graphics/drawable/Drawable;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[],
     },
 ];
 

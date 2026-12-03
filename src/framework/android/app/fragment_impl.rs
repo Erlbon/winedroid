@@ -420,8 +420,15 @@ impl dyn FrameworkVm + '_ {
             .read_stored_instance_field(fragment, &fragment_manager_field())
             .is_none()
         {
-            if let Some(manager) =
-                self.read_stored_instance_field(&host, &host_callback_fragment_manager_field())
+            // cite: androidx FragmentHostCallback.kt#fragmentManager
+            if let Some(manager) = self
+                .read_stored_instance_field(&host, &host_callback_fragment_manager_field())
+                .or_else(|| {
+                    self.read_stored_instance_field(
+                        &host,
+                        &host_callback_kotlin_fragment_manager_field(),
+                    )
+                })
             {
                 self.write_stored_instance_field(fragment, &fragment_manager_field(), manager);
             }
@@ -495,6 +502,15 @@ fn host_callback_fragment_manager_field() -> DexFieldId {
         class_descriptor: "Landroidx/fragment/app/FragmentHostCallback;".to_owned(),
         type_descriptor: "Landroidx/fragment/app/FragmentManager;".to_owned(),
         name: "mFragmentManager".to_owned(),
+    }
+}
+
+// cite: androidx FragmentHostCallback.kt#fragmentManager
+fn host_callback_kotlin_fragment_manager_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Landroidx/fragment/app/FragmentHostCallback;".to_owned(),
+        type_descriptor: "Landroidx/fragment/app/FragmentManager;".to_owned(),
+        name: "fragmentManager".to_owned(),
     }
 }
 

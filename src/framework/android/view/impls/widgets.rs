@@ -1188,6 +1188,52 @@ impl dyn FrameworkVm + '_ {
         Some(())
     }
 
+    // cite: frameworks-base PopupWindow.java#dismiss
+    pub(crate) fn dismiss_popup_window_with_callback(
+        &self,
+        popup: &DexValue,
+        depth: usize,
+    ) -> Result<bool> {
+        let invocation = DexInvocation {
+            kind: DexInvokeKind::Virtual,
+            range: false,
+            method_index: 0,
+            argument_registers: Default::default(),
+            arguments: smallvec::smallvec![popup.clone()],
+        };
+        let was_showing = self.popup_window_is_showing(&invocation) == Some(1);
+        if self.dismiss_popup_window(&invocation).is_none() {
+            return Ok(false);
+        }
+        if was_showing {
+            let listener_field = DexFieldId {
+                class_descriptor: "Landroid/widget/PopupWindow;".to_owned(),
+                type_descriptor: "Landroid/widget/PopupWindow$OnDismissListener;".to_owned(),
+                name: "mOnDismissListener".to_owned(),
+            };
+            if let Some(listener) = self.read_stored_instance_field(popup, &listener_field) {
+                if let Some(class_descriptor) = value_class_descriptor(&listener) {
+                    let method = DexMethodId {
+                        class_descriptor: class_descriptor.to_owned(),
+                        name: "onDismiss".to_owned(),
+                        proto: crate::dex::DexProto {
+                            shorty: "V".to_owned(),
+                            return_type: "V".to_owned(),
+                            parameters: Vec::new(),
+                        },
+                    };
+                    if let Some(resolved) =
+                        self.resolve_exact_method_in_class_hierarchy(class_descriptor, &method)?
+                    {
+                        let _ =
+                            self.execute_method(None, &resolved, Some(&[listener]), depth + 1)?;
+                    }
+                }
+            }
+        }
+        Ok(true)
+    }
+
     pub(crate) fn popup_window_is_showing(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 1 {
             return None;
@@ -1211,6 +1257,7 @@ impl dyn FrameworkVm + '_ {
         }
     }
 
+    // cite: frameworks-base PopupWindow.java#showAsDropDown, showAtLocation
     pub(crate) fn popup_window_overlay_for_content(
         &self,
         content_view: &DexValue,
@@ -1218,16 +1265,63 @@ impl dyn FrameworkVm + '_ {
         anchor_view_id: Option<i32>,
     ) -> Option<RuntimeMenuOverlay> {
         let class_descriptor = value_class_descriptor(content_view)?;
-        if !self.descriptor_matches_type(class_descriptor, "Landroid/widget/AdapterView;") {
-            return None;
-        }
-
-        let items =
-            match self.read_stored_instance_field(content_view, &adapter_view_adapter_field()) {
+        if self.descriptor_matches_type(class_descriptor, "Landroid/widget/AdapterView;") {
+            let items = match self
+                .read_stored_instance_field(content_view, &adapter_view_adapter_field())
+            {
                 None | Some(DexValue::Null) => Vec::new(),
                 Some(adapter) => self.menu_overlay_items_for_adapter(&adapter)?,
             };
 
+            return Some(RuntimeMenuOverlay {
+                popup_key: popup_key.to_owned(),
+                anchor_view_id,
+                list_view: content_view.clone(),
+                items,
+                menu_item_click_listener: None,
+            });
+        }
+
+        let mut items = Vec::new();
+        let mut queue = std::collections::VecDeque::new();
+        let mut visited = std::collections::HashSet::new();
+        queue.push_back(content_view.clone());
+        visited.insert(map_identity_key(content_view));
+        while let Some(node) = queue.pop_front() {
+            let text = self
+                .text_view_text_string(&node)
+                .ok()
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty());
+            if let Some(title) = text {
+                let item_id = self.view_id_from_value(&node).unwrap_or(0);
+                let position = items.len() as i32;
+                items.push(RuntimeMenuOverlayItem {
+                    item_id,
+                    title,
+                    enabled: true,
+                    position,
+                    on_click: None,
+                });
+            }
+            let children = self
+                .framework()
+                .view
+                .borrow()
+                .view_group_children
+                .get(&map_identity_key(&node))
+                .cloned()
+                .unwrap_or_default();
+            for child in children {
+                let child_key = map_identity_key(&child);
+                if visited.insert(child_key) {
+                    queue.push_back(child);
+                }
+            }
+        }
+        if items.is_empty() {
+            return None;
+        }
         Some(RuntimeMenuOverlay {
             popup_key: popup_key.to_owned(),
             anchor_view_id,
@@ -1652,6 +1746,44 @@ impl dyn FrameworkVm + '_ {
         self.write_stored_instance_field(
             &invocation.arguments[0],
             &adapter_view_item_click_listener_field(),
+            listener,
+        )
+        .then_some(())
+    }
+
+    // cite: frameworks-base AdapterView.java#setOnItemLongClickListener
+    pub(crate) fn write_adapter_view_item_long_click_listener(
+        &self,
+        invocation: &DexInvocation,
+    ) -> Option<()> {
+        if invocation.arguments.len() != 2 {
+            return None;
+        }
+
+        let listener = match &invocation.arguments[1] {
+            DexValue::Null | DexValue::Int(0) => DexValue::Null,
+            DexValue::Object(_) | DexValue::Reference(_) => invocation.arguments[1].clone(),
+            DexValue::Uninitialized
+            | DexValue::Int(_)
+            | DexValue::Long(_)
+            | DexValue::Float(_)
+            | DexValue::String(_) => return None,
+        };
+
+        if let (Some(view_id), Some(activity)) = (
+            self.view_id_from_value(&invocation.arguments[0]),
+            self.active_activity_receiver(),
+        ) {
+            self.framework()
+                .view
+                .borrow_mut()
+                .adapter_item_long_click_listeners
+                .insert((map_identity_key(&activity), view_id), listener.clone());
+        }
+
+        self.write_stored_instance_field(
+            &invocation.arguments[0],
+            &adapter_view_item_long_click_listener_field(),
             listener,
         )
         .then_some(())

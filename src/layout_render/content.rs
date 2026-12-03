@@ -507,6 +507,10 @@ fn xml_value_is_drawable_reference(
 
     match value {
         XmlValue::AttributeReference(attribute_id) => {
+            // cite: frameworks-base themes_material.xml#selectableItemBackground, selectableItemBackgroundBorderless
+            if crate::android_framework::is_framework_drawable_theme_attribute(*attribute_id) {
+                return Ok(true);
+            }
             let Some(primitive) =
                 resolve_layout_theme_attribute_cached(resources, theme, cache, *attribute_id)
             else {

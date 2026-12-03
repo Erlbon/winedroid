@@ -1,8 +1,10 @@
 package dev.winedroid.canvasarcade
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
 import android.os.Bundle
+import android.view.KeyEvent
 import android.widget.Button
 import android.widget.TextView
 
@@ -17,6 +19,7 @@ class MainActivity : Activity() {
     private val stressLoads = intArrayOf(200, 600, 1500)
     private var loadIndex = 0
     private var soundEnabled = true
+    private var pauseDialog: AlertDialog? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -68,6 +71,46 @@ class MainActivity : Activity() {
         resetButton.setOnClickListener {
             arcadeCanvas.resetScene()
         }
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_ESCAPE) {
+            showPauseDialog()
+            return true
+        }
+        if (arcadeCanvas.handleKeyDown(keyCode)) {
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        showPauseDialog()
+    }
+
+    private fun showPauseDialog() {
+        if (pauseDialog?.isShowing == true) {
+            return
+        }
+        arcadeCanvas.stopLoop()
+        pauseDialog = AlertDialog.Builder(this)
+            .setTitle("Paused")
+            .setMessage("Arcade paused. Choose Resume or Quit.")
+            .setPositiveButton("Resume") { dialog, _ ->
+                dialog.dismiss()
+                pauseDialog = null
+                arcadeCanvas.startLoop()
+            }
+            .setNegativeButton("Quit") { _, _ ->
+                pauseDialog = null
+                finish()
+            }
+            .setOnCancelListener {
+                pauseDialog = null
+                arcadeCanvas.startLoop()
+            }
+            .show()
     }
 
     override fun onResume() {

@@ -616,11 +616,18 @@ const COPY_ON_WRITE_ARRAY_SET_METHODS: &[MethodSpec] = &[
 ];
 
 const ARRAY_DEQUE_METHODS: &[MethodSpec] = &[
+    // cite: libcore ArrayDeque.java#ArrayDeque
     MethodSpec {
         name: "<init>",
         proto: "()V",
-        handler: void_noop,
+        handler: init_array_deque,
     },
+    MethodSpec {
+        name: "<init>",
+        proto: "(I)V",
+        handler: init_array_deque,
+    },
+    // cite: libcore ArrayDeque.java#offer, offerLast, add, addLast
     MethodSpec {
         name: "offer",
         proto: "(Ljava/lang/Object;)Z",
@@ -640,6 +647,38 @@ const ARRAY_DEQUE_METHODS: &[MethodSpec] = &[
         name: "addLast",
         proto: "(Ljava/lang/Object;)V",
         handler: array_deque_add_last,
+    },
+    // cite: libcore ArrayDeque.java#iterator, descendingIterator
+    MethodSpec {
+        name: "iterator",
+        proto: "()Ljava/util/Iterator;",
+        handler: list_iterator,
+    },
+    MethodSpec {
+        name: "descendingIterator",
+        proto: "()Ljava/util/Iterator;",
+        handler: array_deque_descending_iterator,
+    },
+    // cite: libcore ArrayDeque.java#size, isEmpty, clear, remove
+    MethodSpec {
+        name: "size",
+        proto: "()I",
+        handler: list_size,
+    },
+    MethodSpec {
+        name: "isEmpty",
+        proto: "()Z",
+        handler: list_is_empty,
+    },
+    MethodSpec {
+        name: "clear",
+        proto: "()V",
+        handler: list_clear,
+    },
+    MethodSpec {
+        name: "remove",
+        proto: "(Ljava/lang/Object;)Z",
+        handler: collection_remove,
     },
 ];
 
@@ -1395,6 +1434,15 @@ fn set_add_all(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult
         .map(DexExecutionResult::Int))
 }
 
+fn init_array_deque(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    if let Some(invocation) = call.invocation() {
+        if call.vm().initialize_empty_list(invocation).is_none() {
+            return Ok(None);
+        }
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
 fn array_deque_offer_last(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     // cite: libcore ArrayDeque.java#offer, offerLast, add, addLast
     let Some(invocation) = call.invocation() else {
@@ -1415,6 +1463,19 @@ fn array_deque_add_last(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecut
         return Ok(None);
     };
     Ok(Some(DexExecutionResult::Void))
+}
+
+fn array_deque_descending_iterator(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    // cite: libcore ArrayDeque.java#descendingIterator
+    let Some(invocation) = call.invocation() else {
+        return Ok(Some(DexExecutionResult::Value(empty_iterator())));
+    };
+    Ok(call
+        .vm()
+        .collection_descending_iterator(&invocation.arguments[0])
+        .map(DexExecutionResult::Value))
 }
 
 fn init_priority_queue(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

@@ -6,7 +6,7 @@ use serde_json::Value;
 use crate::error::{Result, WinedroidError};
 use crate::prefix::WinedroidPrefix;
 
-const DEFAULT_CONFIG_JSON: &str = "{\n  \"ui_mode\": \"system\",\n  \"frame_rate\": \"host\",\n  \"display\": {\n    \"width\": 420,\n    \"height\": 760\n  }\n}\n";
+const DEFAULT_CONFIG_JSON: &str = "{\n  \"ui_mode\": \"system\",\n  \"frame_rate\": \"host\",\n  \"display\": {\n    \"width\": 420,\n    \"height\": 760\n  },\n  \"gui_back_button\": true,\n  \"back_shortcut\": \"cmd+backspace\"\n}\n";
 
 const UI_MODE_TYPE_NORMAL: i32 = 0x01;
 const UI_MODE_NIGHT_NO: i32 = 0x10;
@@ -81,11 +81,161 @@ impl Default for DisplaySize {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BackShortcutModifiers {
+    pub super_key: bool,
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackShortcutKey {
+    Backspace,
+    Escape,
+    Enter,
+    Tab,
+    Space,
+    Delete,
+    BracketLeft,
+    BracketRight,
+    ArrowLeft,
+    ArrowRight,
+    ArrowUp,
+    ArrowDown,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    GoBack,
+    Letter(char),
+    Digit(u8),
+    Function(u8),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BackShortcutChord {
+    pub modifiers: BackShortcutModifiers,
+    pub key: BackShortcutKey,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BackShortcut(pub Option<BackShortcutChord>);
+
+impl Default for BackShortcut {
+    fn default() -> Self {
+        Self(Some(BackShortcutChord {
+            modifiers: BackShortcutModifiers {
+                super_key: true,
+                ctrl: false,
+                alt: false,
+                shift: false,
+            },
+            key: BackShortcutKey::Backspace,
+        }))
+    }
+}
+
+impl BackShortcut {
+    pub fn parse(value: &Value) -> Result<Self> {
+        let Some(raw) = value.as_str() else {
+            return Err(WinedroidError::new("back_shortcut must be a string"));
+        };
+        Self::parse_str(raw)
+    }
+
+    pub fn parse_str(raw: &str) -> Result<Self> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("none") {
+            return Ok(Self(None));
+        }
+
+        let mut modifiers = BackShortcutModifiers::default();
+        let mut key: Option<BackShortcutKey> = None;
+
+        for part in trimmed.split('+') {
+            let token = part.trim().to_ascii_lowercase();
+            if token.is_empty() {
+                return Err(WinedroidError::new(format!(
+                    "back_shortcut `{raw}` contains an empty token"
+                )));
+            }
+            match token.as_str() {
+                "cmd" | "command" | "super" | "meta" => modifiers.super_key = true,
+                "ctrl" | "control" => modifiers.ctrl = true,
+                "alt" | "option" | "opt" => modifiers.alt = true,
+                "shift" => modifiers.shift = true,
+                _ => {
+                    if key.is_some() {
+                        return Err(WinedroidError::new(format!(
+                            "back_shortcut `{raw}` specifies more than one key"
+                        )));
+                    }
+                    key = Some(parse_back_shortcut_key(&token, raw)?);
+                }
+            }
+        }
+
+        let Some(key) = key else {
+            return Err(WinedroidError::new(format!(
+                "back_shortcut `{raw}` must specify a key"
+            )));
+        };
+
+        Ok(Self(Some(BackShortcutChord { modifiers, key })))
+    }
+}
+
+fn parse_back_shortcut_key(token: &str, raw: &str) -> Result<BackShortcutKey> {
+    match token {
+        "backspace" | "bksp" => Ok(BackShortcutKey::Backspace),
+        "escape" | "esc" => Ok(BackShortcutKey::Escape),
+        "enter" | "return" => Ok(BackShortcutKey::Enter),
+        "tab" => Ok(BackShortcutKey::Tab),
+        "space" => Ok(BackShortcutKey::Space),
+        "delete" | "del" => Ok(BackShortcutKey::Delete),
+        "[" | "bracketleft" => Ok(BackShortcutKey::BracketLeft),
+        "]" | "bracketright" => Ok(BackShortcutKey::BracketRight),
+        "left" | "arrowleft" => Ok(BackShortcutKey::ArrowLeft),
+        "right" | "arrowright" => Ok(BackShortcutKey::ArrowRight),
+        "up" | "arrowup" => Ok(BackShortcutKey::ArrowUp),
+        "down" | "arrowdown" => Ok(BackShortcutKey::ArrowDown),
+        "home" => Ok(BackShortcutKey::Home),
+        "end" => Ok(BackShortcutKey::End),
+        "pageup" => Ok(BackShortcutKey::PageUp),
+        "pagedown" => Ok(BackShortcutKey::PageDown),
+        "goback" | "browserback" | "back" => Ok(BackShortcutKey::GoBack),
+        _ => {
+            if let Some(rest) = token.strip_prefix('f') {
+                if let Ok(number) = rest.parse::<u8>() {
+                    if (1..=12).contains(&number) {
+                        return Ok(BackShortcutKey::Function(number));
+                    }
+                }
+            }
+            let mut chars = token.chars();
+            if let (Some(ch), None) = (chars.next(), chars.next()) {
+                if ch.is_ascii_alphabetic() {
+                    return Ok(BackShortcutKey::Letter(ch.to_ascii_lowercase()));
+                }
+                if let Some(digit) = ch.to_digit(10) {
+                    return Ok(BackShortcutKey::Digit(digit as u8));
+                }
+            }
+            Err(WinedroidError::new(format!(
+                "unsupported back_shortcut key `{token}` in `{raw}`"
+            )))
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct WinedroidConfig {
     ui_mode: WinedroidUiMode,
     frame_rate: WinedroidFrameRate,
     display_size: DisplaySize,
+    gui_back_button: bool,
+    back_shortcut: BackShortcut,
 }
 
 impl Default for WinedroidConfig {
@@ -94,6 +244,8 @@ impl Default for WinedroidConfig {
             ui_mode: WinedroidUiMode::System,
             frame_rate: WinedroidFrameRate::Host,
             display_size: DisplaySize::default(),
+            gui_back_button: true,
+            back_shortcut: BackShortcut::default(),
         }
     }
 }
@@ -164,6 +316,14 @@ impl WinedroidConfig {
         self.display_size
     }
 
+    pub(crate) fn gui_back_button(&self) -> bool {
+        self.gui_back_button
+    }
+
+    pub(crate) fn back_shortcut(&self) -> BackShortcut {
+        self.back_shortcut
+    }
+
     fn parse(contents: &str) -> Result<Self> {
         let value: Value = serde_json::from_str(contents)
             .map_err(|error| WinedroidError::with_source("config is not valid JSON", error))?;
@@ -172,7 +332,12 @@ impl WinedroidConfig {
         };
 
         for key in object.keys() {
-            if key != "ui_mode" && key != "frame_rate" && key != "display" {
+            if key != "ui_mode"
+                && key != "frame_rate"
+                && key != "display"
+                && key != "gui_back_button"
+                && key != "back_shortcut"
+            {
                 return Err(WinedroidError::new(format!(
                     "unsupported config key `{key}`"
                 )));
@@ -194,10 +359,27 @@ impl WinedroidConfig {
             None => DisplaySize::default(),
         };
 
+        let gui_back_button = match object.get("gui_back_button") {
+            Some(Value::Bool(enabled)) => *enabled,
+            Some(_) => {
+                return Err(WinedroidError::new(
+                    "gui_back_button must be a boolean (`true` or `false`)",
+                ));
+            }
+            None => true,
+        };
+
+        let back_shortcut = match object.get("back_shortcut") {
+            Some(value) => BackShortcut::parse(value)?,
+            None => BackShortcut::default(),
+        };
+
         Ok(Self {
             ui_mode,
             frame_rate,
             display_size,
+            gui_back_button,
+            back_shortcut,
         })
     }
 }
@@ -456,6 +638,73 @@ mod tests {
             assert!(
                 error.to_string().contains("frame_rate"),
                 "unexpected error for `{invalid}`: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn parses_gui_back_button_and_back_shortcut_defaults_and_overrides() {
+        let default = WinedroidConfig::parse("{}").expect("empty config should parse");
+        assert!(default.gui_back_button());
+        assert_eq!(default.back_shortcut(), BackShortcut::default());
+
+        let disabled =
+            WinedroidConfig::parse("{\"gui_back_button\":false,\"back_shortcut\":\"none\"}")
+                .expect("disabled back config should parse");
+        assert!(!disabled.gui_back_button());
+        assert_eq!(disabled.back_shortcut(), BackShortcut(None));
+
+        let escape = WinedroidConfig::parse("{\"back_shortcut\":\"escape\"}")
+            .expect("escape shortcut should parse");
+        assert_eq!(
+            escape.back_shortcut(),
+            BackShortcut(Some(BackShortcutChord {
+                modifiers: BackShortcutModifiers::default(),
+                key: BackShortcutKey::Escape,
+            }))
+        );
+
+        let bracket = WinedroidConfig::parse("{\"back_shortcut\":\"cmd+[\"}")
+            .expect("cmd+[ shortcut should parse");
+        assert_eq!(
+            bracket.back_shortcut(),
+            BackShortcut(Some(BackShortcutChord {
+                modifiers: BackShortcutModifiers {
+                    super_key: true,
+                    ..BackShortcutModifiers::default()
+                },
+                key: BackShortcutKey::BracketLeft,
+            }))
+        );
+
+        let alt_left = WinedroidConfig::parse("{\"back_shortcut\":\"Alt + Left\"}")
+            .expect("alt+left shortcut should parse");
+        assert_eq!(
+            alt_left.back_shortcut(),
+            BackShortcut(Some(BackShortcutChord {
+                modifiers: BackShortcutModifiers {
+                    alt: true,
+                    ..BackShortcutModifiers::default()
+                },
+                key: BackShortcutKey::ArrowLeft,
+            }))
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_gui_back_button_and_back_shortcut() {
+        for invalid in [
+            "{\"gui_back_button\":\"yes\"}",
+            "{\"gui_back_button\":1}",
+            "{\"back_shortcut\":true}",
+            "{\"back_shortcut\":\"cmd+\"}",
+            "{\"back_shortcut\":\"cmd+ctrl\"}",
+            "{\"back_shortcut\":\"cmd+a+b\"}",
+            "{\"back_shortcut\":\"cmd+unknownkey\"}",
+        ] {
+            assert!(
+                WinedroidConfig::parse(invalid).is_err(),
+                "config `{invalid}` should be rejected"
             );
         }
     }

@@ -71,6 +71,31 @@ pub(crate) fn framework_theme_text_color_primary(resource_id: u32) -> Option<u32
     }
 }
 
+// cite: frameworks-base themes_material.xml#textColorSecondary
+// cite: frameworks-base colors_material.xml#secondary_text_default_material_light, secondary_text_default_material_dark
+pub(crate) fn framework_theme_text_color_secondary(resource_id: u32) -> Option<u32> {
+    match resource_id {
+        0x0103_0237 | 0x0103_0238 | 0x0103_0241 | 0x0103_0242 | 0x0103_0243 | 0x0103_02d5 => {
+            Some(0x8a00_0000)
+        }
+        0x0103_0224 | 0x0103_022e | 0x0103_022f | 0x0103_0230 => Some(0xb3ff_ffff),
+        _ => None,
+    }
+}
+
+// cite: frameworks-base public-final.xml#textColorPrimary, textColorSecondary, windowBackground
+pub(crate) fn framework_theme_color_attribute(
+    theme_resource_id: u32,
+    attribute_id: u32,
+) -> Option<u32> {
+    match attribute_id {
+        0x0101_0036 => framework_theme_text_color_primary(theme_resource_id),
+        0x0101_0038 => framework_theme_text_color_secondary(theme_resource_id),
+        0x0101_0054 => framework_theme_window_background(theme_resource_id),
+        _ => None,
+    }
+}
+
 // cite: frameworks-base attrs.xml#actionBarSize
 // cite: frameworks-base dimens_material.xml#action_bar_default_height_material
 pub(crate) fn framework_attr_dimension_px(attribute_id: u32) -> Option<i32> {
@@ -80,6 +105,8 @@ pub(crate) fn framework_attr_dimension_px(attribute_id: u32) -> Option<i32> {
     }
 }
 
+// cite: frameworks-base colors_holo.xml#holo_blue_light, holo_blue_dark
+// cite: frameworks-base public-final.xml#holo_blue_light, holo_blue_dark
 pub(crate) fn color_resource(resource_id: u32) -> Option<u32> {
     match resource_id {
         0x0106_0000 => Some(0xffaa_aaaa),
@@ -88,6 +115,8 @@ pub(crate) fn color_resource(resource_id: u32) -> Option<u32> {
         0x0106_000d => Some(0x0000_0000),
         0x0106_000e => Some(0xff00_0000),
         0x0106_000f => Some(0xffff_ffff),
+        0x0106_0012 => Some(0xff33_b5e5),
+        0x0106_0013 => Some(0xff00_99cc),
         0x0106_001c => Some(0x0000_0000),
         _ => framework_system_color(resource_id),
     }
@@ -316,6 +345,48 @@ const SYSTEM_FIXED_ROLES: [u32; 12] = [
 
 const SYSTEM_OUTLINE_VARIANTS: [u32; 2] = [0xff79_7a83, 0xff81_838c];
 
+// cite: frameworks-base public-final.xml#selectableItemBackground, selectableItemBackgroundBorderless
+// cite: frameworks-base themes_material.xml#selectableItemBackground, selectableItemBackgroundBorderless
+pub(crate) fn is_framework_drawable_theme_attribute(attribute_id: u32) -> bool {
+    matches!(attribute_id, 0x0101_030e | 0x0101_045c)
+}
+
+// cite: frameworks-base public-final.xml#alert_dark_frame, sym_def_app_icon
+pub(crate) fn is_framework_drawable_resource_id(resource_id: u32) -> bool {
+    matches!(
+        resource_id & 0xffff_0000,
+        0x0108_0000 | 0x010d_0000 | 0x01d8_0000
+    )
+}
+
+// cite: frameworks-base public-final.xml#alert_dark_frame, sym_def_app_icon
+pub(crate) fn framework_drawable_resource_path(resource_id: u32) -> Option<&'static str> {
+    is_framework_drawable_resource_id(resource_id).then_some("res/drawable/framework_drawable.png")
+}
+
+// cite: frameworks-base public-final.xml#alert_dark_frame, sym_def_app_icon
+pub(crate) fn framework_drawable_vector(
+    resource_id: u32,
+) -> Option<(String, crate::ui::ResolvedVectorDrawable)> {
+    if !is_framework_drawable_resource_id(resource_id) {
+        return None;
+    }
+    Some((
+        format!("android:drawable/0x{resource_id:08x}"),
+        crate::ui::ResolvedVectorDrawable {
+            viewport_width: 24.0,
+            viewport_height: 24.0,
+            tint_color: None,
+            paths: vec![crate::ui::ResolvedVectorPath {
+                data: "M6,4 H18 A2,2 0 0 1 20,6 V18 A2,2 0 0 1 18,20 H6 A2,2 0 0 1 4,18 V6 A2,2 0 0 1 6,4 Z M6,6 V18 H18 V6 Z".to_owned(),
+                fill_color: 0xff00_0000,
+                fill_alpha: 1.0,
+                groups: Vec::new(),
+            }],
+        },
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -339,5 +410,34 @@ mod tests {
     fn unsupported_framework_colors_do_not_get_synthesized() {
         assert_eq!(color_resource(0x0106_00c2), None);
         assert_eq!(color_resource(0x0106_ffff), None);
+    }
+
+    // cite: frameworks-base colors_holo.xml#holo_blue_light, holo_blue_dark
+    // cite: frameworks-base public-final.xml#holo_blue_light, holo_blue_dark
+    #[test]
+    fn resolves_holo_blue_framework_colors() {
+        assert_eq!(color_resource(0x0106_0012), Some(0xff33_b5e5));
+        assert_eq!(color_resource(0x0106_0013), Some(0xff00_99cc));
+    }
+
+    // cite: frameworks-base public-final.xml#alert_dark_frame, ic_menu_preferences, sym_def_app_icon
+    #[test]
+    fn resolves_all_framework_drawables_to_shared_square_placeholder() {
+        let (first_source, first_vector) =
+            framework_drawable_vector(0x0108_0000).expect("framework drawable should resolve");
+        let (second_source, second_vector) =
+            framework_drawable_vector(0x0108_0049).expect("ic_menu_preferences should resolve");
+        let (mipmap_source, mipmap_vector) =
+            framework_drawable_vector(0x010d_0000).expect("framework mipmap should resolve");
+        assert_eq!(first_source, "android:drawable/0x01080000");
+        assert_eq!(second_source, "android:drawable/0x01080049");
+        assert_eq!(mipmap_source, "android:drawable/0x010d0000");
+        assert_eq!(first_vector, second_vector);
+        assert_eq!(first_vector, mipmap_vector);
+        assert_eq!(first_vector.viewport_width, 24.0);
+        assert_eq!(first_vector.viewport_height, 24.0);
+        assert_eq!(first_vector.paths.len(), 1);
+        assert!(framework_drawable_vector(0x0106_0000).is_none());
+        assert!(framework_drawable_vector(0x7f08_0001).is_none());
     }
 }

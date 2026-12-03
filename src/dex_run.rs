@@ -198,6 +198,10 @@ impl DexActivityRuntime {
         self.program.fw().perform_view_click_by_id(view_id, 0)
     }
 
+    pub fn long_click_view_id(&self, view_id: i32) -> Result<i32> {
+        self.program.fw().perform_view_long_click_by_id(view_id, 0)
+    }
+
     pub fn click_preference(&self, preference_key: &str) -> Result<i32> {
         self.program
             .fw()

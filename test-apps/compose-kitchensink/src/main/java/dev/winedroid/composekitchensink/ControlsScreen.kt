@@ -1,8 +1,12 @@
 package dev.winedroid.composekitchensink
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,14 +21,19 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -38,13 +47,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun ControlsScreen() {
     var titleText by rememberSaveable { mutableStateOf("Compose") }
+    var secondaryText by rememberSaveable { mutableStateOf("") }
     var counter by rememberSaveable { mutableIntStateOf(0) }
     var checked by rememberSaveable { mutableStateOf(false) }
     var switched by rememberSaveable { mutableStateOf(true) }
@@ -53,6 +67,18 @@ fun ControlsScreen() {
     var expanded by rememberSaveable { mutableStateOf(false) }
     var showDialog by rememberSaveable { mutableStateOf(false) }
     var dialogChoice by rememberSaveable { mutableStateOf("none") }
+    var showMenu by rememberSaveable { mutableStateOf(false) }
+    var menuStatus by rememberSaveable { mutableStateOf("none") }
+    var showSheet by rememberSaveable { mutableStateOf(false) }
+    var sheetStatus by rememberSaveable { mutableStateOf("none") }
+    var backTrapEnabled by rememberSaveable { mutableStateOf(false) }
+    var backTrapHits by rememberSaveable { mutableIntStateOf(0) }
+    var padState by rememberSaveable { mutableStateOf("idle") }
+    var lastKeyCode by rememberSaveable { mutableIntStateOf(0) }
+
+    BackHandler(enabled = backTrapEnabled) {
+        backTrapHits++
+    }
 
     val cardHeight by animateDpAsState(targetValue = if (expanded) 128.dp else 64.dp, label = "cardHeight")
     val cardColor by animateColorAsState(
@@ -65,7 +91,7 @@ fun ControlsScreen() {
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         ElevatedCard(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -76,6 +102,9 @@ fun ControlsScreen() {
                 Text(
                     "Level=${(sliderValue * 100).roundToInt()}% | Tier=$selectedTier | Dialog=$dialogChoice"
                 )
+                Text(
+                    "Menu=$menuStatus | Sheet=$sheetStatus | Back=$backTrapHits | Pad=$padState"
+                )
             }
         }
 
@@ -83,6 +112,21 @@ fun ControlsScreen() {
             value = titleText,
             onValueChange = { titleText = it },
             label = { Text("Reactive TextField") },
+            singleLine = true,
+            modifier = Modifier
+                .fillMaxWidth()
+                .onKeyEvent { event ->
+                    if (event.type == KeyEventType.KeyDown) {
+                        lastKeyCode = event.nativeKeyEvent.keyCode
+                    }
+                    false
+                }
+        )
+
+        OutlinedTextField(
+            value = secondaryText,
+            onValueChange = { secondaryText = it },
+            label = { Text("Secondary TextField (Key=$lastKeyCode)") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
@@ -97,6 +141,73 @@ fun ControlsScreen() {
             OutlinedButton(onClick = { showDialog = true }, modifier = Modifier.weight(1f)) {
                 Text("Dialog")
             }
+        }
+
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(modifier = Modifier.weight(1f)) {
+                OutlinedButton(
+                    onClick = { showMenu = true },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Menu")
+                }
+                DropdownMenu(
+                    expanded = showMenu,
+                    onDismissRequest = {
+                        showMenu = false
+                        if (menuStatus == "none" || menuStatus == "Open") {
+                            menuStatus = "Dismissed"
+                        }
+                    }
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Menu Option A") },
+                        onClick = {
+                            menuStatus = "OptionA"
+                            showMenu = false
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Menu Option B") },
+                        onClick = {
+                            menuStatus = "OptionB"
+                            showMenu = false
+                        }
+                    )
+                }
+            }
+            OutlinedButton(
+                onClick = {
+                    sheetStatus = "Open"
+                    showSheet = true
+                },
+                modifier = Modifier.weight(1f)
+            ) {
+                Text("Sheet")
+            }
+            FilledTonalButton(
+                onClick = { backTrapEnabled = !backTrapEnabled },
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(if (backTrapEnabled) "Back: ON" else "Back: OFF")
+            }
+        }
+
+        Surface(
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            modifier = Modifier
+                .fillMaxWidth()
+                .combinedClickable(
+                    onClick = { padState = "tap" },
+                    onDoubleClick = { padState = "double" },
+                    onLongClick = { padState = "long" }
+                )
+        ) {
+            Text(
+                text = "Combined Pad ($padState)",
+                modifier = Modifier.padding(12.dp),
+                fontWeight = FontWeight.Medium
+            )
         }
 
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -175,5 +286,30 @@ fun ControlsScreen() {
                 }
             }
         )
+    }
+
+    if (showSheet) {
+        ModalBottomSheet(
+            onDismissRequest = {
+                showSheet = false
+                sheetStatus = "Dismissed"
+            }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("Compose Bottom Sheet", fontWeight = FontWeight.Bold)
+                Text("Tap outside or press Back to dismiss this sheet.")
+                Button(onClick = {
+                    sheetStatus = "Closed"
+                    showSheet = false
+                }) {
+                    Text("Close Sheet")
+                }
+            }
+        }
     }
 }

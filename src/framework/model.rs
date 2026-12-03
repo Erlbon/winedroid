@@ -48,6 +48,7 @@ pub struct DexViewSnapshot {
     pub view_text_cursors: Vec<DexViewTextCursor>,
     pub view_images: Vec<DexViewImage>,
     pub view_visibilities: Vec<DexViewVisibility>,
+    pub view_enabled_states: Vec<DexViewEnabled>,
     pub click_listeners: Vec<DexViewClickListener>,
     pub declared_on_click_handlers: Vec<DexDeclaredOnClickHandler>,
     pub adapter_rows: Vec<DexAdapterRows>,
@@ -106,6 +107,7 @@ pub struct DexDynamicView {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DexAdapterRow {
     pub click_id: i32,
+    pub background_color: Option<u32>,
     pub texts: Vec<DexViewText>,
     pub images: Vec<DexViewImage>,
     pub visibilities: Vec<DexViewVisibility>,
@@ -172,6 +174,12 @@ pub struct DexViewImage {
 pub struct DexViewVisibility {
     pub view_id: i32,
     pub visibility: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DexViewEnabled {
+    pub view_id: i32,
+    pub enabled: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -17,12 +17,12 @@
             android:background="@drawable/card_bg"
             android:padding="12dp"
             android:textColor="@color/text_primary"
-            android:textSize="14sp" />
+            android:textSize="13sp" />
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
+            android:layout_marginTop="10dp"
             android:background="@drawable/card_bg"
             android:orientation="vertical"
             android:padding="12dp">
@@ -34,6 +34,15 @@
                 android:hint="Enter label text"
                 android:inputType="text"
                 android:text="Winedroid" />
+
+            <EditText
+                android:id="@+id/secondaryInput"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:hint="Secondary input (Tab / Paste)"
+                android:inputType="text"
+                android:text="" />
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -58,6 +67,76 @@
                     android:text="Show Dialog"
                     android:textAllCaps="false" />
             </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/showPopupButton"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Show Popup"
+                    android:textAllCaps="false" />
+
+                <Button
+                    android:id="@+id/showSheetButton"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:text="Bottom Sheet"
+                    android:textAllCaps="false" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/pushSubScreenButton"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Push Sub-Screen"
+                    android:textAllCaps="false" />
+
+                <Button
+                    android:id="@+id/toggleBackTrapButton"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:text="Back Trap: OFF"
+                    android:textAllCaps="false" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/gesturePad"
+                android:layout_width="match_parent"
+                android:layout_height="64dp"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/badge_bg"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:text="Gesture Pad (Tap / Hover / Wheel / Key)"
+                android:textColor="@color/text_primary"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/gestureStatusText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="Gesture: idle | Hover: 0 | Wheel: 0 | Key: 0"
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp" />
 
             <CheckBox
                 android:id="@+id/featureCheckBox"

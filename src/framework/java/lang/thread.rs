@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use crate::dex_interpreter::{DexExecutionResult, DexValue};
 use crate::error::Result;
 use crate::framework::java::lang::{core_impl as java_core, primitives_impl as java_primitives};
@@ -97,6 +99,17 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 name: "join",
                 proto: "(J)V",
                 handler: thread_join,
+            },
+            // cite: libcore Thread.java#sleep
+            MethodSpec {
+                name: "sleep",
+                proto: "(J)V",
+                handler: thread_sleep,
+            },
+            MethodSpec {
+                name: "sleep",
+                proto: "(JI)V",
+                handler: thread_sleep_nanos,
             },
         ],
     },
@@ -226,6 +239,41 @@ fn thread_get_id(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResu
 
 fn thread_join(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let _ = call.vm().pump_pending_threads(call.depth())?;
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: libcore Thread.java#sleep
+fn thread_sleep(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    let millis = match args {
+        [DexValue::Long(lo), DexValue::Long(hi)] if lo == hi => *lo,
+        [DexValue::Long(ms)] => *ms,
+        _ => return Ok(None),
+    };
+    if millis > 0 {
+        std::thread::sleep(Duration::from_millis(millis as u64));
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: libcore Thread.java#sleep
+fn thread_sleep_nanos(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    let (millis, extra_nanos) = match args {
+        [DexValue::Long(lo), DexValue::Long(hi), DexValue::Int(ns)] if lo == hi => (*lo, *ns),
+        [DexValue::Long(ms), DexValue::Int(ns)] => (*ms, *ns),
+        _ => return Ok(None),
+    };
+    if millis > 0 || extra_nanos > 0 {
+        std::thread::sleep(
+            Duration::from_millis(millis.max(0) as u64)
+                + Duration::from_nanos(extra_nanos.max(0) as u64),
+        );
+    }
     Ok(Some(DexExecutionResult::Void))
 }
 

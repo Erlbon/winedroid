@@ -14,7 +14,15 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         enum_constants: &[],
         static_fields: &[],
         instance_fields: &[],
-        methods: &[],
+        methods: &[
+            // cite: frameworks-base AttributeSet.java#getClassAttribute
+            // cite: frameworks-base XmlBlock.java#getClassAttribute
+            MethodSpec {
+                name: "getClassAttribute",
+                proto: "()Ljava/lang/String;",
+                handler: attribute_set_get_class_attribute,
+            },
+        ],
     },
     FrameworkClassSpec {
         descriptor: "Landroid/util/Xml;",
@@ -47,6 +55,18 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         ],
     },
 ];
+
+fn attribute_set_get_class_attribute(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .vm()
+        .xml_attribute_set_class_attribute(invocation)
+        .map(DexExecutionResult::Value))
+}
 
 fn new_pull_parser(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     Ok(Some(DexExecutionResult::Value(

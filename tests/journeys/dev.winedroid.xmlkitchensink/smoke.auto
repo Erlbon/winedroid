@@ -17,6 +17,38 @@
 0    waittext "Confirm Action" 4000
 200  tap text "Approve"
 0    waittext "Dialog: Approved" 4000
+200  tap text "Show Popup"
+0    waittext "Anchored Dropdown Popup" 4000
+200  key back
+0    waittext "Popup: Dismissed" 4000
+200  tap text "Bottom Sheet"
+0    waittext "Bottom Sheet Dialog" 4000
+200  key back
+0    waittext "Sheet: Cancelled" 4000
+200  tap text "Back Trap: OFF"
+0    waittext "Back Trap: ON" 4000
+200  key back
+0    waittext "BackTrap: 1" 4000
+200  tap text "Back Trap: ON"
+0    waittext "Back Trap: OFF" 4000
+200  tap id nameInput
+100  text "Hello"
+0    waittext "Name: Hello" 4000
+100  key ctrl+a
+100  key ctrl+c
+100  key tab
+100  key ctrl+v
+0    waittext "Copy: Hello" 4000
+200  tap text "Push Sub-Screen"
+0    waittext "Fragment Sub-Screen" 4000
+200  key back
+0    waittext "Enable Feature Flag" 4000
+200  scroll 380
+200  tap text "Open Detail Activity"
+0    waittext "Return Result" 4000
+200  key back
+0    waittext "XML Kitchen Sink" 4000
+0    assert notext "Return Result"
 200  tap text "List"
 0    waittext "Task #1" 5000
 200  tap text "+ Add"

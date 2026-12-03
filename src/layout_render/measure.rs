@@ -1336,9 +1336,15 @@ pub(crate) fn text_height(node: &ViewNode) -> u32 {
 
 // cite: frameworks-base TextView.java#onMeasure, getCompoundPaddingLeft, getCompoundPaddingRight
 // cite: frameworks-base Layout.java#getDesiredWidthWithLimit
+// cite: frameworks-base dimens_material.xml#button_padding_horizontal_material
 pub(crate) fn measured_text_width(node: &ViewNode, text: &str) -> u32 {
+    const BUTTON_HORIZONTAL_PADDING_PX: u32 = 16;
     let text_size = dimension_attribute(node, "textSize").unwrap_or(DEFAULT_TEXT_SIZE);
     let padding = padding_edges(node);
+    if is_button_node(node) && !node.name.ends_with("ImageButton") {
+        return crate::skia_renderer::measured_button_text_width(text, text_size as f32)
+            .saturating_add(padding.horizontal().max(BUTTON_HORIZONTAL_PADDING_PX));
+    }
 
     crate::skia_renderer::measured_label_text_width(text, text_size as f32)
         .saturating_add(padding.horizontal())

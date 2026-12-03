@@ -23,7 +23,19 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         enum_constants: &[],
         static_fields: &[],
         instance_fields: &[],
-        methods: &[],
+        methods: &[
+            // cite: frameworks-base DialogInterface.java#dismiss, cancel
+            MethodSpec {
+                name: "dismiss",
+                proto: "()V",
+                handler: dialog_interface_dismiss,
+            },
+            MethodSpec {
+                name: "cancel",
+                proto: "()V",
+                handler: dialog_interface_cancel,
+            },
+        ],
     },
     FrameworkClassSpec {
         descriptor: "Landroid/content/DialogInterface$OnClickListener;",
@@ -348,6 +360,24 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
 ];
 
 fn noop_void(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn dialog_interface_dismiss(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    call.vm()
+        .dialog_dismiss_runtime_view(invocation, call.depth())?;
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn dialog_interface_cancel(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    call.vm()
+        .dialog_cancel_runtime_view(invocation, call.depth())?;
     Ok(Some(DexExecutionResult::Void))
 }
 

@@ -256,6 +256,13 @@ impl dyn FrameworkVm + '_ {
         }
 
         let view = invocation.arguments[0].clone();
+        // cite: frameworks-base View.java#onTouchEvent, isEnabled
+        if matches!(
+            self.read_stored_instance_field(&view, &view_enabled_field()),
+            Some(DexValue::Int(0))
+        ) {
+            return Ok(0);
+        }
         if let Some(view_id) = self.view_id_from_value(&view) {
             if self.active_menu_overlay_item(view_id).is_some() {
                 return self.dispatch_active_menu_overlay_item_click(view_id, depth);
@@ -408,6 +415,75 @@ impl dyn FrameworkVm + '_ {
             },
             depth,
         )
+    }
+
+    // cite: frameworks-base AbsListView.java#performLongPress
+    // cite: frameworks-base View.java#performLongClick
+    pub(crate) fn perform_view_long_click_by_id(&self, view_id: i32, depth: usize) -> Result<i32> {
+        if let Some((list_view, position)) = self.adapter_item_click(view_id) {
+            trace::event(
+                "click",
+                format!("dispatch adapter item long click id={view_id} position={position}"),
+            );
+            return self.dispatch_adapter_item_long_click(&list_view, position, depth);
+        }
+
+        if let Some(view) = self.dynamic_view_click_target(view_id) {
+            return self.perform_view_long_click(&view, depth);
+        }
+
+        if let Some(view) = self.active_registered_view_by_id(view_id) {
+            return self.perform_view_long_click(&view, depth);
+        }
+
+        self.perform_view_long_click(&view_reference(view_id), depth)
+    }
+
+    // cite: frameworks-base View.java#performLongClick, isEnabled
+    pub(crate) fn perform_view_long_click(&self, view: &DexValue, depth: usize) -> Result<i32> {
+        if matches!(
+            self.read_stored_instance_field(view, &view_enabled_field()),
+            Some(DexValue::Int(0))
+        ) {
+            return Ok(0);
+        }
+        let listener = self
+            .read_stored_instance_field(view, &view_long_click_listener_field())
+            .unwrap_or(DexValue::Null);
+        let Some(listener_descriptor) = value_class_descriptor(&listener) else {
+            return Ok(0);
+        };
+        let on_long_click_method = DexMethodId {
+            class_descriptor: listener_descriptor.to_owned(),
+            name: "onLongClick".to_owned(),
+            proto: crate::dex::DexProto {
+                shorty: "ZL".to_owned(),
+                return_type: "Z".to_owned(),
+                parameters: vec!["Landroid/view/View;".to_owned()],
+            },
+        };
+        let Some(resolved) = self
+            .resolve_exact_method_in_class_hierarchy(listener_descriptor, &on_long_click_method)?
+        else {
+            return Err(WinedroidError::new(format!(
+                "View.performLongClick OnLongClickListener.onLongClick was not found\nlistener class: {listener_descriptor}\nnext missing primitive: Android view long-click listener dispatch"
+            )));
+        };
+        let result =
+            self.execute_method(None, &resolved, Some(&[listener, view.clone()]), depth + 1)?;
+        match result {
+            DexExecutionResult::Int(value) => Ok(i32::from(value != 0)),
+            DexExecutionResult::Void => Ok(1),
+            DexExecutionResult::Value(_) | DexExecutionResult::Throw(_) => Err(
+                WinedroidError::new("View.performLongClick OnLongClickListener.onLongClick did not complete normally"),
+            ),
+            DexExecutionResult::Parked(execution) => {
+                self.discard_parked_execution(&execution);
+                Err(WinedroidError::new(
+                    "View.performLongClick OnLongClickListener.onLongClick did not complete normally",
+                ))
+            }
+        }
     }
 
     pub(crate) fn perform_runtime_view_touch(&self, x: f32, y: f32, depth: usize) -> Result<i32> {
@@ -888,6 +964,94 @@ impl dyn FrameworkVm + '_ {
             .adapter_item_click_listeners
             .get(&(map_identity_key(&activity), view_id))
             .cloned()
+    }
+
+    fn active_adapter_item_long_click_listener(&self, list_view: &DexValue) -> Option<DexValue> {
+        let view_id = self.view_id_from_value(list_view)?;
+        let activity = self.active_activity_receiver()?;
+        self.framework()
+            .view
+            .borrow()
+            .adapter_item_long_click_listeners
+            .get(&(map_identity_key(&activity), view_id))
+            .cloned()
+    }
+
+    // cite: frameworks-base AbsListView.java#performLongPress
+    pub(crate) fn dispatch_adapter_item_long_click(
+        &self,
+        list_view: &DexValue,
+        position: i32,
+        depth: usize,
+    ) -> Result<i32> {
+        let listener = self
+            .active_adapter_item_long_click_listener(list_view)
+            .or_else(|| {
+                self.read_stored_instance_field(
+                    list_view,
+                    &adapter_view_item_long_click_listener_field(),
+                )
+            })
+            .unwrap_or(DexValue::Null);
+        let Some(listener_descriptor) = value_class_descriptor(&listener) else {
+            return Ok(0);
+        };
+        let on_item_long_click_method = DexMethodId {
+            class_descriptor: listener_descriptor.to_owned(),
+            name: "onItemLongClick".to_owned(),
+            proto: crate::dex::DexProto {
+                shorty: "ZLLIJ".to_owned(),
+                return_type: "Z".to_owned(),
+                parameters: vec![
+                    "Landroid/widget/AdapterView;".to_owned(),
+                    "Landroid/view/View;".to_owned(),
+                    "I".to_owned(),
+                    "J".to_owned(),
+                ],
+            },
+        };
+        let Some(resolved) = self.resolve_exact_method_in_class_hierarchy(
+            listener_descriptor,
+            &on_item_long_click_method,
+        )?
+        else {
+            return Err(WinedroidError::new(format!(
+                "AdapterView item long-click listener method was not found\nlistener class: {listener_descriptor}\nnext missing primitive: AdapterView.OnItemLongClickListener dispatch"
+            )));
+        };
+        let item_view = DexValue::Reference(std::rc::Rc::from(format!(
+            "Landroid/view/View;:adapter-item/{position}"
+        )));
+        let row_id = DexValue::Long(i64::from(position));
+        let result = self.execute_method(
+            None,
+            &resolved,
+            Some(&[
+                listener,
+                list_view.clone(),
+                item_view,
+                DexValue::Int(position),
+                row_id.clone(),
+                row_id,
+            ]),
+            depth + 1,
+        )?;
+
+        match result {
+            DexExecutionResult::Int(value) => Ok(i32::from(value != 0)),
+            DexExecutionResult::Void => Ok(1),
+            DexExecutionResult::Value(_) | DexExecutionResult::Throw(_) => {
+                Err(WinedroidError::new(
+                    "AdapterView item long-click listener did not complete normally",
+                ))
+            }
+            DexExecutionResult::Parked(execution) => {
+                self.discard_parked_execution(&execution);
+                Err(WinedroidError::new(
+                    "AdapterView item long-click listener did not complete normally",
+                ))
+            }
+        }
     }
 
     pub(crate) fn dispatch_adapter_item_click(

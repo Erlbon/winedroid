@@ -31,6 +31,12 @@ impl host_window::ActivityHostBridge for ActivityHostContext {
         Ok(handled)
     }
 
+    fn long_click_view_id(&self, view_id: i32) -> Result<i32> {
+        let handled = self.activity_runtime.long_click_view_id(view_id)?;
+        run_pending_activity_host_actions(&self.activity_runtime)?;
+        Ok(handled)
+    }
+
     fn click_preference(&self, preference_key: &str) -> Result<i32> {
         let handled = self.activity_runtime.click_preference(preference_key)?;
         run_pending_activity_host_actions(&self.activity_runtime)?;
@@ -563,6 +569,7 @@ pub(super) fn activity_dialog_overlays(
             view_text_cursors: activity_snapshot.view_text_cursors.clone(),
             view_images: activity_snapshot.view_images.clone(),
             view_visibilities: activity_snapshot.view_visibilities.clone(),
+            view_enabled_states: activity_snapshot.view_enabled_states.clone(),
             click_listeners: activity_snapshot.click_listeners.clone(),
             declared_on_click_handlers: activity_snapshot.declared_on_click_handlers.clone(),
             adapter_rows: Vec::new(),
@@ -819,6 +826,7 @@ pub(super) fn activity_text_elements(
                     elevation_px: source.elevation_px,
                     alignment: activity_text_alignment(source.alignment),
                     editable: source.editable,
+                    enabled: source.enabled,
                     cursor: None,
                     x: frame.x,
                     y: i32::try_from(frame.y).unwrap_or(i32::MAX),
@@ -870,6 +878,7 @@ pub(super) fn activity_text_elements(
             elevation_px: source.elevation_px,
             alignment: activity_text_alignment(source.alignment),
             editable: source.editable,
+            enabled: source.enabled,
             cursor: None,
             x,
             y: i32::try_from(top_y).unwrap_or(i32::MAX),
@@ -923,6 +932,7 @@ pub(super) fn append_preference_text_elements(
             background_color: colors.background,
             alignment: host_window::ActivityTextAlignment::Start,
             editable: false,
+            enabled: true,
             cursor: None,
             x,
             y: i32::try_from(top_y).unwrap_or(i32::MAX),
@@ -1023,6 +1033,7 @@ pub(super) fn append_runtime_view_root_elements(
         background_color: None,
         alignment: host_window::ActivityTextAlignment::Start,
         editable: false,
+        enabled: true,
         cursor: None,
         x: 0,
         y: 0,
@@ -1357,6 +1368,14 @@ fn load_activity_image_resource_with_strict(
 ) -> Result<host_window::ActivityImage> {
     if android_framework::is_framework_package_resource_id(resource_id) {
         // cite: frameworks-base ResourcesImpl.java#loadDrawable, loadDrawableForCookie
+        if let Some((source, vector)) = android_framework::framework_drawable_vector(resource_id) {
+            return Ok(host_window::ActivityImage {
+                source,
+                content: crate::ui::ActivityImageContent::Vector(vector),
+                tint_color: None,
+                padding_after: 0,
+            });
+        }
         if strict {
             return Err(WinedroidError::new(format!(
                 "framework drawable resource 0x{resource_id:08x} is not bundled with the app\nnext missing primitive: framework drawable resource loading"
@@ -1466,17 +1485,21 @@ mod tests {
 
     // cite: frameworks-base ResourcesImpl.java#loadDrawable, loadDrawableForCookie
     #[test]
-    fn resources_impl_unavailable_framework_drawable_is_an_explicit_error() {
-        let error = load_activity_image_resource_with_strict(
-            None,
-            0x0108_0000,
-            &crate::layout_render::LayoutTheme {
-                styles: Vec::new(),
-                config: crate::resource_table::ResourceResolutionConfig::default(),
-            },
-            true,
-        )
-        .expect_err("unavailable framework drawable should fail");
+    fn resources_impl_framework_drawables_use_shared_placeholder_and_non_drawables_error() {
+        let theme = crate::layout_render::LayoutTheme {
+            styles: Vec::new(),
+            config: crate::resource_table::ResourceResolutionConfig::default(),
+        };
+        let placeholder = load_activity_image_resource_with_strict(None, 0x0108_0000, &theme, true)
+            .expect("framework drawable should resolve to shared square placeholder");
+        assert_eq!(placeholder.source, "android:drawable/0x01080000");
+        assert!(matches!(
+            placeholder.content,
+            crate::ui::ActivityImageContent::Vector(_)
+        ));
+
+        let error = load_activity_image_resource_with_strict(None, 0x0100_0000, &theme, true)
+            .expect_err("non-drawable framework resource should fail");
 
         assert!(error
             .to_string()

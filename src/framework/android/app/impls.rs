@@ -84,6 +84,7 @@ impl dyn FrameworkVm + '_ {
             view_text_cursors: view_field_snapshot.cursors,
             view_images: view_field_snapshot.images,
             view_visibilities: view_field_snapshot.visibilities,
+            view_enabled_states: view_field_snapshot.enabled_states,
             click_listeners: click_listener_snapshot(&view_state.view_click_listeners),
             declared_on_click_handlers: declared_on_click_snapshot(
                 &view_state.view_declared_on_click_handlers,
@@ -880,6 +881,15 @@ impl dyn FrameworkVm + '_ {
         method_signature: String,
     ) {
         // cite: frameworks-base Activity.java#attach
+        let content_view_key = map_identity_key(&view_reference(ANDROID_CONTENT_VIEW_ID));
+        let content_view_children_snapshot = self
+            .framework()
+            .view
+            .borrow()
+            .view_group_children
+            .get(&content_view_key)
+            .cloned()
+            .unwrap_or_default();
         self.reset_window_decor_tree();
 
         let object_start = self.next_object_id_peek();
@@ -950,6 +960,7 @@ impl dyn FrameworkVm + '_ {
             result_intent: None,
             adapter_rows_snapshot,
             adapter_item_clicks_snapshot,
+            content_view_children_snapshot,
         });
     }
 
@@ -1088,10 +1099,17 @@ impl dyn FrameworkVm + '_ {
             app.dialog_content_layouts
                 .truncate(finished.dialog_content_layout_start);
             {
+                let content_view_key = map_identity_key(&view_reference(ANDROID_CONTENT_VIEW_ID));
                 let mut view = self.framework().view.borrow_mut();
                 view.view_lookup_ids.truncate(finished.view_lookup_start);
                 view.adapter_rows = finished.adapter_rows_snapshot;
                 view.adapter_item_clicks = finished.adapter_item_clicks_snapshot;
+                if finished.content_view_children_snapshot.is_empty() {
+                    view.view_group_children.remove(&content_view_key);
+                } else {
+                    view.view_group_children
+                        .insert(content_view_key, finished.content_view_children_snapshot);
+                }
             }
             // cite: frameworks-base WindowManagerGlobal.java#closeAll
             let closed_windows = self
@@ -1456,9 +1474,10 @@ impl dyn FrameworkVm + '_ {
         }
 
         // cite: frameworks-base Window.java#setContentView
+        let dialog_key = map_identity_key(&invocation.arguments[0]);
         self.framework().view.borrow_mut().view_parents.insert(
             map_identity_key(&invocation.arguments[1]),
-            decor_view_reference(),
+            dialog_decor_view_reference(&dialog_key),
         );
 
         Some(())
@@ -2165,6 +2184,18 @@ impl dyn FrameworkVm + '_ {
         item_layout_id: i32,
     ) -> Result<DexAdapterRow> {
         let mut row = DexAdapterRow::default();
+        // cite: frameworks-base View.java#setBackgroundColor, setBackgroundResource
+        row.background_color = self
+            .read_stored_instance_field(row_view, &view_background_field())
+            .and_then(|drawable| {
+                if let Some(DexValue::Int(color)) =
+                    self.read_stored_instance_field(&drawable, &color_drawable_color_field())
+                {
+                    return Some(color as u32);
+                }
+                let resource_id = drawable_resource_id_from_value(&drawable)?;
+                crate::android_framework::color_resource(resource_id)
+            });
         let Some(events) = self.layout_xml_events(item_layout_id)? else {
             return Ok(row);
         };
@@ -2662,9 +2693,8 @@ fn dialog_reachable_object_keys(runtime: &dyn FrameworkVm, start_key: &str) -> B
         runtime.get_raw_field(start_key, &dialog_content_view_field().display_signature())
     {
         if let Some(content_view_key) = dialog_reachable_object_key(&content_view) {
-            if visited.insert(content_view_key.clone()) {
-                pending.push_back((content_view_key, 0));
-            }
+            visited.insert(content_view_key.clone());
+            pending.push_back((content_view_key, 0));
 
             let view = runtime.framework().view.borrow();
             while let Some((owner_key, _)) = pending.pop_front() {
@@ -3906,6 +3936,7 @@ struct ViewFieldSnapshot {
     cursors: Vec<DexViewTextCursor>,
     images: Vec<DexViewImage>,
     visibilities: Vec<DexViewVisibility>,
+    enabled_states: Vec<DexViewEnabled>,
 }
 
 fn view_field_snapshot(
@@ -3915,6 +3946,7 @@ fn view_field_snapshot(
 ) -> ViewFieldSnapshot {
     let text_field = text_view_text_field().display_signature();
     let visibility_field = view_visibility_field().display_signature();
+    let enabled_field = view_enabled_field().display_signature();
     let drawable_field = image_view_drawable_field().display_signature();
     let start_field = text_view_selection_start_field().display_signature();
     let end_field = text_view_selection_end_field().display_signature();
@@ -3922,6 +3954,7 @@ fn view_field_snapshot(
 
     let mut texts: BTreeMap<i32, (u8, String)> = BTreeMap::new();
     let mut visibilities: BTreeMap<i32, (u8, i32)> = BTreeMap::new();
+    let mut enabled_states: BTreeMap<i32, (u8, bool)> = BTreeMap::new();
     let mut images: BTreeMap<i32, (u8, u32)> = BTreeMap::new();
     let mut cursors = Vec::new();
 
@@ -3965,6 +3998,15 @@ fn view_field_snapshot(
                 Some((existing, _)) if *existing > priority => {}
                 _ => {
                     visibilities.insert(view_id, (priority, visibility));
+                }
+            }
+        }
+
+        if let Some(DexValue::Int(enabled)) = field(6, &enabled_field) {
+            match enabled_states.get(&view_id) {
+                Some((existing, _)) if *existing > priority => {}
+                _ => {
+                    enabled_states.insert(view_id, (priority, enabled != 0));
                 }
             }
         }
@@ -4029,6 +4071,10 @@ fn view_field_snapshot(
                 visibility,
             })
             .collect(),
+        enabled_states: enabled_states
+            .into_iter()
+            .map(|(view_id, (_, enabled))| DexViewEnabled { view_id, enabled })
+            .collect(),
     }
 }
 
@@ -4056,7 +4102,10 @@ pub(crate) fn drawable_resource_id_from_value(value: &DexValue) -> Option<u32> {
     let DexValue::Reference(reference) = value else {
         return None;
     };
-    let resource_id = reference.strip_prefix("Landroid/graphics/drawable/Drawable;:resource:")?;
+    let (descriptor, resource_id) = reference.split_once(":resource:")?;
+    if !descriptor.starts_with("Landroid/graphics/drawable/") || !descriptor.ends_with(';') {
+        return None;
+    }
     let resource_id = resource_id.parse::<i32>().ok()?;
 
     u32::try_from(resource_id).ok()

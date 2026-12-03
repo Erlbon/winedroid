@@ -109,7 +109,17 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(Landroid/view/View;)V",
                 handler: view_manager_remove_view,
             },
-            // cite: frameworks-base ViewManager.java#removeView
+            // cite: frameworks-base ViewManager.java#addView, updateViewLayout, removeView
+            MethodSpec {
+                name: "addView",
+                proto: "(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V",
+                handler: view_manager_add_view,
+            },
+            MethodSpec {
+                name: "updateViewLayout",
+                proto: "(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V",
+                handler: view_manager_update_view_layout,
+            },
             MethodSpec {
                 name: "removeView",
                 proto: "(Landroid/view/View;)V",
@@ -591,14 +601,26 @@ fn on_descendant_invalidated(call: &mut FrameworkCall<'_>) -> Result<Option<DexE
         .map(|()| DexExecutionResult::Void))
 }
 
+// cite: frameworks-base WindowManagerGlobal.java#addView
+// cite: frameworks-base ViewRootImpl.java#setView
 fn view_manager_add_view(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
-    Ok(call
-        .vm()
-        .view_manager_add_view(invocation)
-        .map(|()| DexExecutionResult::Void))
+    let view = invocation.arguments.get(1).cloned();
+    let was_attached = view
+        .as_ref()
+        .is_some_and(|v| call.vm().view_value_is_attached_to_window(v));
+    if call.vm().view_manager_add_view(invocation).is_none() {
+        return Ok(None);
+    }
+    if let Some(view) = view {
+        if !was_attached && call.vm().view_value_is_attached_to_window(&view) {
+            let depth = call.depth();
+            call.vm().dispatch_view_attached_to_window(&view, depth)?;
+        }
+    }
+    Ok(Some(DexExecutionResult::Void))
 }
 
 fn view_manager_remove_view(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

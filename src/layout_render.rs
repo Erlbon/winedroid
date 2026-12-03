@@ -50,6 +50,7 @@ pub struct LayoutTextElement {
     pub elevation_px: u32,
     pub alignment: LayoutTextAlignment,
     pub editable: bool,
+    pub enabled: bool,
     pub depth: usize,
     pub frame: Option<LayoutFrame>,
     pub clip: Option<LayoutFrame>,
@@ -134,6 +135,7 @@ pub(crate) mod tests {
             view_images: Vec::new(),
             view_text_cursors: Vec::new(),
             view_visibilities: Vec::new(),
+            view_enabled_states: Vec::new(),
             click_listeners: Vec::new(),
             declared_on_click_handlers: Vec::new(),
             adapter_rows: Vec::new(),
@@ -248,6 +250,7 @@ pub(crate) mod tests {
                 background_color: None,
                 alignment: LayoutTextAlignment::Start,
                 editable: false,
+                enabled: true,
                 depth: 1,
                 frame: Some(LayoutFrame {
                     x: 0,
@@ -411,6 +414,7 @@ pub(crate) mod tests {
                 background_color: None,
                 alignment: LayoutTextAlignment::Start,
                 editable: false,
+                enabled: true,
                 depth: 1,
                 frame: Some(LayoutFrame {
                     x: 0,
@@ -476,6 +480,7 @@ pub(crate) mod tests {
                 background_color: None,
                 alignment: LayoutTextAlignment::Start,
                 editable: true,
+                enabled: true,
                 depth: 1,
                 frame: Some(LayoutFrame {
                     x: 0,
@@ -604,6 +609,7 @@ pub(crate) mod tests {
                 background_color: None,
                 alignment: LayoutTextAlignment::Start,
                 editable: false,
+                enabled: true,
                 depth: 1,
                 frame: Some(LayoutFrame {
                     x: 0,
@@ -671,6 +677,7 @@ pub(crate) mod tests {
                 background_color: None,
                 alignment: LayoutTextAlignment::Start,
                 editable: false,
+                enabled: true,
                 depth: 1,
                 frame: Some(LayoutFrame {
                     x: 0,
@@ -741,6 +748,7 @@ pub(crate) mod tests {
                 background_color: None,
                 alignment: LayoutTextAlignment::Start,
                 editable: false,
+                enabled: true,
                 depth: 1,
                 frame: Some(LayoutFrame {
                     x: 0,
@@ -1365,6 +1373,7 @@ pub(crate) mod tests {
                 background_color: Some(0xff12_3456),
                 alignment: LayoutTextAlignment::Start,
                 editable: false,
+                enabled: true,
                 depth: 0,
                 frame: Some(LayoutFrame {
                     x: 0,
@@ -1468,6 +1477,7 @@ pub(crate) mod tests {
                 background_color: None,
                 alignment: LayoutTextAlignment::Start,
                 editable: false,
+                enabled: true,
                 depth: 1,
                 frame: Some(LayoutFrame {
                     x: 0,
@@ -1732,6 +1742,7 @@ pub(crate) mod tests {
                 background_color: None,
                 alignment: LayoutTextAlignment::Start,
                 editable: false,
+                enabled: true,
                 depth: 1,
                 frame: Some(LayoutFrame {
                     x: 0,
@@ -1906,6 +1917,7 @@ pub(crate) mod tests {
                     background_color: None,
                     alignment: LayoutTextAlignment::Start,
                     editable: true,
+                    enabled: true,
                     depth: 2,
                     frame: Some(LayoutFrame {
                         x: 0,
@@ -1935,6 +1947,7 @@ pub(crate) mod tests {
                     background_color: None,
                     alignment: LayoutTextAlignment::Start,
                     editable: false,
+                    enabled: true,
                     depth: 1,
                     frame: Some(LayoutFrame {
                         x: 992 - menu_width,
@@ -2042,6 +2055,7 @@ pub(crate) mod tests {
                 background_color: None,
                 alignment: LayoutTextAlignment::Start,
                 editable: false,
+                enabled: true,
                 depth: 1,
                 frame: Some(LayoutFrame {
                     x: 0,
@@ -2140,6 +2154,7 @@ pub(crate) mod tests {
                     background_color: None,
                     alignment: LayoutTextAlignment::Start,
                     editable: false,
+                    enabled: true,
                     depth: 2,
                     frame: Some(LayoutFrame {
                         x: 0,
@@ -2169,6 +2184,7 @@ pub(crate) mod tests {
                     background_color: None,
                     alignment: LayoutTextAlignment::Start,
                     editable: false,
+                    enabled: true,
                     depth: 2,
                     frame: Some(LayoutFrame {
                         x: 100,
@@ -2198,6 +2214,7 @@ pub(crate) mod tests {
                     background_color: None,
                     alignment: LayoutTextAlignment::Start,
                     editable: false,
+                    enabled: true,
                     depth: 2,
                     frame: Some(LayoutFrame {
                         x: 0,
@@ -2283,6 +2300,7 @@ pub(crate) mod tests {
                     background_color: None,
                     alignment: LayoutTextAlignment::Start,
                     editable: false,
+                    enabled: true,
                     depth: 2,
                     frame: Some(LayoutFrame {
                         x: 0,
@@ -2312,6 +2330,7 @@ pub(crate) mod tests {
                     background_color: None,
                     alignment: LayoutTextAlignment::Start,
                     editable: false,
+                    enabled: true,
                     depth: 2,
                     frame: Some(LayoutFrame {
                         x: 0,
@@ -2397,6 +2416,7 @@ pub(crate) mod tests {
                     background_color: None,
                     alignment: LayoutTextAlignment::Start,
                     editable: false,
+                    enabled: true,
                     depth: 2,
                     frame: Some(LayoutFrame {
                         x: 0,
@@ -2426,6 +2446,7 @@ pub(crate) mod tests {
                     background_color: None,
                     alignment: LayoutTextAlignment::Start,
                     editable: false,
+                    enabled: true,
                     depth: 2,
                     frame: Some(LayoutFrame {
                         x: 0,
@@ -2497,6 +2518,7 @@ pub(crate) mod tests {
                 background_color: None,
                 alignment: LayoutTextAlignment::Start,
                 editable: false,
+                enabled: true,
                 depth: 1,
                 frame: Some(LayoutFrame {
                     x: 24,
@@ -3058,12 +3080,14 @@ pub(crate) mod tests {
         let rows = vec![
             AdapterRowRender {
                 click_id: 0x6F00_0000,
+                background_color: None,
                 texts: BTreeMap::from([(0x10, "USD".to_owned()), (0x11, "US dollar".to_owned())]),
                 images: BTreeMap::new(),
                 visibilities: BTreeMap::new(),
             },
             AdapterRowRender {
                 click_id: 0x6F00_0001,
+                background_color: None,
                 texts: BTreeMap::from([(0x10, "GBP".to_owned()), (0x11, "Pound".to_owned())]),
                 images: BTreeMap::new(),
                 visibilities: BTreeMap::new(),

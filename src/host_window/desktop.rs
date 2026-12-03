@@ -21,13 +21,13 @@ use crate::host_window::session::{
     apply_runtime_frame_interval, auto_click_targets, autoclose_after,
     automation_interactive_input, automation_script_from_env, click_rendered_target,
     drive_session_frame, idle_wake_seconds, initial_render_scroll_y, install_render_surface_state,
-    interactive_pointer_release_action, perform_session_auto_clicks, refresh_idle_render_surface,
-    rendered_click_target_at, run_automation_script, save_screenshot_png,
-    session_dispatch_host_input, session_key_input, session_touch_swipe, should_autoclose,
-    with_scrolled_active_render_surface, ActiveClickHandlerGuard, ActiveRenderSurfaceGuard,
-    InteractivePointerMotionState, InteractivePointerReleaseAction, RenderedClickTarget,
-    SessionLoopHost, SessionSurfaceHost, FALLBACK_FRAMES_PER_SECOND, MAX_EVENT_WAKE_SECONDS,
-    NANOS_PER_SECOND_F64,
+    interactive_pointer_release_action, long_click_rendered_target, perform_session_auto_clicks,
+    refresh_idle_render_surface, rendered_click_target_at, run_automation_script,
+    save_screenshot_png, session_dispatch_host_input, session_key_input, session_touch_swipe,
+    should_autoclose, with_scrolled_active_render_surface, ActiveClickHandlerGuard,
+    ActiveRenderSurfaceGuard, InteractivePointerMotionState, InteractivePointerReleaseAction,
+    RenderedClickTarget, SessionLoopHost, SessionSurfaceHost, FALLBACK_FRAMES_PER_SECOND,
+    MAX_EVENT_WAKE_SECONDS, NANOS_PER_SECOND_F64,
 };
 use crate::host_window::{ActivityClickHandler, ActivityWindowRequest};
 use crate::input::{HostCursorKind, HostInputEvent, InputKey, PointerToolType};
@@ -36,6 +36,8 @@ use crate::skia_renderer;
 
 // cite: frameworks-base ViewConfiguration.java#TOUCH_SLOP
 const MOUSE_TOUCH_SLOP: f64 = 8.0;
+// cite: frameworks-base ViewConfiguration.java#DEFAULT_LONG_PRESS_TIMEOUT
+const LONG_PRESS_TIMEOUT_MS: u128 = 400;
 const NANOS_PER_SECOND_MILLIHERTZ: u64 = 1_000_000_000_000;
 
 struct PointerGesture {
@@ -88,6 +90,9 @@ struct DesktopApp {
     last_surface_size: Option<(NonZeroU32, NonZeroU32)>,
     title: String,
     logical_size: (u32, u32),
+    gui_back_button: bool,
+    back_shortcut: crate::config::BackShortcut,
+    nav_bar_state: crate::ui::GuiNavBarState,
     cursor: (f64, f64),
     gesture: Option<PointerGesture>,
     modifiers: ModifiersState,
@@ -110,6 +115,9 @@ impl DesktopApp {
             last_surface_size: None,
             title: request.title.clone(),
             logical_size: (request.width, request.height),
+            gui_back_button: request.gui_back_button,
+            back_shortcut: request.back_shortcut,
+            nav_bar_state: crate::ui::GuiNavBarState::default(),
             cursor: (0.0, 0.0),
             gesture: None,
             modifiers: ModifiersState::empty(),
@@ -118,6 +126,22 @@ impl DesktopApp {
             alive: true,
             error: None,
         }
+    }
+
+    fn window_logical_size(&self) -> (u32, u32) {
+        let extra_height = if self.gui_back_button {
+            crate::ui::GUI_NAV_BAR_HEIGHT
+        } else {
+            0
+        };
+        (
+            self.logical_size.0,
+            self.logical_size.1.saturating_add(extra_height),
+        )
+    }
+
+    fn nav_bar_render_state(&self) -> Option<crate::ui::GuiNavBarState> {
+        self.gui_back_button.then_some(self.nav_bar_state)
     }
 
     fn set_error(&mut self, error: impl std::fmt::Display) {
@@ -221,16 +245,26 @@ impl DesktopApp {
 
     fn present(&mut self) -> Result<()> {
         let include_png = std::env::var_os("WINEDROID_RENDER_DUMP_PNG").is_some();
-        if self.screenshot_flash.is_none() && !include_png {
+        if self.screenshot_flash.is_none() {
+            if include_png {
+                if let Some(image) = self.render_activity_image(true)? {
+                    if !image.png.is_empty() {
+                        crate::host_window::session::dump_renderer_png_if_requested(&image)?;
+                    }
+                }
+            }
             let Some(window) = self.window.as_ref() else {
                 return Ok(());
             };
-            let (width, height) = self.logical_size;
+            let (app_width, app_height) = self.logical_size;
+            let (win_width, win_height) = self.window_logical_size();
             let scale = window.scale_factor() as f32;
-            let (pixel_w, pixel_h) = skia_renderer::scaled_surface_size(width, height, scale);
+            let (pixel_w, pixel_h) =
+                skia_renderer::scaled_surface_size(win_width, win_height, scale);
             if self.ensure_surface_size(pixel_w, pixel_h)?.is_none() {
                 return Ok(());
             }
+            let nav_bar = self.nav_bar_render_state();
             let Some(surface) = self.surface.as_mut() else {
                 return Ok(());
             };
@@ -239,15 +273,17 @@ impl DesktopApp {
                     "failed to acquire desktop surface buffer\nerror: {error}"
                 ))
             })?;
-            let rendered = with_scrolled_active_render_surface(width, height, |render_state| {
-                skia_renderer::render_surface_state_pixels_into_scaled(
-                    width,
-                    height,
-                    render_state,
-                    scale,
-                    &mut buffer,
-                )
-            });
+            let rendered =
+                with_scrolled_active_render_surface(app_width, app_height, |render_state| {
+                    skia_renderer::render_surface_state_pixels_with_nav_bar_into_scaled(
+                        app_width,
+                        app_height,
+                        render_state,
+                        scale,
+                        nav_bar,
+                        &mut buffer,
+                    )
+                });
             if let Some(result) = rendered {
                 result?;
                 buffer.present().map_err(|error| {
@@ -325,6 +361,19 @@ impl DesktopApp {
         if !self.interactive_input {
             return;
         }
+        if self.gui_back_button && self.cursor.1 >= f64::from(self.logical_size.1) {
+            if crate::ui::hit_test_gui_nav_bar_back(
+                self.cursor,
+                self.logical_size.0,
+                self.logical_size.1,
+            ) {
+                self.nav_bar_state.pressed = true;
+                if let Some(window) = self.window.as_ref() {
+                    window.request_redraw();
+                }
+            }
+            return;
+        }
         let target =
             rendered_click_target_at(self.cursor, self.logical_size.0, self.logical_size.1);
         let live_runtime_pointer = matches!(target, Some(RenderedClickTarget::Point { .. }));
@@ -355,6 +404,24 @@ impl DesktopApp {
 
     fn pointer_released(&mut self) {
         if !self.interactive_input {
+            return;
+        }
+        if self.nav_bar_state.pressed {
+            self.nav_bar_state.pressed = false;
+            if let Some(window) = self.window.as_ref() {
+                window.request_redraw();
+            }
+            if crate::ui::hit_test_gui_nav_bar_back(
+                self.cursor,
+                self.logical_size.0,
+                self.logical_size.1,
+            ) {
+                if let Some(host) = self.window_host() {
+                    if let Err(error) = session_dispatch_host_input(&host, HostInputEvent::Back) {
+                        self.set_error(error);
+                    }
+                }
+            }
             return;
         }
         let Some(gesture) = self.gesture.take() else {
@@ -411,6 +478,17 @@ impl DesktopApp {
                 );
             }
             InteractivePointerReleaseAction::Click(target) => {
+                // cite: frameworks-base ViewConfiguration.java#DEFAULT_LONG_PRESS_TIMEOUT
+                // cite: frameworks-base AbsListView.java#performLongPress
+                let long_pressed = !gesture.motion.moved_beyond_slop
+                    && gesture.pressed_at.elapsed().as_millis() >= LONG_PRESS_TIMEOUT_MS;
+                if long_pressed {
+                    if let RenderedClickTarget::View(view_id) = target {
+                        if long_click_rendered_target(&host, view_id, "Host renderer long click") {
+                            return;
+                        }
+                    }
+                }
                 click_rendered_target(&host, target, "Host renderer click");
             }
             InteractivePointerReleaseAction::Ignore => {}
@@ -431,7 +509,11 @@ impl DesktopApp {
         let Some(host) = self.window_host() else {
             return;
         };
-        if event.state.is_pressed() && is_back_shortcut(self.modifiers, event) {
+        let bare_escape_shortcut = is_bare_escape_back_shortcut(self.back_shortcut);
+        if event.state.is_pressed()
+            && !bare_escape_shortcut
+            && is_back_shortcut(self.back_shortcut, self.modifiers, event)
+        {
             if let Err(error) = session_dispatch_host_input(&host, HostInputEvent::Back) {
                 self.set_error(error);
             }
@@ -457,7 +539,9 @@ impl DesktopApp {
                 ) {
                     Ok(outcome) if outcome.handled != 0 => return,
                     Ok(_) => {
-                        if key_code == crate::framework::android::view::key_event::KEYCODE_ESCAPE {
+                        if bare_escape_shortcut
+                            && is_back_shortcut(self.back_shortcut, self.modifiers, event)
+                        {
                             if let Err(error) =
                                 session_dispatch_host_input(&host, HostInputEvent::Back)
                             {
@@ -496,9 +580,10 @@ impl ApplicationHandler for DesktopApp {
         if self.window.is_some() {
             return;
         }
+        let (win_width, win_height) = self.window_logical_size();
         let attributes = Window::default_attributes()
             .with_title(self.title.clone())
-            .with_inner_size(LogicalSize::new(self.logical_size.0, self.logical_size.1))
+            .with_inner_size(LogicalSize::new(win_width, win_height))
             .with_resizable(false);
         let window = match event_loop.create_window(attributes) {
             Ok(window) => Arc::new(window),
@@ -544,6 +629,29 @@ impl ApplicationHandler for DesktopApp {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = self.logical_point(position);
+                if self.gui_back_button {
+                    let hovered = crate::ui::hit_test_gui_nav_bar_back(
+                        self.cursor,
+                        self.logical_size.0,
+                        self.logical_size.1,
+                    );
+                    if hovered != self.nav_bar_state.hovered {
+                        self.nav_bar_state.hovered = hovered;
+                        if let Some(window) = self.window.as_ref() {
+                            window.request_redraw();
+                        }
+                    }
+                    if self.gesture.is_none() && self.cursor.1 >= f64::from(self.logical_size.1) {
+                        if let Some(window) = self.window.as_ref() {
+                            window.set_cursor(if hovered {
+                                CursorIcon::Pointer
+                            } else {
+                                CursorIcon::Default
+                            });
+                        }
+                        return;
+                    }
+                }
                 let mut stream_live_move = false;
                 if let Some(gesture) = self.gesture.as_mut() {
                     gesture.last = self.cursor;
@@ -590,6 +698,12 @@ impl ApplicationHandler for DesktopApp {
                 }
             }
             WindowEvent::CursorLeft { .. } if self.interactive_input => {
+                if self.nav_bar_state.hovered || self.nav_bar_state.pressed {
+                    self.nav_bar_state = crate::ui::GuiNavBarState::default();
+                    if let Some(window) = self.window.as_ref() {
+                        window.request_redraw();
+                    }
+                }
                 if let Some(host) = self.window_host() {
                     let event = HostInputEvent::PointerHoverExit {
                         x: self.cursor.0 as f32,
@@ -915,14 +1029,195 @@ fn is_screenshot_shortcut(modifiers: ModifiersState, event: &KeyEvent) -> bool {
     is_screenshot_shortcut_parts(modifiers, event.physical_key, &event.logical_key)
 }
 
-fn is_back_shortcut(modifiers: ModifiersState, event: &KeyEvent) -> bool {
-    if modifiers.super_key() && event.physical_key == PhysicalKey::Code(KeyCode::BracketLeft) {
-        return true;
-    }
+fn is_bare_escape_back_shortcut(shortcut: crate::config::BackShortcut) -> bool {
     matches!(
+        shortcut.0,
+        Some(crate::config::BackShortcutChord {
+            modifiers: crate::config::BackShortcutModifiers {
+                super_key: false,
+                ctrl: false,
+                alt: false,
+                shift: false,
+            },
+            key: crate::config::BackShortcutKey::Escape,
+        })
+    )
+}
+
+fn is_back_shortcut(
+    shortcut: crate::config::BackShortcut,
+    modifiers: ModifiersState,
+    event: &KeyEvent,
+) -> bool {
+    if matches!(
         &event.logical_key,
         Key::Named(NamedKey::GoBack | NamedKey::BrowserBack)
-    )
+    ) {
+        return true;
+    }
+    let Some(chord) = shortcut.0 else {
+        return false;
+    };
+    is_back_shortcut_parts(chord, modifiers, event.physical_key, &event.logical_key)
+}
+
+fn is_back_shortcut_parts(
+    chord: crate::config::BackShortcutChord,
+    modifiers: ModifiersState,
+    physical_key: PhysicalKey,
+    logical_key: &Key,
+) -> bool {
+    if modifiers.super_key() != chord.modifiers.super_key
+        || modifiers.control_key() != chord.modifiers.ctrl
+        || modifiers.alt_key() != chord.modifiers.alt
+        || modifiers.shift_key() != chord.modifiers.shift
+    {
+        return false;
+    }
+    use crate::config::BackShortcutKey;
+    match chord.key {
+        BackShortcutKey::Backspace => {
+            physical_key == PhysicalKey::Code(KeyCode::Backspace)
+                || matches!(logical_key, Key::Named(NamedKey::Backspace))
+        }
+        BackShortcutKey::Escape => {
+            physical_key == PhysicalKey::Code(KeyCode::Escape)
+                || matches!(logical_key, Key::Named(NamedKey::Escape))
+        }
+        BackShortcutKey::Enter => {
+            matches!(
+                physical_key,
+                PhysicalKey::Code(KeyCode::Enter | KeyCode::NumpadEnter)
+            ) || matches!(logical_key, Key::Named(NamedKey::Enter))
+        }
+        BackShortcutKey::Tab => {
+            physical_key == PhysicalKey::Code(KeyCode::Tab)
+                || matches!(logical_key, Key::Named(NamedKey::Tab))
+        }
+        BackShortcutKey::Space => {
+            physical_key == PhysicalKey::Code(KeyCode::Space)
+                || matches!(logical_key, Key::Named(NamedKey::Space))
+        }
+        BackShortcutKey::Delete => {
+            physical_key == PhysicalKey::Code(KeyCode::Delete)
+                || matches!(logical_key, Key::Named(NamedKey::Delete))
+        }
+        BackShortcutKey::BracketLeft => {
+            physical_key == PhysicalKey::Code(KeyCode::BracketLeft)
+                || matches!(logical_key, Key::Character(text) if text == "[")
+        }
+        BackShortcutKey::BracketRight => {
+            physical_key == PhysicalKey::Code(KeyCode::BracketRight)
+                || matches!(logical_key, Key::Character(text) if text == "]")
+        }
+        BackShortcutKey::ArrowLeft => {
+            physical_key == PhysicalKey::Code(KeyCode::ArrowLeft)
+                || matches!(logical_key, Key::Named(NamedKey::ArrowLeft))
+        }
+        BackShortcutKey::ArrowRight => {
+            physical_key == PhysicalKey::Code(KeyCode::ArrowRight)
+                || matches!(logical_key, Key::Named(NamedKey::ArrowRight))
+        }
+        BackShortcutKey::ArrowUp => {
+            physical_key == PhysicalKey::Code(KeyCode::ArrowUp)
+                || matches!(logical_key, Key::Named(NamedKey::ArrowUp))
+        }
+        BackShortcutKey::ArrowDown => {
+            physical_key == PhysicalKey::Code(KeyCode::ArrowDown)
+                || matches!(logical_key, Key::Named(NamedKey::ArrowDown))
+        }
+        BackShortcutKey::Home => {
+            physical_key == PhysicalKey::Code(KeyCode::Home)
+                || matches!(logical_key, Key::Named(NamedKey::Home))
+        }
+        BackShortcutKey::End => {
+            physical_key == PhysicalKey::Code(KeyCode::End)
+                || matches!(logical_key, Key::Named(NamedKey::End))
+        }
+        BackShortcutKey::PageUp => {
+            physical_key == PhysicalKey::Code(KeyCode::PageUp)
+                || matches!(logical_key, Key::Named(NamedKey::PageUp))
+        }
+        BackShortcutKey::PageDown => {
+            physical_key == PhysicalKey::Code(KeyCode::PageDown)
+                || matches!(logical_key, Key::Named(NamedKey::PageDown))
+        }
+        BackShortcutKey::GoBack => {
+            matches!(
+                logical_key,
+                Key::Named(NamedKey::GoBack | NamedKey::BrowserBack)
+            )
+        }
+        BackShortcutKey::Letter(ch) => {
+            let expected_code = match ch {
+                'a' => Some(KeyCode::KeyA),
+                'b' => Some(KeyCode::KeyB),
+                'c' => Some(KeyCode::KeyC),
+                'd' => Some(KeyCode::KeyD),
+                'e' => Some(KeyCode::KeyE),
+                'f' => Some(KeyCode::KeyF),
+                'g' => Some(KeyCode::KeyG),
+                'h' => Some(KeyCode::KeyH),
+                'i' => Some(KeyCode::KeyI),
+                'j' => Some(KeyCode::KeyJ),
+                'k' => Some(KeyCode::KeyK),
+                'l' => Some(KeyCode::KeyL),
+                'm' => Some(KeyCode::KeyM),
+                'n' => Some(KeyCode::KeyN),
+                'o' => Some(KeyCode::KeyO),
+                'p' => Some(KeyCode::KeyP),
+                'q' => Some(KeyCode::KeyQ),
+                'r' => Some(KeyCode::KeyR),
+                's' => Some(KeyCode::KeyS),
+                't' => Some(KeyCode::KeyT),
+                'u' => Some(KeyCode::KeyU),
+                'v' => Some(KeyCode::KeyV),
+                'w' => Some(KeyCode::KeyW),
+                'x' => Some(KeyCode::KeyX),
+                'y' => Some(KeyCode::KeyY),
+                'z' => Some(KeyCode::KeyZ),
+                _ => None,
+            };
+            expected_code.is_some_and(|code| physical_key == PhysicalKey::Code(code))
+                || matches!(logical_key, Key::Character(text) if text.chars().next().is_some_and(|c| c.to_ascii_lowercase() == ch))
+        }
+        BackShortcutKey::Digit(digit) => {
+            let expected_code = match digit {
+                0 => Some(KeyCode::Digit0),
+                1 => Some(KeyCode::Digit1),
+                2 => Some(KeyCode::Digit2),
+                3 => Some(KeyCode::Digit3),
+                4 => Some(KeyCode::Digit4),
+                5 => Some(KeyCode::Digit5),
+                6 => Some(KeyCode::Digit6),
+                7 => Some(KeyCode::Digit7),
+                8 => Some(KeyCode::Digit8),
+                9 => Some(KeyCode::Digit9),
+                _ => None,
+            };
+            let expected_char = char::from(b'0' + digit);
+            expected_code.is_some_and(|code| physical_key == PhysicalKey::Code(code))
+                || matches!(logical_key, Key::Character(text) if text.chars().next() == Some(expected_char))
+        }
+        BackShortcutKey::Function(number) => {
+            let expected_named = match number {
+                1 => Some(NamedKey::F1),
+                2 => Some(NamedKey::F2),
+                3 => Some(NamedKey::F3),
+                4 => Some(NamedKey::F4),
+                5 => Some(NamedKey::F5),
+                6 => Some(NamedKey::F6),
+                7 => Some(NamedKey::F7),
+                8 => Some(NamedKey::F8),
+                9 => Some(NamedKey::F9),
+                10 => Some(NamedKey::F10),
+                11 => Some(NamedKey::F11),
+                12 => Some(NamedKey::F12),
+                _ => None,
+            };
+            expected_named.is_some_and(|named| matches!(logical_key, Key::Named(k) if *k == named))
+        }
+    }
 }
 
 fn is_screenshot_shortcut_parts(
@@ -1136,6 +1431,41 @@ mod tests {
             ModifiersState::SUPER,
             PhysicalKey::Code(KeyCode::KeyA),
             &Key::Character("a".into())
+        ));
+    }
+
+    #[test]
+    fn configurable_back_shortcut_matches_cmd_backspace_escape_and_cmd_bracket() {
+        let default_chord = crate::config::BackShortcut::default().0.unwrap();
+        assert!(is_back_shortcut_parts(
+            default_chord,
+            ModifiersState::SUPER,
+            PhysicalKey::Code(KeyCode::Backspace),
+            &Key::Named(NamedKey::Backspace)
+        ));
+        assert!(!is_back_shortcut_parts(
+            default_chord,
+            ModifiersState::empty(),
+            PhysicalKey::Code(KeyCode::Backspace),
+            &Key::Named(NamedKey::Backspace)
+        ));
+
+        let escape_shortcut = crate::config::BackShortcut::parse_str("escape").unwrap();
+        assert!(is_bare_escape_back_shortcut(escape_shortcut));
+        assert!(is_back_shortcut_parts(
+            escape_shortcut.0.unwrap(),
+            ModifiersState::empty(),
+            PhysicalKey::Code(KeyCode::Escape),
+            &Key::Named(NamedKey::Escape)
+        ));
+
+        let bracket_shortcut = crate::config::BackShortcut::parse_str("cmd+[").unwrap();
+        assert!(!is_bare_escape_back_shortcut(bracket_shortcut));
+        assert!(is_back_shortcut_parts(
+            bracket_shortcut.0.unwrap(),
+            ModifiersState::SUPER,
+            PhysicalKey::Code(KeyCode::BracketLeft),
+            &Key::Character("[".into())
         ));
     }
 }

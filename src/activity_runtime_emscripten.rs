@@ -91,6 +91,10 @@ impl ActivityRuntimeWorker {
         self.runtime.click_view_id(view_id)
     }
 
+    pub(crate) fn long_click_view_id(&self, view_id: i32) -> Result<i32> {
+        self.runtime.long_click_view_id(view_id)
+    }
+
     pub(crate) fn click_preference(&self, preference_key: &str) -> Result<i32> {
         self.runtime.click_preference(preference_key)
     }

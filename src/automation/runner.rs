@@ -464,16 +464,19 @@ fn execute_automation_step(
             let injected_at = Instant::now();
             if *name == KeyName::Back {
                 let _ = host.dispatch_host_input(crate::input::HostInputEvent::Back)?;
-            } else if let Ok((characters, key)) = automation_key_event(name) {
-                host.key_input(characters, key)?;
             } else {
                 let code = name.android_key_code();
                 let meta_state = name.android_meta_state();
+                let characters = if *name == KeyName::Space {
+                    Some(" ".to_owned())
+                } else {
+                    None
+                };
                 let _ = host.dispatch_host_input(crate::input::HostInputEvent::KeyDown {
                     key_code: code,
                     meta_state,
                     repeat_count: 0,
-                    characters: None,
+                    characters,
                 })?;
                 let _ = host.dispatch_host_input(crate::input::HostInputEvent::KeyUp {
                     key_code: code,
@@ -589,29 +592,6 @@ fn find_topmost_dump_node<'a>(
     }
 
     None
-}
-
-pub(crate) fn automation_not_implemented(what: &str, primitive: &str) -> WinedroidError {
-    WinedroidError::new(format!(
-        "automation `{what}` is not implemented yet\nnext missing primitive: {primitive}"
-    ))
-}
-
-pub(crate) fn automation_key_event(name: &KeyName) -> Result<(&'static str, InputKey)> {
-    match name {
-        KeyName::Enter | KeyName::NumpadEnter => Ok(("\r", InputKey::Enter)),
-        KeyName::Del => Ok(("", InputKey::DeleteBackward)),
-        KeyName::ForwardDel => Ok(("", InputKey::DeleteForward)),
-        KeyName::DpadLeft => Ok(("", InputKey::Left)),
-        KeyName::DpadRight => Ok(("", InputKey::Right)),
-        KeyName::MoveHome => Ok(("", InputKey::Home)),
-        KeyName::MoveEnd => Ok(("", InputKey::End)),
-        KeyName::Space => Ok((" ", InputKey::Text)),
-        _ => Err(automation_not_implemented(
-            "navigation/volume key events",
-            "Android navigation/volume KeyEvent dispatch",
-        )),
-    }
 }
 
 fn assert_automation_condition(host: &dyn AutomationHost, kind: &AssertKind) -> Result<()> {

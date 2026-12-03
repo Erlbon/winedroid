@@ -591,6 +591,22 @@ impl dyn FrameworkVm + '_ {
                             self.write_declared_on_click_handler(view_id, method_name)?;
                         }
                     }
+                    // cite: frameworks-base View.java#setEnabled, isEnabled
+                    if let Some(enabled) = element.attributes.iter().find_map(|attribute| {
+                        if attribute.name != "enabled" {
+                            return None;
+                        }
+                        match attribute.value {
+                            crate::binary_xml::XmlValue::Boolean(value) => Some(value),
+                            _ => None,
+                        }
+                    }) {
+                        self.write_stored_instance_field(
+                            &view,
+                            &view_enabled_field(),
+                            DexValue::Int(i32::from(enabled)),
+                        );
+                    }
                     if let Some(initialization_depth) = initialization_depth {
                         // cite: frameworks-base LayoutInflater.java#createViewFromTag, createView, mConstructorSignature
                         self.initialize_inflated_layout_root(&view, attrs, initialization_depth)?;

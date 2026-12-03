@@ -726,6 +726,31 @@ impl dyn FrameworkVm + '_ {
         Ok(1)
     }
 
+    // cite: frameworks-base TextView.java#onTextContextMenuItem
+    pub(crate) fn replace_editable_text(
+        &self,
+        view: &DexValue,
+        new_text: &str,
+        caret: usize,
+        start: i32,
+        removed: i32,
+        added: i32,
+        depth: usize,
+    ) -> Result<i32> {
+        let units: Vec<u16> = new_text.encode_utf16().collect();
+        self.apply_text_edit(
+            view,
+            &units,
+            caret,
+            TextChangeRange {
+                start,
+                removed,
+                added,
+            },
+            depth,
+        )
+    }
+
     fn apply_text_edit(
         &self,
         view: &DexValue,

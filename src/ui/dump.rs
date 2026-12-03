@@ -846,9 +846,11 @@ fn text_element_dump_node(
     );
     node.text = element.text.clone();
     node.resource_id = dump_resource_id_name(names, element.view_id);
-    node.clickable = element.editable
-        || element.preference_key.is_some()
-        || text_element_view_click_target(element).is_some();
+    node.enabled = element.enabled;
+    node.clickable = element.enabled
+        && (element.editable
+            || element.preference_key.is_some()
+            || text_element_view_click_target(element).is_some());
     node.focusable = node.clickable;
     node.focused = element.cursor.is_some();
     node.scrollable = element.clip.is_some();

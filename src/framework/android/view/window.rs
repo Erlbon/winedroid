@@ -615,7 +615,17 @@ fn window_has_feature(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutio
     ))))
 }
 
-fn window_decor_view(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+// cite: frameworks-base PhoneWindow.java#getDecorView
+fn window_decor_view(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    if let Some(DexValue::Reference(reference)) = call.arg(0) {
+        if let Some(dialog_key) = reference.strip_prefix("Landroid/view/Window;:dialog:") {
+            return Ok(Some(DexExecutionResult::Value(
+                crate::framework::android::view::impls::helpers::dialog_decor_view_reference(
+                    dialog_key,
+                ),
+            )));
+        }
+    }
     Ok(Some(DexExecutionResult::Value(DexValue::Reference(
         Rc::from("Lcom/android/internal/policy/DecorView;.decor"),
     ))))

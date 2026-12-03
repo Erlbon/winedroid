@@ -167,6 +167,24 @@ pub fn render_surface_state_pixels_into_scaled(
     pixel_scale: f32,
     out_pixels: &mut [u32],
 ) -> Result<(u32, u32)> {
+    render_surface_state_pixels_with_nav_bar_into_scaled(
+        width,
+        height,
+        surface,
+        pixel_scale,
+        None,
+        out_pixels,
+    )
+}
+
+pub fn render_surface_state_pixels_with_nav_bar_into_scaled(
+    width: u32,
+    height: u32,
+    surface: &ActivitySurfaceState,
+    pixel_scale: f32,
+    nav_bar: Option<crate::ui::GuiNavBarState>,
+    out_pixels: &mut [u32],
+) -> Result<(u32, u32)> {
     with_rendered_activity_surface(
         width,
         height,
@@ -179,6 +197,7 @@ pub fn render_surface_state_pixels_into_scaled(
         surface.action_bar.as_ref(),
         surface.floating_panel,
         surface.window_background,
+        nav_bar,
         pixel_scale,
         false,
         |_png, pixel_bytes, surface_width, surface_height| {
@@ -349,6 +368,7 @@ pub fn render_activity_surface_pixels_into_scaled(
         action_bar,
         floating_panel,
         window_background,
+        None,
         pixel_scale,
         false,
         |_png, pixel_bytes, surface_width, surface_height| {
@@ -397,6 +417,7 @@ fn render_activity_surface_scaled_internal(
         action_bar,
         floating_panel,
         window_background,
+        None,
         pixel_scale,
         want_png,
         |png, pixel_bytes, surface_width, surface_height| {
@@ -434,6 +455,7 @@ fn with_rendered_activity_surface<R>(
     action_bar: Option<&ActivityActionBar>,
     floating_panel: Option<ActivityRect>,
     window_background: Option<u32>,
+    nav_bar: Option<crate::ui::GuiNavBarState>,
     pixel_scale: f32,
     want_png: bool,
     finish: impl FnOnce(Vec<u8>, &[u8], i32, i32) -> Result<R>,
@@ -444,8 +466,13 @@ fn with_rendered_activity_surface<R>(
         )));
     }
 
+    let total_height = if nav_bar.is_some() {
+        height.saturating_add(crate::ui::GUI_NAV_BAR_HEIGHT)
+    } else {
+        height
+    };
     let (surface_width, surface_height, scale) =
-        scaled_surface_dimensions(width, height, pixel_scale);
+        scaled_surface_dimensions(width, total_height, pixel_scale);
     let image_info = ImageInfo::new(
         (surface_width, surface_height),
         ColorType::BGRA8888,
@@ -477,6 +504,14 @@ fn with_rendered_activity_surface<R>(
                     .unwrap_or(BACKGROUND),
             );
             canvas.scale((scale, scale));
+            if nav_bar.is_some() {
+                canvas.save();
+                canvas.clip_rect(
+                    Rect::from_xywh(0.0, 0.0, width as f32, height as f32),
+                    None,
+                    Some(false),
+                );
+            }
 
             if let Some(panel) = floating_panel {
                 canvas.draw_rect(
@@ -597,6 +632,18 @@ fn with_rendered_activity_surface<R>(
             }
 
             draw_top_window_layers(canvas, width, height, window_layers);
+
+            if let Some(nav_bar_state) = nav_bar {
+                canvas.restore();
+                draw_gui_nav_bar(
+                    canvas,
+                    width,
+                    height,
+                    nav_bar_state,
+                    theme_colors,
+                    window_background,
+                );
+            }
         }
 
         let png = if want_png {
@@ -643,6 +690,81 @@ fn draw_runtime_canvas_frame_with_window_layer(
         }
     }
     draw_runtime_canvas_frame(canvas, frame, width, height, runtime_canvas_frame);
+}
+
+fn draw_gui_nav_bar(
+    canvas: &skia_safe::Canvas,
+    width: u32,
+    app_height: u32,
+    nav_bar_state: crate::ui::GuiNavBarState,
+    theme_colors: SurfaceThemeColors,
+    window_background: Option<u32>,
+) {
+    let layout = crate::ui::gui_nav_bar_layout(width, app_height);
+    let base_bg = theme_colors
+        .background_color()
+        .or(window_background.map(android_argb_color))
+        .unwrap_or(BACKGROUND);
+    let luminance = (u32::from(base_bg.r()) * 299
+        + u32::from(base_bg.g()) * 587
+        + u32::from(base_bg.b()) * 114)
+        / 1000;
+    let dark = luminance < 128;
+    let (bar_fill, divider_color, icon_color, hover_fill, press_fill) = if dark {
+        (
+            Color::from_argb(0xff, 0x16, 0x18, 0x1c),
+            Color::from_argb(0xff, 0x2c, 0x2f, 0x36),
+            Color::from_argb(0xff, 0xd8, 0xdb, 0xe2),
+            Color::from_argb(0x1f, 0xff, 0xff, 0xff),
+            Color::from_argb(0x38, 0xff, 0xff, 0xff),
+        )
+    } else {
+        (
+            Color::from_argb(0xff, 0xf2, 0xf3, 0xf5),
+            Color::from_argb(0xff, 0xdc, 0xdf, 0xe4),
+            Color::from_argb(0xff, 0x3c, 0x40, 0x43),
+            Color::from_argb(0x14, 0x00, 0x00, 0x00),
+            Color::from_argb(0x28, 0x00, 0x00, 0x00),
+        )
+    };
+
+    let bar_rect = Rect::from_xywh(
+        layout.bar_rect.x as f32,
+        layout.bar_rect.y as f32,
+        layout.bar_rect.width as f32,
+        layout.bar_rect.height as f32,
+    );
+    canvas.draw_rect(bar_rect, &fill_paint(bar_fill));
+    canvas.draw_rect(
+        Rect::from_xywh(bar_rect.left, bar_rect.top, bar_rect.width(), 1.0),
+        &fill_paint(divider_color),
+    );
+
+    let button_rect = Rect::from_xywh(
+        layout.back_button_rect.x as f32,
+        layout.back_button_rect.y as f32,
+        layout.back_button_rect.width as f32,
+        layout.back_button_rect.height as f32,
+    );
+    if nav_bar_state.pressed {
+        let radius = button_rect.height() * 0.5;
+        canvas.draw_round_rect(button_rect, radius, radius, &fill_paint(press_fill));
+    } else if nav_bar_state.hovered {
+        let radius = button_rect.height() * 0.5;
+        canvas.draw_round_rect(button_rect, radius, radius, &fill_paint(hover_fill));
+    }
+
+    let cx = button_rect.center_x();
+    let cy = button_rect.center_y();
+    let mut path = skia_safe::PathBuilder::new();
+    path.move_to((cx - 6.0, cy));
+    path.line_to((cx + 5.0, cy - 6.5));
+    path.line_to((cx + 5.0, cy + 6.5));
+    path.close();
+    let mut icon_paint = fill_paint(icon_color);
+    icon_paint.set_anti_alias(true);
+    icon_paint.set_stroke_join(paint::Join::Round);
+    canvas.draw_path(&path.detach(), &icon_paint);
 }
 
 fn draw_top_window_layers(
@@ -917,7 +1039,10 @@ fn surface_background_color(elements: &[ActivityTextElement]) -> Option<Color> {
 }
 
 fn surface_background_argb(elements: &[ActivityTextElement]) -> Option<u32> {
-    dominant_element_background_argb(elements, is_background_only_element).or_else(|| {
+    dominant_element_background_argb(elements, |element| {
+        element.clip.is_none() && is_background_only_element(element)
+    })
+    .or_else(|| {
         dominant_element_background_argb(elements, |element| {
             element.kind == ActivityTextKind::ListItem
         })
@@ -2402,10 +2527,21 @@ fn draw_button(
 
     let rect = element_rect(element);
     let text = clean_render_text(&element.text);
-    let text_color = element
+    let base_text_color = element
         .text_color
         .map(android_argb_color)
         .unwrap_or(FALLBACK_CONTROL_TEXT);
+    // cite: frameworks-base colors_material.xml#disabled_alpha_material_light
+    let text_color = if element.enabled {
+        base_text_color
+    } else {
+        Color::from_argb(
+            ((u16::from(base_text_color.a()) * 97) / 255) as u8,
+            base_text_color.r(),
+            base_text_color.g(),
+            base_text_color.b(),
+        )
+    };
 
     if let Some(background_color) = element.background_color {
         let mut paint = fill_paint(android_argb_color(background_color));
@@ -3018,7 +3154,17 @@ fn stroke_paint(color: Color, width: f32) -> Paint {
 // cite: frameworks-base Layout.java#getDesiredWidthWithLimit
 // cite: frameworks-base BoringLayout.java#isBoring
 pub fn measured_label_text_width(text: &str, text_size: f32) -> u32 {
-    let font = ui_font(text_size, false);
+    measured_ui_text_width(text, text_size, false)
+}
+
+// cite: frameworks-base TextView.java#onMeasure
+// cite: frameworks-base styles_material.xml#Widget.Material.Button
+pub fn measured_button_text_width(text: &str, text_size: f32) -> u32 {
+    measured_ui_text_width(text, text_size, true)
+}
+
+fn measured_ui_text_width(text: &str, text_size: f32, strong: bool) -> u32 {
+    let font = ui_font(text_size, strong);
     clean_render_text_lines(text)
         .iter()
         .map(|line| font.measure_str(line, None).0)
@@ -3366,6 +3512,7 @@ mod tests {
             background_color: Some(0xff12_3456),
             alignment: ActivityTextAlignment::Start,
             editable: false,
+            enabled: true,
             cursor: None,
             x: 0,
             y: 0,
@@ -3401,6 +3548,7 @@ mod tests {
                 background_color: Some(0xff22_2222),
                 alignment: ActivityTextAlignment::Start,
                 editable: false,
+                enabled: true,
                 cursor: None,
                 x: 0,
                 y: 0,
@@ -3426,6 +3574,7 @@ mod tests {
                 background_color: Some(0xff15_1b2c),
                 alignment: ActivityTextAlignment::Start,
                 editable: false,
+                enabled: true,
                 cursor: None,
                 x: 0,
                 y: 0,
@@ -3461,6 +3610,7 @@ mod tests {
             background_color: Some(0xff12_3456),
             alignment: ActivityTextAlignment::Center,
             editable: false,
+            enabled: true,
             cursor: None,
             x: 20,
             y: 20,
@@ -3492,6 +3642,7 @@ mod tests {
             background_color: Some(0xff15_1b2c),
             alignment: ActivityTextAlignment::Start,
             editable: false,
+            enabled: true,
             cursor: None,
             x: 0,
             y: 0,
@@ -3538,6 +3689,7 @@ mod tests {
             background_color: None,
             alignment: ActivityTextAlignment::Start,
             editable: false,
+            enabled: true,
             cursor: None,
             x: 24,
             y: 132,
@@ -3588,6 +3740,7 @@ mod tests {
             background_color: None,
             alignment: ActivityTextAlignment::Center,
             editable: false,
+            enabled: true,
             cursor: None,
             x: 368,
             y: 708,
@@ -3635,6 +3788,7 @@ mod tests {
                 background_color: Some(0xff15_1b2c),
                 alignment: ActivityTextAlignment::Start,
                 editable: false,
+                enabled: true,
                 cursor: None,
                 x: 0,
                 y: 0,
@@ -3660,6 +3814,7 @@ mod tests {
                 background_color: None,
                 alignment: ActivityTextAlignment::Start,
                 editable: false,
+                enabled: true,
                 cursor: None,
                 x: 24,
                 y: 160,
@@ -3716,6 +3871,7 @@ mod tests {
                 background_color: None,
                 alignment: ActivityTextAlignment::Start,
                 editable: false,
+                enabled: true,
                 cursor: None,
                 x: 8,
                 y: 40,
@@ -3928,6 +4084,7 @@ mod tests {
                 background_color: None,
                 alignment: ActivityTextAlignment::Start,
                 editable: false,
+                enabled: true,
                 cursor: None,
                 x: 0,
                 y: 0,
@@ -3976,6 +4133,7 @@ mod tests {
                 background_color: None,
                 alignment: ActivityTextAlignment::Start,
                 editable: false,
+                enabled: true,
                 cursor: None,
                 x: 0,
                 y: 0,
@@ -4079,6 +4237,7 @@ mod tests {
                 elevation_px: 0,
                 alignment: ActivityTextAlignment::Start,
                 editable: false,
+                enabled: true,
                 cursor: None,
                 x: 0,
                 y: 0,
@@ -4261,6 +4420,7 @@ mod tests {
                 background_color: None,
                 alignment: ActivityTextAlignment::Start,
                 editable: false,
+                enabled: true,
                 cursor: None,
                 x: 168,
                 y: 8,
@@ -4316,6 +4476,7 @@ mod tests {
                 background_color: None,
                 alignment: ActivityTextAlignment::Start,
                 editable: false,
+                enabled: true,
                 cursor: None,
                 x: 8,
                 y: 40,
@@ -4346,6 +4507,7 @@ mod tests {
                     background_color: None,
                     alignment: ActivityTextAlignment::Start,
                     editable: false,
+                    enabled: true,
                     cursor: None,
                     x: 0,
                     y: 40,
@@ -4398,6 +4560,7 @@ mod tests {
                 background_color: None,
                 alignment: ActivityTextAlignment::Start,
                 editable: false,
+                enabled: true,
                 cursor: None,
                 x: 12,
                 y: 32,

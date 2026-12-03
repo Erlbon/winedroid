@@ -63,6 +63,10 @@ enum ActivityRuntimeCommand {
         view_id: i32,
         response: mpsc::Sender<Result<i32>>,
     },
+    LongClickViewId {
+        view_id: i32,
+        response: mpsc::Sender<Result<i32>>,
+    },
     ClickPreference {
         preference_key: String,
         response: mpsc::Sender<Result<i32>>,
@@ -233,6 +237,12 @@ impl ActivityRuntimeWorker {
     pub(crate) fn click_view_id(&self, view_id: i32) -> Result<i32> {
         let (response, receiver) = mpsc::channel();
         self.send(ActivityRuntimeCommand::ClickViewId { view_id, response })?;
+        receive_activity_runtime_response(receiver)
+    }
+
+    pub(crate) fn long_click_view_id(&self, view_id: i32) -> Result<i32> {
+        let (response, receiver) = mpsc::channel();
+        self.send(ActivityRuntimeCommand::LongClickViewId { view_id, response })?;
         receive_activity_runtime_response(receiver)
     }
 
@@ -536,6 +546,9 @@ fn run_activity_runtime_worker(
             }
             ActivityRuntimeCommand::ClickViewId { view_id, response } => {
                 send_activity_runtime_response(response, runtime.click_view_id(view_id));
+            }
+            ActivityRuntimeCommand::LongClickViewId { view_id, response } => {
+                send_activity_runtime_response(response, runtime.long_click_view_id(view_id));
             }
             ActivityRuntimeCommand::ClickPreference {
                 preference_key,

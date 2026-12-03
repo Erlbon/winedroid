@@ -35,7 +35,12 @@ pub(crate) fn view_reference(view_id: i32) -> DexValue {
     DexValue::Reference(std::rc::Rc::from(format!("{descriptor}:id/{view_id}")))
 }
 pub(crate) fn is_decor_view(value: &DexValue) -> bool {
-    matches!(value, DexValue::Reference(reference) if reference.as_ref() == "Lcom/android/internal/policy/DecorView;.decor")
+    matches!(
+        value,
+        DexValue::Reference(reference)
+            if reference.as_ref() == "Lcom/android/internal/policy/DecorView;.decor"
+                || reference.starts_with("Lcom/android/internal/policy/DecorView;:dialog:")
+    )
 }
 
 // cite: frameworks-base PhoneWindow.java#getDecorView, installDecor, generateDecor
@@ -44,6 +49,13 @@ pub(crate) fn decor_view_reference() -> DexValue {
     DexValue::Reference(std::rc::Rc::from(
         "Lcom/android/internal/policy/DecorView;.decor",
     ))
+}
+
+// cite: frameworks-base PhoneWindow.java#getDecorView, installDecor, generateDecor
+pub(crate) fn dialog_decor_view_reference(dialog_key: &str) -> DexValue {
+    DexValue::Reference(std::rc::Rc::from(format!(
+        "Lcom/android/internal/policy/DecorView;:dialog:{dialog_key}"
+    )))
 }
 
 pub(crate) fn decor_action_bar_reference() -> DexValue {
@@ -65,6 +77,15 @@ pub(crate) fn view_visibility_field() -> DexFieldId {
         class_descriptor: "Landroid/view/View;".to_owned(),
         type_descriptor: "I".to_owned(),
         name: "visibility".to_owned(),
+    }
+}
+
+// cite: frameworks-base View.java#setEnabled, isEnabled
+pub(crate) fn view_enabled_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Landroid/view/View;".to_owned(),
+        type_descriptor: "Z".to_owned(),
+        name: "enabled".to_owned(),
     }
 }
 
@@ -639,6 +660,24 @@ pub(crate) fn adapter_view_item_click_listener_field() -> DexFieldId {
         class_descriptor: "Landroid/widget/AdapterView;".to_owned(),
         type_descriptor: "Landroid/widget/AdapterView$OnItemClickListener;".to_owned(),
         name: "onItemClickListener".to_owned(),
+    }
+}
+
+// cite: frameworks-base AdapterView.java#setOnItemLongClickListener
+pub(crate) fn adapter_view_item_long_click_listener_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Landroid/widget/AdapterView;".to_owned(),
+        type_descriptor: "Landroid/widget/AdapterView$OnItemLongClickListener;".to_owned(),
+        name: "onItemLongClickListener".to_owned(),
+    }
+}
+
+// cite: frameworks-base View.java#setOnLongClickListener
+pub(crate) fn view_long_click_listener_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Landroid/view/View;".to_owned(),
+        type_descriptor: "Landroid/view/View$OnLongClickListener;".to_owned(),
+        name: "onLongClickListener".to_owned(),
     }
 }
 

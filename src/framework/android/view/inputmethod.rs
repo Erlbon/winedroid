@@ -428,7 +428,7 @@ fn replace_range_for_ic(
     replacement: &str,
     new_cursor_position: i32,
     is_composing: bool,
-) -> bool {
+) -> Result<bool> {
     let Some(mut ic) = call
         .vm()
         .framework()
@@ -438,7 +438,7 @@ fn replace_range_for_ic(
         .get(ic_key)
         .cloned()
     else {
-        return false;
+        return Ok(false);
     };
     let text = read_view_text_string(call.vm(), &ic.target_view);
     let len = text.chars().count();
@@ -462,8 +462,15 @@ fn replace_range_for_ic(
         lo.saturating_sub((-new_cursor_position) as usize)
     };
 
-    write_view_text_string(call.vm(), &ic.target_view, &updated);
-    write_view_selection(call.vm(), &ic.target_view, next_cursor, next_cursor);
+    let _ = call.vm().replace_editable_text(
+        &ic.target_view,
+        &updated,
+        next_cursor,
+        lo as i32,
+        (hi - lo) as i32,
+        rep_len as i32,
+        call.depth(),
+    )?;
 
     if is_composing && rep_len > 0 {
         ic.composing_start = Some(lo);
@@ -478,7 +485,7 @@ fn replace_range_for_ic(
         .borrow_mut()
         .input_connections
         .insert(ic_key.to_owned(), ic);
-    true
+    Ok(true)
 }
 
 fn base_ic_commit_text(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
@@ -493,7 +500,7 @@ fn base_ic_commit_text(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecuti
     };
     let text = arg_text(call, &args[1]);
     let key = map_identity_key(&args[0]);
-    let ok = replace_range_for_ic(call, &key, &text, new_cursor, false);
+    let ok = replace_range_for_ic(call, &key, &text, new_cursor, false)?;
     Ok(Some(DexExecutionResult::Int(i32::from(ok))))
 }
 
@@ -509,7 +516,7 @@ fn base_ic_set_composing_text(call: &mut FrameworkCall<'_>) -> Result<Option<Dex
     };
     let text = arg_text(call, &args[1]);
     let key = map_identity_key(&args[0]);
-    let ok = replace_range_for_ic(call, &key, &text, new_cursor, true);
+    let ok = replace_range_for_ic(call, &key, &text, new_cursor, true)?;
     Ok(Some(DexExecutionResult::Int(i32::from(ok))))
 }
 
@@ -592,8 +599,15 @@ fn base_ic_delete_surrounding_text(
     let mut updated = String::new();
     updated.extend(text.chars().take(del_start));
     updated.extend(text.chars().skip(del_end));
-    write_view_text_string(call.vm(), &target, &updated);
-    write_view_selection(call.vm(), &target, del_start, del_start);
+    let _ = call.vm().replace_editable_text(
+        &target,
+        &updated,
+        del_start,
+        del_start as i32,
+        (del_end - del_start) as i32,
+        0,
+        call.depth(),
+    )?;
     Ok(Some(DexExecutionResult::Int(1)))
 }
 

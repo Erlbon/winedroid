@@ -41,6 +41,7 @@ pub fn summarize_activity_layouts(
     let mut visibility_by_id = BTreeMap::new();
     let mut scrollable_view_ids = BTreeSet::new();
     let runtime_visibility_by_id = runtime_visibility_by_id(snapshot);
+    let runtime_enabled_by_id = runtime_enabled_by_id(snapshot);
     let runtime_texts_by_id = runtime_texts_by_id(snapshot);
 
     let adapter_render = load_adapter_rows_render(apk, &table, &theme, snapshot)?;
@@ -110,6 +111,7 @@ pub fn summarize_activity_layouts(
             )?;
         }
         apply_runtime_visibility(&mut tree, &runtime_visibility_by_id);
+        apply_runtime_enabled(&mut tree, &runtime_enabled_by_id);
         apply_runtime_texts(&mut tree, &runtime_texts_by_id);
         apply_theme_attribute_dimensions(&mut tree, resources, &theme, &mut cache);
 
@@ -290,6 +292,7 @@ fn load_adapter_rows_render(
             .iter()
             .map(|row| AdapterRowRender {
                 click_id: row.click_id as u32,
+                background_color: row.background_color,
                 texts: row
                     .texts
                     .iter()
@@ -704,6 +707,17 @@ pub(crate) fn runtime_visibility_by_id(snapshot: &DexViewSnapshot) -> BTreeMap<u
         .filter_map(|visibility| {
             let view_id = u32::try_from(visibility.view_id).ok()?;
             Some((view_id, visibility.visibility))
+        })
+        .collect()
+}
+
+pub(crate) fn runtime_enabled_by_id(snapshot: &DexViewSnapshot) -> BTreeMap<u32, bool> {
+    snapshot
+        .view_enabled_states
+        .iter()
+        .filter_map(|state| {
+            let view_id = u32::try_from(state.view_id).ok()?;
+            Some((view_id, state.enabled))
         })
         .collect()
 }
@@ -1220,14 +1234,33 @@ pub(crate) fn resolve_layout_theme_color_attribute_cached(
             "layout color attribute 0x{attribute_id:08x} needs an active theme"
         )));
     };
-    let primitive = resolve_layout_theme_attribute_cached(resources, theme, cache, attribute_id)
-        .ok_or_else(|| {
-            WinedroidError::new(format!(
-                "layout color attribute 0x{attribute_id:08x} was not found in active theme"
-            ))
-        })?;
+    if let Some(primitive) =
+        resolve_layout_theme_attribute_cached(resources, theme, cache, attribute_id)
+    {
+        return resolve_layout_color_primitive_cached(
+            resources,
+            theme,
+            cache,
+            attribute_id,
+            primitive,
+            0,
+        );
+    }
 
-    resolve_layout_color_primitive_cached(resources, theme, cache, attribute_id, primitive, 0)
+    // cite: frameworks-base themes_material.xml#textColorPrimary, textColorSecondary, windowBackground
+    if let Some(color) = theme.styles.iter().find_map(|style| {
+        theme_parent_chain(resources, theme, cache, style.resource_id)
+            .into_iter()
+            .find_map(|parent_id| {
+                android_framework::framework_theme_color_attribute(parent_id, attribute_id)
+            })
+    }) {
+        return Ok(color);
+    }
+
+    Err(WinedroidError::new(format!(
+        "layout color attribute 0x{attribute_id:08x} was not found in active theme"
+    )))
 }
 
 pub(crate) fn resolve_layout_color_primitive_cached(

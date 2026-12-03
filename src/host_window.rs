@@ -26,6 +26,8 @@ pub struct ActivityWindowRequest {
     pub screenshots_dir: Option<crate::external_storage::ScreenshotDirectory>,
     pub window_background: Option<u32>,
     pub resource_id_names: std::sync::Arc<std::collections::BTreeMap<i32, String>>,
+    pub gui_back_button: bool,
+    pub back_shortcut: crate::config::BackShortcut,
 }
 
 pub struct FrameDriveOutcome {
@@ -37,6 +39,9 @@ pub struct FrameDriveOutcome {
 
 pub trait ActivityHostBridge {
     fn click_view_id(&self, view_id: i32) -> Result<i32>;
+    fn long_click_view_id(&self, _view_id: i32) -> Result<i32> {
+        Ok(0)
+    }
     fn click_preference(&self, preference_key: &str) -> Result<i32>;
     fn click_touch(&self, x: u32, y: u32) -> Result<i32>;
     fn touch_hold(&self, x: u32, y: u32, hold_ms: u64) -> Result<i32>;
@@ -71,6 +76,10 @@ impl ActivityClickHandler {
 
     fn click_view_id(&self, view_id: i32) -> Result<i32> {
         self.bridge.click_view_id(view_id)
+    }
+
+    fn long_click_view_id(&self, view_id: i32) -> Result<i32> {
+        self.bridge.long_click_view_id(view_id)
     }
 
     fn click_preference(&self, preference_key: &str) -> Result<i32> {
@@ -151,7 +160,19 @@ impl ActivityWindowRequest {
             screenshots_dir: None,
             window_background: None,
             resource_id_names: std::sync::Arc::new(std::collections::BTreeMap::new()),
+            gui_back_button: true,
+            back_shortcut: crate::config::BackShortcut::default(),
         }
+    }
+
+    pub fn with_gui_back_button(mut self, gui_back_button: bool) -> Self {
+        self.gui_back_button = gui_back_button;
+        self
+    }
+
+    pub fn with_back_shortcut(mut self, back_shortcut: crate::config::BackShortcut) -> Self {
+        self.back_shortcut = back_shortcut;
+        self
     }
 
     pub fn with_resource_id_names(
@@ -244,6 +265,7 @@ mod tests {
             background_color: None,
             alignment: ActivityTextAlignment::Start,
             editable: false,
+            enabled: true,
             cursor: None,
             x: 8,
             y: 356,
@@ -375,6 +397,7 @@ mod tests {
             background_color: None,
             alignment: ActivityTextAlignment::Start,
             editable: false,
+            enabled: true,
             cursor: None,
             x: 24,
             y: 32,
@@ -403,6 +426,7 @@ mod tests {
                 background_color: None,
                 alignment: ActivityTextAlignment::Start,
                 editable: false,
+                enabled: true,
                 cursor: None,
                 x: 24,
                 y: 32,
@@ -479,6 +503,7 @@ mod tests {
                 background_color: None,
                 alignment: ActivityTextAlignment::Start,
                 editable: false,
+                enabled: true,
                 cursor: None,
                 x: 8,
                 y: 16,
@@ -522,6 +547,7 @@ mod tests {
             background_color: None,
             alignment: ActivityTextAlignment::Start,
             editable: false,
+            enabled: true,
             cursor: None,
             x: 368,
             y: 8,
@@ -639,6 +665,7 @@ mod tests {
             background_color: None,
             alignment: ActivityTextAlignment::Start,
             editable: false,
+            enabled: true,
             cursor: None,
             x: 8,
             y: 101,
@@ -673,6 +700,7 @@ mod tests {
             background_color: None,
             alignment: ActivityTextAlignment::Start,
             editable: false,
+            enabled: true,
             cursor: None,
             x: 24,
             y: 620,
@@ -710,6 +738,7 @@ mod tests {
             background_color: None,
             alignment: ActivityTextAlignment::Start,
             editable: false,
+            enabled: true,
             cursor: None,
             x: 30,
             y: 660,
@@ -741,6 +770,7 @@ mod tests {
             background_color: Some(0xff15_1b2c),
             alignment: ActivityTextAlignment::Start,
             editable: false,
+            enabled: true,
             cursor: None,
             x: 0,
             y: 198,
@@ -772,6 +802,7 @@ mod tests {
             background_color: None,
             alignment: ActivityTextAlignment::Start,
             editable: false,
+            enabled: true,
             cursor: None,
             x: 30,
             y: 660,
@@ -803,6 +834,7 @@ mod tests {
             background_color: None,
             alignment: ActivityTextAlignment::Start,
             editable: false,
+            enabled: true,
             cursor: None,
             x: 24,
             y: 560,
@@ -836,6 +868,7 @@ mod tests {
                 background_color: Some(0xff15_1b2c),
                 alignment: ActivityTextAlignment::Center,
                 editable: false,
+                enabled: true,
                 cursor: None,
                 x: 8,
                 y: 40,
@@ -873,6 +906,7 @@ mod tests {
                     background_color: None,
                     alignment: ActivityTextAlignment::Start,
                     editable: false,
+                    enabled: true,
                     cursor: None,
                     x: 0,
                     y: 40,

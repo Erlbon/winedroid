@@ -106,6 +106,7 @@ pub(crate) fn collect_text_elements_cached(
             elevation_px: content.elevation_px,
             alignment: node_text_alignment(node),
             editable: is_edit_text_node(node),
+            enabled: node_enabled(node),
             depth,
             frame: Some(frame),
             clip: None,
@@ -164,6 +165,7 @@ pub(crate) struct AdapterRowsRender {
 
 pub(crate) struct AdapterRowRender {
     pub(crate) click_id: u32,
+    pub(crate) background_color: Option<u32>,
     pub(crate) texts: BTreeMap<u32, String>,
     pub(crate) images: BTreeMap<u32, u32>,
     pub(crate) visibilities: BTreeMap<u32, i32>,
@@ -266,6 +268,15 @@ pub(crate) fn collect_adapter_rows_elements_cached(
     let mut row_nodes = Vec::with_capacity(adapter.rows.len());
     for row in &adapter.rows {
         let mut tree = adapter.item_tree.clone();
+        if let Some(color) = row.background_color {
+            set_node_attribute(
+                &mut tree,
+                "background",
+                format!("#{color:08x}"),
+                XmlValue::Color(color),
+                None,
+            );
+        }
         apply_adapter_row_overrides(&mut tree, row);
         apply_row_image_intrinsic_sizes(
             &mut tree,
@@ -505,6 +516,7 @@ fn row_click_target(click_id: u32, frame: LayoutFrame) -> LayoutTextElement {
         elevation_px: 0,
         alignment: LayoutTextAlignment::Start,
         editable: false,
+        enabled: true,
         depth: 0,
         frame: Some(frame),
         clip: None,
@@ -625,6 +637,44 @@ pub(crate) fn apply_runtime_visibility(node: &mut ViewNode, visibilities: &BTree
 
     for child in &mut node.children {
         apply_runtime_visibility(child, visibilities);
+    }
+}
+
+// cite: frameworks-base View.java#setEnabled, isEnabled
+pub(crate) fn node_enabled(node: &ViewNode) -> bool {
+    let Some(attribute) = node
+        .attributes
+        .iter()
+        .find(|attribute| attribute.name == "enabled")
+    else {
+        return true;
+    };
+    match attribute.typed_value {
+        XmlValue::Boolean(value) => value,
+        XmlValue::Integer(value) => value != 0,
+        _ => attribute.value != "false" && attribute.value != "0",
+    }
+}
+
+pub(crate) fn set_node_enabled(node: &mut ViewNode, enabled: bool) {
+    set_node_attribute(
+        node,
+        "enabled",
+        if enabled { "true" } else { "false" }.to_owned(),
+        XmlValue::Boolean(enabled),
+        None,
+    );
+}
+
+pub(crate) fn apply_runtime_enabled(node: &mut ViewNode, enabled_states: &BTreeMap<u32, bool>) {
+    if let Some(view_id) = node_id(node) {
+        if let Some(enabled) = enabled_states.get(&view_id) {
+            set_node_enabled(node, *enabled);
+        }
+    }
+
+    for child in &mut node.children {
+        apply_runtime_enabled(child, enabled_states);
     }
 }
 

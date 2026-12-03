@@ -196,6 +196,12 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[FrameworkClassSpec {
             proto: "()Z",
             handler: return_zero,
         },
+        // cite: frameworks-base Activity.java#onActivityResult
+        MethodSpec {
+            name: "onActivityResult",
+            proto: "(IILandroid/content/Intent;)V",
+            handler: noop_void,
+        },
         // cite: frameworks-base Activity.java#onBackPressed, onNavigateUp
         MethodSpec {
             name: "onBackPressed",
@@ -206,6 +212,27 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[FrameworkClassSpec {
             name: "onNavigateUp",
             proto: "()Z",
             handler: activity_on_navigate_up,
+        },
+        // cite: frameworks-base Activity.java#onKeyDown, onKeyUp, onKeyLongPress, onKeyMultiple
+        MethodSpec {
+            name: "onKeyDown",
+            proto: "(ILandroid/view/KeyEvent;)Z",
+            handler: activity_on_key_down,
+        },
+        MethodSpec {
+            name: "onKeyUp",
+            proto: "(ILandroid/view/KeyEvent;)Z",
+            handler: activity_on_key_up,
+        },
+        MethodSpec {
+            name: "onKeyLongPress",
+            proto: "(ILandroid/view/KeyEvent;)Z",
+            handler: return_zero,
+        },
+        MethodSpec {
+            name: "onKeyMultiple",
+            proto: "(IILandroid/view/KeyEvent;)Z",
+            handler: return_zero,
         },
     ],
 }];
@@ -405,6 +432,76 @@ fn activity_on_navigate_up(call: &mut FrameworkCall<'_>) -> Result<Option<DexExe
     let handled =
         crate::input_dispatcher::default_activity_on_back_pressed(call.vm(), call.depth())?;
     Ok(Some(DexExecutionResult::Int(handled)))
+}
+
+// cite: frameworks-base Activity.java#onKeyDown
+fn activity_on_key_down(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    use crate::framework::android::view::key_event::{
+        update_key_event_data, FLAG_START_TRACKING, KEYCODE_BACK,
+    };
+    let key_code = match call.arg(1) {
+        Some(DexValue::Int(code)) => *code,
+        _ => return Ok(Some(DexExecutionResult::Int(0))),
+    };
+    if key_code == KEYCODE_BACK {
+        if let Some(event) = call.arg(2).cloned() {
+            let _ = update_key_event_data(call.vm(), &event, |d| {
+                d.flags |= FLAG_START_TRACKING;
+            });
+        }
+        return Ok(Some(DexExecutionResult::Int(1)));
+    }
+    Ok(Some(DexExecutionResult::Int(0)))
+}
+
+// cite: frameworks-base Activity.java#onKeyUp
+fn activity_on_key_up(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    use crate::framework::android::view::key_event::{
+        read_key_event_data, FLAG_CANCELED, FLAG_TRACKING, KEYCODE_BACK,
+    };
+    let key_code = match call.arg(1) {
+        Some(DexValue::Int(code)) => *code,
+        _ => return Ok(Some(DexExecutionResult::Int(0))),
+    };
+    if key_code == KEYCODE_BACK {
+        let tracked = call
+            .arg(2)
+            .and_then(|event| read_key_event_data(call.vm(), event))
+            .is_some_and(|d| (d.flags & FLAG_TRACKING) != 0 && (d.flags & FLAG_CANCELED) == 0);
+        if tracked {
+            let receiver = call.arg(0).cloned();
+            if let Some(activity) = receiver {
+                if let Some(desc) = call.value_class_descriptor(&activity).map(str::to_owned) {
+                    let method = crate::dex::DexMethodId {
+                        class_descriptor: desc.clone(),
+                        name: "onBackPressed".to_owned(),
+                        proto: crate::dex::DexProto {
+                            shorty: "V".to_owned(),
+                            return_type: "V".to_owned(),
+                            parameters: Vec::new(),
+                        },
+                    };
+                    if let Some(resolved) = call
+                        .vm()
+                        .resolve_exact_method_in_class_hierarchy(&desc, &method)?
+                    {
+                        let depth = call.depth();
+                        let _ = call.vm().execute_method(
+                            None,
+                            &resolved,
+                            Some(&[activity]),
+                            depth + 1,
+                        )?;
+                        return Ok(Some(DexExecutionResult::Int(1)));
+                    }
+                }
+            }
+            let _ =
+                crate::input_dispatcher::default_activity_on_back_pressed(call.vm(), call.depth())?;
+            return Ok(Some(DexExecutionResult::Int(1)));
+        }
+    }
+    Ok(Some(DexExecutionResult::Int(0)))
 }
 
 fn get_resources(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

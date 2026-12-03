@@ -1938,6 +1938,38 @@ impl dyn FrameworkVm + '_ {
         )))
     }
 
+    // cite: frameworks-base XmlBlock.java#getClassAttribute
+    pub(crate) fn xml_attribute_set_class_attribute(
+        &self,
+        invocation: &DexInvocation,
+    ) -> Option<DexValue> {
+        if invocation.arguments.len() != 1 {
+            return None;
+        }
+        let parser_key = xml_parser_receiver_key(invocation)?;
+        let runtime = self.framework().resources.borrow();
+        let parser = runtime.xml_parsers.get(&parser_key)?;
+        if parser.closed {
+            return None;
+        }
+        let XmlParserPosition::Event(index) = parser.position else {
+            return Some(DexValue::Null);
+        };
+        let Some(XmlEvent::Start(element)) = parser.events.get(index) else {
+            return Some(DexValue::Null);
+        };
+        let Some(attribute) = element
+            .attributes
+            .iter()
+            .find(|attribute| attribute.namespace.is_none() && attribute.name == "class")
+        else {
+            return Some(DexValue::Null);
+        };
+        Some(DexValue::String(std::rc::Rc::from(
+            attribute.value.as_text(),
+        )))
+    }
+
     pub(crate) fn xml_resource_parser_close(&self, invocation: &DexInvocation) -> Option<()> {
         let parser_key = xml_parser_receiver_key(invocation)?;
         let mut runtime = self.framework().resources.borrow_mut();
@@ -2049,9 +2081,44 @@ pub(crate) fn drawable_resource_value(resource_id: u32) -> DexValue {
 }
 
 impl dyn FrameworkVm + '_ {
+    // cite: frameworks-base ResourcesImpl.java#loadDrawableForCookie
+    // cite: frameworks-base DrawableInflater.java#inflateFromTag
     pub(crate) fn drawable_resource_value(&self, resource_id: u32) -> DexValue {
-        self.bitmap_drawable_resource_value(resource_id)
-            .unwrap_or_else(|| drawable_resource_value(resource_id))
+        if let Some(drawable) = self.bitmap_drawable_resource_value(resource_id) {
+            return drawable;
+        }
+        if let Some(descriptor) = self.xml_drawable_class_descriptor(resource_id) {
+            return DexValue::Reference(std::rc::Rc::from(format!(
+                "{descriptor}:resource:{resource_id}"
+            )));
+        }
+        drawable_resource_value(resource_id)
+    }
+
+    // cite: frameworks-base DrawableInflater.java#inflateFromTag
+    fn xml_drawable_class_descriptor(&self, resource_id: u32) -> Option<&'static str> {
+        let apk = self.cached_apk()?;
+        let resource = self.resolve_resource_file(resource_id).ok()??;
+        if !resource.path.ends_with(".xml") {
+            return None;
+        }
+        let events = apk.read_xml_events(&resource.path).ok()?;
+        let root_tag = events.iter().find_map(|event| match event {
+            XmlEvent::Start(element) => Some(element.name.as_str()),
+            _ => None,
+        })?;
+        match root_tag {
+            "vector" => Some("Landroid/graphics/drawable/VectorDrawable;"),
+            "animated-vector" => Some("Landroid/graphics/drawable/AnimatedVectorDrawable;"),
+            "shape" => Some("Landroid/graphics/drawable/GradientDrawable;"),
+            "selector" => Some("Landroid/graphics/drawable/StateListDrawable;"),
+            "layer-list" => Some("Landroid/graphics/drawable/LayerDrawable;"),
+            "ripple" => Some("Landroid/graphics/drawable/RippleDrawable;"),
+            "color" => Some("Landroid/graphics/drawable/ColorDrawable;"),
+            "inset" => Some("Landroid/graphics/drawable/InsetDrawable;"),
+            "bitmap" => Some("Landroid/graphics/drawable/BitmapDrawable;"),
+            _ => None,
+        }
     }
 
     pub(crate) fn bitmap_drawable_get_bitmap(
@@ -3373,10 +3440,16 @@ fn typed_value_from_resource_primitive(
     }
 }
 
+// cite: frameworks-base ResourcesImpl.java#getValue
 fn android_framework_typed_value_resource(
     resource_id: u32,
 ) -> Option<resource_table::ResourcePrimitive> {
-    android_framework::color_resource(resource_id).map(resource_table::ResourcePrimitive::Color)
+    android_framework::color_resource(resource_id)
+        .map(resource_table::ResourcePrimitive::Color)
+        .or_else(|| {
+            android_framework::framework_drawable_resource_path(resource_id)
+                .map(|path| resource_table::ResourcePrimitive::String(path.to_owned()))
+        })
 }
 
 fn android_framework_color_resource(resource_id: u32) -> Option<resource_table::ResourcePrimitive> {

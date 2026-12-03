@@ -1372,6 +1372,57 @@ pub(in crate::host_window) fn click_rendered_target(
     }
 }
 
+// cite: frameworks-base AbsListView.java#performLongPress
+// cite: frameworks-base View.java#performLongClick
+pub(in crate::host_window) fn long_click_rendered_target(
+    host: &dyn SessionSurfaceHost,
+    view_id: i32,
+    label: &str,
+) -> bool {
+    let result = SessionState::with_active_click_handler(|handler| {
+        let Some(handler) = handler.borrow().clone() else {
+            return Err(WinedroidError::new(
+                "renderer long click has no active Activity click handler",
+            ));
+        };
+
+        let handled = handler.long_click_view_id(view_id)?;
+        let mut refresh = NativeRefreshResult::default();
+        if handled != 0 {
+            refresh = refresh_after_click(host, &handler, PostInputRefresh::ReadCommittedSurface)?;
+        }
+
+        Ok((handled, refresh))
+    });
+
+    match result {
+        Ok((handled, refresh)) => {
+            if handled != 0 {
+                request_redraw_after_post_input(host, PostInputRefresh::ReadCommittedSurface);
+            }
+            SessionState::with_last_click_result(|result| {
+                *result.borrow_mut() = Some(NativeClickResult::Handled(handled != 0));
+            });
+            if crate::trace::enabled("click") {
+                println!("{label}");
+                println!("  view id: {view_id}");
+                println!("  handled: {}", handled != 0);
+                print_refresh_result(&refresh);
+            }
+            handled != 0
+        }
+        Err(error) => {
+            SessionState::with_last_click_result(|result| {
+                *result.borrow_mut() = Some(NativeClickResult::Error(error.to_string()));
+            });
+            eprintln!("{label} failed");
+            eprintln!("  view id: {view_id}");
+            eprintln!("  error: {error}");
+            false
+        }
+    }
+}
+
 pub(in crate::host_window) fn session_key_input(
     host: &dyn SessionSurfaceHost,
     characters: &str,
@@ -1382,7 +1433,8 @@ pub(in crate::host_window) fn session_key_input(
 
     let handled = handler.key_input(characters, key)?;
     if handled != 0 {
-        refresh_after_click(host, &handler, PostInputRefresh::DeferToScheduledFrame)?;
+        refresh_after_click(host, &handler, PostInputRefresh::ReadCommittedSurface)?;
+        request_redraw_after_post_input(host, PostInputRefresh::ReadCommittedSurface);
     }
 
     Ok(())
@@ -1442,8 +1494,32 @@ fn session_touch_hold(host: &dyn SessionSurfaceHost, x: u32, y: u32, hold_ms: u6
             }
             Ok(())
         }
+        Some(RenderedClickTarget::View(view_id)) => {
+            // cite: frameworks-base AbsListView.java#performLongPress
+            // cite: frameworks-base View.java#performLongClick
+            let handler =
+                SessionState::with_active_click_handler(|handler| handler.borrow().clone())
+                    .ok_or_else(|| {
+                        WinedroidError::new("tap hold has no active Activity click handler")
+                    })?;
+            let handled = handler.long_click_view_id(view_id)?;
+            let mut refresh = NativeRefreshResult::default();
+            if handled != 0 {
+                refresh =
+                    refresh_after_click(host, &handler, PostInputRefresh::ReadCommittedSurface)?;
+                request_redraw_after_post_input(host, PostInputRefresh::ReadCommittedSurface);
+            }
+            if crate::trace::enabled("click") {
+                println!("Host automation tap hold");
+                println!("  view id: {view_id}");
+                println!("  hold ms: {hold_ms}");
+                println!("  handled: {}", handled != 0);
+                print_refresh_result(&refresh);
+            }
+            Ok(())
+        }
         Some(_) => Err(WinedroidError::new(format!(
-            "tap hold only dispatches to runtime canvas targets\npoint: {x}:{y}\nnext missing primitive: View long-press dispatch"
+            "tap hold only dispatches to runtime canvas or view targets\npoint: {x}:{y}\nnext missing primitive: View long-press dispatch"
         ))),
         None => Err(WinedroidError::new(format!(
             "tap hold did not hit a rendered target\npoint: {x}:{y}"
@@ -1486,9 +1562,18 @@ pub(in crate::host_window) fn session_dispatch_host_input(
     else {
         return Ok(crate::input::InputDispatchOutcome::default());
     };
+    let post_input_refresh = match &event {
+        crate::input::HostInputEvent::PointerMove { .. }
+        | crate::input::HostInputEvent::PointerHover { .. }
+        | crate::input::HostInputEvent::PointerHoverExit { .. } => {
+            PostInputRefresh::DeferToScheduledFrame
+        }
+        _ => PostInputRefresh::ReadCommittedSurface,
+    };
     let outcome = handler.dispatch_host_input(event)?;
     if outcome.handled != 0 {
-        let _ = refresh_after_click(host, &handler, PostInputRefresh::DeferToScheduledFrame)?;
+        let _ = refresh_after_click(host, &handler, post_input_refresh)?;
+        request_redraw_after_post_input(host, post_input_refresh);
     }
     Ok(outcome)
 }
@@ -2983,6 +3068,7 @@ mod render_scroll_tests {
                         background_color: None,
                         alignment: ActivityTextAlignment::Center,
                         editable: false,
+                        enabled: true,
                         cursor: None,
                         x: 8,
                         y: 303,
@@ -3008,6 +3094,7 @@ mod render_scroll_tests {
                         background_color: Some(0xffee_f0ff),
                         alignment: ActivityTextAlignment::Start,
                         editable: false,
+                        enabled: true,
                         cursor: None,
                         x: 0,
                         y: 51,
@@ -3054,6 +3141,7 @@ mod render_scroll_tests {
             background_color: None,
             alignment: ActivityTextAlignment::Center,
             editable: false,
+            enabled: true,
             cursor: None,
             x: 109,
             y,
@@ -3111,6 +3199,7 @@ mod render_scroll_tests {
                     background_color: None,
                     alignment: ActivityTextAlignment::Start,
                     editable: false,
+                    enabled: true,
                     cursor: None,
                     x: 0,
                     y: 0,
@@ -3530,6 +3619,7 @@ mod render_scroll_tests {
             elevation_px: 0,
             alignment: ActivityTextAlignment::Start,
             editable: false,
+            enabled: true,
             cursor: None,
             x: 0,
             y,

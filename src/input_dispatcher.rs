@@ -958,14 +958,7 @@ fn dispatch_outside_touch(
     }
     if outside.kind == WindowKind::Popup && outside.cancel_on_touch_outside {
         if let Some(popup) = &outside.popup_obj {
-            let invocation = DexInvocation {
-                kind: DexInvokeKind::Virtual,
-                range: false,
-                method_index: 0,
-                argument_registers: Default::default(),
-                arguments: smallvec::smallvec![popup.clone()],
-            };
-            let _ = vm.dismiss_popup_window(&invocation);
+            let _ = vm.dismiss_popup_window_with_callback(popup, depth)?;
             return Ok(1);
         }
         vm.framework()
@@ -1074,11 +1067,7 @@ fn resolve_dispatch_root(vm: &dyn FrameworkVm, preferred: Option<DexValue>) -> O
         .runtime_view_roots
         .last()
         .cloned()?;
-    let id = root.view_key.strip_prefix("object:")?.parse::<u64>().ok()?;
-    Some(DexValue::Object(crate::dex_interpreter::DexObjectRef {
-        id,
-        class_descriptor: std::rc::Rc::from(root.class_descriptor),
-    }))
+    crate::framework::android::view::impls::helpers::runtime_view_root_value(&root)
 }
 
 // cite: frameworks-base View.java#onResolvePointerIcon
@@ -2055,6 +2044,37 @@ fn dispatch_host_key_event(
         }
     }
 
+    // cite: frameworks-base Activity.java#dispatchKeyEvent, onKeyDown, onKeyUp
+    // cite: frameworks-base Dialog.java#dispatchKeyEvent, onKeyDown, onKeyUp
+    if key_code != KEYCODE_BACK {
+        let callback_name = if action == KEY_ACTION_DOWN {
+            "onKeyDown"
+        } else {
+            "onKeyUp"
+        };
+        let key_callback_target = top_dialog
+            .as_ref()
+            .filter(|d| dex_value_is_object_like(d))
+            .cloned()
+            .or_else(|| vm.active_activity_receiver());
+        if let Some(target) = key_callback_target {
+            if let Some(desc) = value_class_descriptor(&target) {
+                if execute_guest_key_code_bool_method(
+                    vm,
+                    &target,
+                    desc,
+                    callback_name,
+                    key_code,
+                    &key_event,
+                    depth,
+                )? == Some(1)
+                {
+                    return Ok(InputDispatchOutcome { handled: 1, cursor });
+                }
+            }
+        }
+    }
+
     if action == KEY_ACTION_DOWN {
         if key_code == KEYCODE_BACK {
             return dispatch_back_action(vm, depth);
@@ -2088,7 +2108,17 @@ fn dispatch_host_key_event(
             KEYCODE_DPAD_RIGHT => Some(FOCUS_RIGHT),
             _ => None,
         };
-        if let (Some(direction), Some(root)) = (nav_direction, dispatch_root.as_ref()) {
+        let focus_root = dispatch_root.clone().or_else(|| {
+            focused
+                .as_ref()
+                .map(|v| walk_to_view_root(vm, v))
+                .or_else(|| {
+                    Some(DexValue::Reference(std::rc::Rc::from(
+                        "Lcom/android/internal/policy/DecorView;.bootstrap",
+                    )))
+                })
+        });
+        if let (Some(direction), Some(root)) = (nav_direction, focus_root.as_ref()) {
             if let Some(next) = focus_search(vm, root, focused.as_ref(), direction) {
                 let _ = set_focused_view_with_callbacks(vm, Some(next), direction, depth)?;
                 return Ok(InputDispatchOutcome { handled: 1, cursor });
@@ -2153,8 +2183,15 @@ fn handle_builtin_edit_shortcut(
                 let mut updated = String::new();
                 updated.extend(text.chars().take(lo));
                 updated.extend(text.chars().skip(hi));
-                write_view_text_string(vm, view, &updated);
-                write_view_selection(vm, view, lo, lo);
+                let _ = vm.replace_editable_text(
+                    view,
+                    &updated,
+                    lo,
+                    lo as i32,
+                    (hi - lo) as i32,
+                    0,
+                    depth,
+                )?;
             }
             Ok(1)
         }
@@ -2166,9 +2203,17 @@ fn handle_builtin_edit_shortcut(
                 updated.extend(text.chars().take(lo));
                 updated.push_str(&clip_text);
                 updated.extend(text.chars().skip(hi));
-                let next_pos = lo + clip_text.chars().count();
-                write_view_text_string(vm, view, &updated);
-                write_view_selection(vm, view, next_pos, next_pos);
+                let added = clip_text.chars().count();
+                let next_pos = lo + added;
+                let _ = vm.replace_editable_text(
+                    view,
+                    &updated,
+                    next_pos,
+                    lo as i32,
+                    (hi - lo) as i32,
+                    added as i32,
+                    depth,
+                )?;
             }
             Ok(1)
         }
@@ -2184,8 +2229,26 @@ pub(crate) fn read_view_text_string(vm: &dyn FrameworkVm, view: &DexValue) -> St
     };
     match vm.read_stored_instance_field(view, &field) {
         Some(DexValue::String(s)) => s.to_string(),
-        _ => String::new(),
+        _ => vm.text_view_text_string(view).unwrap_or_default(),
     }
+}
+
+fn walk_to_view_root(vm: &dyn FrameworkVm, view: &DexValue) -> DexValue {
+    let view_state = vm.framework().view.borrow();
+    let mut current = view.clone();
+    let mut hops = 0usize;
+    while hops < 64 {
+        let key = map_identity_key(&current);
+        let Some(parent) = view_state.view_parents.get(&key) else {
+            break;
+        };
+        if map_identity_key(parent) == key {
+            break;
+        }
+        current = parent.clone();
+        hops += 1;
+    }
+    current
 }
 
 pub(crate) fn write_view_text_string(vm: &dyn FrameworkVm, view: &DexValue, text: &str) {
@@ -2769,12 +2832,24 @@ pub(crate) fn dispatch_back_action(
 ) -> Result<InputDispatchOutcome> {
     let cursor = vm.framework().input.borrow().active_cursor;
 
+    let top_window_kind = vm
+        .framework()
+        .window
+        .borrow()
+        .top_focusable_window()
+        .map(|w| w.kind);
     let top_callback = vm
         .framework()
         .window
         .borrow()
         .top_back_callback_for_top_window()
         .or_else(|| {
+            if matches!(
+                top_window_kind,
+                Some(WindowKind::Popup | WindowKind::Dialog)
+            ) {
+                return None;
+            }
             let view = vm.framework().view.borrow();
             let list = view
                 .back_invoked_callbacks
@@ -2830,14 +2905,7 @@ pub(crate) fn dispatch_back_action(
         match kind {
             WindowKind::Popup => {
                 if let Some(popup) = popup_obj {
-                    let invocation = DexInvocation {
-                        kind: DexInvokeKind::Virtual,
-                        range: false,
-                        method_index: 0,
-                        argument_registers: Default::default(),
-                        arguments: smallvec::smallvec![popup],
-                    };
-                    let _ = vm.dismiss_popup_window(&invocation);
+                    let _ = vm.dismiss_popup_window_with_callback(&popup, depth)?;
                 } else {
                     vm.framework()
                         .window
@@ -2928,7 +2996,7 @@ pub(crate) fn dispatch_back_action(
                     characters: None,
                 },
             );
-            if execute_guest_key_code_bool_method(
+            let down_handled = execute_guest_key_code_bool_method(
                 vm,
                 &activity,
                 desc,
@@ -2936,10 +3004,21 @@ pub(crate) fn dispatch_back_action(
                 KEYCODE_BACK,
                 &down_ev,
                 depth,
-            )? == Some(1)
-            {
+            )?;
+            let started_tracking =
+                crate::framework::android::view::key_event::read_key_event_data(vm, &down_ev)
+                    .is_some_and(|d| {
+                        (d.flags & crate::framework::android::view::key_event::FLAG_START_TRACKING)
+                            != 0
+                    });
+            if down_handled == Some(1) && !started_tracking {
                 return Ok(InputDispatchOutcome { handled: 1, cursor });
             }
+            let up_flags = if started_tracking {
+                crate::framework::android::view::key_event::FLAG_TRACKING
+            } else {
+                0
+            };
             let up_ev = allocate_key_event(
                 vm,
                 KeyEventData {
@@ -2949,7 +3028,7 @@ pub(crate) fn dispatch_back_action(
                     meta_state: 0,
                     device_id: -1,
                     scan_code: 0,
-                    flags: 0,
+                    flags: up_flags,
                     source: SOURCE_KEYBOARD,
                     down_time: now,
                     event_time: now,

@@ -12,6 +12,7 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.util.AttributeSet
 import android.view.Choreographer
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import kotlin.math.PI
@@ -125,6 +126,18 @@ class ArcadeCanvasView @JvmOverloads constructor(
     private var targetY = 300f
     private var dragging = false
     private var sceneInitialized = false
+    private var pulseCount = 0
+    private var keySteerCount = 0
+    private var hoverEvents = 0
+    private var wheelTicks = 0
+    private var hoverActive = false
+    private var hoverX = 0f
+    private var hoverY = 0f
+
+    init {
+        isFocusable = true
+        isFocusableInTouchMode = true
+    }
 
     fun configure(
         initialBestScore: Int,
@@ -270,6 +283,88 @@ class ArcadeCanvasView @JvmOverloads constructor(
         return super.onTouchEvent(event)
     }
 
+    override fun onHoverEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> {
+                hoverActive = true
+                hoverX = event.x
+                hoverY = event.y
+                hoverEvents++
+                emitHudNow()
+                invalidate()
+                return true
+            }
+            MotionEvent.ACTION_HOVER_EXIT -> {
+                hoverActive = false
+                invalidate()
+                return true
+            }
+        }
+        return super.onHoverEvent(event)
+    }
+
+    override fun onGenericMotionEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_SCROLL) {
+            val vscroll = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
+            targetY = (targetY - vscroll * 40f).coerceIn(28f, max(height.toFloat() - 28f, 28f))
+            wheelTicks++
+            emitHudNow()
+            invalidate()
+            return true
+        }
+        return super.onGenericMotionEvent(event)
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (handleKeyDown(keyCode)) {
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    fun handleKeyDown(keyCode: Int): Boolean {
+        val w = max(width, 400).toFloat()
+        val h = max(height, 600).toFloat()
+        when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_A -> {
+                targetX = (targetX - 48f).coerceIn(28f, w - 28f)
+                keySteerCount++
+                emitHudNow()
+                invalidate()
+                return true
+            }
+            KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_D -> {
+                targetX = (targetX + 48f).coerceIn(28f, w - 28f)
+                keySteerCount++
+                emitHudNow()
+                invalidate()
+                return true
+            }
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_W -> {
+                targetY = (targetY - 48f).coerceIn(28f, h - 28f)
+                keySteerCount++
+                emitHudNow()
+                invalidate()
+                return true
+            }
+            KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_S -> {
+                targetY = (targetY + 48f).coerceIn(28f, h - 28f)
+                keySteerCount++
+                emitHudNow()
+                invalidate()
+                return true
+            }
+            KeyEvent.KEYCODE_SPACE -> {
+                if (!stressMode && !gameOver) {
+                    triggerPulse()
+                    invalidate()
+                }
+                return true
+            }
+        }
+        return false
+    }
+
     override fun onDraw(canvas: Canvas) {
         val w = width.toFloat()
         val h = height.toFloat()
@@ -331,6 +426,7 @@ class ArcadeCanvasView @JvmOverloads constructor(
     }
 
     private fun triggerPulse() {
+        pulseCount++
         pulseRadius = 24f
         pulseAlpha = 1f
         onSound(SoundEffect.PULSE)
@@ -345,6 +441,7 @@ class ArcadeCanvasView @JvmOverloads constructor(
             }
         }
         spawnBurst(playerX, playerY, Color.rgb(56, 189, 248), 16)
+        emitHudNow()
     }
 
     private fun stepPlay(dt: Float) {
@@ -483,6 +580,15 @@ class ArcadeCanvasView @JvmOverloads constructor(
             )
             canvas.drawCircle(playerX, playerY, pulseRadius, paint)
             paint.shader = null
+        }
+
+        if (hoverActive) {
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 2.5f
+            paint.color = Color.argb(220, 56, 189, 248)
+            canvas.drawCircle(hoverX, hoverY, 18f, paint)
+            canvas.drawLine(hoverX - 24f, hoverY, hoverX + 24f, hoverY, paint)
+            canvas.drawLine(hoverX, hoverY - 24f, hoverX, hoverY + 24f, paint)
         }
 
         for (s in shards) {
@@ -666,7 +772,7 @@ class ArcadeCanvasView @JvmOverloads constructor(
         val status = if (stressMode) {
             "Stress | Sprites: ${stressSprites.size} | %.0f FPS | avg %.1fms | max %.1fms".format(fps, avgMs, worstMs)
         } else {
-            "Play | Score: $score | Best: $bestScore | Lives: $lives | %.0f FPS".format(fps)
+            "Play | Score: $score | Best: $bestScore | Lives: $lives | Pulse: $pulseCount | Steer: $keySteerCount | Hover: $hoverEvents | %.0f FPS".format(fps)
         }
         onHudUpdate(status)
     }

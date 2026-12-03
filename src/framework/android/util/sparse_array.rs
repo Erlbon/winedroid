@@ -22,6 +22,11 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "()V",
                 handler: init,
             },
+            MethodSpec {
+                name: "<init>",
+                proto: "(I)V",
+                handler: init,
+            },
             // cite: frameworks-base SparseArray.java#size
             MethodSpec {
                 name: "size",

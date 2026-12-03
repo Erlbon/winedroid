@@ -6,6 +6,22 @@
 0    waittext "Compose Dialog" 4000
 200  tap text "Accept"
 0    waittext "Dialog=Accepted" 4000
+200  tap text "Menu"
+0    waittext "Menu Option A" 4000
+200  tap text "Menu Option A"
+0    waittext "Menu=OptionA" 4000
+200  tap text "Sheet"
+0    waittext "Compose Bottom Sheet" 4000
+200  key back
+0    waittext "Sheet=Dismissed" 4000
+200  tap text "Back: OFF"
+0    waittext "Back: ON" 4000
+200  key back
+0    waittext "Back=1" 4000
+200  tap text "Back: ON"
+0    waittext "Back: OFF" 4000
+200  tap text "Combined Pad (idle)"
+0    waittext "Pad=tap" 4000
 200  tap text "Feed"
 0    waittext "Compose Card #1" 5000
 200  tap text "+Add"
