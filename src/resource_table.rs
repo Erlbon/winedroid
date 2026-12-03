@@ -1876,17 +1876,21 @@ fn decode_utf8_string(data: &[u8]) -> Result<String> {
 
 // cite: frameworks-base ResourceTypes.cpp#ResStringPool::stringAt, utf8_to_utf16_length, utf8_to_utf16
 pub(crate) fn decode_string_pool_utf8(bytes: &[u8]) -> Result<String> {
+    if let Ok(value) = std::str::from_utf8(bytes) {
+        return Ok(value.to_owned());
+    }
+
     let mut code_units = Vec::with_capacity(bytes.len());
     let mut offset = 0;
 
     while offset < bytes.len() {
-        let sequence_length = utf8_sequence_length(bytes[offset]);
+        let sequence_length = utf8_sequence_length(bytes[offset])?;
         let Some(sequence) = bytes.get(offset..offset + sequence_length) else {
             return Err(WinedroidError::new(
                 "UTF-8 string has a sequence past its byte length",
             ));
         };
-        push_utf16_code_units(utf8_sequence_code_point(sequence), &mut code_units);
+        push_utf16_code_units(utf8_sequence_code_point(sequence), &mut code_units)?;
         offset += sequence_length;
     }
 
@@ -1894,12 +1898,15 @@ pub(crate) fn decode_string_pool_utf8(bytes: &[u8]) -> Result<String> {
         .map_err(|error| WinedroidError::with_source("invalid UTF-8 string", error))
 }
 
-fn utf8_sequence_length(lead_byte: u8) -> usize {
+fn utf8_sequence_length(lead_byte: u8) -> Result<usize> {
     match lead_byte {
-        0x00..=0xbf => 1,
-        0xc0..=0xdf => 2,
-        0xe0..=0xef => 3,
-        0xf0..=0xff => 4,
+        0x00..=0xbf => Ok(1),
+        0xc0..=0xdf => Ok(2),
+        0xe0..=0xef => Ok(3),
+        0xf0..=0xf7 => Ok(4),
+        0xf8..=0xff => Err(WinedroidError::new(format!(
+            "UTF-8 string has an invalid lead byte 0x{lead_byte:02x}"
+        ))),
     }
 }
 
@@ -1918,15 +1925,21 @@ fn utf8_sequence_code_point(sequence: &[u8]) -> u32 {
         })
 }
 
-fn push_utf16_code_units(code_point: u32, code_units: &mut Vec<u16>) {
+fn push_utf16_code_units(code_point: u32, code_units: &mut Vec<u16>) -> Result<()> {
     if code_point <= 0xffff {
         code_units.push(code_point as u16);
-        return;
+        return Ok(());
+    }
+    if code_point > 0x10_ffff {
+        return Err(WinedroidError::new(format!(
+            "UTF-8 string decodes out-of-range code point U+{code_point:04X}"
+        )));
     }
 
     let offset = code_point - 0x10000;
     code_units.push(((offset >> 10) + 0xd800) as u16);
     code_units.push(((offset & 0x3ff) + 0xdc00) as u16);
+    Ok(())
 }
 
 fn decode_utf16_string(data: &[u8]) -> Result<String> {
@@ -2048,6 +2061,29 @@ mod tests {
         let data = utf8_pool_string(2, &[b'a', 0xe2, 0x82]);
 
         assert!(decode_utf8_string(&data).is_err());
+    }
+
+    // cite: frameworks-base ResourceTypes.cpp#ResStringPool::stringAt, utf8_to_utf16
+    #[test]
+    fn aosp_utf8_pool_decodes_mixed_cesu8_and_four_byte_utf8() {
+        let data = utf8_pool_string(
+            4,
+            &[0xed, 0xa0, 0xbc, 0xed, 0xbe, 0x82, 0xf0, 0x9f, 0x8e, 0x82],
+        );
+
+        let decoded = decode_utf8_string(&data).expect("mixed CESU-8 and UTF-8 should decode");
+
+        assert_eq!(decoded, "\u{1f382}\u{1f382}");
+    }
+
+    // cite: frameworks-base ResourceTypes.cpp#ResStringPool::stringAt, utf8_to_utf16_length
+    #[test]
+    fn aosp_utf8_pool_rejects_invalid_lead_byte_and_out_of_range_code_point() {
+        let invalid_lead = utf8_pool_string(1, &[0xf8, 0x80, 0x80, 0x80]);
+        assert!(decode_utf8_string(&invalid_lead).is_err());
+
+        let out_of_range = utf8_pool_string(2, &[0xf4, 0x90, 0x80, 0x80]);
+        assert!(decode_utf8_string(&out_of_range).is_err());
     }
 
     #[test]
