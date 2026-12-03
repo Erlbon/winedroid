@@ -639,38 +639,6 @@ impl dyn FrameworkVm + '_ {
         .then_some(())
     }
 
-    pub(crate) fn clear_view_focus(&self, invocation: &DexInvocation) -> Option<()> {
-        let [view] = invocation.arguments.as_slice() else {
-            return None;
-        };
-        if !dex_value_is_object_like(view) {
-            return None;
-        }
-
-        let is_focused = self
-            .focused_view()
-            .is_some_and(|focused| map_identity_key(&focused) == map_identity_key(view));
-        if is_focused {
-            self.set_focused_view(None);
-        } else {
-            self.write_stored_instance_field(view, &view_focused_field(), DexValue::Int(0));
-        }
-        Some(())
-    }
-
-    pub(crate) fn request_view_focus(&self, invocation: &DexInvocation) -> Option<i32> {
-        match invocation.arguments.as_slice() {
-            [view] if dex_value_is_object_like(view) => {}
-            [view, DexValue::Int(_)] if dex_value_is_object_like(view) => {}
-            [view, DexValue::Int(_), rect]
-                if dex_value_is_object_like(view) && dex_value_is_nullable_object_like(rect) => {}
-            _ => return None,
-        }
-
-        self.set_focused_view(Some(invocation.arguments[0].clone()));
-        Some(1)
-    }
-
     pub(crate) fn read_view_layout_params(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 1 {
             return None;

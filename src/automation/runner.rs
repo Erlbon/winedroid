@@ -42,6 +42,12 @@ pub(crate) trait AutomationHost {
     ) -> Result<()>;
     fn scroll(&self, delta_y: i32, point: (f64, f64), width: u32, height: u32) -> bool;
     fn key_input(&self, characters: &str, key: InputKey) -> Result<()>;
+    fn dispatch_host_input(
+        &self,
+        _event: crate::input::HostInputEvent,
+    ) -> Result<crate::input::InputDispatchOutcome> {
+        Ok(crate::input::InputDispatchOutcome::default())
+    }
     fn screenshot(&self, path: &Path) -> Result<()>;
     fn dump_ui(&self, path: Option<&Path>) -> Result<()>;
     fn dump_bounds(&self);
@@ -415,8 +421,21 @@ fn execute_automation_step(
         )),
         AutomationAction::Key { name } => {
             let injected_at = Instant::now();
-            let (characters, key) = automation_key_event(name)?;
-            host.key_input(characters, key)?;
+            if let Ok((characters, key)) = automation_key_event(name) {
+                host.key_input(characters, key)?;
+            } else {
+                let code = name.android_key_code();
+                let _ = host.dispatch_host_input(crate::input::HostInputEvent::KeyDown {
+                    key_code: code,
+                    meta_state: 0,
+                    repeat_count: 0,
+                    characters: None,
+                })?;
+                let _ = host.dispatch_host_input(crate::input::HostInputEvent::KeyUp {
+                    key_code: code,
+                    meta_state: 0,
+                })?;
+            }
             Ok(injected_at.elapsed().as_millis() as u64)
         }
         AutomationAction::Text { text } => {
@@ -536,16 +555,18 @@ pub(crate) fn automation_not_implemented(what: &str, primitive: &str) -> Winedro
 
 pub(crate) fn automation_key_event(name: &KeyName) -> Result<(&'static str, InputKey)> {
     match name {
-        KeyName::Enter => Ok(("\r", InputKey::Enter)),
+        KeyName::Enter | KeyName::NumpadEnter => Ok(("\r", InputKey::Enter)),
         KeyName::Del => Ok(("", InputKey::DeleteBackward)),
-        KeyName::Tab => Ok(("\t", InputKey::Text)),
+        KeyName::ForwardDel => Ok(("", InputKey::DeleteForward)),
+        KeyName::DpadLeft => Ok(("", InputKey::Left)),
+        KeyName::DpadRight => Ok(("", InputKey::Right)),
+        KeyName::MoveHome => Ok(("", InputKey::Home)),
+        KeyName::MoveEnd => Ok(("", InputKey::End)),
         KeyName::Space => Ok((" ", InputKey::Text)),
-        KeyName::Back | KeyName::Home | KeyName::Menu | KeyName::VolumeUp | KeyName::VolumeDown => {
-            Err(automation_not_implemented(
-                "navigation/volume key events",
-                "Android navigation/volume KeyEvent dispatch",
-            ))
-        }
+        _ => Err(automation_not_implemented(
+            "navigation/volume key events",
+            "Android navigation/volume KeyEvent dispatch",
+        )),
     }
 }
 

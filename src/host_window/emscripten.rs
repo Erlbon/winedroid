@@ -282,6 +282,35 @@ pub extern "C" fn winedroid_web_key(key: u32, code_point: u32) {
 }
 
 #[no_mangle]
+pub extern "C" fn winedroid_web_key_event(
+    action: i32,
+    key_code: i32,
+    meta_state: i32,
+    code_point: u32,
+) {
+    let characters = char::from_u32(code_point).map(|c| c.to_string());
+    let event = if action == 0 {
+        crate::input::HostInputEvent::KeyDown {
+            key_code,
+            meta_state,
+            repeat_count: 0,
+            characters,
+        }
+    } else {
+        crate::input::HostInputEvent::KeyUp {
+            key_code,
+            meta_state,
+        }
+    };
+    if let Err(error) =
+        crate::host_window::session::session_dispatch_host_input(&BrowserHost, event)
+    {
+        report_error("Browser key event failed", &error);
+    }
+    wake_runtime_frames();
+}
+
+#[no_mangle]
 pub extern "C" fn winedroid_web_request_ui_dump() -> i32 {
     let Some(dump) = crate::host_window::session::active_surface_ui_dump() else {
         return 0;

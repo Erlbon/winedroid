@@ -23,7 +23,39 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         modifiers: ACC_PUBLIC,
         new_instance: None,
         enum_constants: &[],
-        static_fields: &[],
+        static_fields: &[
+            // cite: frameworks-base View.java#FOCUS_BACKWARD, FOCUS_FORWARD, FOCUS_LEFT, FOCUS_UP, FOCUS_RIGHT, FOCUS_DOWN
+            StaticFieldSpec {
+                name: "FOCUS_BACKWARD",
+                type_descriptor: "I",
+                value: StaticFieldValue::Int(crate::input_dispatcher::FOCUS_BACKWARD),
+            },
+            StaticFieldSpec {
+                name: "FOCUS_FORWARD",
+                type_descriptor: "I",
+                value: StaticFieldValue::Int(crate::input_dispatcher::FOCUS_FORWARD),
+            },
+            StaticFieldSpec {
+                name: "FOCUS_LEFT",
+                type_descriptor: "I",
+                value: StaticFieldValue::Int(crate::input_dispatcher::FOCUS_LEFT),
+            },
+            StaticFieldSpec {
+                name: "FOCUS_UP",
+                type_descriptor: "I",
+                value: StaticFieldValue::Int(crate::input_dispatcher::FOCUS_UP),
+            },
+            StaticFieldSpec {
+                name: "FOCUS_RIGHT",
+                type_descriptor: "I",
+                value: StaticFieldValue::Int(crate::input_dispatcher::FOCUS_RIGHT),
+            },
+            StaticFieldSpec {
+                name: "FOCUS_DOWN",
+                type_descriptor: "I",
+                value: StaticFieldValue::Int(crate::input_dispatcher::FOCUS_DOWN),
+            },
+        ],
         instance_fields: &[],
         methods: &[
             // cite: frameworks-base View.java#View
@@ -739,7 +771,118 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
             MethodSpec {
                 name: "hasFocus",
                 proto: "()Z",
-                handler: is_focused,
+                handler: has_focus,
+            },
+            // cite: frameworks-base View.java#setOnFocusChangeListener, getOnFocusChangeListener, focusSearch, onFocusChanged, onWindowFocusChanged, dispatchKeyEvent, dispatchKeyEventPreIme, dispatchKeyShortcutEvent, onKeyDown, onKeyUp, onKeyLongPress, onKeyShortcut, setNextFocusDownId, getNextFocusDownId, setNextFocusUpId, getNextFocusUpId, setNextFocusLeftId, getNextFocusLeftId, setNextFocusRightId, getNextFocusRightId, setNextFocusForwardId, getNextFocusForwardId
+            MethodSpec {
+                name: "setOnFocusChangeListener",
+                proto: "(Landroid/view/View$OnFocusChangeListener;)V",
+                handler: set_on_focus_change_listener,
+            },
+            MethodSpec {
+                name: "getOnFocusChangeListener",
+                proto: "()Landroid/view/View$OnFocusChangeListener;",
+                handler: get_on_focus_change_listener,
+            },
+            MethodSpec {
+                name: "focusSearch",
+                proto: "(I)Landroid/view/View;",
+                handler: focus_search_view,
+            },
+            MethodSpec {
+                name: "onFocusChanged",
+                proto: "(ZILandroid/graphics/Rect;)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "onWindowFocusChanged",
+                proto: "(Z)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "dispatchKeyEvent",
+                proto: "(Landroid/view/KeyEvent;)Z",
+                handler: dispatch_key_event,
+            },
+            MethodSpec {
+                name: "dispatchKeyEventPreIme",
+                proto: "(Landroid/view/KeyEvent;)Z",
+                handler: return_zero,
+            },
+            MethodSpec {
+                name: "dispatchKeyShortcutEvent",
+                proto: "(Landroid/view/KeyEvent;)Z",
+                handler: dispatch_key_shortcut_event,
+            },
+            MethodSpec {
+                name: "onKeyDown",
+                proto: "(ILandroid/view/KeyEvent;)Z",
+                handler: return_zero,
+            },
+            MethodSpec {
+                name: "onKeyUp",
+                proto: "(ILandroid/view/KeyEvent;)Z",
+                handler: return_zero,
+            },
+            MethodSpec {
+                name: "onKeyLongPress",
+                proto: "(ILandroid/view/KeyEvent;)Z",
+                handler: return_zero,
+            },
+            MethodSpec {
+                name: "onKeyShortcut",
+                proto: "(ILandroid/view/KeyEvent;)Z",
+                handler: return_zero,
+            },
+            MethodSpec {
+                name: "setNextFocusDownId",
+                proto: "(I)V",
+                handler: set_next_focus_id,
+            },
+            MethodSpec {
+                name: "getNextFocusDownId",
+                proto: "()I",
+                handler: get_next_focus_id,
+            },
+            MethodSpec {
+                name: "setNextFocusUpId",
+                proto: "(I)V",
+                handler: set_next_focus_id,
+            },
+            MethodSpec {
+                name: "getNextFocusUpId",
+                proto: "()I",
+                handler: get_next_focus_id,
+            },
+            MethodSpec {
+                name: "setNextFocusLeftId",
+                proto: "(I)V",
+                handler: set_next_focus_id,
+            },
+            MethodSpec {
+                name: "getNextFocusLeftId",
+                proto: "()I",
+                handler: get_next_focus_id,
+            },
+            MethodSpec {
+                name: "setNextFocusRightId",
+                proto: "(I)V",
+                handler: set_next_focus_id,
+            },
+            MethodSpec {
+                name: "getNextFocusRightId",
+                proto: "()I",
+                handler: get_next_focus_id,
+            },
+            MethodSpec {
+                name: "setNextFocusForwardId",
+                proto: "(I)V",
+                handler: set_next_focus_id,
+            },
+            MethodSpec {
+                name: "getNextFocusForwardId",
+                proto: "()I",
+                handler: get_next_focus_id,
             },
             // cite: frameworks-base View.java#setForceDarkAllowed, isForceDarkAllowed, setOverScrollMode, getOverScrollMode, setLayoutDirection, setKeepScreenOn, getKeepScreenOn
             MethodSpec {
@@ -955,7 +1098,7 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
             MethodSpec {
                 name: "findFocus",
                 proto: "()Landroid/view/View;",
-                handler: return_null,
+                handler: find_focus,
             },
             MethodSpec {
                 name: "performHapticFeedback",
@@ -1116,6 +1259,17 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
     },
     FrameworkClassSpec {
         descriptor: "Landroid/view/View$OnKeyListener;",
+        superclass: None,
+        interfaces: &[],
+        modifiers: ACC_PUBLIC | ACC_INTERFACE | ACC_ABSTRACT,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[],
+    },
+    FrameworkClassSpec {
+        descriptor: "Landroid/view/View$OnFocusChangeListener;",
         superclass: None,
         interfaces: &[],
         modifiers: ACC_PUBLIC | ACC_INTERFACE | ACC_ABSTRACT,
@@ -2477,23 +2631,227 @@ fn is_layout_requested(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecuti
 }
 
 fn request_focus(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    let Some(invocation) = call.invocation() else {
+    let Some(args) = call.args() else {
         return Ok(None);
     };
-    Ok(call
-        .vm()
-        .request_view_focus(invocation)
-        .map(DexExecutionResult::Int))
+    let Some(view) = args.first() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(view) {
+        return Ok(None);
+    }
+    let direction = match args.get(1) {
+        Some(DexValue::Int(dir)) => *dir,
+        _ => crate::input_dispatcher::FOCUS_DOWN,
+    };
+    let _ = crate::input_dispatcher::set_focused_view_with_callbacks(
+        call.vm(),
+        Some(view.clone()),
+        direction,
+        call.depth(),
+    )?;
+    Ok(Some(DexExecutionResult::Int(1)))
 }
 
 fn clear_focus(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    let Some(invocation) = call.invocation() else {
+    let Some(args) = call.args() else {
         return Ok(None);
     };
-    Ok(call
+    let Some(view) = args.first() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(view) {
+        return Ok(None);
+    }
+    let is_focused = call
         .vm()
-        .clear_view_focus(invocation)
-        .map(|()| DexExecutionResult::Void))
+        .focused_view()
+        .is_some_and(|focused| map_identity_key(&focused) == map_identity_key(view));
+    if is_focused {
+        let _ = crate::input_dispatcher::set_focused_view_with_callbacks(
+            call.vm(),
+            None,
+            crate::input_dispatcher::FOCUS_DOWN,
+            call.depth(),
+        )?;
+    } else {
+        call.vm()
+            .write_stored_instance_field(view, &view_field("Z", "focused"), DexValue::Int(0));
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn has_focus(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.args().and_then(|a| a.first()) else {
+        return Ok(Some(DexExecutionResult::Int(0)));
+    };
+    let found = crate::input_dispatcher::find_focus_in_subtree(call.vm(), receiver).is_some();
+    Ok(Some(DexExecutionResult::Int(i32::from(found))))
+}
+
+fn find_focus(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.args().and_then(|a| a.first()) else {
+        return Ok(Some(DexExecutionResult::Value(DexValue::Null)));
+    };
+    let found = crate::input_dispatcher::find_focus_in_subtree(call.vm(), receiver)
+        .unwrap_or(DexValue::Null);
+    Ok(Some(DexExecutionResult::Value(found)))
+}
+
+fn set_on_focus_change_listener(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(Some(DexExecutionResult::Void));
+    };
+    if args.len() != 2 || !call.value_is_object_like(&args[0]) {
+        return Ok(None);
+    }
+    call.vm().write_stored_instance_field(
+        &args[0],
+        &view_field(
+            "Landroid/view/View$OnFocusChangeListener;",
+            "onFocusChangeListener",
+        ),
+        args[1].clone(),
+    );
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn get_on_focus_change_listener(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.args().and_then(|a| a.first()) else {
+        return Ok(Some(DexExecutionResult::Value(DexValue::Null)));
+    };
+    let listener = call
+        .vm()
+        .read_stored_instance_field(
+            receiver,
+            &view_field(
+                "Landroid/view/View$OnFocusChangeListener;",
+                "onFocusChangeListener",
+            ),
+        )
+        .unwrap_or(DexValue::Null);
+    Ok(Some(DexExecutionResult::Value(listener)))
+}
+
+fn focus_search_view(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(Some(DexExecutionResult::Value(DexValue::Null)));
+    };
+    if args.len() != 2 || !call.value_is_object_like(&args[0]) {
+        return Ok(Some(DexExecutionResult::Value(DexValue::Null)));
+    }
+    let DexValue::Int(direction) = args[1] else {
+        return Ok(Some(DexExecutionResult::Value(DexValue::Null)));
+    };
+    let root = call
+        .vm()
+        .framework()
+        .window
+        .borrow()
+        .top_focusable_window()
+        .and_then(|w| w.root_view.clone())
+        .unwrap_or_else(|| args[0].clone());
+    let next = crate::input_dispatcher::focus_search(call.vm(), &root, Some(&args[0]), direction)
+        .unwrap_or(DexValue::Null);
+    Ok(Some(DexExecutionResult::Value(next)))
+}
+
+fn dispatch_key_event(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(Some(DexExecutionResult::Int(0)));
+    };
+    if args.len() != 2
+        || !call.value_is_object_like(&args[0])
+        || !call.value_is_object_like(&args[1])
+    {
+        return Ok(Some(DexExecutionResult::Int(0)));
+    }
+    let (key_code, action) =
+        crate::framework::android::view::key_event::read_key_event_data(call.vm(), &args[1])
+            .map(|d| (d.key_code, d.action))
+            .unwrap_or((0, 0));
+    let handled = crate::input_dispatcher::dispatch_view_key_event_default(
+        call.vm(),
+        &args[0],
+        &args[1],
+        key_code,
+        action,
+        call.depth(),
+    )?;
+    Ok(Some(DexExecutionResult::Int(handled)))
+}
+
+fn dispatch_key_shortcut_event(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(Some(DexExecutionResult::Int(0)));
+    };
+    if args.len() != 2
+        || !call.value_is_object_like(&args[0])
+        || !call.value_is_object_like(&args[1])
+    {
+        return Ok(Some(DexExecutionResult::Int(0)));
+    }
+    let key_code =
+        crate::framework::android::view::key_event::read_key_event_data(call.vm(), &args[1])
+            .map(|d| d.key_code)
+            .unwrap_or(0);
+    let handled = crate::input_dispatcher::dispatch_view_key_shortcut_event(
+        call.vm(),
+        &args[0],
+        &args[1],
+        key_code,
+        call.depth(),
+    )?;
+    Ok(Some(DexExecutionResult::Int(handled)))
+}
+
+fn next_focus_field_name(method_name: &str) -> Option<&'static str> {
+    match method_name {
+        "setNextFocusDownId" | "getNextFocusDownId" => Some("nextFocusDownId"),
+        "setNextFocusUpId" | "getNextFocusUpId" => Some("nextFocusUpId"),
+        "setNextFocusLeftId" | "getNextFocusLeftId" => Some("nextFocusLeftId"),
+        "setNextFocusRightId" | "getNextFocusRightId" => Some("nextFocusRightId"),
+        "setNextFocusForwardId" | "getNextFocusForwardId" => Some("nextFocusForwardId"),
+        _ => None,
+    }
+}
+
+fn set_next_focus_id(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(Some(DexExecutionResult::Void));
+    };
+    if args.len() != 2 || !call.value_is_object_like(&args[0]) {
+        return Ok(Some(DexExecutionResult::Void));
+    }
+    let DexValue::Int(id) = args[1] else {
+        return Ok(Some(DexExecutionResult::Void));
+    };
+    if let Some(field) = next_focus_field_name(call.method().name.as_str()) {
+        call.vm()
+            .write_stored_instance_field(&args[0], &view_field("I", field), DexValue::Int(id));
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn get_next_focus_id(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.args().and_then(|a| a.first()) else {
+        return Ok(Some(DexExecutionResult::Int(-1)));
+    };
+    let value = next_focus_field_name(call.method().name.as_str())
+        .and_then(|field| {
+            call.vm()
+                .read_stored_instance_field(receiver, &view_field("I", field))
+        })
+        .and_then(|v| match v {
+            DexValue::Int(id) => Some(id),
+            _ => None,
+        })
+        .unwrap_or(-1);
+    Ok(Some(DexExecutionResult::Int(value)))
 }
 
 fn request_rectangle_on_screen_immediate(

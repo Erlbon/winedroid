@@ -550,6 +550,13 @@ impl WindowManagerState {
             .find(|w| w.visible && (w.layout_params.flags & FLAG_NOT_FOCUSABLE) == 0)
     }
 
+    pub(crate) fn top_focusable_window_mut(&mut self) -> Option<&mut WindowRecord> {
+        self.windows
+            .iter_mut()
+            .rev()
+            .find(|w| w.visible && (w.layout_params.flags & FLAG_NOT_FOCUSABLE) == 0)
+    }
+
     // cite: frameworks-base WindowManager.java#FLAG_NOT_TOUCHABLE, FLAG_NOT_TOUCH_MODAL, FLAG_WATCH_OUTSIDE_TOUCH, FLAG_NOT_FOCUSABLE
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn hit_test_point(&self, px: i32, py: i32) -> WindowHitResult {

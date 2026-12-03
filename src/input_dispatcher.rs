@@ -1,12 +1,23 @@
 use crate::dex::{DexFieldId, DexMethodId, DexProto};
 use crate::dex_interpreter::{DexExecutionResult, DexInvocation, DexInvokeKind, DexValue};
 use crate::error::{Result, WinedroidError};
+use crate::framework::android::view::key_event::{
+    allocate_key_event, KEYCODE_A, KEYCODE_C, KEYCODE_DEL, KEYCODE_DPAD_CENTER, KEYCODE_DPAD_DOWN,
+    KEYCODE_DPAD_LEFT, KEYCODE_DPAD_RIGHT, KEYCODE_DPAD_UP, KEYCODE_ENTER, KEYCODE_FORWARD_DEL,
+    KEYCODE_MOVE_END, KEYCODE_MOVE_HOME, KEYCODE_NUMPAD_ENTER, KEYCODE_TAB, KEYCODE_V, KEYCODE_X,
+    KEY_ACTION_DOWN, KEY_ACTION_UP, META_ALT_MASK, META_CTRL_MASK, META_META_MASK, META_SHIFT_MASK,
+    SOURCE_KEYBOARD,
+};
 use crate::framework::helpers::{
     dex_value_is_object_like, map_identity_key, value_class_descriptor,
 };
-use crate::framework::state::{ActivePointer, MotionEventData, MotionPointerSample, WindowKind};
+use crate::framework::state::{
+    ActivePointer, KeyEventData, MotionEventData, MotionPointerSample, WindowKind,
+};
 use crate::framework::vm::FrameworkVm;
-use crate::input::{HostCursorKind, HostInputEvent, InputDispatchOutcome, PointerToolType};
+use crate::input::{
+    HostCursorKind, HostInputEvent, InputDispatchOutcome, InputKey, PointerToolType,
+};
 use crate::trace;
 
 // cite: frameworks-base MotionEvent.java#INVALID_POINTER_ID, ACTION_MASK, ACTION_POINTER_INDEX_MASK, ACTION_POINTER_INDEX_SHIFT, ACTION_DOWN, ACTION_UP, ACTION_MOVE, ACTION_CANCEL, ACTION_OUTSIDE, ACTION_POINTER_DOWN, ACTION_POINTER_UP, ACTION_HOVER_MOVE, ACTION_SCROLL, ACTION_HOVER_ENTER, ACTION_HOVER_EXIT
@@ -301,6 +312,28 @@ pub(crate) fn dispatch_host_input(
             delta_y,
             modifiers,
         } => dispatch_scroll_event(vm, *x, *y, *delta_x, *delta_y, *modifiers, depth),
+        HostInputEvent::KeyDown {
+            key_code,
+            meta_state,
+            repeat_count,
+            characters,
+        } => dispatch_host_key_event(
+            vm,
+            KEY_ACTION_DOWN,
+            *key_code,
+            *meta_state,
+            *repeat_count,
+            characters.as_deref(),
+            depth,
+        ),
+        HostInputEvent::KeyUp {
+            key_code,
+            meta_state,
+        } => dispatch_host_key_event(vm, KEY_ACTION_UP, *key_code, *meta_state, 0, None, depth),
+        HostInputEvent::TextInput { text } => dispatch_host_text_input(vm, text, depth),
+        HostInputEvent::WindowFocus { focused } => {
+            dispatch_window_focus_changed(vm, *focused, depth)
+        }
     }
 }
 
@@ -1868,4 +1901,856 @@ pub(crate) fn builtin_view_on_generic_motion_event(
     }
 
     Ok(0)
+}
+
+// cite: frameworks-base View.java#FOCUS_BACKWARD, FOCUS_FORWARD, FOCUS_LEFT, FOCUS_UP, FOCUS_RIGHT, FOCUS_DOWN
+pub(crate) const FOCUS_BACKWARD: i32 = 1;
+pub(crate) const FOCUS_FORWARD: i32 = 2;
+pub(crate) const FOCUS_LEFT: i32 = 17;
+pub(crate) const FOCUS_UP: i32 = 33;
+pub(crate) const FOCUS_RIGHT: i32 = 66;
+pub(crate) const FOCUS_DOWN: i32 = 130;
+
+// cite: frameworks-base ViewGroup.java#FOCUS_BLOCK_DESCENDANTS
+const FOCUS_BLOCK_DESCENDANTS: i32 = 0x60000;
+
+// cite: frameworks-base ViewRootImpl.java#processKeyEvent, performFocusNavigation
+fn dispatch_host_key_event(
+    vm: &dyn FrameworkVm,
+    action: i32,
+    key_code: i32,
+    meta_state: i32,
+    repeat_count: i32,
+    characters: Option<&str>,
+    depth: usize,
+) -> Result<InputDispatchOutcome> {
+    let cursor = vm.framework().input.borrow().active_cursor;
+    let now = vm.main_thread_uptime_millis();
+    let key_event = allocate_key_event(
+        vm,
+        KeyEventData {
+            action,
+            key_code,
+            repeat_count,
+            meta_state,
+            device_id: -1,
+            scan_code: 0,
+            flags: 0,
+            source: SOURCE_KEYBOARD,
+            down_time: now,
+            event_time: now,
+            characters: characters.map(str::to_owned),
+        },
+    );
+
+    let (top_root, top_focused, top_dialog) = {
+        let ws = vm.framework().window.borrow();
+        if let Some(w) = ws.top_focusable_window() {
+            (
+                w.root_view.clone(),
+                w.focused_view.clone(),
+                w.dialog_obj.clone(),
+            )
+        } else {
+            (None, None, None)
+        }
+    };
+
+    let focused = top_focused.or_else(|| vm.focused_view());
+    let dispatch_root = resolve_dispatch_root(vm, top_root);
+    let target_view = focused.clone().or_else(|| dispatch_root.clone());
+
+    if let Some(view) = target_view.as_ref() {
+        if let Some(desc) = value_class_descriptor(view) {
+            if execute_guest_key_bool_method(
+                vm,
+                view,
+                desc,
+                "dispatchKeyEventPreIme",
+                &key_event,
+                depth,
+            )? == Some(1)
+            {
+                return Ok(InputDispatchOutcome { handled: 1, cursor });
+            }
+        }
+    }
+
+    if let Some(dialog) = top_dialog.as_ref().filter(|d| dex_value_is_object_like(d)) {
+        if let Some(desc) = value_class_descriptor(dialog) {
+            if execute_guest_key_bool_method(
+                vm,
+                dialog,
+                desc,
+                "dispatchKeyEvent",
+                &key_event,
+                depth,
+            )? == Some(1)
+            {
+                return Ok(InputDispatchOutcome { handled: 1, cursor });
+            }
+        }
+    } else if let Some(activity) = vm.active_activity_receiver() {
+        if let Some(desc) = value_class_descriptor(&activity) {
+            if execute_guest_key_bool_method(
+                vm,
+                &activity,
+                desc,
+                "dispatchKeyEvent",
+                &key_event,
+                depth,
+            )? == Some(1)
+            {
+                return Ok(InputDispatchOutcome { handled: 1, cursor });
+            }
+        }
+    }
+
+    if let Some(view) = target_view.as_ref() {
+        if dispatch_view_key_event(vm, view, &key_event, key_code, action, depth)? != 0 {
+            return Ok(InputDispatchOutcome { handled: 1, cursor });
+        }
+    }
+
+    let has_shortcut_mod = (meta_state & (META_CTRL_MASK | META_META_MASK)) != 0;
+    if action == KEY_ACTION_DOWN && has_shortcut_mod {
+        if let Some(view) = target_view.as_ref() {
+            if dispatch_view_key_shortcut_event(vm, view, &key_event, key_code, depth)? != 0 {
+                return Ok(InputDispatchOutcome { handled: 1, cursor });
+            }
+        }
+        if let Some(view) = focused.as_ref() {
+            if handle_builtin_edit_shortcut(vm, view, key_code, depth)? != 0 {
+                return Ok(InputDispatchOutcome { handled: 1, cursor });
+            }
+        }
+    }
+
+    if action == KEY_ACTION_DOWN && !has_shortcut_mod && (meta_state & META_ALT_MASK) == 0 {
+        let edit_key = match key_code {
+            KEYCODE_ENTER | KEYCODE_NUMPAD_ENTER => Some(("", InputKey::Enter)),
+            KEYCODE_DEL => Some(("", InputKey::DeleteBackward)),
+            KEYCODE_FORWARD_DEL => Some(("", InputKey::DeleteForward)),
+            KEYCODE_MOVE_HOME => Some(("", InputKey::Home)),
+            KEYCODE_MOVE_END => Some(("", InputKey::End)),
+            KEYCODE_DPAD_LEFT if focused.as_ref().is_some_and(|v| is_editable_view(vm, v)) => {
+                Some(("", InputKey::Left))
+            }
+            KEYCODE_DPAD_RIGHT if focused.as_ref().is_some_and(|v| is_editable_view(vm, v)) => {
+                Some(("", InputKey::Right))
+            }
+            _ => None,
+        };
+        if let Some((chars, input_key)) = edit_key {
+            if vm.handle_key_input(chars, input_key, depth)? != 0 {
+                return Ok(InputDispatchOutcome { handled: 1, cursor });
+            }
+        } else if let Some(chars) = characters {
+            let printable: String = chars.chars().filter(|c| !c.is_control()).collect();
+            if !printable.is_empty() && vm.handle_key_input(&printable, InputKey::Text, depth)? != 0
+            {
+                return Ok(InputDispatchOutcome { handled: 1, cursor });
+            }
+        }
+    }
+
+    if action == KEY_ACTION_DOWN {
+        if key_code == KEYCODE_DPAD_CENTER {
+            if let Some(view) = focused.as_ref() {
+                let invocation = DexInvocation {
+                    kind: DexInvokeKind::Virtual,
+                    range: false,
+                    method_index: 0,
+                    argument_registers: Default::default(),
+                    arguments: smallvec::smallvec![view.clone()],
+                };
+                let clicked = vm.perform_view_click(&invocation, depth + 1)?;
+                if clicked != 0 {
+                    return Ok(InputDispatchOutcome { handled: 1, cursor });
+                }
+            }
+        }
+        let nav_direction = match key_code {
+            KEYCODE_TAB => {
+                if (meta_state & META_SHIFT_MASK) != 0 {
+                    Some(FOCUS_BACKWARD)
+                } else {
+                    Some(FOCUS_FORWARD)
+                }
+            }
+            KEYCODE_DPAD_UP => Some(FOCUS_UP),
+            KEYCODE_DPAD_DOWN => Some(FOCUS_DOWN),
+            KEYCODE_DPAD_LEFT => Some(FOCUS_LEFT),
+            KEYCODE_DPAD_RIGHT => Some(FOCUS_RIGHT),
+            _ => None,
+        };
+        if let (Some(direction), Some(root)) = (nav_direction, dispatch_root.as_ref()) {
+            if let Some(next) = focus_search(vm, root, focused.as_ref(), direction) {
+                let _ = set_focused_view_with_callbacks(vm, Some(next), direction, depth)?;
+                return Ok(InputDispatchOutcome { handled: 1, cursor });
+            }
+        }
+    }
+
+    Ok(InputDispatchOutcome { handled: 0, cursor })
+}
+
+fn dispatch_host_text_input(
+    vm: &dyn FrameworkVm,
+    text: &str,
+    depth: usize,
+) -> Result<InputDispatchOutcome> {
+    let cursor = vm.framework().input.borrow().active_cursor;
+    let handled = vm.handle_key_input(text, InputKey::Text, depth)?;
+    Ok(InputDispatchOutcome { handled, cursor })
+}
+
+fn is_editable_view(vm: &dyn FrameworkVm, view: &DexValue) -> bool {
+    value_class_descriptor(view)
+        .is_some_and(|d| vm.descriptor_matches_type(d, "Landroid/widget/EditText;"))
+}
+
+// cite: frameworks-base TextView.java#onTextContextMenuItem
+fn handle_builtin_edit_shortcut(
+    vm: &dyn FrameworkVm,
+    view: &DexValue,
+    key_code: i32,
+    depth: usize,
+) -> Result<i32> {
+    if !is_editable_view(vm, view) {
+        return Ok(0);
+    }
+    let text = read_view_text_string(vm, view);
+    let len = text.chars().count();
+    let (sel_start, sel_end) = read_view_selection(vm, view, len);
+    let lo = sel_start.min(sel_end).min(len);
+    let hi = sel_start.max(sel_end).min(len);
+
+    match key_code {
+        KEYCODE_A => {
+            write_view_selection(vm, view, 0, len);
+            Ok(1)
+        }
+        KEYCODE_C => {
+            if hi > lo {
+                let selected: String = text.chars().skip(lo).take(hi - lo).collect();
+                crate::framework::android::content::clipboard::set_primary_plain_text(
+                    vm, "text", selected, depth,
+                )?;
+            }
+            Ok(1)
+        }
+        KEYCODE_X => {
+            if hi > lo {
+                let selected: String = text.chars().skip(lo).take(hi - lo).collect();
+                crate::framework::android::content::clipboard::set_primary_plain_text(
+                    vm, "text", selected, depth,
+                )?;
+                let mut updated = String::new();
+                updated.extend(text.chars().take(lo));
+                updated.extend(text.chars().skip(hi));
+                write_view_text_string(vm, view, &updated);
+                write_view_selection(vm, view, lo, lo);
+            }
+            Ok(1)
+        }
+        KEYCODE_V => {
+            if let Some(clip_text) =
+                crate::framework::android::content::clipboard::get_primary_plain_text(vm)
+            {
+                let mut updated = String::new();
+                updated.extend(text.chars().take(lo));
+                updated.push_str(&clip_text);
+                updated.extend(text.chars().skip(hi));
+                let next_pos = lo + clip_text.chars().count();
+                write_view_text_string(vm, view, &updated);
+                write_view_selection(vm, view, next_pos, next_pos);
+            }
+            Ok(1)
+        }
+        _ => Ok(0),
+    }
+}
+
+pub(crate) fn read_view_text_string(vm: &dyn FrameworkVm, view: &DexValue) -> String {
+    let field = DexFieldId {
+        class_descriptor: "Landroid/widget/TextView;".to_owned(),
+        type_descriptor: "Ljava/lang/CharSequence;".to_owned(),
+        name: "text".to_owned(),
+    };
+    match vm.read_stored_instance_field(view, &field) {
+        Some(DexValue::String(s)) => s.to_string(),
+        _ => String::new(),
+    }
+}
+
+pub(crate) fn write_view_text_string(vm: &dyn FrameworkVm, view: &DexValue, text: &str) {
+    let field = DexFieldId {
+        class_descriptor: "Landroid/widget/TextView;".to_owned(),
+        type_descriptor: "Ljava/lang/CharSequence;".to_owned(),
+        name: "text".to_owned(),
+    };
+    vm.write_stored_instance_field(view, &field, DexValue::String(std::rc::Rc::from(text)));
+    vm.framework().view.borrow_mut().request_draw_traversal();
+}
+
+pub(crate) fn read_view_selection(
+    vm: &dyn FrameworkVm,
+    view: &DexValue,
+    default_len: usize,
+) -> (usize, usize) {
+    let start_field = DexFieldId {
+        class_descriptor: "Landroid/widget/TextView;".to_owned(),
+        type_descriptor: "I".to_owned(),
+        name: "selectionStart".to_owned(),
+    };
+    let end_field = DexFieldId {
+        class_descriptor: "Landroid/widget/TextView;".to_owned(),
+        type_descriptor: "I".to_owned(),
+        name: "selectionEnd".to_owned(),
+    };
+    let start = match vm.read_stored_instance_field(view, &start_field) {
+        Some(DexValue::Int(v)) if v >= 0 => (v as usize).min(default_len),
+        _ => default_len,
+    };
+    let end = match vm.read_stored_instance_field(view, &end_field) {
+        Some(DexValue::Int(v)) if v >= 0 => (v as usize).min(default_len),
+        _ => start,
+    };
+    (start, end)
+}
+
+pub(crate) fn write_view_selection(
+    vm: &dyn FrameworkVm,
+    view: &DexValue,
+    start: usize,
+    end: usize,
+) {
+    let start_field = DexFieldId {
+        class_descriptor: "Landroid/widget/TextView;".to_owned(),
+        type_descriptor: "I".to_owned(),
+        name: "selectionStart".to_owned(),
+    };
+    let end_field = DexFieldId {
+        class_descriptor: "Landroid/widget/TextView;".to_owned(),
+        type_descriptor: "I".to_owned(),
+        name: "selectionEnd".to_owned(),
+    };
+    vm.write_stored_instance_field(view, &start_field, DexValue::Int(start as i32));
+    vm.write_stored_instance_field(view, &end_field, DexValue::Int(end as i32));
+}
+
+fn execute_guest_key_bool_method(
+    vm: &dyn FrameworkVm,
+    receiver: &DexValue,
+    class_descriptor: &str,
+    method_name: &str,
+    event: &DexValue,
+    depth: usize,
+) -> Result<Option<i32>> {
+    let method = DexMethodId {
+        class_descriptor: class_descriptor.to_owned(),
+        name: method_name.to_owned(),
+        proto: DexProto {
+            shorty: "ZL".to_owned(),
+            return_type: "Z".to_owned(),
+            parameters: vec!["Landroid/view/KeyEvent;".to_owned()],
+        },
+    };
+    let Some(resolved) = vm.resolve_exact_method_in_class_hierarchy(class_descriptor, &method)?
+    else {
+        return Ok(None);
+    };
+    match vm.execute_method(
+        None,
+        &resolved,
+        Some(&[receiver.clone(), event.clone()]),
+        depth + 1,
+    )? {
+        DexExecutionResult::Int(value) => Ok(Some(i32::from(value != 0))),
+        DexExecutionResult::Parked(execution) => {
+            vm.discard_parked_execution(&execution);
+            Ok(Some(0))
+        }
+        _ => Ok(Some(0)),
+    }
+}
+
+fn execute_guest_key_code_bool_method(
+    vm: &dyn FrameworkVm,
+    receiver: &DexValue,
+    class_descriptor: &str,
+    method_name: &str,
+    key_code: i32,
+    event: &DexValue,
+    depth: usize,
+) -> Result<Option<i32>> {
+    let method = DexMethodId {
+        class_descriptor: class_descriptor.to_owned(),
+        name: method_name.to_owned(),
+        proto: DexProto {
+            shorty: "ZIL".to_owned(),
+            return_type: "Z".to_owned(),
+            parameters: vec!["I".to_owned(), "Landroid/view/KeyEvent;".to_owned()],
+        },
+    };
+    let Some(resolved) = vm.resolve_exact_method_in_class_hierarchy(class_descriptor, &method)?
+    else {
+        return Ok(None);
+    };
+    match vm.execute_method(
+        None,
+        &resolved,
+        Some(&[receiver.clone(), DexValue::Int(key_code), event.clone()]),
+        depth + 1,
+    )? {
+        DexExecutionResult::Int(value) => Ok(Some(i32::from(value != 0))),
+        DexExecutionResult::Parked(execution) => {
+            vm.discard_parked_execution(&execution);
+            Ok(Some(0))
+        }
+        _ => Ok(Some(0)),
+    }
+}
+
+// cite: frameworks-base View.java#dispatchKeyEvent, onKeyDown, onKeyUp
+pub(crate) fn dispatch_view_key_event(
+    vm: &dyn FrameworkVm,
+    view: &DexValue,
+    event: &DexValue,
+    key_code: i32,
+    action: i32,
+    depth: usize,
+) -> Result<i32> {
+    let Some(desc) = value_class_descriptor(view) else {
+        return Ok(0);
+    };
+    if let Some(handled) =
+        execute_guest_key_bool_method(vm, view, desc, "dispatchKeyEvent", event, depth)?
+    {
+        return Ok(handled);
+    }
+    dispatch_view_key_event_default(vm, view, event, key_code, action, depth)
+}
+
+// cite: frameworks-base View.java#dispatchKeyEvent
+pub(crate) fn dispatch_view_key_event_default(
+    vm: &dyn FrameworkVm,
+    view: &DexValue,
+    event: &DexValue,
+    key_code: i32,
+    action: i32,
+    depth: usize,
+) -> Result<i32> {
+    if let Some(listener) = vm.read_stored_instance_field(
+        view,
+        &view_field("onKeyListener", "Landroid/view/View$OnKeyListener;"),
+    ) {
+        if dex_value_is_object_like(&listener) {
+            if let Some(l_desc) = value_class_descriptor(&listener) {
+                let method = DexMethodId {
+                    class_descriptor: l_desc.to_owned(),
+                    name: "onKey".to_owned(),
+                    proto: DexProto {
+                        shorty: "ZLIL".to_owned(),
+                        return_type: "Z".to_owned(),
+                        parameters: vec![
+                            "Landroid/view/View;".to_owned(),
+                            "I".to_owned(),
+                            "Landroid/view/KeyEvent;".to_owned(),
+                        ],
+                    },
+                };
+                if let Some(resolved) =
+                    vm.resolve_exact_method_in_class_hierarchy(l_desc, &method)?
+                {
+                    if let DexExecutionResult::Int(v) = vm.execute_method(
+                        None,
+                        &resolved,
+                        Some(&[
+                            listener,
+                            view.clone(),
+                            DexValue::Int(key_code),
+                            event.clone(),
+                        ]),
+                        depth + 1,
+                    )? {
+                        if v != 0 {
+                            return Ok(1);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let Some(desc) = value_class_descriptor(view) else {
+        return Ok(0);
+    };
+    let method_name = if action == KEY_ACTION_UP {
+        "onKeyUp"
+    } else {
+        "onKeyDown"
+    };
+    if let Some(handled) =
+        execute_guest_key_code_bool_method(vm, view, desc, method_name, key_code, event, depth)?
+    {
+        return Ok(handled);
+    }
+
+    Ok(0)
+}
+
+// cite: frameworks-base View.java#dispatchKeyShortcutEvent, onKeyShortcut
+pub(crate) fn dispatch_view_key_shortcut_event(
+    vm: &dyn FrameworkVm,
+    view: &DexValue,
+    event: &DexValue,
+    key_code: i32,
+    depth: usize,
+) -> Result<i32> {
+    let Some(desc) = value_class_descriptor(view) else {
+        return Ok(0);
+    };
+    if let Some(handled) =
+        execute_guest_key_bool_method(vm, view, desc, "dispatchKeyShortcutEvent", event, depth)?
+    {
+        return Ok(handled);
+    }
+    if let Some(handled) =
+        execute_guest_key_code_bool_method(vm, view, desc, "onKeyShortcut", key_code, event, depth)?
+    {
+        return Ok(handled);
+    }
+    Ok(0)
+}
+
+// cite: frameworks-base View.java#requestFocus, clearFocus, onFocusChanged
+pub(crate) fn set_focused_view_with_callbacks(
+    vm: &dyn FrameworkVm,
+    new_focus: Option<DexValue>,
+    direction: i32,
+    depth: usize,
+) -> Result<bool> {
+    let previous = vm.focused_view();
+    let changed = vm.set_focused_view(new_focus.clone());
+    if !changed {
+        return Ok(false);
+    }
+    if let Some(prev) = previous {
+        fire_focus_callbacks(vm, &prev, false, direction, depth)?;
+    }
+    if let Some(next) = new_focus {
+        fire_focus_callbacks(vm, &next, true, direction, depth)?;
+    }
+    Ok(true)
+}
+
+fn fire_focus_callbacks(
+    vm: &dyn FrameworkVm,
+    view: &DexValue,
+    has_focus: bool,
+    direction: i32,
+    depth: usize,
+) -> Result<()> {
+    let gain = i32::from(has_focus);
+    if let Some(listener) = vm.read_stored_instance_field(
+        view,
+        &view_field(
+            "onFocusChangeListener",
+            "Landroid/view/View$OnFocusChangeListener;",
+        ),
+    ) {
+        if dex_value_is_object_like(&listener) {
+            if let Some(l_desc) = value_class_descriptor(&listener) {
+                let method = DexMethodId {
+                    class_descriptor: l_desc.to_owned(),
+                    name: "onFocusChange".to_owned(),
+                    proto: DexProto {
+                        shorty: "VLZ".to_owned(),
+                        return_type: "V".to_owned(),
+                        parameters: vec!["Landroid/view/View;".to_owned(), "Z".to_owned()],
+                    },
+                };
+                if let Some(resolved) =
+                    vm.resolve_exact_method_in_class_hierarchy(l_desc, &method)?
+                {
+                    let _ = vm.execute_method(
+                        None,
+                        &resolved,
+                        Some(&[listener, view.clone(), DexValue::Int(gain)]),
+                        depth + 1,
+                    )?;
+                }
+            }
+        }
+    }
+
+    if let Some(desc) = value_class_descriptor(view) {
+        let method = DexMethodId {
+            class_descriptor: desc.to_owned(),
+            name: "onFocusChanged".to_owned(),
+            proto: DexProto {
+                shorty: "VZIL".to_owned(),
+                return_type: "V".to_owned(),
+                parameters: vec![
+                    "Z".to_owned(),
+                    "I".to_owned(),
+                    "Landroid/graphics/Rect;".to_owned(),
+                ],
+            },
+        };
+        if let Some(resolved) = vm.resolve_exact_method_in_class_hierarchy(desc, &method)? {
+            let _ = vm.execute_method(
+                None,
+                &resolved,
+                Some(&[
+                    view.clone(),
+                    DexValue::Int(gain),
+                    DexValue::Int(direction),
+                    DexValue::Null,
+                ]),
+                depth + 1,
+            )?;
+        }
+    }
+
+    Ok(())
+}
+
+// cite: frameworks-base View.java#onWindowFocusChanged
+// cite: frameworks-base Activity.java#onWindowFocusChanged
+// cite: frameworks-base Dialog.java#onWindowFocusChanged
+pub(crate) fn dispatch_window_focus_changed(
+    vm: &dyn FrameworkVm,
+    has_focus: bool,
+    depth: usize,
+) -> Result<InputDispatchOutcome> {
+    let cursor = vm.framework().input.borrow().active_cursor;
+    let (top_root, top_focused, top_dialog) = {
+        let mut ws = vm.framework().window.borrow_mut();
+        if let Some(w) = ws.top_focusable_window_mut() {
+            w.has_window_focus = has_focus;
+            (
+                w.root_view.clone(),
+                w.focused_view.clone(),
+                w.dialog_obj.clone(),
+            )
+        } else {
+            (None, None, None)
+        }
+    };
+
+    let invoke_window_focus = |obj: &DexValue| -> Result<()> {
+        if !dex_value_is_object_like(obj) {
+            return Ok(());
+        }
+        let Some(desc) = value_class_descriptor(obj) else {
+            return Ok(());
+        };
+        let method = DexMethodId {
+            class_descriptor: desc.to_owned(),
+            name: "onWindowFocusChanged".to_owned(),
+            proto: DexProto {
+                shorty: "VZ".to_owned(),
+                return_type: "V".to_owned(),
+                parameters: vec!["Z".to_owned()],
+            },
+        };
+        if let Some(resolved) = vm.resolve_exact_method_in_class_hierarchy(desc, &method)? {
+            let _ = vm.execute_method(
+                None,
+                &resolved,
+                Some(&[obj.clone(), DexValue::Int(i32::from(has_focus))]),
+                depth + 1,
+            )?;
+        }
+        Ok(())
+    };
+
+    if let Some(root) = top_root.as_ref() {
+        invoke_window_focus(root)?;
+    }
+    if let Some(focused) = top_focused.as_ref() {
+        let same = top_root
+            .as_ref()
+            .is_some_and(|r| map_identity_key(r) == map_identity_key(focused));
+        if !same {
+            invoke_window_focus(focused)?;
+        }
+    }
+    if let Some(dialog) = top_dialog.as_ref() {
+        invoke_window_focus(dialog)?;
+    } else if let Some(activity) = vm.active_activity_receiver() {
+        invoke_window_focus(&activity)?;
+    }
+
+    Ok(InputDispatchOutcome { handled: 1, cursor })
+}
+
+// cite: frameworks-base View.java#findFocus
+// cite: frameworks-base ViewGroup.java#findFocus
+pub(crate) fn find_focus_in_subtree(vm: &dyn FrameworkVm, view: &DexValue) -> Option<DexValue> {
+    if matches!(
+        vm.read_stored_instance_field(view, &view_field("focused", "Z")),
+        Some(DexValue::Int(v)) if v != 0
+    ) {
+        return Some(view.clone());
+    }
+    let children = vm
+        .framework()
+        .view
+        .borrow()
+        .view_group_children
+        .get(&map_identity_key(view))
+        .cloned()
+        .unwrap_or_default();
+    for child in children {
+        if let Some(found) = find_focus_in_subtree(vm, &child) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn is_view_focusable(vm: &dyn FrameworkVm, view: &DexValue) -> bool {
+    if matches!(
+        vm.read_stored_instance_field(view, &view_field("visibility", "I")),
+        Some(DexValue::Int(v)) if v != 0
+    ) {
+        return false;
+    }
+    if matches!(
+        vm.read_stored_instance_field(view, &view_field("enabled", "Z")),
+        Some(DexValue::Int(0))
+    ) {
+        return false;
+    }
+    if matches!(
+        vm.read_stored_instance_field(view, &view_field("focusable", "Z")),
+        Some(DexValue::Int(v)) if v != 0
+    ) {
+        return true;
+    }
+    if matches!(
+        vm.read_stored_instance_field(view, &view_field("focusableInTouchMode", "Z")),
+        Some(DexValue::Int(v)) if v != 0
+    ) {
+        return true;
+    }
+    is_editable_view(vm, view)
+}
+
+fn collect_focusables(vm: &dyn FrameworkVm, root: &DexValue, out: &mut Vec<DexValue>) {
+    let focusability = match vm.read_stored_instance_field(
+        root,
+        &DexFieldId {
+            class_descriptor: "Landroid/view/ViewGroup;".to_owned(),
+            type_descriptor: "I".to_owned(),
+            name: "descendantFocusability".to_owned(),
+        },
+    ) {
+        Some(DexValue::Int(v)) => v,
+        _ => 0,
+    };
+    if is_view_focusable(vm, root) {
+        out.push(root.clone());
+    }
+    if focusability == FOCUS_BLOCK_DESCENDANTS {
+        return;
+    }
+    let children = vm
+        .framework()
+        .view
+        .borrow()
+        .view_group_children
+        .get(&map_identity_key(root))
+        .cloned()
+        .unwrap_or_default();
+    for child in children {
+        collect_focusables(vm, &child, out);
+    }
+}
+
+fn find_view_by_id_in_subtree(
+    vm: &dyn FrameworkVm,
+    root: &DexValue,
+    target_id: i32,
+) -> Option<DexValue> {
+    if target_id <= 0 {
+        return None;
+    }
+    if matches!(
+        vm.read_stored_instance_field(root, &view_field("id", "I")),
+        Some(DexValue::Int(id)) if id == target_id
+    ) {
+        return Some(root.clone());
+    }
+    let children = vm
+        .framework()
+        .view
+        .borrow()
+        .view_group_children
+        .get(&map_identity_key(root))
+        .cloned()
+        .unwrap_or_default();
+    for child in children {
+        if let Some(found) = find_view_by_id_in_subtree(vm, &child, target_id) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+// cite: frameworks-base FocusFinder.java#findNextFocus
+// cite: frameworks-base View.java#focusSearch
+pub(crate) fn focus_search(
+    vm: &dyn FrameworkVm,
+    root: &DexValue,
+    current: Option<&DexValue>,
+    direction: i32,
+) -> Option<DexValue> {
+    if let Some(cur) = current {
+        let next_field = match direction {
+            FOCUS_UP => Some("nextFocusUpId"),
+            FOCUS_DOWN => Some("nextFocusDownId"),
+            FOCUS_LEFT => Some("nextFocusLeftId"),
+            FOCUS_RIGHT => Some("nextFocusRightId"),
+            FOCUS_FORWARD => Some("nextFocusForwardId"),
+            _ => None,
+        };
+        if let Some(field_name) = next_field {
+            if let Some(DexValue::Int(next_id)) =
+                vm.read_stored_instance_field(cur, &view_field(field_name, "I"))
+            {
+                if let Some(explicit) = find_view_by_id_in_subtree(vm, root, next_id) {
+                    return Some(explicit);
+                }
+            }
+        }
+    }
+
+    let mut focusables = Vec::new();
+    collect_focusables(vm, root, &mut focusables);
+    if focusables.is_empty() {
+        return None;
+    }
+    let Some(cur) = current else {
+        return focusables.into_iter().next();
+    };
+    let cur_key = map_identity_key(cur);
+    let cur_idx = focusables
+        .iter()
+        .position(|v| map_identity_key(v) == cur_key);
+    match direction {
+        FOCUS_BACKWARD | FOCUS_UP | FOCUS_LEFT => match cur_idx {
+            Some(0) => focusables.last().cloned(),
+            Some(i) => focusables.get(i - 1).cloned(),
+            None => focusables.last().cloned(),
+        },
+        _ => match cur_idx {
+            Some(i) if i + 1 < focusables.len() => focusables.get(i + 1).cloned(),
+            _ => focusables.first().cloned(),
+        },
+    }
 }

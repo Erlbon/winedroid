@@ -421,7 +421,7 @@ impl DesktopApp {
         if !self.interactive_input {
             return;
         }
-        if is_screenshot_shortcut(self.modifiers, event) {
+        if event.state.is_pressed() && is_screenshot_shortcut(self.modifiers, event) {
             if let Err(error) = self.save_screenshot() {
                 eprintln!("Host screenshot failed");
                 eprintln!("  error: {error}");
@@ -431,11 +431,47 @@ impl DesktopApp {
         let Some(host) = self.window_host() else {
             return;
         };
-        let Some((characters, key)) = desktop_input_key(event) else {
-            return;
-        };
-        if let Err(error) = session_key_input(&host, &characters, key) {
-            self.set_error(error);
+        let meta_state = desktop_meta_state(self.modifiers);
+        let key_code = desktop_android_key_code(event);
+        if event.state.is_pressed() {
+            let characters = event
+                .text
+                .as_deref()
+                .filter(|t| !t.is_empty())
+                .map(str::to_owned);
+            if key_code != 0 || characters.is_some() {
+                match session_dispatch_host_input(
+                    &host,
+                    HostInputEvent::KeyDown {
+                        key_code,
+                        meta_state,
+                        repeat_count: i32::from(event.repeat),
+                        characters: characters.clone(),
+                    },
+                ) {
+                    Ok(outcome) if outcome.handled != 0 => return,
+                    Ok(_) => {}
+                    Err(error) => {
+                        self.set_error(error);
+                        return;
+                    }
+                }
+            }
+            if let Some((chars, key)) = desktop_input_key(event) {
+                if let Err(error) = session_key_input(&host, &chars, key) {
+                    self.set_error(error);
+                }
+            }
+        } else if key_code != 0 {
+            if let Err(error) = session_dispatch_host_input(
+                &host,
+                HostInputEvent::KeyUp {
+                    key_code,
+                    meta_state,
+                },
+            ) {
+                self.set_error(error);
+            }
         }
     }
 }
@@ -590,18 +626,24 @@ impl ApplicationHandler for DesktopApp {
                     }
                 }
             }
-            WindowEvent::Focused(false) if self.interactive_input => {
-                if let Some(gesture) = self.gesture.take() {
-                    if gesture.live_runtime_pointer {
-                        if let Some(host) = self.window_host() {
-                            let _ = session_dispatch_host_input(
-                                &host,
-                                HostInputEvent::PointerCancel {
-                                    pointer_id: Some(0),
-                                },
-                            );
+            WindowEvent::Focused(focused) if self.interactive_input => {
+                if !focused {
+                    if let Some(gesture) = self.gesture.take() {
+                        if gesture.live_runtime_pointer {
+                            if let Some(host) = self.window_host() {
+                                let _ = session_dispatch_host_input(
+                                    &host,
+                                    HostInputEvent::PointerCancel {
+                                        pointer_id: Some(0),
+                                    },
+                                );
+                            }
                         }
                     }
+                }
+                if let Some(host) = self.window_host() {
+                    let _ =
+                        session_dispatch_host_input(&host, HostInputEvent::WindowFocus { focused });
                 }
             }
             WindowEvent::Touch(touch) if self.interactive_input => {
@@ -643,13 +685,22 @@ impl ApplicationHandler for DesktopApp {
                 }
             }
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
-            WindowEvent::KeyboardInput { event, .. } if event.state.is_pressed() => {
+            WindowEvent::KeyboardInput { event, .. } => {
                 self.key_input(&event);
             }
             WindowEvent::Ime(Ime::Commit(text)) if self.interactive_input => {
                 if let Some(host) = self.window_host() {
-                    if let Err(error) = session_key_input(&host, &text, InputKey::Text) {
-                        self.set_error(error);
+                    match session_dispatch_host_input(
+                        &host,
+                        HostInputEvent::TextInput { text: text.clone() },
+                    ) {
+                        Ok(outcome) if outcome.handled != 0 => {}
+                        Ok(_) => {
+                            if let Err(error) = session_key_input(&host, &text, InputKey::Text) {
+                                self.set_error(error);
+                            }
+                        }
+                        Err(error) => self.set_error(error),
                     }
                 }
             }
@@ -850,6 +901,121 @@ fn is_screenshot_shortcut_parts(
         return true;
     }
     matches!(logical_key, Key::Character(text) if text.eq_ignore_ascii_case("s"))
+}
+
+fn desktop_android_key_code(event: &KeyEvent) -> i32 {
+    use crate::framework::android::view::key_event::*;
+    match &event.logical_key {
+        Key::Named(NamedKey::Escape) => return KEYCODE_ESCAPE,
+        Key::Named(NamedKey::GoBack) | Key::Named(NamedKey::BrowserBack) => return KEYCODE_BACK,
+        Key::Named(NamedKey::Enter) => {
+            return if event.physical_key == PhysicalKey::Code(KeyCode::NumpadEnter) {
+                KEYCODE_NUMPAD_ENTER
+            } else {
+                KEYCODE_ENTER
+            };
+        }
+        Key::Named(NamedKey::Tab) => return KEYCODE_TAB,
+        Key::Named(NamedKey::Space) => return KEYCODE_SPACE,
+        Key::Named(NamedKey::Backspace) => return KEYCODE_DEL,
+        Key::Named(NamedKey::Delete) => return KEYCODE_FORWARD_DEL,
+        Key::Named(NamedKey::ArrowUp) => return KEYCODE_DPAD_UP,
+        Key::Named(NamedKey::ArrowDown) => return KEYCODE_DPAD_DOWN,
+        Key::Named(NamedKey::ArrowLeft) => return KEYCODE_DPAD_LEFT,
+        Key::Named(NamedKey::ArrowRight) => return KEYCODE_DPAD_RIGHT,
+        Key::Named(NamedKey::Home) => return KEYCODE_MOVE_HOME,
+        Key::Named(NamedKey::End) => return KEYCODE_MOVE_END,
+        Key::Named(NamedKey::PageUp) => return KEYCODE_PAGE_UP,
+        Key::Named(NamedKey::PageDown) => return KEYCODE_PAGE_DOWN,
+        Key::Named(NamedKey::GoHome) | Key::Named(NamedKey::BrowserHome) => return KEYCODE_HOME,
+        Key::Named(NamedKey::ContextMenu) => return KEYCODE_MENU,
+        Key::Named(NamedKey::AudioVolumeUp) => return KEYCODE_VOLUME_UP,
+        Key::Named(NamedKey::AudioVolumeDown) => return KEYCODE_VOLUME_DOWN,
+        Key::Named(NamedKey::AudioVolumeMute) => return KEYCODE_VOLUME_MUTE,
+        Key::Named(NamedKey::F1) => return KEYCODE_F1,
+        Key::Named(NamedKey::F2) => return KEYCODE_F1 + 1,
+        Key::Named(NamedKey::F3) => return KEYCODE_F1 + 2,
+        Key::Named(NamedKey::F4) => return KEYCODE_F1 + 3,
+        Key::Named(NamedKey::F5) => return KEYCODE_F1 + 4,
+        Key::Named(NamedKey::F6) => return KEYCODE_F1 + 5,
+        Key::Named(NamedKey::F7) => return KEYCODE_F1 + 6,
+        Key::Named(NamedKey::F8) => return KEYCODE_F1 + 7,
+        Key::Named(NamedKey::F9) => return KEYCODE_F1 + 8,
+        Key::Named(NamedKey::F10) => return KEYCODE_F1 + 9,
+        Key::Named(NamedKey::F11) => return KEYCODE_F1 + 10,
+        Key::Named(NamedKey::F12) => return KEYCODE_F12,
+        Key::Character(s) => {
+            if let Some(ch) = s.chars().next() {
+                match ch.to_ascii_lowercase() {
+                    'a'..='z' => {
+                        return KEYCODE_A + i32::from(ch.to_ascii_lowercase() as u8 - b'a')
+                    }
+                    '0'..='9' => return KEYCODE_0 + i32::from(ch as u8 - b'0'),
+                    ',' | '<' => return KEYCODE_COMMA,
+                    '.' | '>' => return KEYCODE_PERIOD,
+                    '`' | '~' => return KEYCODE_GRAVE,
+                    '-' | '_' => return KEYCODE_MINUS,
+                    '=' | '+' => return KEYCODE_EQUALS,
+                    '[' | '{' => return KEYCODE_LEFT_BRACKET,
+                    ']' | '}' => return KEYCODE_RIGHT_BRACKET,
+                    '\\' | '|' => return KEYCODE_BACKSLASH,
+                    ';' | ':' => return KEYCODE_SEMICOLON,
+                    '\'' | '"' => return KEYCODE_APOSTROPHE,
+                    '/' | '?' => return KEYCODE_SLASH,
+                    ' ' => return KEYCODE_SPACE,
+                    _ => {}
+                }
+            }
+        }
+        _ => {}
+    }
+    match event.physical_key {
+        PhysicalKey::Code(KeyCode::KeyA) => KEYCODE_A,
+        PhysicalKey::Code(KeyCode::KeyB) => KEYCODE_A + 1,
+        PhysicalKey::Code(KeyCode::KeyC) => KEYCODE_C,
+        PhysicalKey::Code(KeyCode::KeyD) => KEYCODE_A + 3,
+        PhysicalKey::Code(KeyCode::KeyE) => KEYCODE_A + 4,
+        PhysicalKey::Code(KeyCode::KeyF) => KEYCODE_A + 5,
+        PhysicalKey::Code(KeyCode::KeyG) => KEYCODE_A + 6,
+        PhysicalKey::Code(KeyCode::KeyH) => KEYCODE_A + 7,
+        PhysicalKey::Code(KeyCode::KeyI) => KEYCODE_A + 8,
+        PhysicalKey::Code(KeyCode::KeyJ) => KEYCODE_A + 9,
+        PhysicalKey::Code(KeyCode::KeyK) => KEYCODE_A + 10,
+        PhysicalKey::Code(KeyCode::KeyL) => KEYCODE_A + 11,
+        PhysicalKey::Code(KeyCode::KeyM) => KEYCODE_A + 12,
+        PhysicalKey::Code(KeyCode::KeyN) => KEYCODE_A + 13,
+        PhysicalKey::Code(KeyCode::KeyO) => KEYCODE_A + 14,
+        PhysicalKey::Code(KeyCode::KeyP) => KEYCODE_A + 15,
+        PhysicalKey::Code(KeyCode::KeyQ) => KEYCODE_A + 16,
+        PhysicalKey::Code(KeyCode::KeyR) => KEYCODE_A + 17,
+        PhysicalKey::Code(KeyCode::KeyS) => KEYCODE_A + 18,
+        PhysicalKey::Code(KeyCode::KeyT) => KEYCODE_A + 19,
+        PhysicalKey::Code(KeyCode::KeyU) => KEYCODE_A + 20,
+        PhysicalKey::Code(KeyCode::KeyV) => KEYCODE_V,
+        PhysicalKey::Code(KeyCode::KeyW) => KEYCODE_A + 22,
+        PhysicalKey::Code(KeyCode::KeyX) => KEYCODE_X,
+        PhysicalKey::Code(KeyCode::KeyY) => KEYCODE_A + 24,
+        PhysicalKey::Code(KeyCode::KeyZ) => KEYCODE_Z,
+        PhysicalKey::Code(KeyCode::Digit0) => KEYCODE_0,
+        PhysicalKey::Code(KeyCode::Digit1) => KEYCODE_1,
+        PhysicalKey::Code(KeyCode::Digit2) => KEYCODE_2,
+        PhysicalKey::Code(KeyCode::Digit3) => KEYCODE_3,
+        PhysicalKey::Code(KeyCode::Digit4) => KEYCODE_4,
+        PhysicalKey::Code(KeyCode::Digit5) => KEYCODE_5,
+        PhysicalKey::Code(KeyCode::Digit6) => KEYCODE_6,
+        PhysicalKey::Code(KeyCode::Digit7) => KEYCODE_7,
+        PhysicalKey::Code(KeyCode::Digit8) => KEYCODE_8,
+        PhysicalKey::Code(KeyCode::Digit9) => KEYCODE_9,
+        PhysicalKey::Code(KeyCode::ShiftLeft) => KEYCODE_SHIFT_LEFT,
+        PhysicalKey::Code(KeyCode::ShiftRight) => KEYCODE_SHIFT_RIGHT,
+        PhysicalKey::Code(KeyCode::ControlLeft) => KEYCODE_CTRL_LEFT,
+        PhysicalKey::Code(KeyCode::ControlRight) => KEYCODE_CTRL_RIGHT,
+        PhysicalKey::Code(KeyCode::AltLeft) => KEYCODE_ALT_LEFT,
+        PhysicalKey::Code(KeyCode::AltRight) => KEYCODE_ALT_RIGHT,
+        PhysicalKey::Code(KeyCode::SuperLeft) => KEYCODE_META_LEFT,
+        PhysicalKey::Code(KeyCode::SuperRight) => KEYCODE_META_RIGHT,
+        _ => KEYCODE_UNKNOWN,
+    }
 }
 
 fn desktop_input_key(event: &KeyEvent) -> Option<(String, InputKey)> {

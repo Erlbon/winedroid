@@ -9828,3 +9828,877 @@ fn view_configuration_returns_aosp_slops_and_timeouts() {
         Some(DexExecutionResult::Int(64))
     );
 }
+
+// cite: frameworks-base KeyEvent.java#KeyEvent, getAction, getKeyCode, getRepeatCount, getMetaState, getUnicodeChar, getDisplayLabel, getNumber, getCharacters, isShiftPressed, isCtrlPressed, hasNoModifiers, hasModifiers, isPrintingKey, isSystem, keyCodeToString, DispatcherState, startTracking, isTracking, performedLongPress, handleUpEvent, reset
+#[test]
+fn key_event_constants_unicode_modifiers_and_dispatcher_state_match_aosp() {
+    use crate::framework::android::view::key_event::*;
+    let program = DexProgram::new(Vec::new());
+    let invoke = |class: &str, name: &str, ret: &str, params: Vec<&str>, args: Vec<DexValue>| {
+        let shorty = format!(
+            "{}{}",
+            ret.chars().next().unwrap_or('V'),
+            params
+                .iter()
+                .map(|p| p.chars().next().unwrap_or('L'))
+                .collect::<String>()
+        );
+        let method = DexMethodId {
+            class_descriptor: class.to_owned(),
+            name: name.to_owned(),
+            proto: crate::dex::DexProto {
+                shorty,
+                return_type: ret.to_owned(),
+                parameters: params.into_iter().map(str::to_owned).collect(),
+            },
+        };
+        program.invoke_builtin_method(&method, Some(&test_invocation(args)))
+    };
+
+    let ev = program.allocate_object("Landroid/view/KeyEvent;".to_owned());
+    invoke(
+        "Landroid/view/KeyEvent;",
+        "<init>",
+        "V",
+        vec!["J", "J", "I", "I", "I", "I"],
+        vec![
+            ev.clone(),
+            DexValue::Long(100),
+            DexValue::Long(100),
+            DexValue::Long(125),
+            DexValue::Long(125),
+            DexValue::Int(KEY_ACTION_DOWN),
+            DexValue::Int(KEYCODE_A),
+            DexValue::Int(2),
+            DexValue::Int(META_SHIFT_ON | META_CTRL_ON),
+        ],
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/view/KeyEvent;",
+            "getAction",
+            "I",
+            vec![],
+            vec![ev.clone()]
+        ),
+        Some(DexExecutionResult::Int(KEY_ACTION_DOWN))
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/view/KeyEvent;",
+            "getKeyCode",
+            "I",
+            vec![],
+            vec![ev.clone()]
+        ),
+        Some(DexExecutionResult::Int(KEYCODE_A))
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/view/KeyEvent;",
+            "getRepeatCount",
+            "I",
+            vec![],
+            vec![ev.clone()]
+        ),
+        Some(DexExecutionResult::Int(2))
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/view/KeyEvent;",
+            "getUnicodeChar",
+            "I",
+            vec![],
+            vec![ev.clone()]
+        ),
+        Some(DexExecutionResult::Int(i32::from(b'A')))
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/view/KeyEvent;",
+            "getUnicodeChar",
+            "I",
+            vec!["I"],
+            vec![ev.clone(), DexValue::Int(0)]
+        ),
+        Some(DexExecutionResult::Int(i32::from(b'a')))
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/view/KeyEvent;",
+            "getDisplayLabel",
+            "C",
+            vec![],
+            vec![ev.clone()]
+        ),
+        Some(DexExecutionResult::Int(i32::from(b'A')))
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/view/KeyEvent;",
+            "isShiftPressed",
+            "Z",
+            vec![],
+            vec![ev.clone()]
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/view/KeyEvent;",
+            "isCtrlPressed",
+            "Z",
+            vec![],
+            vec![ev.clone()]
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/view/KeyEvent;",
+            "hasNoModifiers",
+            "Z",
+            vec![],
+            vec![ev.clone()]
+        ),
+        Some(DexExecutionResult::Int(0))
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/view/KeyEvent;",
+            "hasModifiers",
+            "Z",
+            vec!["I"],
+            vec![ev.clone(), DexValue::Int(META_SHIFT_ON | META_CTRL_ON)]
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/view/KeyEvent;",
+            "isPrintingKey",
+            "Z",
+            vec![],
+            vec![ev.clone()]
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/view/KeyEvent;",
+            "isSystem",
+            "Z",
+            vec![],
+            vec![ev.clone()]
+        ),
+        Some(DexExecutionResult::Int(0))
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/view/KeyEvent;",
+            "keyCodeToString",
+            "Ljava/lang/String;",
+            vec!["I"],
+            vec![DexValue::Int(KEYCODE_BACK)]
+        ),
+        Some(DexExecutionResult::Value(DexValue::String(
+            std::rc::Rc::from("KEYCODE_BACK")
+        )))
+    );
+
+    let state = program.allocate_object("Landroid/view/KeyEvent$DispatcherState;".to_owned());
+    let target = program.allocate_object("Landroid/view/View;".to_owned());
+    invoke(
+        "Landroid/view/KeyEvent$DispatcherState;",
+        "<init>",
+        "V",
+        vec![],
+        vec![state.clone()],
+    );
+    invoke(
+        "Landroid/view/KeyEvent$DispatcherState;",
+        "startTracking",
+        "V",
+        vec!["Landroid/view/KeyEvent;", "Ljava/lang/Object;"],
+        vec![state.clone(), ev.clone(), target],
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/view/KeyEvent$DispatcherState;",
+            "isTracking",
+            "Z",
+            vec!["Landroid/view/KeyEvent;"],
+            vec![state.clone(), ev.clone()]
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    invoke(
+        "Landroid/view/KeyEvent$DispatcherState;",
+        "performedLongPress",
+        "V",
+        vec!["Landroid/view/KeyEvent;"],
+        vec![state.clone(), ev],
+    );
+    let up_ev = program.allocate_object("Landroid/view/KeyEvent;".to_owned());
+    invoke(
+        "Landroid/view/KeyEvent;",
+        "<init>",
+        "V",
+        vec!["I", "I"],
+        vec![
+            up_ev.clone(),
+            DexValue::Int(KEY_ACTION_UP),
+            DexValue::Int(KEYCODE_A),
+        ],
+    );
+    invoke(
+        "Landroid/view/KeyEvent$DispatcherState;",
+        "handleUpEvent",
+        "V",
+        vec!["Landroid/view/KeyEvent;"],
+        vec![state.clone(), up_ev.clone()],
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/view/KeyEvent;",
+            "isCanceled",
+            "Z",
+            vec![],
+            vec![up_ev.clone()]
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/view/KeyEvent;",
+            "isTracking",
+            "Z",
+            vec![],
+            vec![up_ev]
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    invoke(
+        "Landroid/view/KeyEvent$DispatcherState;",
+        "reset",
+        "V",
+        vec![],
+        vec![state],
+    );
+}
+
+// cite: frameworks-base ViewRootImpl.java#processKeyEvent, performFocusNavigation
+// cite: frameworks-base FocusFinder.java#findNextFocus
+// cite: frameworks-base View.java#requestFocus, hasFocus, findFocus, setNextFocusDownId
+// cite: frameworks-base ViewGroup.java#FOCUS_BLOCK_DESCENDANTS
+#[test]
+fn focus_navigation_honors_tab_shift_tab_next_focus_and_block_descendants() {
+    use crate::framework::android::view::key_event::{
+        KEYCODE_DPAD_DOWN, KEYCODE_TAB, META_SHIFT_ON,
+    };
+    let program = DexProgram::new(Vec::new());
+    let root = program.allocate_object("Landroid/widget/LinearLayout;".to_owned());
+    let btn1 = program.allocate_object("Landroid/widget/Button;".to_owned());
+    let btn2 = program.allocate_object("Landroid/widget/Button;".to_owned());
+    let blocked_group = program.allocate_object("Landroid/widget/FrameLayout;".to_owned());
+    let blocked_child = program.allocate_object("Landroid/widget/Button;".to_owned());
+    let btn3 = program.allocate_object("Landroid/widget/Button;".to_owned());
+
+    let invoke = |class: &str, name: &str, ret: &str, params: Vec<&str>, args: Vec<DexValue>| {
+        let shorty = format!(
+            "{}{}",
+            ret.chars().next().unwrap_or('V'),
+            params
+                .iter()
+                .map(|p| p.chars().next().unwrap_or('L'))
+                .collect::<String>()
+        );
+        let method = DexMethodId {
+            class_descriptor: class.to_owned(),
+            name: name.to_owned(),
+            proto: crate::dex::DexProto {
+                shorty,
+                return_type: ret.to_owned(),
+                parameters: params.into_iter().map(str::to_owned).collect(),
+            },
+        };
+        program.invoke_builtin_method(&method, Some(&test_invocation(args)))
+    };
+
+    for (v, id) in [
+        (&btn1, 101),
+        (&btn2, 102),
+        (&blocked_child, 103),
+        (&btn3, 104),
+    ] {
+        invoke(
+            "Landroid/view/View;",
+            "setId",
+            "V",
+            vec!["I"],
+            vec![v.clone(), DexValue::Int(id)],
+        );
+        invoke(
+            "Landroid/view/View;",
+            "setFocusable",
+            "V",
+            vec!["Z"],
+            vec![v.clone(), DexValue::Int(1)],
+        );
+    }
+    invoke(
+        "Landroid/view/ViewGroup;",
+        "setDescendantFocusability",
+        "V",
+        vec!["I"],
+        vec![blocked_group.clone(), DexValue::Int(0x60000)],
+    );
+    invoke(
+        "Landroid/view/View;",
+        "setNextFocusDownId",
+        "V",
+        vec!["I"],
+        vec![btn1.clone(), DexValue::Int(104)],
+    );
+
+    invoke(
+        "Landroid/view/ViewGroup;",
+        "addView",
+        "V",
+        vec!["Landroid/view/View;"],
+        vec![blocked_group.clone(), blocked_child],
+    );
+    for child in [&btn1, &btn2, &blocked_group, &btn3] {
+        invoke(
+            "Landroid/view/ViewGroup;",
+            "addView",
+            "V",
+            vec!["Landroid/view/View;"],
+            vec![root.clone(), child.clone()],
+        );
+    }
+
+    {
+        let mut ws = program.runtime.framework.window.borrow_mut();
+        ws.set_display_size(400, 800);
+        ws.add_or_update_window(crate::window_manager::WindowRegistration {
+            key: "main".to_owned(),
+            token_key: "token:main".to_owned(),
+            parent_token_key: None,
+            owner_activity_key: None,
+            kind: crate::framework::state::WindowKind::Activity,
+            layout_params: crate::framework::state::WindowLayoutParams::default(),
+            measured_size: Some((400, 800)),
+            root_view: Some(root.clone()),
+            root_view_key: None,
+            root_class_descriptor: None,
+            dialog_obj: None,
+            popup_obj: None,
+            popup_anchor: None,
+            toast_content: None,
+            cancel_on_touch_outside: false,
+            cancelable: false,
+        });
+    }
+
+    invoke(
+        "Landroid/view/View;",
+        "requestFocus",
+        "Z",
+        vec![],
+        vec![btn1.clone()],
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/view/View;",
+            "hasFocus",
+            "Z",
+            vec![],
+            vec![root.clone()]
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/view/View;",
+            "findFocus",
+            "Landroid/view/View;",
+            vec![],
+            vec![root.clone()]
+        ),
+        Some(DexExecutionResult::Value(btn1.clone()))
+    );
+
+    let _ = crate::input_dispatcher::dispatch_host_input(
+        &program,
+        &crate::input::HostInputEvent::KeyDown {
+            key_code: KEYCODE_TAB,
+            meta_state: 0,
+            repeat_count: 0,
+            characters: None,
+        },
+        0,
+    )
+    .expect("tab forward");
+    assert_eq!(
+        invoke(
+            "Landroid/view/View;",
+            "isFocused",
+            "Z",
+            vec![],
+            vec![btn2.clone()]
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+
+    let _ = crate::input_dispatcher::dispatch_host_input(
+        &program,
+        &crate::input::HostInputEvent::KeyDown {
+            key_code: KEYCODE_TAB,
+            meta_state: 0,
+            repeat_count: 0,
+            characters: None,
+        },
+        0,
+    )
+    .expect("tab skips blocked descendants");
+    assert_eq!(
+        invoke(
+            "Landroid/view/View;",
+            "isFocused",
+            "Z",
+            vec![],
+            vec![btn3.clone()]
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+
+    let _ = crate::input_dispatcher::dispatch_host_input(
+        &program,
+        &crate::input::HostInputEvent::KeyDown {
+            key_code: KEYCODE_TAB,
+            meta_state: META_SHIFT_ON,
+            repeat_count: 0,
+            characters: None,
+        },
+        0,
+    )
+    .expect("shift+tab backward");
+    assert_eq!(
+        invoke("Landroid/view/View;", "isFocused", "Z", vec![], vec![btn2]),
+        Some(DexExecutionResult::Int(1))
+    );
+
+    invoke(
+        "Landroid/view/View;",
+        "requestFocus",
+        "Z",
+        vec![],
+        vec![btn1],
+    );
+    let _ = crate::input_dispatcher::dispatch_host_input(
+        &program,
+        &crate::input::HostInputEvent::KeyDown {
+            key_code: KEYCODE_DPAD_DOWN,
+            meta_state: 0,
+            repeat_count: 0,
+            characters: None,
+        },
+        0,
+    )
+    .expect("dpad down uses nextFocusDownId");
+    assert_eq!(
+        invoke("Landroid/view/View;", "isFocused", "Z", vec![], vec![btn3]),
+        Some(DexExecutionResult::Int(1))
+    );
+
+    let _ = crate::input_dispatcher::dispatch_host_input(
+        &program,
+        &crate::input::HostInputEvent::WindowFocus { focused: false },
+        0,
+    )
+    .expect("window blur");
+    assert!(
+        !program
+            .runtime
+            .framework
+            .window
+            .borrow()
+            .top_focusable_window()
+            .unwrap()
+            .has_window_focus
+    );
+}
+
+// cite: frameworks-base ClipboardManager.java#setPrimaryClip, getPrimaryClip, hasPrimaryClip, clearPrimaryClip, getText
+// cite: frameworks-base ClipData.java#newPlainText, getItemCount, getItemAt, getDescription
+// cite: frameworks-base TextView.java#onTextContextMenuItem
+#[test]
+fn edit_text_shortcuts_and_clipboard_manager_round_trip() {
+    use crate::framework::android::view::key_event::{
+        KEYCODE_A, KEYCODE_C, KEYCODE_V, KEYCODE_X, META_CTRL_ON,
+    };
+    let program = DexProgram::new(Vec::new());
+    let invoke = |class: &str, name: &str, ret: &str, params: Vec<&str>, args: Vec<DexValue>| {
+        let shorty = format!(
+            "{}{}",
+            ret.chars().next().unwrap_or('V'),
+            params
+                .iter()
+                .map(|p| p.chars().next().unwrap_or('L'))
+                .collect::<String>()
+        );
+        let method = DexMethodId {
+            class_descriptor: class.to_owned(),
+            name: name.to_owned(),
+            proto: crate::dex::DexProto {
+                shorty,
+                return_type: ret.to_owned(),
+                parameters: params.into_iter().map(str::to_owned).collect(),
+            },
+        };
+        program.invoke_builtin_method(&method, Some(&test_invocation(args)))
+    };
+
+    let clipboard = DexValue::Reference(std::rc::Rc::from(
+        "Landroid/content/ClipboardManager;:clipboard",
+    ));
+    let Some(DexExecutionResult::Value(clip)) = invoke(
+        "Landroid/content/ClipData;",
+        "newPlainText",
+        "Landroid/content/ClipData;",
+        vec!["Ljava/lang/CharSequence;", "Ljava/lang/CharSequence;"],
+        vec![
+            DexValue::String(std::rc::Rc::from("label")),
+            DexValue::String(std::rc::Rc::from("hello world")),
+        ],
+    ) else {
+        panic!("expected ClipData");
+    };
+    invoke(
+        "Landroid/content/ClipboardManager;",
+        "setPrimaryClip",
+        "V",
+        vec!["Landroid/content/ClipData;"],
+        vec![clipboard.clone(), clip],
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/content/ClipboardManager;",
+            "hasPrimaryClip",
+            "Z",
+            vec![],
+            vec![clipboard.clone()]
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    let Some(DexExecutionResult::Value(got_clip)) = invoke(
+        "Landroid/content/ClipboardManager;",
+        "getPrimaryClip",
+        "Landroid/content/ClipData;",
+        vec![],
+        vec![clipboard.clone()],
+    ) else {
+        panic!("expected primary ClipData");
+    };
+    assert_eq!(
+        invoke(
+            "Landroid/content/ClipData;",
+            "getItemCount",
+            "I",
+            vec![],
+            vec![got_clip.clone()]
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    let Some(DexExecutionResult::Value(item)) = invoke(
+        "Landroid/content/ClipData;",
+        "getItemAt",
+        "Landroid/content/ClipData$Item;",
+        vec!["I"],
+        vec![got_clip, DexValue::Int(0)],
+    ) else {
+        panic!("expected ClipData.Item");
+    };
+    assert_eq!(
+        invoke(
+            "Landroid/content/ClipData$Item;",
+            "getText",
+            "Ljava/lang/CharSequence;",
+            vec![],
+            vec![item]
+        ),
+        Some(DexExecutionResult::Value(DexValue::String(
+            std::rc::Rc::from("hello world")
+        )))
+    );
+
+    let edit = program.allocate_object("Landroid/widget/EditText;".to_owned());
+    crate::input_dispatcher::write_view_text_string(&program, &edit, "abc");
+    invoke(
+        "Landroid/view/View;",
+        "requestFocus",
+        "Z",
+        vec![],
+        vec![edit.clone()],
+    );
+
+    for code in [KEYCODE_A, KEYCODE_C, KEYCODE_X] {
+        let _ = crate::input_dispatcher::dispatch_host_input(
+            &program,
+            &crate::input::HostInputEvent::KeyDown {
+                key_code: code,
+                meta_state: META_CTRL_ON,
+                repeat_count: 0,
+                characters: None,
+            },
+            0,
+        )
+        .expect("shortcut");
+    }
+    assert_eq!(
+        crate::input_dispatcher::read_view_text_string(&program, &edit),
+        ""
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/content/ClipboardManager;",
+            "getText",
+            "Ljava/lang/CharSequence;",
+            vec![],
+            vec![clipboard.clone()]
+        ),
+        Some(DexExecutionResult::Value(DexValue::String(
+            std::rc::Rc::from("abc")
+        )))
+    );
+
+    let _ = crate::input_dispatcher::dispatch_host_input(
+        &program,
+        &crate::input::HostInputEvent::KeyDown {
+            key_code: KEYCODE_V,
+            meta_state: META_CTRL_ON,
+            repeat_count: 0,
+            characters: None,
+        },
+        0,
+    )
+    .expect("paste");
+    assert_eq!(
+        crate::input_dispatcher::read_view_text_string(&program, &edit),
+        "abc"
+    );
+
+    invoke(
+        "Landroid/content/ClipboardManager;",
+        "clearPrimaryClip",
+        "V",
+        vec![],
+        vec![clipboard.clone()],
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/content/ClipboardManager;",
+            "hasPrimaryClip",
+            "Z",
+            vec![],
+            vec![clipboard]
+        ),
+        Some(DexExecutionResult::Int(0))
+    );
+}
+
+// cite: frameworks-base BaseInputConnection.java#commitText, setComposingText, finishComposingText, deleteSurroundingText, getTextBeforeCursor, getTextAfterCursor, setSelection, getSelectedText, beginBatchEdit, endBatchEdit, performContextMenuAction
+// cite: frameworks-base InputMethodManager.java#showSoftInput, hideSoftInputFromWindow, updateSelection, isActive, restartInput
+#[test]
+fn base_input_connection_and_input_method_manager_match_aosp() {
+    let program = DexProgram::new(Vec::new());
+    let invoke = |class: &str, name: &str, ret: &str, params: Vec<&str>, args: Vec<DexValue>| {
+        let shorty = format!(
+            "{}{}",
+            ret.chars().next().unwrap_or('V'),
+            params
+                .iter()
+                .map(|p| p.chars().next().unwrap_or('L'))
+                .collect::<String>()
+        );
+        let method = DexMethodId {
+            class_descriptor: class.to_owned(),
+            name: name.to_owned(),
+            proto: crate::dex::DexProto {
+                shorty,
+                return_type: ret.to_owned(),
+                parameters: params.into_iter().map(str::to_owned).collect(),
+            },
+        };
+        program.invoke_builtin_method(&method, Some(&test_invocation(args)))
+    };
+
+    let edit = program.allocate_object("Landroid/widget/EditText;".to_owned());
+    let ic = program.allocate_object("Landroid/view/inputmethod/BaseInputConnection;".to_owned());
+    invoke(
+        "Landroid/view/inputmethod/BaseInputConnection;",
+        "<init>",
+        "V",
+        vec!["Landroid/view/View;", "Z"],
+        vec![ic.clone(), edit.clone(), DexValue::Int(1)],
+    );
+
+    assert_eq!(
+        invoke(
+            "Landroid/view/inputmethod/BaseInputConnection;",
+            "beginBatchEdit",
+            "Z",
+            vec![],
+            vec![ic.clone()]
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    invoke(
+        "Landroid/view/inputmethod/BaseInputConnection;",
+        "commitText",
+        "Z",
+        vec!["Ljava/lang/CharSequence;", "I"],
+        vec![
+            ic.clone(),
+            DexValue::String(std::rc::Rc::from("hello ")),
+            DexValue::Int(1),
+        ],
+    );
+    invoke(
+        "Landroid/view/inputmethod/BaseInputConnection;",
+        "setComposingText",
+        "Z",
+        vec!["Ljava/lang/CharSequence;", "I"],
+        vec![
+            ic.clone(),
+            DexValue::String(std::rc::Rc::from("wro")),
+            DexValue::Int(1),
+        ],
+    );
+    invoke(
+        "Landroid/view/inputmethod/BaseInputConnection;",
+        "setComposingText",
+        "Z",
+        vec!["Ljava/lang/CharSequence;", "I"],
+        vec![
+            ic.clone(),
+            DexValue::String(std::rc::Rc::from("world!")),
+            DexValue::Int(1),
+        ],
+    );
+    invoke(
+        "Landroid/view/inputmethod/BaseInputConnection;",
+        "finishComposingText",
+        "Z",
+        vec![],
+        vec![ic.clone()],
+    );
+    invoke(
+        "Landroid/view/inputmethod/BaseInputConnection;",
+        "deleteSurroundingText",
+        "Z",
+        vec!["I", "I"],
+        vec![ic.clone(), DexValue::Int(1), DexValue::Int(0)],
+    );
+    assert_eq!(
+        crate::input_dispatcher::read_view_text_string(&program, &edit),
+        "hello world"
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/view/inputmethod/BaseInputConnection;",
+            "setSelection",
+            "Z",
+            vec!["I", "I"],
+            vec![ic.clone(), DexValue::Int(6), DexValue::Int(11)]
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/view/inputmethod/BaseInputConnection;",
+            "getSelectedText",
+            "Ljava/lang/CharSequence;",
+            vec!["I"],
+            vec![ic.clone(), DexValue::Int(0)]
+        ),
+        Some(DexExecutionResult::Value(DexValue::String(
+            std::rc::Rc::from("world")
+        )))
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/view/inputmethod/BaseInputConnection;",
+            "getTextBeforeCursor",
+            "Ljava/lang/CharSequence;",
+            vec!["I", "I"],
+            vec![ic.clone(), DexValue::Int(6), DexValue::Int(0)]
+        ),
+        Some(DexExecutionResult::Value(DexValue::String(
+            std::rc::Rc::from("hello ")
+        )))
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/view/inputmethod/BaseInputConnection;",
+            "endBatchEdit",
+            "Z",
+            vec![],
+            vec![ic]
+        ),
+        Some(DexExecutionResult::Int(0))
+    );
+
+    let imm = DexValue::Reference(std::rc::Rc::from(
+        "Landroid/view/inputmethod/InputMethodManager;:input_method",
+    ));
+    assert_eq!(
+        invoke(
+            "Landroid/view/inputmethod/InputMethodManager;",
+            "showSoftInput",
+            "Z",
+            vec!["Landroid/view/View;", "I"],
+            vec![imm.clone(), edit.clone(), DexValue::Int(0)]
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert!(
+        program
+            .runtime
+            .framework
+            .input
+            .borrow()
+            .ime
+            .soft_input_visible
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/view/inputmethod/InputMethodManager;",
+            "isActive",
+            "Z",
+            vec!["Landroid/view/View;"],
+            vec![imm.clone(), edit]
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/view/inputmethod/InputMethodManager;",
+            "hideSoftInputFromWindow",
+            "Z",
+            vec!["Landroid/os/IBinder;", "I"],
+            vec![imm, DexValue::Null, DexValue::Int(0)]
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert!(
+        !program
+            .runtime
+            .framework
+            .input
+            .borrow()
+            .ime
+            .soft_input_visible
+    );
+}

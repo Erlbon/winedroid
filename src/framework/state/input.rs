@@ -117,6 +117,70 @@ pub(crate) struct ScrollerData {
     pub(crate) friction: f32,
 }
 
+// cite: frameworks-base KeyEvent.java#KeyEvent
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct KeyEventData {
+    pub(crate) action: i32,
+    pub(crate) key_code: i32,
+    pub(crate) repeat_count: i32,
+    pub(crate) meta_state: i32,
+    pub(crate) device_id: i32,
+    pub(crate) scan_code: i32,
+    pub(crate) flags: i32,
+    pub(crate) source: i32,
+    pub(crate) down_time: i64,
+    pub(crate) event_time: i64,
+    pub(crate) characters: Option<String>,
+}
+
+// cite: frameworks-base KeyEvent.java#DispatcherState
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct KeyDispatcherStateData {
+    pub(crate) down_key_code: i32,
+    pub(crate) down_target: Option<DexValue>,
+    pub(crate) active_long_presses: Vec<i32>,
+}
+
+// cite: frameworks-base BaseInputConnection.java#BaseInputConnection
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct BaseInputConnectionData {
+    pub(crate) target_view: DexValue,
+    pub(crate) full_editor: bool,
+    pub(crate) batch_edit_nesting: i32,
+    pub(crate) composing_start: Option<usize>,
+    pub(crate) composing_end: Option<usize>,
+}
+
+// cite: frameworks-base InputMethodManager.java#InputMethodManager
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct ImeState {
+    pub(crate) soft_input_visible: bool,
+    pub(crate) served_view: Option<DexValue>,
+    pub(crate) active_connection: Option<DexValue>,
+    pub(crate) selection_start: i32,
+    pub(crate) selection_end: i32,
+    pub(crate) candidates_start: i32,
+    pub(crate) candidates_end: i32,
+}
+
+// cite: frameworks-base ClipData.java#ClipData
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ClipDataRecord {
+    pub(crate) label: String,
+    pub(crate) mime_types: Vec<String>,
+    pub(crate) items: Vec<String>,
+}
+
+// cite: frameworks-base ClipboardManager.java#ClipboardManager
+#[derive(Default)]
+pub(crate) struct ClipboardState {
+    pub(crate) primary_clip: Option<ClipDataRecord>,
+    pub(crate) clips: ObjectMap<ClipDataRecord>,
+    pub(crate) clip_items: ObjectMap<String>,
+    pub(crate) clip_descriptions: ObjectMap<(String, Vec<String>)>,
+    pub(crate) listeners: Vec<DexValue>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ActivePointer {
     pub(crate) pointer_id: i32,
@@ -141,6 +205,11 @@ pub(crate) struct InputState {
     pub(crate) scale_gesture_detectors: ObjectMap<ScaleGestureDetectorData>,
     pub(crate) scrollers: ObjectMap<ScrollerData>,
     pub(crate) view_scroll_offsets: ObjectMap<(i32, i32)>,
+    pub(crate) key_events: ObjectMap<KeyEventData>,
+    pub(crate) key_dispatcher_states: ObjectMap<KeyDispatcherStateData>,
+    pub(crate) input_connections: ObjectMap<BaseInputConnectionData>,
+    pub(crate) ime: ImeState,
+    pub(crate) clipboard: ClipboardState,
 }
 
 impl InputState {
@@ -161,6 +230,11 @@ impl InputState {
             scale_gesture_detectors: ObjectMap::default(),
             scrollers: ObjectMap::default(),
             view_scroll_offsets: ObjectMap::default(),
+            key_events: ObjectMap::default(),
+            key_dispatcher_states: ObjectMap::default(),
+            input_connections: ObjectMap::default(),
+            ime: ImeState::default(),
+            clipboard: ClipboardState::default(),
         }
     }
 

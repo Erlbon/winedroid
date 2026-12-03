@@ -2,11 +2,12 @@ use std::rc::Rc;
 
 use crate::dex_interpreter::{DexExecutionResult, DexValue};
 use crate::error::Result;
+use crate::framework::android::view::key_event::read_key_event_data;
 use crate::framework::helpers::map_identity_key;
 use crate::framework::state::{MotionEventData, MotionPointerSample};
 use crate::framework::{
     FrameworkCall, FrameworkClassSpec, FrameworkNewInstanceKind, MethodSpec, StaticFieldSpec,
-    StaticFieldValue, ACC_ABSTRACT, ACC_FINAL, ACC_INTERFACE, ACC_PUBLIC,
+    StaticFieldValue, ACC_ABSTRACT, ACC_FINAL, ACC_PUBLIC,
 };
 use crate::input_dispatcher::{
     allocate_motion_event, read_motion_event_data, update_motion_event_data, ACTION_CANCEL,
@@ -20,7 +21,6 @@ use crate::input_dispatcher::{
 };
 
 // cite: frameworks-base InputEvent.java#InputEvent
-// cite: frameworks-base KeyEvent.java#KeyEvent, Callback
 // cite: frameworks-base MotionEvent.java#MotionEvent
 // cite: frameworks-base KeyCharacterMap.java#KeyCharacterMap
 pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
@@ -44,43 +44,21 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
             MethodSpec {
                 name: "getSource",
                 proto: "()I",
-                handler: motion_event_source,
+                handler: input_event_source,
             },
             // cite: frameworks-base InputEvent.java#getDeviceId
             MethodSpec {
                 name: "getDeviceId",
                 proto: "()I",
-                handler: motion_event_device_id,
+                handler: input_event_device_id,
             },
             // cite: frameworks-base InputEvent.java#getEventTime
             MethodSpec {
                 name: "getEventTime",
                 proto: "()J",
-                handler: motion_event_event_time,
+                handler: input_event_event_time,
             },
         ],
-    },
-    FrameworkClassSpec {
-        descriptor: "Landroid/view/KeyEvent;",
-        superclass: Some("Landroid/view/InputEvent;"),
-        interfaces: &["Landroid/os/Parcelable;"],
-        modifiers: ACC_PUBLIC,
-        new_instance: None,
-        enum_constants: &[],
-        static_fields: &[],
-        instance_fields: &[],
-        methods: &[],
-    },
-    FrameworkClassSpec {
-        descriptor: "Landroid/view/KeyEvent$Callback;",
-        superclass: None,
-        interfaces: &[],
-        modifiers: ACC_PUBLIC | ACC_INTERFACE | ACC_ABSTRACT,
-        new_instance: None,
-        enum_constants: &[],
-        static_fields: &[],
-        instance_fields: &[],
-        methods: &[],
     },
     FrameworkClassSpec {
         descriptor: "Landroid/view/MotionEvent;",
@@ -554,6 +532,11 @@ fn input_event_is_from_source(call: &mut FrameworkCall<'_>) -> Result<Option<Dex
             (data.source & source_mask) == source_mask,
         ))));
     }
+    if let Some(data) = read_key_event_data(call.vm(), &args[0]) {
+        return Ok(Some(DexExecutionResult::Int(i32::from(
+            (data.source & source_mask) == source_mask,
+        ))));
+    }
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
@@ -561,6 +544,38 @@ fn input_event_is_from_source(call: &mut FrameworkCall<'_>) -> Result<Option<Dex
         .vm()
         .input_event_is_from_source(invocation)
         .map(DexExecutionResult::Int))
+}
+
+fn input_event_source(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(ev) = call.args().and_then(|a| a.first()) else {
+        return Ok(None);
+    };
+    if let Some(data) = read_key_event_data(call.vm(), ev) {
+        return Ok(Some(DexExecutionResult::Int(data.source)));
+    }
+    motion_event_source(call)
+}
+
+fn input_event_device_id(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(ev) = call.args().and_then(|a| a.first()) else {
+        return Ok(None);
+    };
+    if let Some(data) = read_key_event_data(call.vm(), ev) {
+        return Ok(Some(DexExecutionResult::Int(data.device_id)));
+    }
+    motion_event_device_id(call)
+}
+
+fn input_event_event_time(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(ev) = call.args().and_then(|a| a.first()) else {
+        return Ok(None);
+    };
+    if let Some(data) = read_key_event_data(call.vm(), ev) {
+        return Ok(Some(DexExecutionResult::Value(DexValue::Long(
+            data.event_time,
+        ))));
+    }
+    motion_event_event_time(call)
 }
 
 fn motion_event_action(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

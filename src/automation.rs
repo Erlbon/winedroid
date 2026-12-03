@@ -83,14 +83,59 @@ pub(crate) enum PointerKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum KeyName {
     Back,
+    Escape,
     Home,
     Menu,
     Enter,
+    NumpadEnter,
     Del,
+    ForwardDel,
     Tab,
     Space,
+    DpadUp,
+    DpadDown,
+    DpadLeft,
+    DpadRight,
+    DpadCenter,
+    MoveHome,
+    MoveEnd,
+    PageUp,
+    PageDown,
     VolumeUp,
     VolumeDown,
+    VolumeMute,
+    KeyCode(i32),
+}
+
+impl KeyName {
+    pub(crate) fn android_key_code(self) -> i32 {
+        use crate::framework::android::view::key_event::*;
+        match self {
+            Self::Back => KEYCODE_BACK,
+            Self::Escape => KEYCODE_ESCAPE,
+            Self::Home => KEYCODE_HOME,
+            Self::Menu => KEYCODE_MENU,
+            Self::Enter => KEYCODE_ENTER,
+            Self::NumpadEnter => KEYCODE_NUMPAD_ENTER,
+            Self::Del => KEYCODE_DEL,
+            Self::ForwardDel => KEYCODE_FORWARD_DEL,
+            Self::Tab => KEYCODE_TAB,
+            Self::Space => KEYCODE_SPACE,
+            Self::DpadUp => KEYCODE_DPAD_UP,
+            Self::DpadDown => KEYCODE_DPAD_DOWN,
+            Self::DpadLeft => KEYCODE_DPAD_LEFT,
+            Self::DpadRight => KEYCODE_DPAD_RIGHT,
+            Self::DpadCenter => KEYCODE_DPAD_CENTER,
+            Self::MoveHome => KEYCODE_MOVE_HOME,
+            Self::MoveEnd => KEYCODE_MOVE_END,
+            Self::PageUp => KEYCODE_PAGE_UP,
+            Self::PageDown => KEYCODE_PAGE_DOWN,
+            Self::VolumeUp => KEYCODE_VOLUME_UP,
+            Self::VolumeDown => KEYCODE_VOLUME_DOWN,
+            Self::VolumeMute => KEYCODE_VOLUME_MUTE,
+            Self::KeyCode(code) => code,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -436,16 +481,46 @@ fn parse_view_id(token: &str, line: usize) -> Result<i32> {
 }
 
 fn parse_key_name(token: &str, line: usize) -> Result<KeyName> {
-    match token {
+    use crate::framework::android::view::key_event::*;
+    match token.to_ascii_lowercase().as_str() {
         "back" => Ok(KeyName::Back),
+        "escape" | "esc" => Ok(KeyName::Escape),
         "home" => Ok(KeyName::Home),
         "menu" => Ok(KeyName::Menu),
         "enter" => Ok(KeyName::Enter),
-        "del" => Ok(KeyName::Del),
+        "numpad_enter" => Ok(KeyName::NumpadEnter),
+        "del" | "backspace" => Ok(KeyName::Del),
+        "forward_del" | "delete" => Ok(KeyName::ForwardDel),
         "tab" => Ok(KeyName::Tab),
         "space" => Ok(KeyName::Space),
-        "volup" => Ok(KeyName::VolumeUp),
-        "voldown" => Ok(KeyName::VolumeDown),
+        "up" | "dpad_up" => Ok(KeyName::DpadUp),
+        "down" | "dpad_down" => Ok(KeyName::DpadDown),
+        "left" | "dpad_left" => Ok(KeyName::DpadLeft),
+        "right" | "dpad_right" => Ok(KeyName::DpadRight),
+        "center" | "dpad_center" => Ok(KeyName::DpadCenter),
+        "move_home" => Ok(KeyName::MoveHome),
+        "move_end" | "end" => Ok(KeyName::MoveEnd),
+        "page_up" | "pgup" => Ok(KeyName::PageUp),
+        "page_down" | "pgdn" => Ok(KeyName::PageDown),
+        "volup" | "volume_up" => Ok(KeyName::VolumeUp),
+        "voldown" | "volume_down" => Ok(KeyName::VolumeDown),
+        "volmute" | "volume_mute" | "mute" => Ok(KeyName::VolumeMute),
+        s if s.len() == 1 && s.as_bytes()[0].is_ascii_lowercase() => Ok(KeyName::KeyCode(
+            KEYCODE_A + i32::from(s.as_bytes()[0] - b'a'),
+        )),
+        s if s.len() == 1 && s.as_bytes()[0].is_ascii_digit() => Ok(KeyName::KeyCode(
+            KEYCODE_0 + i32::from(s.as_bytes()[0] - b'0'),
+        )),
+        s if s.starts_with('f') => {
+            if let Ok(n) = s[1..].parse::<i32>() {
+                if (1..=12).contains(&n) {
+                    return Ok(KeyName::KeyCode(KEYCODE_F1 + (n - 1)));
+                }
+            }
+            Err(WinedroidError::new(format!(
+                "automation line {line}: unknown key `{token}`"
+            )))
+        }
         other => Err(WinedroidError::new(format!(
             "automation line {line}: unknown key `{other}`"
         ))),

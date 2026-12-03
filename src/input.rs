@@ -90,6 +90,22 @@ pub enum HostInputEvent {
         delta_y: f32,
         modifiers: i32,
     },
+    KeyDown {
+        key_code: i32,
+        meta_state: i32,
+        repeat_count: i32,
+        characters: Option<String>,
+    },
+    KeyUp {
+        key_code: i32,
+        meta_state: i32,
+    },
+    TextInput {
+        text: String,
+    },
+    WindowFocus {
+        focused: bool,
+    },
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

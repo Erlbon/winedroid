@@ -18,11 +18,20 @@ enum EnterBehavior {
 
 impl dyn FrameworkVm + '_ {
     pub(crate) fn focused_view(&self) -> Option<DexValue> {
+        if let Some(view) = self
+            .framework()
+            .window
+            .borrow()
+            .top_focusable_window()
+            .and_then(|w| w.focused_view.clone())
+        {
+            return Some(view);
+        }
         self.framework().view.borrow().focused_view.clone()
     }
 
     pub(crate) fn set_focused_view(&self, view: Option<DexValue>) -> bool {
-        let previous = self.framework().view.borrow().focused_view.clone();
+        let previous = self.focused_view();
         let unchanged = match (&previous, &view) {
             (Some(old), Some(new)) => map_identity_key(old) == map_identity_key(new),
             (None, None) => true,
@@ -58,6 +67,14 @@ impl dyn FrameworkVm + '_ {
             }
         }
 
+        if let Some(window) = self
+            .framework()
+            .window
+            .borrow_mut()
+            .top_focusable_window_mut()
+        {
+            window.focused_view = view.clone();
+        }
         self.framework().view.borrow_mut().focused_view = view;
         true
     }
@@ -316,11 +333,25 @@ impl dyn FrameworkVm + '_ {
     }
 
     fn allocate_key_event(&self, action: i32, key_code: i32) -> Result<DexValue> {
-        let event = self.allocate_object("Landroid/view/KeyEvent;".to_owned());
-        self.write_stored_instance_field(&event, &key_event_action_field(), DexValue::Int(action));
-        self.write_stored_instance_field(&event, &key_event_code_field(), DexValue::Int(key_code));
-
-        Ok(event)
+        let now = self.main_thread_uptime_millis();
+        Ok(
+            crate::framework::android::view::key_event::allocate_key_event(
+                self,
+                crate::framework::state::KeyEventData {
+                    action,
+                    key_code,
+                    repeat_count: 0,
+                    meta_state: 0,
+                    device_id: -1,
+                    scan_code: 0,
+                    flags: 0,
+                    source: crate::framework::android::view::key_event::SOURCE_KEYBOARD,
+                    down_time: now,
+                    event_time: now,
+                    characters: None,
+                },
+            ),
+        )
     }
 
     // cite: frameworks-base InputConnectionWrapper.java#InputConnectionWrapper, setTarget
@@ -733,7 +764,12 @@ impl dyn FrameworkVm + '_ {
         Ok(1)
     }
 
-    fn dispatch_editor_action(&self, view: &DexValue, action_id: i32, depth: usize) -> Result<i32> {
+    pub(crate) fn dispatch_editor_action(
+        &self,
+        view: &DexValue,
+        action_id: i32,
+        depth: usize,
+    ) -> Result<i32> {
         let listener = self
             .read_stored_instance_field(view, &text_view_editor_action_listener_field())
             .unwrap_or(DexValue::Null);
@@ -811,22 +847,6 @@ fn input_connection_wrapper_mutable_field() -> DexFieldId {
         class_descriptor: "Landroid/view/inputmethod/InputConnectionWrapper;".to_owned(),
         type_descriptor: "Z".to_owned(),
         name: "mMutable".to_owned(),
-    }
-}
-
-fn key_event_action_field() -> DexFieldId {
-    DexFieldId {
-        class_descriptor: "Landroid/view/KeyEvent;".to_owned(),
-        type_descriptor: "I".to_owned(),
-        name: "action".to_owned(),
-    }
-}
-
-fn key_event_code_field() -> DexFieldId {
-    DexFieldId {
-        class_descriptor: "Landroid/view/KeyEvent;".to_owned(),
-        type_descriptor: "I".to_owned(),
-        name: "keyCode".to_owned(),
     }
 }
 

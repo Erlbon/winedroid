@@ -2050,6 +2050,12 @@ impl AutomationHost for SessionAutomationHost<'_> {
     fn key_input(&self, characters: &str, key: InputKey) -> Result<()> {
         session_key_input(self.0, characters, key)
     }
+    fn dispatch_host_input(
+        &self,
+        event: crate::input::HostInputEvent,
+    ) -> Result<crate::input::InputDispatchOutcome> {
+        session_dispatch_host_input(self.0, event)
+    }
     fn screenshot(&self, path: &Path) -> Result<()> {
         screenshot_active_surface(path)
     }

@@ -2,8 +2,8 @@ use crate::dex::DexFieldId;
 use crate::dex_interpreter::{DexExecutionResult, DexValue};
 use crate::error::Result;
 use crate::framework::{
-    FrameworkCall, FrameworkClassSpec, FrameworkNewInstanceKind, MethodSpec, ACC_ABSTRACT,
-    ACC_INTERFACE, ACC_PUBLIC,
+    FrameworkCall, FrameworkClassSpec, FrameworkNewInstanceKind, MethodSpec, StaticFieldSpec,
+    StaticFieldValue, ACC_ABSTRACT, ACC_INTERFACE, ACC_PUBLIC,
 };
 
 // cite: frameworks-base ViewGroup.java#ViewGroup, LayoutParams, MarginLayoutParams, OnHierarchyChangeListener
@@ -15,7 +15,24 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         modifiers: ACC_PUBLIC | ACC_ABSTRACT,
         new_instance: Some(FrameworkNewInstanceKind::Abstract),
         enum_constants: &[],
-        static_fields: &[],
+        static_fields: &[
+            // cite: frameworks-base ViewGroup.java#FOCUS_BEFORE_DESCENDANTS, FOCUS_AFTER_DESCENDANTS, FOCUS_BLOCK_DESCENDANTS
+            StaticFieldSpec {
+                name: "FOCUS_BEFORE_DESCENDANTS",
+                type_descriptor: "I",
+                value: StaticFieldValue::Int(0x20000),
+            },
+            StaticFieldSpec {
+                name: "FOCUS_AFTER_DESCENDANTS",
+                type_descriptor: "I",
+                value: StaticFieldValue::Int(0x40000),
+            },
+            StaticFieldSpec {
+                name: "FOCUS_BLOCK_DESCENDANTS",
+                type_descriptor: "I",
+                value: StaticFieldValue::Int(0x60000),
+            },
+        ],
         instance_fields: &[],
         methods: &[
             // cite: frameworks-base ViewGroup.java#ViewGroup
@@ -448,23 +465,61 @@ fn check_layout_params(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecuti
 }
 
 fn request_focus(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    let Some(invocation) = call.invocation() else {
+    let Some(args) = call.args() else {
         return Ok(None);
     };
-    Ok(call
-        .vm()
-        .request_view_focus(invocation)
-        .map(DexExecutionResult::Int))
+    let Some(view) = args.first() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(view) {
+        return Ok(None);
+    }
+    let direction = match args.get(1) {
+        Some(DexValue::Int(dir)) => *dir,
+        _ => crate::input_dispatcher::FOCUS_DOWN,
+    };
+    let _ = crate::input_dispatcher::set_focused_view_with_callbacks(
+        call.vm(),
+        Some(view.clone()),
+        direction,
+        call.depth(),
+    )?;
+    Ok(Some(DexExecutionResult::Int(1)))
 }
 
 fn clear_focus(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    let Some(invocation) = call.invocation() else {
+    let Some(args) = call.args() else {
         return Ok(None);
     };
-    Ok(call
-        .vm()
-        .clear_view_focus(invocation)
-        .map(|()| DexExecutionResult::Void))
+    let Some(view) = args.first() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(view) {
+        return Ok(None);
+    }
+    let is_focused = call.vm().focused_view().is_some_and(|focused| {
+        crate::framework::helpers::map_identity_key(&focused)
+            == crate::framework::helpers::map_identity_key(view)
+    });
+    if is_focused {
+        let _ = crate::input_dispatcher::set_focused_view_with_callbacks(
+            call.vm(),
+            None,
+            crate::input_dispatcher::FOCUS_DOWN,
+            call.depth(),
+        )?;
+    } else {
+        call.vm().write_stored_instance_field(
+            view,
+            &DexFieldId {
+                class_descriptor: "Landroid/view/View;".to_owned(),
+                type_descriptor: "Z".to_owned(),
+                name: "focused".to_owned(),
+            },
+            DexValue::Int(0),
+        );
+    }
+    Ok(Some(DexExecutionResult::Void))
 }
 
 fn should_delay_child_pressed_state(
