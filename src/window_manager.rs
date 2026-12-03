@@ -11,6 +11,11 @@ use crate::framework::state::{
 };
 use crate::framework::vm::FrameworkVm;
 
+// cite: frameworks-base OnBackInvokedDispatcher.java#PRIORITY_OVERLAY, PRIORITY_DEFAULT, PRIORITY_SYSTEM
+pub(crate) const BACK_PRIORITY_OVERLAY: i32 = 1_000_000;
+pub(crate) const BACK_PRIORITY_DEFAULT: i32 = 0;
+pub(crate) const BACK_PRIORITY_SYSTEM: i32 = -1;
+
 // cite: frameworks-base ViewGroup.java#LayoutParams
 pub(crate) const LAYOUT_PARAMS_MATCH_PARENT: i32 = -1;
 pub(crate) const LAYOUT_PARAMS_WRAP_CONTENT: i32 = -2;
@@ -557,6 +562,94 @@ impl WindowManagerState {
             .find(|w| w.visible && (w.layout_params.flags & FLAG_NOT_FOCUSABLE) == 0)
     }
 
+    pub(crate) fn window_key_for_activity(&self, activity_key: &str) -> Option<String> {
+        self.windows
+            .iter()
+            .rev()
+            .find(|w| {
+                w.kind == WindowKind::Activity
+                    && w.owner_activity_key.as_deref() == Some(activity_key)
+            })
+            .map(|w| w.key.clone())
+    }
+
+    pub(crate) fn window_key_for_dialog(&self, dialog_key: &str) -> Option<String> {
+        self.windows
+            .iter()
+            .rev()
+            .find(|w| {
+                w.dialog_obj
+                    .as_ref()
+                    .is_some_and(|d| map_identity_key(d) == dialog_key)
+            })
+            .map(|w| w.key.clone())
+    }
+
+    pub(crate) fn window_key_for_view(&self, view_key: &str) -> Option<String> {
+        self.windows
+            .iter()
+            .rev()
+            .find(|w| {
+                w.root_view_key.as_deref() == Some(view_key)
+                    || w.root_view
+                        .as_ref()
+                        .is_some_and(|r| map_identity_key(r) == view_key)
+            })
+            .map(|w| w.key.clone())
+    }
+
+    // cite: frameworks-base WindowOnBackInvokedDispatcher.java#registerOnBackInvokedCallback, registerOnBackInvokedCallbackUnchecked
+    pub(crate) fn register_back_callback(
+        &mut self,
+        window_key: &str,
+        priority: i32,
+        callback: DexValue,
+    ) -> bool {
+        let Some(window) = self.windows.iter_mut().find(|w| w.key == window_key) else {
+            return false;
+        };
+        let cb_key = map_identity_key(&callback);
+        window
+            .back_dispatcher
+            .entries
+            .retain(|entry| map_identity_key(&entry.callback) != cb_key);
+        window
+            .back_dispatcher
+            .entries
+            .push(crate::framework::state::WindowBackEntry { priority, callback });
+        true
+    }
+
+    // cite: frameworks-base WindowOnBackInvokedDispatcher.java#unregisterOnBackInvokedCallback
+    pub(crate) fn unregister_back_callback(
+        &mut self,
+        window_key: &str,
+        callback: &DexValue,
+    ) -> bool {
+        let Some(window) = self.windows.iter_mut().find(|w| w.key == window_key) else {
+            return false;
+        };
+        let cb_key = map_identity_key(callback);
+        let before = window.back_dispatcher.entries.len();
+        window
+            .back_dispatcher
+            .entries
+            .retain(|entry| map_identity_key(&entry.callback) != cb_key);
+        window.back_dispatcher.entries.len() != before
+    }
+
+    // cite: frameworks-base WindowOnBackInvokedDispatcher.java#getTopCallback
+    pub(crate) fn top_back_callback_for_window(&self, window_key: &str) -> Option<DexValue> {
+        let window = self.windows.iter().find(|w| w.key == window_key)?;
+        top_callback_in_entries(&window.back_dispatcher.entries)
+    }
+
+    // cite: frameworks-base WindowOnBackInvokedDispatcher.java#getTopCallback
+    pub(crate) fn top_back_callback_for_top_window(&self) -> Option<DexValue> {
+        let window = self.top_focusable_window()?;
+        top_callback_in_entries(&window.back_dispatcher.entries)
+    }
+
     // cite: frameworks-base WindowManager.java#FLAG_NOT_TOUCHABLE, FLAG_NOT_TOUCH_MODAL, FLAG_WATCH_OUTSIDE_TOUCH, FLAG_NOT_FOCUSABLE
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn hit_test_point(&self, px: i32, py: i32) -> WindowHitResult {
@@ -665,6 +758,21 @@ impl WindowManagerState {
             window.has_window_focus = Some(window.id) == top_id;
         }
     }
+}
+
+// cite: frameworks-base WindowOnBackInvokedDispatcher.java#getTopCallback
+pub(crate) fn top_callback_in_entries(
+    entries: &[crate::framework::state::WindowBackEntry],
+) -> Option<DexValue> {
+    let mut best_priority = i32::MIN;
+    let mut best: Option<&DexValue> = None;
+    for entry in entries {
+        if entry.priority >= best_priority {
+            best_priority = entry.priority;
+            best = Some(&entry.callback);
+        }
+    }
+    best.cloned()
 }
 
 fn lp_int_field(name: &str) -> DexFieldId {

@@ -431,6 +431,12 @@ impl DesktopApp {
         let Some(host) = self.window_host() else {
             return;
         };
+        if event.state.is_pressed() && is_back_shortcut(self.modifiers, event) {
+            if let Err(error) = session_dispatch_host_input(&host, HostInputEvent::Back) {
+                self.set_error(error);
+            }
+            return;
+        }
         let meta_state = desktop_meta_state(self.modifiers);
         let key_code = desktop_android_key_code(event);
         if event.state.is_pressed() {
@@ -450,7 +456,16 @@ impl DesktopApp {
                     },
                 ) {
                     Ok(outcome) if outcome.handled != 0 => return,
-                    Ok(_) => {}
+                    Ok(_) => {
+                        if key_code == crate::framework::android::view::key_event::KEYCODE_ESCAPE {
+                            if let Err(error) =
+                                session_dispatch_host_input(&host, HostInputEvent::Back)
+                            {
+                                self.set_error(error);
+                            }
+                            return;
+                        }
+                    }
                     Err(error) => {
                         self.set_error(error);
                         return;
@@ -594,6 +609,17 @@ impl ApplicationHandler for DesktopApp {
                 ElementState::Pressed => self.pointer_pressed(),
                 ElementState::Released => self.pointer_released(),
             },
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Back,
+                ..
+            } if self.interactive_input => {
+                if let Some(host) = self.window_host() {
+                    if let Err(error) = session_dispatch_host_input(&host, HostInputEvent::Back) {
+                        self.set_error(error);
+                    }
+                }
+            }
             WindowEvent::MouseWheel { delta, .. } if self.interactive_input => {
                 let (hscroll, vscroll, delta_y) = match delta {
                     MouseScrollDelta::LineDelta(x, y) => (x, y, (y * -48.0).round() as i32),
@@ -887,6 +913,16 @@ fn frame_interval_nanos_for_refresh_rate(refresh_rate_millihertz: Option<u32>) -
 
 fn is_screenshot_shortcut(modifiers: ModifiersState, event: &KeyEvent) -> bool {
     is_screenshot_shortcut_parts(modifiers, event.physical_key, &event.logical_key)
+}
+
+fn is_back_shortcut(modifiers: ModifiersState, event: &KeyEvent) -> bool {
+    if modifiers.super_key() && event.physical_key == PhysicalKey::Code(KeyCode::BracketLeft) {
+        return true;
+    }
+    matches!(
+        &event.logical_key,
+        Key::Named(NamedKey::GoBack | NamedKey::BrowserBack)
+    )
 }
 
 fn is_screenshot_shortcut_parts(

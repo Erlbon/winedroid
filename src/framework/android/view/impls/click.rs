@@ -787,6 +787,8 @@ impl dyn FrameworkVm + '_ {
         }
     }
 
+    // cite: androidx AppCompatActivity.java#onSupportNavigateUp
+    // cite: frameworks-base Activity.java#onNavigateUp, onOptionsItemSelected
     pub(crate) fn perform_action_bar_navigation(&self, depth: usize) -> Result<i32> {
         const ANDROID_R_ID_HOME: i32 = 0x0102_002c;
 
@@ -798,7 +800,41 @@ impl dyn FrameworkVm + '_ {
             return self.dispatch_view_click_listener(listener, nav_view, depth);
         }
 
-        self.dispatch_options_item_selected(ANDROID_R_ID_HOME, depth)
+        if self.dispatch_options_item_selected(ANDROID_R_ID_HOME, depth)? != 0 {
+            return Ok(1);
+        }
+
+        if let Some(activity) = self.active_activity_receiver() {
+            if let Some(desc) = value_class_descriptor(&activity).map(str::to_owned) {
+                for method_name in ["onSupportNavigateUp", "onNavigateUp"] {
+                    let method = DexMethodId {
+                        class_descriptor: desc.clone(),
+                        name: method_name.to_owned(),
+                        proto: crate::dex::DexProto {
+                            shorty: "Z".to_owned(),
+                            return_type: "Z".to_owned(),
+                            parameters: Vec::new(),
+                        },
+                    };
+                    if let Some(resolved) =
+                        self.resolve_exact_method_in_class_hierarchy(&desc, &method)?
+                    {
+                        if let DexExecutionResult::Int(v) = self.execute_method(
+                            None,
+                            &resolved,
+                            Some(&[activity.clone()]),
+                            depth + 1,
+                        )? {
+                            if v != 0 {
+                                return Ok(1);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        crate::input_dispatcher::default_activity_on_back_pressed(self, depth)
     }
 
     pub(crate) fn dispatch_options_item_selected(&self, item_id: i32, depth: usize) -> Result<i32> {
@@ -829,7 +865,8 @@ impl dyn FrameworkVm + '_ {
         )));
         let result = self.execute_method(None, &resolved, Some(&[activity, item]), depth + 1)?;
         match result {
-            DexExecutionResult::Void | DexExecutionResult::Int(_) => Ok(1),
+            DexExecutionResult::Int(value) => Ok(i32::from(value != 0)),
+            DexExecutionResult::Void => Ok(1),
             DexExecutionResult::Value(_) | DexExecutionResult::Throw(_) => Err(
                 WinedroidError::new("Activity.onOptionsItemSelected did not complete normally"),
             ),

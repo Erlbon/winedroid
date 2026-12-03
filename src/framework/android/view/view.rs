@@ -1577,6 +1577,27 @@ fn find_on_back_invoked_dispatcher(
     if args.len() != 1 || !call.value_is_object_like(&args[0]) {
         return Ok(None);
     }
+    let mut cur_key = map_identity_key(&args[0]);
+    let window_key = {
+        let ws = call.vm().framework().window.borrow();
+        let view_parents = &call.vm().framework().view.borrow().view_parents;
+        let mut found = ws.window_key_for_view(&cur_key);
+        let mut hops = 0;
+        while found.is_none() && hops < 64 {
+            let Some(parent) = view_parents.get(&cur_key) else {
+                break;
+            };
+            cur_key = map_identity_key(parent);
+            found = ws.window_key_for_view(&cur_key);
+            hops += 1;
+        }
+        found
+    };
+    if let Some(window_key) = window_key {
+        return Ok(Some(DexExecutionResult::Value(
+            crate::framework::android::window::window_back_dispatcher_ref(&window_key),
+        )));
+    }
     Ok(Some(DexExecutionResult::Value(DexValue::Reference(
         Rc::from("Landroid/window/OnBackInvokedDispatcher;.bootstrap"),
     ))))

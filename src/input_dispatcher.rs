@@ -2,11 +2,11 @@ use crate::dex::{DexFieldId, DexMethodId, DexProto};
 use crate::dex_interpreter::{DexExecutionResult, DexInvocation, DexInvokeKind, DexValue};
 use crate::error::{Result, WinedroidError};
 use crate::framework::android::view::key_event::{
-    allocate_key_event, KEYCODE_A, KEYCODE_C, KEYCODE_DEL, KEYCODE_DPAD_CENTER, KEYCODE_DPAD_DOWN,
-    KEYCODE_DPAD_LEFT, KEYCODE_DPAD_RIGHT, KEYCODE_DPAD_UP, KEYCODE_ENTER, KEYCODE_FORWARD_DEL,
-    KEYCODE_MOVE_END, KEYCODE_MOVE_HOME, KEYCODE_NUMPAD_ENTER, KEYCODE_TAB, KEYCODE_V, KEYCODE_X,
-    KEY_ACTION_DOWN, KEY_ACTION_UP, META_ALT_MASK, META_CTRL_MASK, META_META_MASK, META_SHIFT_MASK,
-    SOURCE_KEYBOARD,
+    allocate_key_event, KEYCODE_A, KEYCODE_BACK, KEYCODE_C, KEYCODE_DEL, KEYCODE_DPAD_CENTER,
+    KEYCODE_DPAD_DOWN, KEYCODE_DPAD_LEFT, KEYCODE_DPAD_RIGHT, KEYCODE_DPAD_UP, KEYCODE_ENTER,
+    KEYCODE_FORWARD_DEL, KEYCODE_MOVE_END, KEYCODE_MOVE_HOME, KEYCODE_NUMPAD_ENTER, KEYCODE_TAB,
+    KEYCODE_V, KEYCODE_X, KEY_ACTION_DOWN, KEY_ACTION_UP, META_ALT_MASK, META_CTRL_MASK,
+    META_META_MASK, META_SHIFT_MASK, SOURCE_KEYBOARD,
 };
 use crate::framework::helpers::{
     dex_value_is_object_like, map_identity_key, value_class_descriptor,
@@ -331,6 +331,7 @@ pub(crate) fn dispatch_host_input(
             meta_state,
         } => dispatch_host_key_event(vm, KEY_ACTION_UP, *key_code, *meta_state, 0, None, depth),
         HostInputEvent::TextInput { text } => dispatch_host_text_input(vm, text, depth),
+        HostInputEvent::Back => dispatch_back_action(vm, depth),
         HostInputEvent::WindowFocus { focused } => {
             dispatch_window_focus_changed(vm, *focused, depth)
         }
@@ -2055,6 +2056,9 @@ fn dispatch_host_key_event(
     }
 
     if action == KEY_ACTION_DOWN {
+        if key_code == KEYCODE_BACK {
+            return dispatch_back_action(vm, depth);
+        }
         if key_code == KEYCODE_DPAD_CENTER {
             if let Some(view) = focused.as_ref() {
                 let invocation = DexInvocation {
@@ -2753,4 +2757,260 @@ pub(crate) fn focus_search(
             _ => focusables.first().cloned(),
         },
     }
+}
+
+// cite: frameworks-base WindowOnBackInvokedDispatcher.java#getTopCallback, onBackInvoked
+// cite: frameworks-base Activity.java#onBackPressed
+// cite: frameworks-base Dialog.java#onBackPressed
+// cite: frameworks-base PopupWindow.java#dispatchKeyEvent, dismiss
+pub(crate) fn dispatch_back_action(
+    vm: &dyn FrameworkVm,
+    depth: usize,
+) -> Result<InputDispatchOutcome> {
+    let cursor = vm.framework().input.borrow().active_cursor;
+
+    let top_callback = vm
+        .framework()
+        .window
+        .borrow()
+        .top_back_callback_for_top_window()
+        .or_else(|| {
+            let view = vm.framework().view.borrow();
+            let list = view
+                .back_invoked_callbacks
+                .get("Landroid/window/OnBackInvokedDispatcher;.bootstrap")?;
+            let mut best_priority = i32::MIN;
+            let mut best = None;
+            for (prio, cb) in list {
+                if *prio >= best_priority {
+                    best_priority = *prio;
+                    best = Some(cb.clone());
+                }
+            }
+            best
+        });
+
+    if let Some(callback) = top_callback {
+        if dex_value_is_object_like(&callback) {
+            if let Some(desc) = value_class_descriptor(&callback) {
+                let method = DexMethodId {
+                    class_descriptor: desc.to_owned(),
+                    name: "onBackInvoked".to_owned(),
+                    proto: DexProto {
+                        shorty: "V".to_owned(),
+                        return_type: "V".to_owned(),
+                        parameters: Vec::new(),
+                    },
+                };
+                if let Some(resolved) = vm.resolve_exact_method_in_class_hierarchy(desc, &method)? {
+                    let _ = vm.execute_method(None, &resolved, Some(&[callback]), depth + 1)?;
+                    vm.framework().view.borrow_mut().request_draw_traversal();
+                    return Ok(InputDispatchOutcome { handled: 1, cursor });
+                }
+            }
+        }
+    }
+
+    let top_window = vm
+        .framework()
+        .window
+        .borrow()
+        .top_focusable_window()
+        .map(|w| {
+            (
+                w.key.clone(),
+                w.kind,
+                w.dialog_obj.clone(),
+                w.popup_obj.clone(),
+                w.cancelable,
+            )
+        });
+
+    if let Some((window_key, kind, dialog_obj, popup_obj, cancelable)) = top_window {
+        match kind {
+            WindowKind::Popup => {
+                if let Some(popup) = popup_obj {
+                    let invocation = DexInvocation {
+                        kind: DexInvokeKind::Virtual,
+                        range: false,
+                        method_index: 0,
+                        argument_registers: Default::default(),
+                        arguments: smallvec::smallvec![popup],
+                    };
+                    let _ = vm.dismiss_popup_window(&invocation);
+                } else {
+                    vm.framework()
+                        .window
+                        .borrow_mut()
+                        .remove_window(&window_key);
+                    vm.framework()
+                        .app
+                        .borrow_mut()
+                        .active_menu_overlays
+                        .retain(|overlay| overlay.popup_key != window_key);
+                }
+                vm.framework().view.borrow_mut().request_draw_traversal();
+                return Ok(InputDispatchOutcome { handled: 1, cursor });
+            }
+            WindowKind::Dialog => {
+                if let Some(dialog) = dialog_obj {
+                    if let Some(desc) = value_class_descriptor(&dialog) {
+                        let method = DexMethodId {
+                            class_descriptor: desc.to_owned(),
+                            name: "onBackPressed".to_owned(),
+                            proto: DexProto {
+                                shorty: "V".to_owned(),
+                                return_type: "V".to_owned(),
+                                parameters: Vec::new(),
+                            },
+                        };
+                        if let Some(resolved) =
+                            vm.resolve_exact_method_in_class_hierarchy(desc, &method)?
+                        {
+                            let _ =
+                                vm.execute_method(None, &resolved, Some(&[dialog]), depth + 1)?;
+                            vm.framework().view.borrow_mut().request_draw_traversal();
+                            return Ok(InputDispatchOutcome { handled: 1, cursor });
+                        }
+                    }
+                    if cancelable {
+                        let invocation = DexInvocation {
+                            kind: DexInvokeKind::Virtual,
+                            range: false,
+                            method_index: 0,
+                            argument_registers: Default::default(),
+                            arguments: smallvec::smallvec![dialog],
+                        };
+                        let _ = vm.dialog_cancel_runtime_view(&invocation, depth + 1)?;
+                    }
+                    return Ok(InputDispatchOutcome { handled: 1, cursor });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    {
+        let mut app = vm.framework().app.borrow_mut();
+        if app.action_bar_overflow_open {
+            app.action_bar_overflow_open = false;
+            vm.framework().view.borrow_mut().request_draw_traversal();
+            return Ok(InputDispatchOutcome { handled: 1, cursor });
+        }
+        if !app.active_menu_overlays.is_empty() {
+            app.active_menu_overlays.pop();
+            vm.framework().view.borrow_mut().request_draw_traversal();
+            return Ok(InputDispatchOutcome { handled: 1, cursor });
+        }
+        if !app.active_dialog_overlays.is_empty() {
+            app.active_dialog_overlays.pop();
+            vm.framework().view.borrow_mut().request_draw_traversal();
+            return Ok(InputDispatchOutcome { handled: 1, cursor });
+        }
+    }
+
+    if let Some(activity) = vm.active_activity_receiver() {
+        if let Some(desc) = value_class_descriptor(&activity) {
+            let now = vm.main_thread_uptime_millis();
+            let down_ev = allocate_key_event(
+                vm,
+                KeyEventData {
+                    action: KEY_ACTION_DOWN,
+                    key_code: KEYCODE_BACK,
+                    repeat_count: 0,
+                    meta_state: 0,
+                    device_id: -1,
+                    scan_code: 0,
+                    flags: 0,
+                    source: SOURCE_KEYBOARD,
+                    down_time: now,
+                    event_time: now,
+                    characters: None,
+                },
+            );
+            if execute_guest_key_code_bool_method(
+                vm,
+                &activity,
+                desc,
+                "onKeyDown",
+                KEYCODE_BACK,
+                &down_ev,
+                depth,
+            )? == Some(1)
+            {
+                return Ok(InputDispatchOutcome { handled: 1, cursor });
+            }
+            let up_ev = allocate_key_event(
+                vm,
+                KeyEventData {
+                    action: KEY_ACTION_UP,
+                    key_code: KEYCODE_BACK,
+                    repeat_count: 0,
+                    meta_state: 0,
+                    device_id: -1,
+                    scan_code: 0,
+                    flags: 0,
+                    source: SOURCE_KEYBOARD,
+                    down_time: now,
+                    event_time: now,
+                    characters: None,
+                },
+            );
+            if execute_guest_key_code_bool_method(
+                vm,
+                &activity,
+                desc,
+                "onKeyUp",
+                KEYCODE_BACK,
+                &up_ev,
+                depth,
+            )? == Some(1)
+            {
+                return Ok(InputDispatchOutcome { handled: 1, cursor });
+            }
+
+            let method = DexMethodId {
+                class_descriptor: desc.to_owned(),
+                name: "onBackPressed".to_owned(),
+                proto: DexProto {
+                    shorty: "V".to_owned(),
+                    return_type: "V".to_owned(),
+                    parameters: Vec::new(),
+                },
+            };
+            if let Some(resolved) = vm.resolve_exact_method_in_class_hierarchy(desc, &method)? {
+                let _ = vm.execute_method(None, &resolved, Some(&[activity]), depth + 1)?;
+                vm.framework().view.borrow_mut().request_draw_traversal();
+                return Ok(InputDispatchOutcome { handled: 1, cursor });
+            }
+        }
+    }
+
+    let handled = default_activity_on_back_pressed(vm, depth)?;
+    Ok(InputDispatchOutcome { handled, cursor })
+}
+
+// cite: frameworks-base Activity.java#onBackPressed
+pub(crate) fn default_activity_on_back_pressed(vm: &dyn FrameworkVm, depth: usize) -> Result<i32> {
+    if vm.pop_fragment_back_stack_immediate(depth)? {
+        return Ok(1);
+    }
+
+    let can_pop_activity = vm.framework().app.borrow().activity_stack.len() > 1;
+    if can_pop_activity {
+        if let Some(activity) = vm.active_activity_receiver() {
+            let invocation = DexInvocation {
+                kind: DexInvokeKind::Virtual,
+                range: false,
+                method_index: 0,
+                argument_registers: Default::default(),
+                arguments: smallvec::smallvec![activity],
+            };
+            vm.finish_activity(&invocation, depth + 1)?;
+            vm.framework().view.borrow_mut().request_draw_traversal();
+            return Ok(1);
+        }
+    }
+
+    Ok(0)
 }

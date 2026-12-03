@@ -44,6 +44,10 @@ pub(crate) enum AutomationAction {
         x: u32,
         y: u32,
     },
+    Hover {
+        x: u32,
+        y: u32,
+    },
     Scroll {
         delta_y: i32,
         point: Option<(u32, u32)>,
@@ -105,6 +109,7 @@ pub(crate) enum KeyName {
     VolumeDown,
     VolumeMute,
     KeyCode(i32),
+    Chord { key_code: i32, meta_state: i32 },
 }
 
 impl KeyName {
@@ -133,7 +138,14 @@ impl KeyName {
             Self::VolumeUp => KEYCODE_VOLUME_UP,
             Self::VolumeDown => KEYCODE_VOLUME_DOWN,
             Self::VolumeMute => KEYCODE_VOLUME_MUTE,
-            Self::KeyCode(code) => code,
+            Self::KeyCode(code) | Self::Chord { key_code: code, .. } => code,
+        }
+    }
+
+    pub(crate) fn android_meta_state(self) -> i32 {
+        match self {
+            Self::Chord { meta_state, .. } => meta_state,
+            _ => 0,
         }
     }
 }
@@ -297,6 +309,36 @@ fn parse_action(line: usize, verb: &str, args: &[String]) -> Result<AutomationAc
                 x,
                 y,
             })
+        }
+        "pointer" => {
+            expect_arg_count(line, verb, args, 2, 3)?;
+            let kind = match args[0].as_str() {
+                "down" => PointerKind::Down,
+                "move" => PointerKind::Move,
+                "up" => PointerKind::Up,
+                other => {
+                    return Err(WinedroidError::new(format!(
+                        "automation line {line}: unknown pointer action `{other}`"
+                    )));
+                }
+            };
+            let (pointer, coord_token) = if args.len() == 3 {
+                (parse_u32(&args[1], line, "pointer")?, &args[2])
+            } else {
+                (0, &args[1])
+            };
+            let (x, y) = parse_coord(coord_token, line)?;
+            Ok(AutomationAction::Pointer {
+                kind,
+                pointer,
+                x,
+                y,
+            })
+        }
+        "hover" => {
+            expect_arg_count(line, verb, args, 1, 1)?;
+            let (x, y) = parse_coord(&args[0], line)?;
+            Ok(AutomationAction::Hover { x, y })
         }
         "scroll" => {
             expect_arg_count(line, verb, args, 1, 2)?;
@@ -482,7 +524,35 @@ fn parse_view_id(token: &str, line: usize) -> Result<i32> {
 
 fn parse_key_name(token: &str, line: usize) -> Result<KeyName> {
     use crate::framework::android::view::key_event::*;
-    match token.to_ascii_lowercase().as_str() {
+    let lowered = token.to_ascii_lowercase();
+    if lowered.contains('+') {
+        let mut parts = lowered.split('+').collect::<Vec<_>>();
+        let Some(base_token) = parts.pop() else {
+            return Err(WinedroidError::new(format!(
+                "automation line {line}: unknown key `{token}`"
+            )));
+        };
+        let mut meta_state = 0;
+        for modifier in parts {
+            match modifier {
+                "shift" => meta_state |= META_SHIFT_ON,
+                "ctrl" | "control" => meta_state |= META_CTRL_ON,
+                "alt" => meta_state |= META_ALT_ON,
+                "cmd" | "meta" | "super" => meta_state |= META_META_ON,
+                _ => {
+                    return Err(WinedroidError::new(format!(
+                        "automation line {line}: unknown key modifier `{modifier}` in `{token}`"
+                    )));
+                }
+            }
+        }
+        let base = parse_key_name(base_token, line)?;
+        return Ok(KeyName::Chord {
+            key_code: base.android_key_code(),
+            meta_state,
+        });
+    }
+    match lowered.as_str() {
         "back" => Ok(KeyName::Back),
         "escape" | "esc" => Ok(KeyName::Escape),
         "home" => Ok(KeyName::Home),
@@ -760,6 +830,115 @@ mod tests {
             AutomationAction::Tap {
                 target: TapTarget::ViewId("com.example:id/sevenButton".to_owned()),
                 hold_ms: 250,
+            }
+        );
+    }
+
+    #[test]
+    fn parses_hover_pointer_aliases_and_key_chords() {
+        use crate::framework::android::view::key_event::{
+            KEYCODE_A, KEYCODE_C, KEYCODE_TAB, KEYCODE_V, KEYCODE_X, META_CTRL_ON, META_SHIFT_ON,
+        };
+        let script = parse(
+            "0 hover 120:240\n\
+             0 pointer down 10:20\n\
+             0 pointer move 2 30:40\n\
+             0 pointer up 2 30:40\n\
+             0 key shift+tab\n\
+             0 key ctrl+a\n\
+             0 key ctrl+c\n\
+             0 key ctrl+v\n\
+             0 key ctrl+x\n\
+             0 key escape\n\
+             0 key dpad_up\n",
+        );
+
+        assert_eq!(
+            script.steps[0].action,
+            AutomationAction::Hover { x: 120, y: 240 }
+        );
+        assert_eq!(
+            script.steps[1].action,
+            AutomationAction::Pointer {
+                kind: PointerKind::Down,
+                pointer: 0,
+                x: 10,
+                y: 20,
+            }
+        );
+        assert_eq!(
+            script.steps[2].action,
+            AutomationAction::Pointer {
+                kind: PointerKind::Move,
+                pointer: 2,
+                x: 30,
+                y: 40,
+            }
+        );
+        assert_eq!(
+            script.steps[3].action,
+            AutomationAction::Pointer {
+                kind: PointerKind::Up,
+                pointer: 2,
+                x: 30,
+                y: 40,
+            }
+        );
+        assert_eq!(
+            script.steps[4].action,
+            AutomationAction::Key {
+                name: KeyName::Chord {
+                    key_code: KEYCODE_TAB,
+                    meta_state: META_SHIFT_ON,
+                },
+            }
+        );
+        assert_eq!(
+            script.steps[5].action,
+            AutomationAction::Key {
+                name: KeyName::Chord {
+                    key_code: KEYCODE_A,
+                    meta_state: META_CTRL_ON,
+                },
+            }
+        );
+        assert_eq!(
+            script.steps[6].action,
+            AutomationAction::Key {
+                name: KeyName::Chord {
+                    key_code: KEYCODE_C,
+                    meta_state: META_CTRL_ON,
+                },
+            }
+        );
+        assert_eq!(
+            script.steps[7].action,
+            AutomationAction::Key {
+                name: KeyName::Chord {
+                    key_code: KEYCODE_V,
+                    meta_state: META_CTRL_ON,
+                },
+            }
+        );
+        assert_eq!(
+            script.steps[8].action,
+            AutomationAction::Key {
+                name: KeyName::Chord {
+                    key_code: KEYCODE_X,
+                    meta_state: META_CTRL_ON,
+                },
+            }
+        );
+        assert_eq!(
+            script.steps[9].action,
+            AutomationAction::Key {
+                name: KeyName::Escape,
+            }
+        );
+        assert_eq!(
+            script.steps[10].action,
+            AutomationAction::Key {
+                name: KeyName::DpadUp,
             }
         );
     }

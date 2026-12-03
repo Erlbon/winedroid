@@ -15,6 +15,13 @@ pub(crate) struct AppState {
     pub(crate) intent_filter_actions: HashMap<String, Vec<String>>,
     pub(crate) pending_fragment: Option<DexValue>,
     pub(crate) pending_fragment_container_id: Option<i32>,
+    pub(crate) pending_fragment_tag: Option<String>,
+    pub(crate) pending_fragment_back_stack: Option<Option<String>>,
+    pub(crate) next_fragment_back_stack_id: i32,
+    pub(crate) active_container_fragments: HashMap<i32, DexValue>,
+    pub(crate) tagged_fragments: HashMap<String, DexValue>,
+    pub(crate) fragment_back_stack: Vec<FragmentBackStackEntry>,
+    pub(crate) fragment_back_stack_listeners: Vec<DexValue>,
     pub(crate) content_layouts: Vec<i32>,
     pub(crate) inflated_layouts: Vec<i32>,
     pub(crate) dialog_content_layouts: Vec<i32>,
@@ -45,6 +52,13 @@ impl AppState {
             intent_filter_actions: HashMap::new(),
             pending_fragment: None,
             pending_fragment_container_id: None,
+            pending_fragment_tag: None,
+            pending_fragment_back_stack: None,
+            next_fragment_back_stack_id: 1,
+            active_container_fragments: HashMap::new(),
+            tagged_fragments: HashMap::new(),
+            fragment_back_stack: Vec::new(),
+            fragment_back_stack_listeners: Vec::new(),
             content_layouts: Vec::new(),
             inflated_layouts: Vec::new(),
             dialog_content_layouts: Vec::new(),
@@ -63,6 +77,16 @@ impl AppState {
             host_actions: Vec::new(),
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct FragmentBackStackEntry {
+    pub(crate) id: i32,
+    pub(crate) name: Option<String>,
+    pub(crate) container_id: Option<i32>,
+    pub(crate) added_fragment: DexValue,
+    pub(crate) previous_fragment: Option<DexValue>,
+    pub(crate) previous_children: Vec<DexValue>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -128,7 +128,7 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[FrameworkClassSpec {
             proto: "(Landroid/content/DialogInterface$OnDismissListener;)V",
             handler: set_on_dismiss_listener,
         },
-        // cite: frameworks-base Dialog.java#show, dismiss, cancel, isShowing, onWindowAttributesChanged, getOnBackInvokedDispatcher
+        // cite: frameworks-base Dialog.java#show, dismiss, cancel, isShowing, onWindowAttributesChanged, getOnBackInvokedDispatcher, onBackPressed
         MethodSpec {
             name: "show",
             proto: "()V",
@@ -143,6 +143,11 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[FrameworkClassSpec {
             name: "cancel",
             proto: "()V",
             handler: cancel,
+        },
+        MethodSpec {
+            name: "onBackPressed",
+            proto: "()V",
+            handler: on_back_pressed,
         },
         MethodSpec {
             name: "isShowing",
@@ -353,9 +358,54 @@ fn is_showing(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>
 }
 
 fn get_on_back_invoked_dispatcher(
-    _call: &mut FrameworkCall<'_>,
+    call: &mut FrameworkCall<'_>,
 ) -> Result<Option<DexExecutionResult>> {
+    if let Some(receiver) = call.args().and_then(|a| a.first()) {
+        if call.value_is_object_like(receiver) {
+            let key = crate::framework::helpers::map_identity_key(receiver);
+            if let Some(window_key) = call
+                .vm()
+                .framework()
+                .window
+                .borrow()
+                .window_key_for_dialog(&key)
+            {
+                return Ok(Some(DexExecutionResult::Value(
+                    crate::framework::android::window::window_back_dispatcher_ref(&window_key),
+                )));
+            }
+        }
+    }
     Ok(Some(DexExecutionResult::Value(DexValue::Reference(
         Rc::from("Landroid/window/OnBackInvokedDispatcher;.bootstrap"),
     ))))
+}
+
+fn on_back_pressed(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(Some(DexExecutionResult::Void));
+    };
+    if let Some(dialog) = invocation.arguments.first() {
+        let key = crate::framework::helpers::map_identity_key(dialog);
+        let cancelable = call
+            .vm()
+            .framework()
+            .window
+            .borrow()
+            .windows
+            .iter()
+            .rev()
+            .find(|w| {
+                w.dialog_obj
+                    .as_ref()
+                    .is_some_and(|d| crate::framework::helpers::map_identity_key(d) == key)
+            })
+            .map(|w| w.cancelable)
+            .unwrap_or(true);
+        if cancelable {
+            call.vm()
+                .dialog_cancel_runtime_view(invocation, call.depth())?;
+        }
+    }
+    Ok(Some(DexExecutionResult::Void))
 }

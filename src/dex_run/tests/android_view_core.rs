@@ -10702,3 +10702,759 @@ fn base_input_connection_and_input_method_manager_match_aosp() {
             .soft_input_visible
     );
 }
+
+#[test]
+fn window_on_back_invoked_dispatcher_honors_priority_lifo_and_per_window_isolation() {
+    // cite: frameworks-base WindowOnBackInvokedDispatcher.java#registerOnBackInvokedCallback, unregisterOnBackInvokedCallback, getTopCallback
+    // cite: frameworks-base OnBackInvokedDispatcher.java#PRIORITY_OVERLAY, PRIORITY_DEFAULT, PRIORITY_SYSTEM
+    // cite: frameworks-base BackEvent.java#EDGE_LEFT, EDGE_RIGHT, getTouchX, getTouchY, getProgress, getSwipeEdge
+    let program = DexProgram::new(Vec::new());
+    let invoke = |class_descriptor: &str,
+                  name: &str,
+                  return_type: &str,
+                  parameters: Vec<&str>,
+                  args: Vec<DexValue>| {
+        let mut shorty = String::new();
+        shorty.push(return_type.chars().next().unwrap_or('V'));
+        for p in &parameters {
+            shorty.push(p.chars().next().unwrap_or('L'));
+        }
+        let method = DexMethodId {
+            class_descriptor: class_descriptor.to_owned(),
+            name: name.to_owned(),
+            proto: crate::dex::DexProto {
+                shorty,
+                return_type: return_type.to_owned(),
+                parameters: parameters.into_iter().map(str::to_owned).collect(),
+            },
+        };
+        program.invoke_builtin_method(&method, Some(&test_invocation(args)))
+    };
+
+    let back_event = program.allocate_object("Landroid/window/BackEvent;".to_owned());
+    assert_eq!(
+        invoke(
+            "Landroid/window/BackEvent;",
+            "<init>",
+            "V",
+            vec!["F", "F", "F", "I"],
+            vec![
+                back_event.clone(),
+                DexValue::Float(12.5),
+                DexValue::Float(48.0),
+                DexValue::Float(0.75),
+                DexValue::Int(1),
+            ]
+        ),
+        Some(DexExecutionResult::Void)
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/window/BackEvent;",
+            "getTouchX",
+            "F",
+            vec![],
+            vec![back_event.clone()]
+        ),
+        Some(DexExecutionResult::Value(DexValue::Float(12.5)))
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/window/BackEvent;",
+            "getTouchY",
+            "F",
+            vec![],
+            vec![back_event.clone()]
+        ),
+        Some(DexExecutionResult::Value(DexValue::Float(48.0)))
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/window/BackEvent;",
+            "getProgress",
+            "F",
+            vec![],
+            vec![back_event.clone()]
+        ),
+        Some(DexExecutionResult::Value(DexValue::Float(0.75)))
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/window/BackEvent;",
+            "getSwipeEdge",
+            "I",
+            vec![],
+            vec![back_event]
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+
+    let activity = DexValue::Reference(std::rc::Rc::from("Landroid/app/Activity;:act1"));
+    let dialog = DexValue::Reference(std::rc::Rc::from("Landroid/app/Dialog;:dlg1"));
+    let act_key = crate::framework::helpers::map_identity_key(&activity);
+    let dlg_key = crate::framework::helpers::map_identity_key(&dialog);
+    {
+        let mut wm = program.runtime.framework.window.borrow_mut();
+        wm.add_or_update_window(crate::window_manager::WindowRegistration {
+            key: act_key.clone(),
+            token_key: act_key.clone(),
+            parent_token_key: None,
+            owner_activity_key: Some(act_key.clone()),
+            kind: crate::framework::state::WindowKind::Activity,
+            layout_params: crate::framework::state::WindowLayoutParams {
+                window_type: crate::window_manager::TYPE_BASE_APPLICATION,
+                ..crate::framework::state::WindowLayoutParams::default()
+            },
+            measured_size: None,
+            root_view: None,
+            root_view_key: None,
+            root_class_descriptor: None,
+            dialog_obj: None,
+            popup_obj: None,
+            popup_anchor: None,
+            toast_content: None,
+            cancel_on_touch_outside: false,
+            cancelable: false,
+        });
+        wm.add_or_update_window(crate::window_manager::WindowRegistration {
+            key: dlg_key.clone(),
+            token_key: dlg_key,
+            parent_token_key: Some(act_key.clone()),
+            owner_activity_key: Some(act_key),
+            kind: crate::framework::state::WindowKind::Dialog,
+            layout_params: crate::framework::state::WindowLayoutParams {
+                window_type: crate::window_manager::TYPE_APPLICATION,
+                ..crate::framework::state::WindowLayoutParams::default()
+            },
+            measured_size: None,
+            root_view: None,
+            root_view_key: None,
+            root_class_descriptor: None,
+            dialog_obj: Some(dialog.clone()),
+            popup_obj: None,
+            popup_anchor: None,
+            toast_content: None,
+            cancel_on_touch_outside: true,
+            cancelable: true,
+        });
+    }
+
+    let act_disp = match invoke(
+        "Landroid/app/Activity;",
+        "getOnBackInvokedDispatcher",
+        "Landroid/window/OnBackInvokedDispatcher;",
+        vec![],
+        vec![activity],
+    ) {
+        Some(DexExecutionResult::Value(v)) => v,
+        other => panic!("expected activity dispatcher, got {other:?}"),
+    };
+    let dlg_disp = match invoke(
+        "Landroid/app/Dialog;",
+        "getOnBackInvokedDispatcher",
+        "Landroid/window/OnBackInvokedDispatcher;",
+        vec![],
+        vec![dialog],
+    ) {
+        Some(DexExecutionResult::Value(v)) => v,
+        other => panic!("expected dialog dispatcher, got {other:?}"),
+    };
+    assert_ne!(act_disp, dlg_disp);
+
+    let cb_sys = DexValue::Reference(std::rc::Rc::from("Ltest/Cb;:sys"));
+    let cb_def_1 = DexValue::Reference(std::rc::Rc::from("Ltest/Cb;:def1"));
+    let cb_def_2 = DexValue::Reference(std::rc::Rc::from("Ltest/Cb;:def2"));
+    let cb_ovl = DexValue::Reference(std::rc::Rc::from("Ltest/Cb;:ovl"));
+    let cb_dlg = DexValue::Reference(std::rc::Rc::from("Ltest/Cb;:dlg"));
+
+    for (priority, cb) in [
+        (-1, cb_sys.clone()),
+        (0, cb_def_1.clone()),
+        (0, cb_def_2.clone()),
+        (1_000_000, cb_ovl.clone()),
+    ] {
+        invoke(
+            "Landroid/window/WindowOnBackInvokedDispatcher;",
+            "registerOnBackInvokedCallback",
+            "V",
+            vec!["I", "Landroid/window/OnBackInvokedCallback;"],
+            vec![act_disp.clone(), DexValue::Int(priority), cb],
+        );
+    }
+    invoke(
+        "Landroid/window/WindowOnBackInvokedDispatcher;",
+        "registerOnBackInvokedCallback",
+        "V",
+        vec!["I", "Landroid/window/OnBackInvokedCallback;"],
+        vec![dlg_disp.clone(), DexValue::Int(0), cb_dlg.clone()],
+    );
+
+    assert_eq!(
+        invoke(
+            "Landroid/window/WindowOnBackInvokedDispatcher;",
+            "getTopCallback",
+            "Landroid/window/OnBackInvokedCallback;",
+            vec![],
+            vec![act_disp.clone()]
+        ),
+        Some(DexExecutionResult::Value(cb_ovl.clone()))
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/window/WindowOnBackInvokedDispatcher;",
+            "getTopCallback",
+            "Landroid/window/OnBackInvokedCallback;",
+            vec![],
+            vec![dlg_disp.clone()]
+        ),
+        Some(DexExecutionResult::Value(cb_dlg))
+    );
+
+    invoke(
+        "Landroid/window/WindowOnBackInvokedDispatcher;",
+        "unregisterOnBackInvokedCallback",
+        "V",
+        vec!["Landroid/window/OnBackInvokedCallback;"],
+        vec![act_disp.clone(), cb_ovl],
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/window/WindowOnBackInvokedDispatcher;",
+            "getTopCallback",
+            "Landroid/window/OnBackInvokedCallback;",
+            vec![],
+            vec![act_disp.clone()]
+        ),
+        Some(DexExecutionResult::Value(cb_def_2.clone()))
+    );
+
+    invoke(
+        "Landroid/window/WindowOnBackInvokedDispatcher;",
+        "unregisterOnBackInvokedCallback",
+        "V",
+        vec!["Landroid/window/OnBackInvokedCallback;"],
+        vec![act_disp.clone(), cb_def_2],
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/window/WindowOnBackInvokedDispatcher;",
+            "getTopCallback",
+            "Landroid/window/OnBackInvokedCallback;",
+            vec![],
+            vec![act_disp.clone()]
+        ),
+        Some(DexExecutionResult::Value(cb_def_1.clone()))
+    );
+
+    invoke(
+        "Landroid/window/WindowOnBackInvokedDispatcher;",
+        "unregisterOnBackInvokedCallback",
+        "V",
+        vec!["Landroid/window/OnBackInvokedCallback;"],
+        vec![act_disp.clone(), cb_def_1],
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/window/WindowOnBackInvokedDispatcher;",
+            "getTopCallback",
+            "Landroid/window/OnBackInvokedCallback;",
+            vec![],
+            vec![act_disp]
+        ),
+        Some(DexExecutionResult::Value(cb_sys))
+    );
+}
+
+#[test]
+fn central_back_dispatch_dismisses_popup_dialog_pops_fragment_and_finishes_child_activity() {
+    // cite: frameworks-base Activity.java#onBackPressed
+    // cite: frameworks-base Dialog.java#onBackPressed
+    // cite: frameworks-base PopupWindow.java#dismiss
+    // cite: frameworks-base FragmentManager.java#popBackStackImmediate
+    let program = DexProgram::new(Vec::new());
+    let invoke = |class_descriptor: &str,
+                  name: &str,
+                  return_type: &str,
+                  parameters: Vec<&str>,
+                  args: Vec<DexValue>| {
+        let mut shorty = String::new();
+        shorty.push(return_type.chars().next().unwrap_or('V'));
+        for p in &parameters {
+            shorty.push(p.chars().next().unwrap_or('L'));
+        }
+        let method = DexMethodId {
+            class_descriptor: class_descriptor.to_owned(),
+            name: name.to_owned(),
+            proto: crate::dex::DexProto {
+                shorty,
+                return_type: return_type.to_owned(),
+                parameters: parameters.into_iter().map(str::to_owned).collect(),
+            },
+        };
+        program.invoke_builtin_method(&method, Some(&test_invocation(args)))
+    };
+
+    let root_act = DexValue::Reference(std::rc::Rc::from("Landroid/app/Activity;:root"));
+    let child_act = DexValue::Reference(std::rc::Rc::from("Landroid/app/Activity;:child"));
+    let dialog = DexValue::Reference(std::rc::Rc::from("Landroid/app/Dialog;:modal"));
+    let popup = DexValue::Reference(std::rc::Rc::from("Landroid/widget/PopupWindow;:menu"));
+    let child_key = crate::framework::helpers::map_identity_key(&child_act);
+    let dlg_key = crate::framework::helpers::map_identity_key(&dialog);
+    let pop_key = crate::framework::helpers::map_identity_key(&popup);
+
+    {
+        let mut app = program.runtime.framework.app.borrow_mut();
+        app.activity_receiver = Some(child_act.clone());
+        app.activity_stack
+            .push(crate::framework::state::RuntimeActivity {
+                class_descriptor: "Landroid/app/Activity;".to_owned(),
+                receiver: root_act,
+                method_signature: String::new(),
+                result: String::new(),
+                object_start: 0,
+                content_layout_start: 0,
+                inflated_layout_start: 0,
+                initial_inflated_layout_end: 0,
+                dialog_content_layout_start: 0,
+                runtime_view_root_start: 0,
+                view_lookup_start: 0,
+                saved_chrome: None,
+                result_target: None,
+                result_code: 0,
+                result_intent: None,
+                adapter_rows_snapshot: std::collections::HashMap::new(),
+                adapter_item_clicks_snapshot: std::collections::HashMap::new(),
+            });
+        app.activity_stack
+            .push(crate::framework::state::RuntimeActivity {
+                class_descriptor: "Landroid/app/Activity;".to_owned(),
+                receiver: child_act,
+                method_signature: String::new(),
+                result: String::new(),
+                object_start: 0,
+                content_layout_start: 0,
+                inflated_layout_start: 0,
+                initial_inflated_layout_end: 0,
+                dialog_content_layout_start: 0,
+                runtime_view_root_start: 0,
+                view_lookup_start: 0,
+                saved_chrome: None,
+                result_target: None,
+                result_code: 0,
+                result_intent: None,
+                adapter_rows_snapshot: std::collections::HashMap::new(),
+                adapter_item_clicks_snapshot: std::collections::HashMap::new(),
+            });
+    }
+
+    let decor = DexValue::Reference(std::rc::Rc::from(
+        "Lcom/android/internal/policy/DecorView;.bootstrap",
+    ));
+    let container = DexValue::Reference(std::rc::Rc::from("Landroid/widget/FrameLayout;:c"));
+    let original_child = DexValue::Reference(std::rc::Rc::from("Landroid/widget/TextView;:orig"));
+    let decor_key = crate::framework::helpers::map_identity_key(&decor);
+    let container_key = crate::framework::helpers::map_identity_key(&container);
+    invoke(
+        "Landroid/view/View;",
+        "setId",
+        "V",
+        vec!["I"],
+        vec![container.clone(), DexValue::Int(0x7f08_0010)],
+    );
+    {
+        let mut view = program.runtime.framework.view.borrow_mut();
+        view.view_group_children
+            .insert(decor_key, vec![container.clone()]);
+        view.view_group_children
+            .insert(container_key.clone(), vec![original_child.clone()]);
+    }
+
+    let fm = DexValue::Reference(std::rc::Rc::from("Landroid/app/FragmentManager;:fm"));
+    let tx = match invoke(
+        "Landroid/app/FragmentManager;",
+        "beginTransaction",
+        "Landroid/app/FragmentTransaction;",
+        vec![],
+        vec![fm],
+    ) {
+        Some(DexExecutionResult::Value(v)) => v,
+        other => panic!("expected transaction, got {other:?}"),
+    };
+    let frag = DexValue::Reference(std::rc::Rc::from("Landroid/app/Fragment;:f1"));
+    invoke(
+        "Landroid/app/FragmentTransaction;",
+        "replace",
+        "Landroid/app/FragmentTransaction;",
+        vec!["I", "Landroid/app/Fragment;"],
+        vec![tx.clone(), DexValue::Int(0x7f08_0010), frag],
+    );
+    invoke(
+        "Landroid/app/FragmentTransaction;",
+        "addToBackStack",
+        "Landroid/app/FragmentTransaction;",
+        vec!["Ljava/lang/String;"],
+        vec![tx.clone(), DexValue::String(std::rc::Rc::from("step1"))],
+    );
+    invoke(
+        "Landroid/app/FragmentTransaction;",
+        "commit",
+        "I",
+        vec![],
+        vec![tx],
+    );
+    assert_eq!(
+        program
+            .runtime
+            .framework
+            .app
+            .borrow()
+            .fragment_back_stack
+            .len(),
+        1
+    );
+
+    {
+        let mut wm = program.runtime.framework.window.borrow_mut();
+        wm.add_or_update_window(crate::window_manager::WindowRegistration {
+            key: child_key.clone(),
+            token_key: child_key.clone(),
+            parent_token_key: None,
+            owner_activity_key: Some(child_key.clone()),
+            kind: crate::framework::state::WindowKind::Activity,
+            layout_params: crate::framework::state::WindowLayoutParams {
+                window_type: crate::window_manager::TYPE_BASE_APPLICATION,
+                ..crate::framework::state::WindowLayoutParams::default()
+            },
+            measured_size: None,
+            root_view: None,
+            root_view_key: None,
+            root_class_descriptor: None,
+            dialog_obj: None,
+            popup_obj: None,
+            popup_anchor: None,
+            toast_content: None,
+            cancel_on_touch_outside: false,
+            cancelable: false,
+        });
+        wm.add_or_update_window(crate::window_manager::WindowRegistration {
+            key: dlg_key.clone(),
+            token_key: dlg_key,
+            parent_token_key: Some(child_key.clone()),
+            owner_activity_key: Some(child_key.clone()),
+            kind: crate::framework::state::WindowKind::Dialog,
+            layout_params: crate::framework::state::WindowLayoutParams {
+                window_type: crate::window_manager::TYPE_APPLICATION,
+                ..crate::framework::state::WindowLayoutParams::default()
+            },
+            measured_size: None,
+            root_view: None,
+            root_view_key: None,
+            root_class_descriptor: None,
+            dialog_obj: Some(dialog),
+            popup_obj: None,
+            popup_anchor: None,
+            toast_content: None,
+            cancel_on_touch_outside: true,
+            cancelable: true,
+        });
+        wm.add_or_update_window(crate::window_manager::WindowRegistration {
+            key: pop_key.clone(),
+            token_key: pop_key,
+            parent_token_key: Some(child_key.clone()),
+            owner_activity_key: Some(child_key),
+            kind: crate::framework::state::WindowKind::Popup,
+            layout_params: crate::framework::state::WindowLayoutParams {
+                window_type: crate::window_manager::TYPE_APPLICATION_PANEL,
+                ..crate::framework::state::WindowLayoutParams::default()
+            },
+            measured_size: None,
+            root_view: None,
+            root_view_key: None,
+            root_class_descriptor: None,
+            dialog_obj: None,
+            popup_obj: Some(popup),
+            popup_anchor: None,
+            toast_content: None,
+            cancel_on_touch_outside: true,
+            cancelable: true,
+        });
+    }
+
+    let out1 = crate::input_dispatcher::dispatch_host_input(
+        &program,
+        &crate::input::HostInputEvent::Back,
+        0,
+    )
+    .expect("first back should succeed");
+    assert_eq!(out1.handled, 1);
+    assert_eq!(
+        program
+            .runtime
+            .framework
+            .window
+            .borrow()
+            .top_focusable_window()
+            .map(|w| w.kind),
+        Some(crate::framework::state::WindowKind::Dialog)
+    );
+
+    let out2 = crate::input_dispatcher::dispatch_host_input(
+        &program,
+        &crate::input::HostInputEvent::Back,
+        0,
+    )
+    .expect("second back should succeed");
+    assert_eq!(out2.handled, 1);
+    assert_eq!(
+        program
+            .runtime
+            .framework
+            .window
+            .borrow()
+            .top_focusable_window()
+            .map(|w| w.kind),
+        Some(crate::framework::state::WindowKind::Activity)
+    );
+
+    let out3 = crate::input_dispatcher::dispatch_host_input(
+        &program,
+        &crate::input::HostInputEvent::Back,
+        0,
+    )
+    .expect("third back should succeed");
+    assert_eq!(out3.handled, 1);
+    assert_eq!(
+        program
+            .runtime
+            .framework
+            .app
+            .borrow()
+            .fragment_back_stack
+            .len(),
+        0
+    );
+    assert_eq!(
+        program
+            .runtime
+            .framework
+            .view
+            .borrow()
+            .view_group_children
+            .get(&container_key),
+        Some(&vec![original_child])
+    );
+    assert_eq!(
+        program.runtime.framework.app.borrow().activity_stack.len(),
+        2
+    );
+
+    let out4 = crate::input_dispatcher::dispatch_host_input(
+        &program,
+        &crate::input::HostInputEvent::Back,
+        0,
+    )
+    .expect("fourth back should succeed");
+    assert_eq!(out4.handled, 1);
+    assert_eq!(
+        program.runtime.framework.app.borrow().activity_stack.len(),
+        1
+    );
+}
+
+#[test]
+fn fragment_manager_back_stack_add_pop_by_name_and_id_match_aosp() {
+    // cite: frameworks-base FragmentTransaction.java#addToBackStack
+    // cite: frameworks-base FragmentManager.java#popBackStackImmediate, getBackStackEntryCount, findFragmentById, findFragmentByTag, POP_BACK_STACK_INCLUSIVE
+    let program = DexProgram::new(Vec::new());
+    let invoke = |class_descriptor: &str,
+                  name: &str,
+                  return_type: &str,
+                  parameters: Vec<&str>,
+                  args: Vec<DexValue>| {
+        let mut shorty = String::new();
+        shorty.push(return_type.chars().next().unwrap_or('V'));
+        for p in &parameters {
+            shorty.push(p.chars().next().unwrap_or('L'));
+        }
+        let method = DexMethodId {
+            class_descriptor: class_descriptor.to_owned(),
+            name: name.to_owned(),
+            proto: crate::dex::DexProto {
+                shorty,
+                return_type: return_type.to_owned(),
+                parameters: parameters.into_iter().map(str::to_owned).collect(),
+            },
+        };
+        program.invoke_builtin_method(&method, Some(&test_invocation(args)))
+    };
+
+    let decor = DexValue::Reference(std::rc::Rc::from(
+        "Lcom/android/internal/policy/DecorView;.bootstrap",
+    ));
+    let container = DexValue::Reference(std::rc::Rc::from("Landroid/widget/FrameLayout;:host"));
+    let initial_child = DexValue::Reference(std::rc::Rc::from("Landroid/widget/TextView;:base"));
+    let decor_key = crate::framework::helpers::map_identity_key(&decor);
+    let container_key = crate::framework::helpers::map_identity_key(&container);
+    invoke(
+        "Landroid/view/View;",
+        "setId",
+        "V",
+        vec!["I"],
+        vec![container.clone(), DexValue::Int(0x7f08_0020)],
+    );
+    {
+        let mut view = program.runtime.framework.view.borrow_mut();
+        view.view_group_children.insert(decor_key, vec![container]);
+        view.view_group_children
+            .insert(container_key.clone(), vec![initial_child.clone()]);
+    }
+
+    let fm = DexValue::Reference(std::rc::Rc::from("Landroid/app/FragmentManager;:fm"));
+    let frag1 = DexValue::Reference(std::rc::Rc::from("Landroid/app/Fragment;:one"));
+    let frag2 = DexValue::Reference(std::rc::Rc::from("Landroid/app/Fragment;:two"));
+    let frag3 = DexValue::Reference(std::rc::Rc::from("Landroid/app/Fragment;:three"));
+
+    for (frag, tag, name) in [
+        (frag1.clone(), "t1", "first"),
+        (frag2.clone(), "t2", "second"),
+        (frag3.clone(), "t3", "third"),
+    ] {
+        let tx = match invoke(
+            "Landroid/app/FragmentManager;",
+            "beginTransaction",
+            "Landroid/app/FragmentTransaction;",
+            vec![],
+            vec![fm.clone()],
+        ) {
+            Some(DexExecutionResult::Value(v)) => v,
+            other => panic!("expected tx, got {other:?}"),
+        };
+        invoke(
+            "Landroid/app/FragmentTransaction;",
+            "replace",
+            "Landroid/app/FragmentTransaction;",
+            vec!["I", "Landroid/app/Fragment;", "Ljava/lang/String;"],
+            vec![
+                tx.clone(),
+                DexValue::Int(0x7f08_0020),
+                frag,
+                DexValue::String(std::rc::Rc::from(tag)),
+            ],
+        );
+        invoke(
+            "Landroid/app/FragmentTransaction;",
+            "addToBackStack",
+            "Landroid/app/FragmentTransaction;",
+            vec!["Ljava/lang/String;"],
+            vec![tx.clone(), DexValue::String(std::rc::Rc::from(name))],
+        );
+        invoke(
+            "Landroid/app/FragmentTransaction;",
+            "commit",
+            "I",
+            vec![],
+            vec![tx],
+        );
+    }
+
+    assert_eq!(
+        invoke(
+            "Landroid/app/FragmentManager;",
+            "getBackStackEntryCount",
+            "I",
+            vec![],
+            vec![fm.clone()]
+        ),
+        Some(DexExecutionResult::Int(3))
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/app/FragmentManager;",
+            "findFragmentById",
+            "Landroid/app/Fragment;",
+            vec!["I"],
+            vec![fm.clone(), DexValue::Int(0x7f08_0020)]
+        ),
+        Some(DexExecutionResult::Value(frag3))
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/app/FragmentManager;",
+            "findFragmentByTag",
+            "Landroid/app/Fragment;",
+            vec!["Ljava/lang/String;"],
+            vec![fm.clone(), DexValue::String(std::rc::Rc::from("t2"))]
+        ),
+        Some(DexExecutionResult::Value(frag2))
+    );
+
+    assert_eq!(
+        invoke(
+            "Landroid/app/FragmentManager;",
+            "popBackStackImmediate",
+            "Z",
+            vec!["Ljava/lang/String;", "I"],
+            vec![
+                fm.clone(),
+                DexValue::String(std::rc::Rc::from("first")),
+                DexValue::Int(0),
+            ]
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/app/FragmentManager;",
+            "getBackStackEntryCount",
+            "I",
+            vec![],
+            vec![fm.clone()]
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/app/FragmentManager;",
+            "findFragmentById",
+            "Landroid/app/Fragment;",
+            vec!["I"],
+            vec![fm.clone(), DexValue::Int(0x7f08_0020)]
+        ),
+        Some(DexExecutionResult::Value(frag1))
+    );
+
+    assert_eq!(
+        invoke(
+            "Landroid/app/FragmentManager;",
+            "popBackStackImmediate",
+            "Z",
+            vec!["Ljava/lang/String;", "I"],
+            vec![
+                fm.clone(),
+                DexValue::String(std::rc::Rc::from("first")),
+                DexValue::Int(1),
+            ]
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/app/FragmentManager;",
+            "getBackStackEntryCount",
+            "I",
+            vec![],
+            vec![fm]
+        ),
+        Some(DexExecutionResult::Int(0))
+    );
+    assert_eq!(
+        program
+            .runtime
+            .framework
+            .view
+            .borrow()
+            .view_group_children
+            .get(&container_key),
+        Some(&vec![initial_child])
+    );
+}

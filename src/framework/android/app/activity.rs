@@ -196,6 +196,17 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[FrameworkClassSpec {
             proto: "()Z",
             handler: return_zero,
         },
+        // cite: frameworks-base Activity.java#onBackPressed, onNavigateUp
+        MethodSpec {
+            name: "onBackPressed",
+            proto: "()V",
+            handler: activity_on_back_pressed,
+        },
+        MethodSpec {
+            name: "onNavigateUp",
+            proto: "()Z",
+            handler: activity_on_navigate_up,
+        },
     ],
 }];
 
@@ -362,11 +373,38 @@ fn get_component_name(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecuti
 }
 
 fn get_on_back_invoked_dispatcher(
-    _call: &mut FrameworkCall<'_>,
+    call: &mut FrameworkCall<'_>,
 ) -> Result<Option<DexExecutionResult>> {
+    if let Some(receiver) = call.args().and_then(|a| a.first()) {
+        if call.value_is_object_like(receiver) {
+            let key = crate::framework::helpers::map_identity_key(receiver);
+            if let Some(window_key) = call
+                .vm()
+                .framework()
+                .window
+                .borrow()
+                .window_key_for_activity(&key)
+            {
+                return Ok(Some(DexExecutionResult::Value(
+                    crate::framework::android::window::window_back_dispatcher_ref(&window_key),
+                )));
+            }
+        }
+    }
     Ok(Some(DexExecutionResult::Value(DexValue::Reference(
         Rc::from("Landroid/window/OnBackInvokedDispatcher;.bootstrap"),
     ))))
+}
+
+fn activity_on_back_pressed(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let _ = crate::input_dispatcher::default_activity_on_back_pressed(call.vm(), call.depth())?;
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn activity_on_navigate_up(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let handled =
+        crate::input_dispatcher::default_activity_on_back_pressed(call.vm(), call.depth())?;
+    Ok(Some(DexExecutionResult::Int(handled)))
 }
 
 fn get_resources(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

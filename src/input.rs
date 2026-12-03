@@ -103,6 +103,7 @@ pub enum HostInputEvent {
     TextInput {
         text: String,
     },
+    Back,
     WindowFocus {
         focused: bool,
     },

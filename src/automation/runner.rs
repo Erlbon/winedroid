@@ -415,25 +415,69 @@ fn execute_automation_step(
             host.swipe(*start, *end, *duration_ms, *steps)?;
             Ok(injected_at.elapsed().as_millis() as u64)
         }
-        AutomationAction::Pointer { .. } => Err(automation_not_implemented(
-            "pointer down/move/up",
-            "stateful automation pointer sessions",
-        )),
+        AutomationAction::Pointer {
+            kind,
+            pointer,
+            x,
+            y,
+        } => {
+            let injected_at = Instant::now();
+            let event = match kind {
+                crate::automation::PointerKind::Down => crate::input::HostInputEvent::PointerDown {
+                    pointer_id: *pointer as i32,
+                    x: *x as f32,
+                    y: *y as f32,
+                    button_state: 0,
+                    tool_type: crate::input::PointerToolType::Finger,
+                    modifiers: 0,
+                },
+                crate::automation::PointerKind::Move => crate::input::HostInputEvent::PointerMove {
+                    pointer_id: *pointer as i32,
+                    x: *x as f32,
+                    y: *y as f32,
+                    button_state: 0,
+                    tool_type: crate::input::PointerToolType::Finger,
+                    modifiers: 0,
+                },
+                crate::automation::PointerKind::Up => crate::input::HostInputEvent::PointerUp {
+                    pointer_id: *pointer as i32,
+                    x: *x as f32,
+                    y: *y as f32,
+                    button_state: 0,
+                    tool_type: crate::input::PointerToolType::Finger,
+                    modifiers: 0,
+                },
+            };
+            let _ = host.dispatch_host_input(event)?;
+            Ok(injected_at.elapsed().as_millis() as u64)
+        }
+        AutomationAction::Hover { x, y } => {
+            let injected_at = Instant::now();
+            let _ = host.dispatch_host_input(crate::input::HostInputEvent::PointerHover {
+                x: *x as f32,
+                y: *y as f32,
+                modifiers: 0,
+            })?;
+            Ok(injected_at.elapsed().as_millis() as u64)
+        }
         AutomationAction::Key { name } => {
             let injected_at = Instant::now();
-            if let Ok((characters, key)) = automation_key_event(name) {
+            if *name == KeyName::Back {
+                let _ = host.dispatch_host_input(crate::input::HostInputEvent::Back)?;
+            } else if let Ok((characters, key)) = automation_key_event(name) {
                 host.key_input(characters, key)?;
             } else {
                 let code = name.android_key_code();
+                let meta_state = name.android_meta_state();
                 let _ = host.dispatch_host_input(crate::input::HostInputEvent::KeyDown {
                     key_code: code,
-                    meta_state: 0,
+                    meta_state,
                     repeat_count: 0,
                     characters: None,
                 })?;
                 let _ = host.dispatch_host_input(crate::input::HostInputEvent::KeyUp {
                     key_code: code,
-                    meta_state: 0,
+                    meta_state,
                 })?;
             }
             Ok(injected_at.elapsed().as_millis() as u64)
@@ -702,6 +746,7 @@ fn describe_automation_action(action: &AutomationAction) -> String {
             y,
             ..
         } => format!("pointer {kind:?} ptr{pointer} {x}:{y}"),
+        AutomationAction::Hover { x, y } => format!("hover {x}:{y}"),
         AutomationAction::Scroll { delta_y, point } => match point {
             Some((x, y)) => format!("scroll {delta_y} {x}:{y}"),
             None => format!("scroll {delta_y}"),

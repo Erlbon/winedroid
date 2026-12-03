@@ -1267,8 +1267,20 @@ fn window_should_close_on_touch(
 }
 
 fn window_get_on_back_invoked_dispatcher(
-    _call: &mut FrameworkCall<'_>,
+    call: &mut FrameworkCall<'_>,
 ) -> Result<Option<DexExecutionResult>> {
+    if let Some(window_key) = call
+        .vm()
+        .framework()
+        .window
+        .borrow()
+        .top_focusable_window()
+        .map(|w| w.key.clone())
+    {
+        return Ok(Some(DexExecutionResult::Value(
+            crate::framework::android::window::window_back_dispatcher_ref(&window_key),
+        )));
+    }
     Ok(Some(DexExecutionResult::Value(DexValue::Reference(
         Rc::from("Landroid/window/OnBackInvokedDispatcher;.bootstrap"),
     ))))

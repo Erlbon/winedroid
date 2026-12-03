@@ -22,7 +22,7 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         static_fields: &[],
         instance_fields: &[],
         methods: &[
-            // cite: androidx AppCompatActivity.java#getSupportActionBar
+            // cite: androidx AppCompatActivity.java#getSupportActionBar, onSupportNavigateUp
             MethodSpec {
                 name: "getSupportActionBar",
                 proto: "()Landroidx/appcompat/app/ActionBar;",
@@ -32,6 +32,17 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 name: "getActionBar",
                 proto: "()Landroid/app/ActionBar;",
                 handler: get_action_bar_shared,
+            },
+            MethodSpec {
+                name: "onSupportNavigateUp",
+                proto: "()Z",
+                handler: on_support_navigate_up,
+            },
+            // cite: androidx FragmentActivity.java#getSupportFragmentManager
+            MethodSpec {
+                name: "getSupportFragmentManager",
+                proto: "()Landroidx/fragment/app/FragmentManager;",
+                handler: get_support_fragment_manager,
             },
         ],
     },
@@ -188,6 +199,22 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         ],
     },
 ];
+
+fn on_support_navigate_up(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let handled =
+        crate::input_dispatcher::default_activity_on_back_pressed(call.vm(), call.depth())?;
+    Ok(Some(DexExecutionResult::Int(handled)))
+}
+
+fn get_support_fragment_manager(
+    _call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Value(
+        crate::dex_interpreter::DexValue::Reference(std::rc::Rc::from(
+            "Landroidx/fragment/app/FragmentManager;",
+        )),
+    )))
+}
 
 fn set_support_action_bar(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     if let Err(error) = call.vm().install_support_toolbar_action_bar() {
