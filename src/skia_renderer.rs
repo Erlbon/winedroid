@@ -14,10 +14,12 @@ use crate::render_metrics;
 use crate::ui::{
     activity_action_bar_layout, activity_dialog_button_frames, activity_dialog_content_rect,
     activity_dialog_frame, activity_dialog_item_frames, activity_overlay_frame,
-    activity_overlay_item_frames, offset_dialog_element, ActivityActionBar, ActivityDialogOverlay,
-    ActivityImage, ActivityImageContent, ActivityOverlay, ActivityRect, ActivityRuntimeCanvasFrame,
-    ActivityRuntimeCanvasOp, ActivityTextAccessory, ActivityTextAlignment, ActivityTextElement,
-    ActivityTextKind, ResolvedShapeDrawable, ResolvedVectorDrawable, ResolvedVectorPath,
+    activity_overlay_item_frames, offset_dialog_element, toast_pill_frame,
+    window_layer_scrim_color, ActivityActionBar, ActivityDialogOverlay, ActivityImage,
+    ActivityImageContent, ActivityOverlay, ActivityRect, ActivityRuntimeCanvasFrame,
+    ActivityRuntimeCanvasOp, ActivitySurfaceState, ActivityTextAccessory, ActivityTextAlignment,
+    ActivityTextElement, ActivityTextKind, ActivityWindowLayer, ActivityWindowLayerContent,
+    ActivityWindowLayerKind, ResolvedShapeDrawable, ResolvedVectorDrawable, ResolvedVectorPath,
     ACTION_BAR_HEIGHT, ACTIVITY_DIALOG_ITEM_HEIGHT, ACTIVITY_OVERLAY_ITEM_HEIGHT,
 };
 
@@ -49,6 +51,8 @@ const DIALOG_FILL: Color = Color::from_argb(255, 255, 255, 255);
 const DIALOG_STROKE: Color = Color::from_argb(255, 210, 216, 226);
 const DIALOG_TITLE: Color = Color::from_argb(255, 20, 24, 32);
 const DIALOG_BUTTON_TEXT: Color = Color::from_argb(255, 37, 99, 235);
+const TOAST_PILL_FILL: Color = Color::from_argb(228, 30, 34, 42);
+const TOAST_PILL_TEXT: Color = Color::from_argb(255, 255, 255, 255);
 
 // cite: frameworks-base themes.xml#lightY, lightZ, lightRadius, ambientShadowAlpha, spotShadowAlpha
 // cite: frameworks-base dimens.xml#light_y, light_z, light_radius, ambient_shadow_alpha, spot_shadow_alpha
@@ -79,6 +83,119 @@ enum SkiaSurfaceOutput {
     PixelsAndPng,
 }
 
+pub fn render_surface_state(
+    width: u32,
+    height: u32,
+    surface: &ActivitySurfaceState,
+) -> Result<SkiaSurfaceImage> {
+    render_surface_state_scaled(width, height, surface, 1.0)
+}
+
+pub fn render_surface_state_scaled(
+    width: u32,
+    height: u32,
+    surface: &ActivitySurfaceState,
+    pixel_scale: f32,
+) -> Result<SkiaSurfaceImage> {
+    render_activity_surface_scaled_internal(
+        width,
+        height,
+        &surface.message,
+        &surface.text_elements,
+        &surface.runtime_canvas_frames,
+        &surface.overlays,
+        &surface.dialogs,
+        &surface.window_layers,
+        surface.action_bar.as_ref(),
+        surface.floating_panel,
+        surface.window_background,
+        pixel_scale,
+        SkiaSurfaceOutput::Png,
+    )
+}
+
+pub fn render_surface_state_pixels_scaled(
+    width: u32,
+    height: u32,
+    surface: &ActivitySurfaceState,
+    pixel_scale: f32,
+) -> Result<SkiaSurfaceImage> {
+    render_activity_surface_scaled_internal(
+        width,
+        height,
+        &surface.message,
+        &surface.text_elements,
+        &surface.runtime_canvas_frames,
+        &surface.overlays,
+        &surface.dialogs,
+        &surface.window_layers,
+        surface.action_bar.as_ref(),
+        surface.floating_panel,
+        surface.window_background,
+        pixel_scale,
+        SkiaSurfaceOutput::Pixels,
+    )
+}
+
+pub fn render_surface_state_pixels_and_png_scaled(
+    width: u32,
+    height: u32,
+    surface: &ActivitySurfaceState,
+    pixel_scale: f32,
+) -> Result<SkiaSurfaceImage> {
+    render_activity_surface_scaled_internal(
+        width,
+        height,
+        &surface.message,
+        &surface.text_elements,
+        &surface.runtime_canvas_frames,
+        &surface.overlays,
+        &surface.dialogs,
+        &surface.window_layers,
+        surface.action_bar.as_ref(),
+        surface.floating_panel,
+        surface.window_background,
+        pixel_scale,
+        SkiaSurfaceOutput::PixelsAndPng,
+    )
+}
+
+pub fn render_surface_state_pixels_into_scaled(
+    width: u32,
+    height: u32,
+    surface: &ActivitySurfaceState,
+    pixel_scale: f32,
+    out_pixels: &mut [u32],
+) -> Result<(u32, u32)> {
+    with_rendered_activity_surface(
+        width,
+        height,
+        &surface.message,
+        &surface.text_elements,
+        &surface.runtime_canvas_frames,
+        &surface.overlays,
+        &surface.dialogs,
+        &surface.window_layers,
+        surface.action_bar.as_ref(),
+        surface.floating_panel,
+        surface.window_background,
+        pixel_scale,
+        false,
+        |_png, pixel_bytes, surface_width, surface_height| {
+            let expected = (surface_width as usize) * (surface_height as usize);
+            if out_pixels.len() != expected {
+                return Err(WinedroidError::new(format!(
+                    "Skia softbuffer output pixel count mismatch\nexpected: {expected}\ngot: {}",
+                    out_pixels.len()
+                )));
+            }
+            write_opaque_softbuffer_pixels(pixel_bytes, BACKGROUND, out_pixels);
+            Ok((surface_width as u32, surface_height as u32))
+        },
+    )
+}
+
+#[cfg(test)]
 pub fn render_activity_surface(
     width: u32,
     height: u32,
@@ -106,6 +223,7 @@ pub fn render_activity_surface(
     )
 }
 
+#[cfg(test)]
 pub fn render_activity_surface_scaled(
     width: u32,
     height: u32,
@@ -127,6 +245,7 @@ pub fn render_activity_surface_scaled(
         runtime_canvas_frames,
         overlays,
         dialogs,
+        &[],
         action_bar,
         floating_panel,
         window_background,
@@ -135,6 +254,7 @@ pub fn render_activity_surface_scaled(
     )
 }
 
+#[cfg(test)]
 pub fn render_activity_surface_pixels_scaled(
     width: u32,
     height: u32,
@@ -156,6 +276,7 @@ pub fn render_activity_surface_pixels_scaled(
         runtime_canvas_frames,
         overlays,
         dialogs,
+        &[],
         action_bar,
         floating_panel,
         window_background,
@@ -164,6 +285,7 @@ pub fn render_activity_surface_pixels_scaled(
     )
 }
 
+#[cfg(test)]
 pub fn render_activity_surface_pixels_and_png_scaled(
     width: u32,
     height: u32,
@@ -185,6 +307,7 @@ pub fn render_activity_surface_pixels_and_png_scaled(
         runtime_canvas_frames,
         overlays,
         dialogs,
+        &[],
         action_bar,
         floating_panel,
         window_background,
@@ -198,6 +321,7 @@ pub fn scaled_surface_size(width: u32, height: u32, pixel_scale: f32) -> (u32, u
     (surface_width as u32, surface_height as u32)
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn render_activity_surface_pixels_into_scaled(
     width: u32,
@@ -221,6 +345,7 @@ pub fn render_activity_surface_pixels_into_scaled(
         runtime_canvas_frames,
         overlays,
         dialogs,
+        &[],
         action_bar,
         floating_panel,
         window_background,
@@ -249,6 +374,7 @@ fn render_activity_surface_scaled_internal(
     runtime_canvas_frames: &[ActivityRuntimeCanvasFrame],
     overlays: &[ActivityOverlay],
     dialogs: &[ActivityDialogOverlay],
+    window_layers: &[ActivityWindowLayer],
     action_bar: Option<&ActivityActionBar>,
     floating_panel: Option<ActivityRect>,
     window_background: Option<u32>,
@@ -267,6 +393,7 @@ fn render_activity_surface_scaled_internal(
         runtime_canvas_frames,
         overlays,
         dialogs,
+        window_layers,
         action_bar,
         floating_panel,
         window_background,
@@ -303,6 +430,7 @@ fn with_rendered_activity_surface<R>(
     runtime_canvas_frames: &[ActivityRuntimeCanvasFrame],
     overlays: &[ActivityOverlay],
     dialogs: &[ActivityDialogOverlay],
+    window_layers: &[ActivityWindowLayer],
     action_bar: Option<&ActivityActionBar>,
     floating_panel: Option<ActivityRect>,
     window_background: Option<u32>,
@@ -374,13 +502,17 @@ fn with_rendered_activity_surface<R>(
                     draw_bootstrap_message(canvas, message);
                 } else {
                     let frame = Rect::from_xywh(0.0, 0.0, width as f32, height as f32);
-                    for runtime_canvas_frame in runtime_canvas_frames {
-                        draw_runtime_canvas_frame(
+                    for (frame_index, runtime_canvas_frame) in
+                        runtime_canvas_frames.iter().enumerate()
+                    {
+                        draw_runtime_canvas_frame_with_window_layer(
                             canvas,
                             &frame,
                             width,
                             height,
+                            frame_index,
                             runtime_canvas_frame,
+                            window_layers,
                         );
                     }
                 }
@@ -419,13 +551,17 @@ fn with_rendered_activity_surface<R>(
                         .any(|element| matches!(element.kind, ActivityTextKind::RuntimeViewRoot))
                 {
                     let frame = Rect::from_xywh(0.0, 0.0, width as f32, height as f32);
-                    for runtime_canvas_frame in runtime_canvas_frames {
-                        draw_runtime_canvas_frame(
+                    for (frame_index, runtime_canvas_frame) in
+                        runtime_canvas_frames.iter().enumerate()
+                    {
+                        draw_runtime_canvas_frame_with_window_layer(
                             canvas,
                             &frame,
                             width,
                             height,
+                            frame_index,
                             runtime_canvas_frame,
+                            window_layers,
                         );
                     }
                 }
@@ -459,6 +595,8 @@ fn with_rendered_activity_surface<R>(
             for dialog in dialogs {
                 draw_dialog_overlay(canvas, width, height, dialog, theme_colors)?;
             }
+
+            draw_top_window_layers(canvas, width, height, window_layers);
         }
 
         let png = if want_png {
@@ -469,6 +607,85 @@ fn with_rendered_activity_surface<R>(
         drop(surface);
         finish(png, &pixel_bytes, surface_width, surface_height)
     })
+}
+
+fn draw_runtime_canvas_frame_with_window_layer(
+    canvas: &skia_safe::Canvas,
+    frame: &Rect,
+    width: u32,
+    height: u32,
+    frame_index: usize,
+    runtime_canvas_frame: &ActivityRuntimeCanvasFrame,
+    window_layers: &[ActivityWindowLayer],
+) {
+    let matching_layer = window_layers.iter().find(|layer| {
+        matches!(
+            layer.content,
+            ActivityWindowLayerContent::RuntimeCanvasFrame { frame_index: idx } if idx == frame_index
+        )
+    });
+    if let Some(layer) = matching_layer {
+        if layer.kind != ActivityWindowLayerKind::Activity && layer.draws_own_scrim {
+            if let Some(dim) = layer.dim_amount {
+                if dim > 0.0 {
+                    canvas.draw_rect(
+                        Rect::from_xywh(0.0, 0.0, width as f32, height as f32),
+                        &fill_paint(android_argb_color(window_layer_scrim_color(dim))),
+                    );
+                }
+            }
+        }
+        if layer.alpha < 0.999 {
+            canvas.save_layer_alpha_f(None, layer.alpha.clamp(0.0, 1.0));
+            draw_runtime_canvas_frame(canvas, frame, width, height, runtime_canvas_frame);
+            canvas.restore();
+            return;
+        }
+    }
+    draw_runtime_canvas_frame(canvas, frame, width, height, runtime_canvas_frame);
+}
+
+fn draw_top_window_layers(
+    canvas: &skia_safe::Canvas,
+    width: u32,
+    height: u32,
+    window_layers: &[ActivityWindowLayer],
+) {
+    for layer in window_layers {
+        if let ActivityWindowLayerContent::Toast { text } = &layer.content {
+            if text.is_empty() {
+                continue;
+            }
+            let pill = toast_pill_frame(width, height, layer.frame, text);
+            let pill_rect = Rect::from_xywh(
+                pill.x as f32,
+                pill.y as f32,
+                pill.width as f32,
+                pill.height as f32,
+            );
+            let apply_alpha = layer.alpha < 0.999;
+            if apply_alpha {
+                canvas.save_layer_alpha_f(None, layer.alpha.clamp(0.0, 1.0));
+            }
+            let radius = (pill.height as f32 * 0.5).min(22.0);
+            canvas.draw_round_rect(pill_rect, radius, radius, &fill_paint(TOAST_PILL_FILL));
+            let font = ui_font(14.0, false);
+            let (_, bounds) = font.measure_str(text, None);
+            let text_x = pill_rect.left + ((pill_rect.width() - bounds.width()).max(0.0) * 0.5)
+                - bounds.left;
+            let text_y = pill_rect.top + ((pill_rect.height() - bounds.height()).max(0.0) * 0.5)
+                - bounds.top;
+            canvas.draw_str(
+                text,
+                Point::new(text_x, text_y),
+                &font,
+                &fill_paint(TOAST_PILL_TEXT),
+            );
+            if apply_alpha {
+                canvas.restore();
+            }
+        }
+    }
 }
 
 fn opaque_softbuffer_pixels(pixel_bytes: &[u8], backdrop: Color) -> Vec<u32> {

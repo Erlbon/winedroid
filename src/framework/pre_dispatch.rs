@@ -853,6 +853,60 @@ impl dyn FrameworkVm + '_ {
         Ok(())
     }
 
+    // cite: frameworks-base Dialog.java#cancel
+    pub(crate) fn dialog_cancel_runtime_view(
+        &self,
+        invocation: &DexInvocation,
+        depth: usize,
+    ) -> Result<()> {
+        if invocation.arguments.is_empty() {
+            return Err(WinedroidError::new(
+                "Dialog.cancel() expected a receiver argument",
+            ));
+        }
+        let dialog = invocation.arguments[0].clone();
+        if let Some(listener) = self.dialog_on_cancel_listener(&dialog) {
+            if dex_value_is_object_like(&listener) {
+                if let Some(class_descriptor) = value_class_descriptor(&listener) {
+                    let method = DexMethodId {
+                        class_descriptor: class_descriptor.to_owned(),
+                        name: "onCancel".to_owned(),
+                        proto: crate::dex::DexProto {
+                            shorty: "VL".to_owned(),
+                            return_type: "V".to_owned(),
+                            parameters: vec!["Landroid/content/DialogInterface;".to_owned()],
+                        },
+                    };
+                    if let Some(resolved) =
+                        self.resolve_exact_method_in_class_hierarchy(class_descriptor, &method)?
+                    {
+                        let result = self.execute_method(
+                            None,
+                            &resolved,
+                            Some(&[listener, dialog]),
+                            depth + 1,
+                        )?;
+                        match result {
+                            DexExecutionResult::Void => {}
+                            DexExecutionResult::Parked(execution) => {
+                                self.discard_parked_execution(&execution);
+                                return Err(WinedroidError::new(
+                                    "Dialog.OnCancelListener parked without a guest-thread scheduler",
+                                ));
+                            }
+                            result => {
+                                return Err(WinedroidError::new(format!(
+                                    "Dialog.OnCancelListener did not complete normally\nresult: {result}"
+                                )));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        self.dialog_dismiss_runtime_view(invocation, depth)
+    }
+
     fn activity_set_content_view_runtime_view(
         &self,
         invocation: &DexInvocation,

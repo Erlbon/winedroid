@@ -141,6 +141,7 @@ pub(crate) mod tests {
             container_layouts: Vec::new(),
             activity_overlays: Vec::new(),
             dialog_overlays: Vec::new(),
+            windows: Vec::new(),
             action_bar_title: None,
             action_bar_nav_icon: None,
             action_bar_overflow_open: false,

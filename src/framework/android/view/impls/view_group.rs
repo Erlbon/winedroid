@@ -1,16 +1,53 @@
 use crate::framework::prelude::*;
+use crate::window_manager::{self, WindowRegistration};
 
 impl dyn FrameworkVm + '_ {
+    // cite: frameworks-base WindowManagerGlobal.java#addView
     pub(crate) fn view_manager_add_view(&self, invocation: &DexInvocation) -> Option<()> {
         self.view_group_add_view_with_layout_params(invocation)?;
 
         let view = invocation.arguments[1].clone();
+        let view_key = map_identity_key(&view);
+        let class_descriptor = value_class_descriptor(&view).map(str::to_owned);
+        let params = window_manager::read_layout_params_from_vm(self, &invocation.arguments[2]);
+        let owner_activity_key = self
+            .active_activity_receiver()
+            .map(|receiver| map_identity_key(&receiver));
+        let kind = window_manager::window_kind_for_type(params.window_type);
+        let parent_token_key = params
+            .token_key
+            .clone()
+            .or_else(|| owner_activity_key.clone());
+        let display_size = self.display_size();
+
+        {
+            let mut window_state = self.framework().window.borrow_mut();
+            window_state.set_display_size(display_size.width(), display_size.height());
+            window_state.add_or_update_window(WindowRegistration {
+                key: view_key.clone(),
+                token_key: view_key.clone(),
+                parent_token_key,
+                owner_activity_key,
+                kind,
+                layout_params: params,
+                measured_size: None,
+                root_view: Some(view.clone()),
+                root_view_key: Some(view_key.clone()),
+                root_class_descriptor: class_descriptor.clone(),
+                dialog_obj: None,
+                popup_obj: None,
+                popup_anchor: None,
+                toast_content: None,
+                cancel_on_touch_outside: false,
+                cancelable: false,
+            });
+        }
+
         if layout_id_from_view_value(&view).is_some() {
             return Some(());
         }
 
-        let view_key = map_identity_key(&view);
-        let Some(class_descriptor) = value_class_descriptor(&view) else {
+        let Some(class_descriptor) = class_descriptor else {
             return Some(());
         };
 
@@ -24,7 +61,7 @@ impl dyn FrameworkVm + '_ {
             {
                 view_state.runtime_view_roots.push(DexRuntimeViewRoot {
                     view_key: view_key.clone(),
-                    class_descriptor: class_descriptor.to_owned(),
+                    class_descriptor,
                 });
             }
         }
@@ -57,21 +94,35 @@ impl dyn FrameworkVm + '_ {
         let view = &invocation.arguments[1];
         let view_key = map_identity_key(view);
         trace::event("ui", format!("view manager removeView view={view_key}"));
+        let removed_windows = self
+            .framework()
+            .window
+            .borrow_mut()
+            .remove_window(&view_key);
+        let mut removed_keys = HashSet::new();
+        removed_keys.insert(view_key.clone());
+        for removed in &removed_windows {
+            if let Some(root_key) = &removed.root_view_key {
+                removed_keys.insert(root_key.clone());
+            }
+        }
         {
             let mut view_state = self.framework().view.borrow_mut();
             view_state
                 .runtime_view_roots
-                .retain(|root| root.view_key != view_key);
+                .retain(|root| !removed_keys.contains(&root.view_key));
             if let Some(children) = view_state.view_group_children.get_mut(&manager_key) {
-                children.retain(|child| map_identity_key(child) != view_key);
+                children.retain(|child| !removed_keys.contains(&map_identity_key(child)));
             }
-            view_state.view_parents.remove(&view_key);
+            for key in &removed_keys {
+                view_state.view_parents.remove(key);
+            }
         }
         self.framework()
             .graphics
             .borrow_mut()
             .runtime_canvas_frames
-            .retain(|frame| frame.root_view_key != view_key);
+            .retain(|frame| !removed_keys.contains(&frame.root_view_key));
         self.framework()
             .view
             .borrow_mut()
@@ -81,6 +132,7 @@ impl dyn FrameworkVm + '_ {
         Some(())
     }
 
+    // cite: frameworks-base WindowManagerGlobal.java#updateViewLayout
     pub(crate) fn view_manager_update_view_layout(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 3 {
             return None;
@@ -99,6 +151,15 @@ impl dyn FrameworkVm + '_ {
             invocation.arguments[2].clone(),
         ) {
             return None;
+        }
+
+        let view_key = map_identity_key(&invocation.arguments[1]);
+        let params = window_manager::read_layout_params_from_vm(self, &invocation.arguments[2]);
+        let display_size = self.display_size();
+        {
+            let mut window_state = self.framework().window.borrow_mut();
+            window_state.set_display_size(display_size.width(), display_size.height());
+            window_state.update_window_layout(&view_key, params, None);
         }
 
         self.mark_view_render_node_dirty(&invocation.arguments[1]);

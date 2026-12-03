@@ -55,6 +55,7 @@ pub struct DexViewSnapshot {
     pub container_layouts: Vec<(u32, i32)>,
     pub activity_overlays: Vec<DexActivityOverlay>,
     pub dialog_overlays: Vec<DexDialogOverlay>,
+    pub windows: Vec<DexWindowSnapshot>,
     pub action_bar_title: Option<String>,
     pub action_bar_nav_icon: Option<u32>,
     pub action_bar_overflow_open: bool,
@@ -243,4 +244,41 @@ pub struct DexDialogItem {
 pub struct DexDialogButton {
     pub text: String,
     pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DexWindowKind {
+    Activity,
+    Dialog,
+    Popup,
+    Toast,
+    ApplicationSubPanel,
+    ApplicationOverlay,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DexWindowRect {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DexWindowSnapshot {
+    pub id: u64,
+    pub key: String,
+    pub kind: DexWindowKind,
+    pub window_type: i32,
+    pub flags: i32,
+    pub gravity: i32,
+    pub dim_amount: Option<f32>,
+    pub alpha: f32,
+    pub frame: DexWindowRect,
+    pub root_view_key: Option<String>,
+    pub toast_text: Option<String>,
+    pub anchor_view_id: Option<i32>,
+    pub has_window_focus: bool,
+    pub cancel_on_touch_outside: bool,
+    pub cancelable: bool,
 }

@@ -338,6 +338,7 @@ pub(in crate::host_window) fn install_render_surface_state(
         runtime_canvas_frames: request.runtime_canvas_frames.clone(),
         overlays: request.overlays.clone(),
         dialogs: request.dialogs.clone(),
+        window_layers: request.window_layers.clone(),
         action_bar: request.action_bar.clone(),
         floating_panel: None,
         window_background: request.window_background,
@@ -377,18 +378,7 @@ fn dump_render_surface_if_requested(
         return Ok(());
     }
 
-    let image = skia_renderer::render_activity_surface(
-        width,
-        height,
-        &surface.message,
-        &surface.text_elements,
-        &surface.runtime_canvas_frames,
-        &surface.overlays,
-        &surface.dialogs,
-        surface.action_bar.as_ref(),
-        surface.floating_panel,
-        surface.window_background,
-    )?;
+    let image = skia_renderer::render_surface_state(width, height, surface)?;
     dump_renderer_png_if_requested(&image)
 }
 
@@ -408,18 +398,7 @@ pub(in crate::host_window) fn dump_active_render_surface_if_requested() -> Resul
         return Ok(());
     };
     let surface = scrolled_render_surface(&surface, width, height);
-    let image = skia_renderer::render_activity_surface(
-        width,
-        height,
-        &surface.message,
-        &surface.text_elements,
-        &surface.runtime_canvas_frames,
-        &surface.overlays,
-        &surface.dialogs,
-        surface.action_bar.as_ref(),
-        surface.floating_panel,
-        surface.window_background,
-    )?;
+    let image = skia_renderer::render_surface_state(width, height, &surface)?;
 
     dump_renderer_png_if_requested(&image)
 }
@@ -450,17 +429,10 @@ fn render_active_surface_image_for_metrics() -> Result<()> {
             if pixels.len() != pixel_len {
                 pixels.resize(pixel_len, 0);
             }
-            skia_renderer::render_activity_surface_pixels_into_scaled(
+            skia_renderer::render_surface_state_pixels_into_scaled(
                 width,
                 height,
-                &surface.message,
-                &surface.text_elements,
-                &surface.runtime_canvas_frames,
-                &surface.overlays,
-                &surface.dialogs,
-                surface.action_bar.as_ref(),
-                surface.floating_panel,
-                surface.window_background,
+                surface,
                 1.0,
                 &mut pixels,
             )
@@ -2121,18 +2093,7 @@ fn screenshot_active_surface(path: &Path) -> Result<()> {
         ));
     };
     let surface = scrolled_render_surface(&surface, width, height);
-    let image = skia_renderer::render_activity_surface(
-        width,
-        height,
-        &surface.message,
-        &surface.text_elements,
-        &surface.runtime_canvas_frames,
-        &surface.overlays,
-        &surface.dialogs,
-        surface.action_bar.as_ref(),
-        surface.floating_panel,
-        surface.window_background,
-    )?;
+    let image = skia_renderer::render_surface_state(width, height, &surface)?;
     fs::write(path, &image.png).map_err(|error| {
         WinedroidError::with_source(
             format!("failed to write automation screenshot `{}`", path.display()),
@@ -2833,6 +2794,7 @@ mod scheduled_surface_tests {
             runtime_canvas_frames: Vec::new(),
             overlays: Vec::new(),
             dialogs: Vec::new(),
+            window_layers: Vec::new(),
             action_bar: None,
             floating_panel: None,
             window_background: None,
@@ -2885,6 +2847,7 @@ mod render_scroll_tests {
                 runtime_canvas_frames: Vec::new(),
                 overlays: Vec::new(),
                 dialogs: Vec::new(),
+                window_layers: Vec::new(),
                 action_bar: None,
                 floating_panel: None,
                 window_background: None,
@@ -2927,6 +2890,7 @@ mod render_scroll_tests {
                 runtime_canvas_frames: Vec::new(),
                 overlays: Vec::new(),
                 dialogs: vec![dialog],
+                window_layers: Vec::new(),
                 action_bar: None,
                 floating_panel: None,
                 window_background: None,
@@ -2960,6 +2924,7 @@ mod render_scroll_tests {
                 runtime_canvas_frames: Vec::new(),
                 overlays: Vec::new(),
                 dialogs: vec![modal_dialog(Vec::new())],
+                window_layers: Vec::new(),
                 action_bar: None,
                 floating_panel: None,
                 window_background: None,
@@ -3037,6 +3002,7 @@ mod render_scroll_tests {
                 runtime_canvas_frames: Vec::new(),
                 overlays: Vec::new(),
                 dialogs: Vec::new(),
+                window_layers: Vec::new(),
                 action_bar: None,
                 floating_panel: None,
                 window_background: None,
@@ -3088,6 +3054,7 @@ mod render_scroll_tests {
                 runtime_canvas_frames: Vec::new(),
                 overlays: Vec::new(),
                 dialogs: Vec::new(),
+                window_layers: Vec::new(),
                 action_bar: None,
                 floating_panel: None,
                 window_background: None,
@@ -3143,6 +3110,7 @@ mod render_scroll_tests {
                 }],
                 overlays: Vec::new(),
                 dialogs: Vec::new(),
+                window_layers: Vec::new(),
                 action_bar: None,
                 floating_panel: None,
                 window_background: None,
@@ -3168,6 +3136,7 @@ mod render_scroll_tests {
                 runtime_canvas_frames: Vec::new(),
                 overlays: Vec::new(),
                 dialogs: Vec::new(),
+                window_layers: Vec::new(),
                 action_bar: None,
                 floating_panel: None,
                 window_background: None,
@@ -3203,6 +3172,7 @@ mod render_scroll_tests {
                 runtime_canvas_frames: Vec::new(),
                 overlays: Vec::new(),
                 dialogs: Vec::new(),
+                window_layers: Vec::new(),
                 action_bar: None,
                 floating_panel: None,
                 window_background: None,
@@ -3290,6 +3260,7 @@ mod render_scroll_tests {
                 }],
                 overlays: Vec::new(),
                 dialogs: vec![modal_dialog(Vec::new())],
+                window_layers: Vec::new(),
                 action_bar: None,
                 floating_panel: None,
                 window_background: None,
@@ -3346,6 +3317,7 @@ mod render_scroll_tests {
                 runtime_canvas_frames: Vec::new(),
                 overlays: Vec::new(),
                 dialogs: Vec::new(),
+                window_layers: Vec::new(),
                 action_bar: None,
                 floating_panel: None,
                 window_background: None,
@@ -3424,6 +3396,7 @@ mod render_scroll_tests {
             runtime_canvas_frames: Vec::new(),
             overlays: Vec::new(),
             dialogs: vec![dialog],
+            window_layers: Vec::new(),
             action_bar: None,
             floating_panel: None,
             window_background: None,
@@ -3466,6 +3439,7 @@ mod render_scroll_tests {
                 runtime_canvas_frames: Vec::new(),
                 overlays: Vec::new(),
                 dialogs: vec![modal_dialog(Vec::new())],
+                window_layers: Vec::new(),
                 action_bar: None,
                 floating_panel: None,
                 window_background: None,
@@ -3493,6 +3467,7 @@ mod render_scroll_tests {
             runtime_canvas_frames: Vec::new(),
             overlays: Vec::new(),
             dialogs: Vec::new(),
+            window_layers: Vec::new(),
             action_bar: None,
             floating_panel: None,
             window_background: None,
@@ -3615,6 +3590,7 @@ mod surface_text_tests {
                 }],
                 overlays: Vec::new(),
                 dialogs: Vec::new(),
+                window_layers: Vec::new(),
                 action_bar: None,
                 floating_panel: None,
                 window_background: None,

@@ -2,6 +2,7 @@ use crate::trace;
 
 use super::geometry::*;
 use super::surface::*;
+use super::window::*;
 
 pub fn trace_activity_surface_bounds(
     label: &str,
@@ -314,6 +315,37 @@ pub(crate) fn activity_surface_bound_lines(
         }
     }
 
+    for (layer_index, layer) in surface.window_layers.iter().enumerate() {
+        if layer.kind == ActivityWindowLayerKind::Activity {
+            continue;
+        }
+        let toast_info = match &layer.content {
+            ActivityWindowLayerContent::Toast { text } => {
+                format!(" text={}", display_quoted_text(text))
+            }
+            ActivityWindowLayerContent::RuntimeCanvasFrame { frame_index } => {
+                format!(" canvasFrame={frame_index}")
+            }
+            ActivityWindowLayerContent::None => String::new(),
+        };
+        let dim_info = layer
+            .dim_amount
+            .map(|d| format!(" dim={d:.2}"))
+            .unwrap_or_default();
+        lines.push(format!(
+            "{label} window #{layer_index} id={} kind={:?} frame={} alpha={:.2} focusable={} touchable={} modal={}{}{}",
+            layer.window_id,
+            layer.kind,
+            display_activity_rect_screen_frame(layer.frame),
+            layer.alpha,
+            layer.focusable,
+            layer.touchable,
+            layer.modal,
+            dim_info,
+            toast_info
+        ));
+    }
+
     lines
 }
 
@@ -368,6 +400,23 @@ pub(crate) fn build_activity_surface_dump_tree(
 
     for frame in &surface.runtime_canvas_frames {
         collect_runtime_canvas_text_dump_nodes(frame, width, height, &mut root.children);
+    }
+
+    for layer in &surface.window_layers {
+        if let ActivityWindowLayerContent::Toast { text } = &layer.content {
+            if !text.is_empty() {
+                let pill = toast_pill_frame(width, height, layer.frame, text);
+                let mut node = UiDumpNode::new(
+                    "android.widget.TextView",
+                    pill.x,
+                    pill.y,
+                    pill.x.saturating_add(pill.width),
+                    pill.y.saturating_add(pill.height),
+                );
+                node.text = text.clone();
+                root.children.push(node);
+            }
+        }
     }
 
     root

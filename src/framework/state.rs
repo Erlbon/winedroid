@@ -7,6 +7,7 @@ mod resources;
 mod storage;
 mod text;
 mod view;
+mod window;
 
 use std::cell::RefCell;
 
@@ -19,6 +20,7 @@ pub(crate) use resources::*;
 pub(crate) use storage::*;
 pub(crate) use text::*;
 pub(crate) use view::*;
+pub(crate) use window::*;
 
 pub(crate) struct FrameworkState {
     pub(crate) text: RefCell<TextState>,
@@ -26,6 +28,7 @@ pub(crate) struct FrameworkState {
     pub(crate) graphics: RefCell<GraphicsState>,
     pub(crate) view: RefCell<ViewState>,
     pub(crate) app: RefCell<AppState>,
+    pub(crate) window: RefCell<WindowManagerState>,
     pub(crate) resources: RefCell<ResourcesState>,
     pub(crate) storage: RefCell<StorageState>,
     pub(crate) sqlite_sessions: SqliteSessionPool,
@@ -40,6 +43,7 @@ impl FrameworkState {
             graphics: RefCell::new(GraphicsState::new()),
             view: RefCell::new(ViewState::new()),
             app: RefCell::new(AppState::new()),
+            window: RefCell::new(WindowManagerState::new()),
             resources: RefCell::new(ResourcesState::new()),
             storage: RefCell::new(StorageState::new()),
             sqlite_sessions: SqliteSessionPool::new(),

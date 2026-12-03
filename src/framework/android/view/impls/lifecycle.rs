@@ -1420,17 +1420,25 @@ impl dyn FrameworkVm + '_ {
                 );
                 crate::render_metrics::record_draw_elapsed(render_metric_start);
 
+                let root_key = map_identity_key(&view);
+                let measured_w = frame_width.max(0) as u32;
+                let measured_h = frame_height.max(0) as u32;
+                // cite: frameworks-base ViewRootImpl.java#performTraversals
+                self.framework()
+                    .window
+                    .borrow_mut()
+                    .update_window_measured_size(&root_key, measured_w, measured_h);
                 self.framework()
                     .graphics
                     .borrow_mut()
                     .runtime_canvas_frames
                     .push(RuntimeCanvasFrame {
-                        root_view_key: map_identity_key(&view),
+                        root_view_key: root_key,
                         class_descriptor: root.class_descriptor,
                         x: geometry.x,
                         y: geometry.y,
-                        width: frame_width.max(0) as u32,
-                        height: frame_height.max(0) as u32,
+                        width: measured_w,
+                        height: measured_h,
                         canvas_key: map_identity_key(&canvas),
                     });
                 frame_count += 1;

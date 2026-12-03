@@ -4,6 +4,7 @@ use std::env;
 use crate::framework::android::content::res::impls::bitmap_drawable_resource_id_field;
 use crate::framework::android::view::impls::helpers::layout_id_from_reference_str;
 use crate::framework::prelude::*;
+use crate::window_manager::{self, WindowRegistration};
 
 macro_rules! rt_int_field {
     ($rt:expr, $obj:expr, $field:expr $(,)?) => {{
@@ -59,6 +60,12 @@ impl dyn FrameworkVm + '_ {
         let view_field_snapshot =
             view_field_snapshot(self, focused_view_key.as_deref(), &content_layouts);
         let display_size = self.display_size();
+        let windows = {
+            let mut window_state = self.framework().window.borrow_mut();
+            window_state.set_display_size(display_size.width(), display_size.height());
+            window_state.prune_expired_toasts(self.current_monotonic_time_nanos());
+            window_state.snapshot_windows()
+        };
         let view_state = self.framework().view.borrow();
         let app_state = self.framework().app.borrow();
 
@@ -86,6 +93,7 @@ impl dyn FrameworkVm + '_ {
             container_layouts,
             activity_overlays: activity_overlays_snapshot(&app_state),
             dialog_overlays: dialog_overlays_snapshot(&app_state),
+            windows,
             action_bar_title: app_state.action_bar_title.clone(),
             action_bar_nav_icon: app_state
                 .action_bar_nav_icon
@@ -889,6 +897,33 @@ impl dyn FrameworkVm + '_ {
                 view.adapter_item_clicks.clone(),
             )
         };
+        let receiver_key = map_identity_key(&receiver);
+        let display_size = self.display_size();
+        {
+            let mut window_state = self.framework().window.borrow_mut();
+            window_state.set_display_size(display_size.width(), display_size.height());
+            let mut params = WindowLayoutParams::default();
+            params.window_type = window_manager::TYPE_BASE_APPLICATION;
+            window_state.add_or_update_window(WindowRegistration {
+                key: receiver_key.clone(),
+                token_key: receiver_key.clone(),
+                parent_token_key: None,
+                owner_activity_key: Some(receiver_key.clone()),
+                kind: WindowKind::Activity,
+                layout_params: params,
+                measured_size: None,
+                root_view: None,
+                root_view_key: None,
+                root_class_descriptor: Some(class_descriptor.clone()),
+                dialog_obj: None,
+                popup_obj: None,
+                popup_anchor: None,
+                toast_content: None,
+                cancel_on_touch_outside: false,
+                cancelable: false,
+            });
+        }
+
         let mut app = self.framework().app.borrow_mut();
         let content_layout_start = app.content_layouts.len();
         let inflated_layout_start = app.inflated_layouts.len();
@@ -1057,6 +1092,31 @@ impl dyn FrameworkVm + '_ {
                 view.view_lookup_ids.truncate(finished.view_lookup_start);
                 view.adapter_rows = finished.adapter_rows_snapshot;
                 view.adapter_item_clicks = finished.adapter_item_clicks_snapshot;
+            }
+            // cite: frameworks-base WindowManagerGlobal.java#closeAll
+            let closed_windows = self
+                .framework()
+                .window
+                .borrow_mut()
+                .close_all_for_owner(&receiver_key);
+            if !closed_windows.is_empty() {
+                let closed_root_keys: HashSet<String> = closed_windows
+                    .iter()
+                    .filter_map(|w| w.root_view_key.clone())
+                    .collect();
+                if !closed_root_keys.is_empty() {
+                    let mut view = self.framework().view.borrow_mut();
+                    view.runtime_view_roots
+                        .retain(|root| !closed_root_keys.contains(&root.view_key));
+                    for root_key in &closed_root_keys {
+                        view.view_parents.remove(root_key);
+                    }
+                    self.framework()
+                        .graphics
+                        .borrow_mut()
+                        .runtime_canvas_frames
+                        .retain(|frame| !closed_root_keys.contains(&frame.root_view_key));
+                }
             }
             app.active_menu_overlays.clear();
             app.active_dialog_overlays.clear();
@@ -1540,6 +1600,7 @@ impl dyn FrameworkVm + '_ {
         }
 
         let dialog = invocation.arguments[0].clone();
+        let dialog_key = map_identity_key(&dialog);
         let overlay = push_overlay.then(|| runtime_dialog_overlay_from_graph(self, &dialog));
 
         self.write_stored_instance_field(
@@ -1548,6 +1609,65 @@ impl dyn FrameworkVm + '_ {
             DexValue::Int(1),
         )
         .then_some(())?;
+
+        let window_ref = self
+            .read_stored_instance_field(&dialog, &dialog_window_field())
+            .unwrap_or_else(|| dialog_window_reference(&dialog));
+        let mut params = self
+            .read_stored_instance_field(&window_ref, &window_layout_params_field())
+            .map(|lp| window_manager::read_layout_params_from_vm(self, &lp))
+            .unwrap_or_else(|| {
+                let mut defaults = WindowLayoutParams::default();
+                defaults.window_type = window_manager::TYPE_APPLICATION_ATTACHED_DIALOG;
+                defaults.flags = window_manager::FLAG_DIM_BEHIND;
+                defaults.dim_amount = 0.6;
+                defaults.width = window_manager::LAYOUT_PARAMS_WRAP_CONTENT;
+                defaults.height = window_manager::LAYOUT_PARAMS_WRAP_CONTENT;
+                defaults.gravity = window_manager::GRAVITY_CENTER;
+                defaults
+            });
+        if params.window_type == window_manager::TYPE_APPLICATION {
+            params.window_type = window_manager::TYPE_APPLICATION_ATTACHED_DIALOG;
+        }
+        let cancelable = !matches!(
+            self.read_stored_instance_field(&dialog, &dialog_cancelable_field()),
+            Some(DexValue::Int(0))
+        );
+        let cancel_on_touch_outside = !matches!(
+            self.read_stored_instance_field(&dialog, &dialog_canceled_on_touch_outside_field()),
+            Some(DexValue::Int(0))
+        );
+        let content_view = self.dialog_content_view(invocation);
+        let root_view_key = content_view.as_ref().map(map_identity_key);
+        let root_class_descriptor = content_view
+            .as_ref()
+            .and_then(|v| value_class_descriptor(v).map(str::to_owned));
+        let owner_activity_key = self
+            .active_activity_receiver()
+            .map(|receiver| map_identity_key(&receiver));
+        let display_size = self.display_size();
+        {
+            let mut window_state = self.framework().window.borrow_mut();
+            window_state.set_display_size(display_size.width(), display_size.height());
+            window_state.add_or_update_window(WindowRegistration {
+                key: dialog_key.clone(),
+                token_key: dialog_key,
+                parent_token_key: owner_activity_key.clone(),
+                owner_activity_key,
+                kind: WindowKind::Dialog,
+                layout_params: params,
+                measured_size: None,
+                root_view: content_view,
+                root_view_key,
+                root_class_descriptor,
+                dialog_obj: Some(dialog),
+                popup_obj: None,
+                popup_anchor: None,
+                toast_content: None,
+                cancel_on_touch_outside,
+                cancelable,
+            });
+        }
 
         let Some(overlay) = overlay else {
             return Some(());
@@ -1593,25 +1713,40 @@ impl dyn FrameworkVm + '_ {
         );
 
         let dialog_key = map_identity_key(&invocation.arguments[0]);
+        let removed_windows = self
+            .framework()
+            .window
+            .borrow_mut()
+            .remove_window(&dialog_key);
         self.framework()
             .app
             .borrow_mut()
             .active_dialog_overlays
             .retain(|active| active.dialog_key != dialog_key);
 
+        let mut removed_keys = HashSet::new();
+        for removed in &removed_windows {
+            if let Some(root_key) = &removed.root_view_key {
+                removed_keys.insert(root_key.clone());
+            }
+        }
         if let Some(content_view) = content_view {
-            let view_key = map_identity_key(content_view);
+            removed_keys.insert(map_identity_key(content_view));
+        }
+        if !removed_keys.is_empty() {
             {
                 let mut view = self.framework().view.borrow_mut();
                 view.runtime_view_roots
-                    .retain(|root| root.view_key != view_key);
-                view.view_parents.remove(&view_key);
+                    .retain(|root| !removed_keys.contains(&root.view_key));
+                for view_key in &removed_keys {
+                    view.view_parents.remove(view_key);
+                }
             }
             self.framework()
                 .graphics
                 .borrow_mut()
                 .runtime_canvas_frames
-                .retain(|frame| frame.root_view_key != view_key);
+                .retain(|frame| !removed_keys.contains(&frame.root_view_key));
         }
         self.framework()
             .view
@@ -1623,6 +1758,10 @@ impl dyn FrameworkVm + '_ {
 
     pub(crate) fn dialog_on_dismiss_listener(&self, dialog: &DexValue) -> Option<DexValue> {
         self.read_stored_instance_field(dialog, &dialog_on_dismiss_listener_field())
+    }
+
+    pub(crate) fn dialog_on_cancel_listener(&self, dialog: &DexValue) -> Option<DexValue> {
+        self.read_stored_instance_field(dialog, &dialog_on_cancel_listener_field())
     }
 
     pub(crate) fn dialog_is_showing(&self, invocation: &DexInvocation) -> Option<i32> {
@@ -1668,6 +1807,10 @@ impl dyn FrameworkVm + '_ {
             app.active_dialog_overlays.remove(dialog_index);
             (action, input_value, dialog_key)
         };
+        self.framework()
+            .window
+            .borrow_mut()
+            .remove_window(&dialog_key);
         self.update_raw_field(
             &dialog_key,
             &dialog_showing_field().display_signature(),
@@ -1763,6 +1906,10 @@ impl dyn FrameworkVm + '_ {
             .borrow_mut()
             .active_dialog_overlays
             .retain(|dialog| dialog.dialog_key != dialog_key);
+        self.framework()
+            .window
+            .borrow_mut()
+            .remove_window(&dialog_key);
         self.update_raw_field(
             &dialog_key,
             &dialog_showing_field().display_signature(),

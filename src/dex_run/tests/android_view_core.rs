@@ -8474,3 +8474,344 @@ fn art_virtual_view_group_override_precedes_framework_builtin() {
         );
     }
 }
+
+// cite: frameworks-base Window.java#addFlags, clearFlags, setFlags, setLayout, setGravity, setDimAmount, requestFeature, hasFeature, setCloseOnTouchOutside, shouldCloseOnTouch
+// cite: frameworks-base WindowManager.java#LayoutParams, copyFrom
+#[test]
+fn window_attributes_flags_features_and_should_close_on_touch_follow_aosp() {
+    let program = DexProgram::new(Vec::new());
+    let window = DexValue::Reference(std::rc::Rc::from("Landroid/view/Window;:dialog:object:77"));
+
+    let request_feature = DexMethodId {
+        class_descriptor: "Landroid/view/Window;".to_owned(),
+        name: "requestFeature".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "ZI".to_owned(),
+            return_type: "Z".to_owned(),
+            parameters: vec!["I".to_owned()],
+        },
+    };
+    let has_feature = DexMethodId {
+        class_descriptor: "Landroid/view/Window;".to_owned(),
+        name: "hasFeature".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "ZI".to_owned(),
+            return_type: "Z".to_owned(),
+            parameters: vec!["I".to_owned()],
+        },
+    };
+    let add_flags = DexMethodId {
+        class_descriptor: "Landroid/view/Window;".to_owned(),
+        name: "addFlags".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "VI".to_owned(),
+            return_type: "V".to_owned(),
+            parameters: vec!["I".to_owned()],
+        },
+    };
+    let clear_flags = DexMethodId {
+        class_descriptor: "Landroid/view/Window;".to_owned(),
+        name: "clearFlags".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "VI".to_owned(),
+            return_type: "V".to_owned(),
+            parameters: vec!["I".to_owned()],
+        },
+    };
+    let set_layout = DexMethodId {
+        class_descriptor: "Landroid/view/Window;".to_owned(),
+        name: "setLayout".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "VII".to_owned(),
+            return_type: "V".to_owned(),
+            parameters: vec!["I".to_owned(), "I".to_owned()],
+        },
+    };
+    let set_gravity = DexMethodId {
+        class_descriptor: "Landroid/view/Window;".to_owned(),
+        name: "setGravity".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "VI".to_owned(),
+            return_type: "V".to_owned(),
+            parameters: vec!["I".to_owned()],
+        },
+    };
+    let set_dim = DexMethodId {
+        class_descriptor: "Landroid/view/Window;".to_owned(),
+        name: "setDimAmount".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "VF".to_owned(),
+            return_type: "V".to_owned(),
+            parameters: vec!["F".to_owned()],
+        },
+    };
+    let get_attrs = DexMethodId {
+        class_descriptor: "Landroid/view/Window;".to_owned(),
+        name: "getAttributes".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "L".to_owned(),
+            return_type: "Landroid/view/WindowManager$LayoutParams;".to_owned(),
+            parameters: Vec::new(),
+        },
+    };
+
+    assert_eq!(
+        program.invoke_builtin_method(
+            &request_feature,
+            Some(&test_invocation(vec![window.clone(), DexValue::Int(1)]))
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &request_feature,
+            Some(&test_invocation(vec![window.clone(), DexValue::Int(8)]))
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &has_feature,
+            Some(&test_invocation(vec![window.clone(), DexValue::Int(1)]))
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &has_feature,
+            Some(&test_invocation(vec![window.clone(), DexValue::Int(8)]))
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+
+    program.invoke_builtin_method(
+        &add_flags,
+        Some(&test_invocation(vec![
+            window.clone(),
+            DexValue::Int(
+                crate::window_manager::FLAG_DIM_BEHIND
+                    | crate::window_manager::FLAG_WATCH_OUTSIDE_TOUCH,
+            ),
+        ])),
+    );
+    program.invoke_builtin_method(
+        &clear_flags,
+        Some(&test_invocation(vec![
+            window.clone(),
+            DexValue::Int(crate::window_manager::FLAG_WATCH_OUTSIDE_TOUCH),
+        ])),
+    );
+    program.invoke_builtin_method(
+        &set_layout,
+        Some(&test_invocation(vec![
+            window.clone(),
+            DexValue::Int(320),
+            DexValue::Int(240),
+        ])),
+    );
+    program.invoke_builtin_method(
+        &set_gravity,
+        Some(&test_invocation(vec![
+            window.clone(),
+            DexValue::Int(crate::window_manager::GRAVITY_BOTTOM),
+        ])),
+    );
+    program.invoke_builtin_method(
+        &set_dim,
+        Some(&test_invocation(vec![
+            window.clone(),
+            DexValue::Float(0.45),
+        ])),
+    );
+
+    let Some(DexExecutionResult::Value(attrs)) =
+        program.invoke_builtin_method(&get_attrs, Some(&test_invocation(vec![window.clone()])))
+    else {
+        panic!("Window.getAttributes must return LayoutParams");
+    };
+    let parsed = crate::window_manager::read_layout_params_from_vm(program.fw(), &attrs);
+    assert_eq!(parsed.width, 320);
+    assert_eq!(parsed.height, 240);
+    assert_eq!(parsed.gravity, crate::window_manager::GRAVITY_BOTTOM);
+    assert!((parsed.dim_amount - 0.45).abs() < 1e-5);
+    assert_eq!(
+        parsed.flags & crate::window_manager::FLAG_DIM_BEHIND,
+        crate::window_manager::FLAG_DIM_BEHIND
+    );
+    assert_eq!(
+        parsed.flags & crate::window_manager::FLAG_WATCH_OUTSIDE_TOUCH,
+        0
+    );
+
+    let set_close = DexMethodId {
+        class_descriptor: "Landroid/view/Window;".to_owned(),
+        name: "setCloseOnTouchOutside".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "VZ".to_owned(),
+            return_type: "V".to_owned(),
+            parameters: vec!["Z".to_owned()],
+        },
+    };
+    let should_close = DexMethodId {
+        class_descriptor: "Landroid/view/Window;".to_owned(),
+        name: "shouldCloseOnTouch".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "ZLL".to_owned(),
+            return_type: "Z".to_owned(),
+            parameters: vec![
+                "Landroid/content/Context;".to_owned(),
+                "Landroid/view/MotionEvent;".to_owned(),
+            ],
+        },
+    };
+    program.invoke_builtin_method(
+        &set_close,
+        Some(&test_invocation(vec![window.clone(), DexValue::Int(1)])),
+    );
+    let outside_event = program.allocate_object("Landroid/view/MotionEvent;".to_owned());
+    program.write_stored_instance_field(
+        &outside_event,
+        &DexFieldId {
+            class_descriptor: "Landroid/view/MotionEvent;".to_owned(),
+            type_descriptor: "I".to_owned(),
+            name: "action".to_owned(),
+        },
+        DexValue::Int(4),
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &should_close,
+            Some(&test_invocation(vec![
+                window,
+                DexValue::Null,
+                outside_event,
+            ]))
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+}
+
+// cite: frameworks-base Toast.java#makeText, show, cancel
+// cite: frameworks-base WindowInsets.java#Builder, setInsets, build, getInsets, isVisible
+// cite: frameworks-base WindowInsetsController.java#hide, show
+#[test]
+fn toast_lifecycle_and_window_insets_controller_update_window_manager_state() {
+    let program = DexProgram::new(Vec::new());
+    let make_text = DexMethodId {
+        class_descriptor: "Landroid/widget/Toast;".to_owned(),
+        name: "makeText".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "LLLI".to_owned(),
+            return_type: "Landroid/widget/Toast;".to_owned(),
+            parameters: vec![
+                "Landroid/content/Context;".to_owned(),
+                "Ljava/lang/CharSequence;".to_owned(),
+                "I".to_owned(),
+            ],
+        },
+    };
+    let toast_show = DexMethodId {
+        class_descriptor: "Landroid/widget/Toast;".to_owned(),
+        name: "show".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "V".to_owned(),
+            return_type: "V".to_owned(),
+            parameters: Vec::new(),
+        },
+    };
+    let toast_cancel = DexMethodId {
+        class_descriptor: "Landroid/widget/Toast;".to_owned(),
+        name: "cancel".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "V".to_owned(),
+            return_type: "V".to_owned(),
+            parameters: Vec::new(),
+        },
+    };
+
+    let Some(DexExecutionResult::Value(toast)) = program.invoke_builtin_method(
+        &make_text,
+        Some(&test_invocation(vec![
+            DexValue::Null,
+            DexValue::String(std::rc::Rc::from("Saved!")),
+            DexValue::Int(0),
+        ])),
+    ) else {
+        panic!("Toast.makeText must allocate Toast");
+    };
+    assert_eq!(
+        program.invoke_builtin_method(&toast_show, Some(&test_invocation(vec![toast.clone()]))),
+        Some(DexExecutionResult::Void)
+    );
+    let snapshot = program.runtime.framework.window.borrow().snapshot_windows();
+    assert_eq!(snapshot.len(), 1);
+    assert_eq!(snapshot[0].kind, DexWindowKind::Toast);
+    assert_eq!(snapshot[0].toast_text.as_deref(), Some("Saved!"));
+
+    assert_eq!(
+        program.invoke_builtin_method(&toast_cancel, Some(&test_invocation(vec![toast]))),
+        Some(DexExecutionResult::Void)
+    );
+    assert!(program
+        .runtime
+        .framework
+        .window
+        .borrow()
+        .snapshot_windows()
+        .is_empty());
+
+    let controller = DexValue::Reference(std::rc::Rc::from(
+        "Landroid/view/WindowInsetsController;.bootstrap",
+    ));
+    let hide = DexMethodId {
+        class_descriptor: "Landroid/view/WindowInsetsController;".to_owned(),
+        name: "hide".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "VI".to_owned(),
+            return_type: "V".to_owned(),
+            parameters: vec!["I".to_owned()],
+        },
+    };
+    let show = DexMethodId {
+        class_descriptor: "Landroid/view/WindowInsetsController;".to_owned(),
+        name: "show".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "VI".to_owned(),
+            return_type: "V".to_owned(),
+            parameters: vec!["I".to_owned()],
+        },
+    };
+    let is_visible = DexMethodId {
+        class_descriptor: "Landroid/view/WindowInsets;".to_owned(),
+        name: "isVisible".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "ZI".to_owned(),
+            return_type: "Z".to_owned(),
+            parameters: vec!["I".to_owned()],
+        },
+    };
+    let consumed = DexValue::Reference(std::rc::Rc::from("Landroid/view/WindowInsets;.CONSUMED"));
+
+    program.invoke_builtin_method(
+        &hide,
+        Some(&test_invocation(vec![controller.clone(), DexValue::Int(1)])),
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &is_visible,
+            Some(&test_invocation(vec![consumed.clone(), DexValue::Int(1)]))
+        ),
+        Some(DexExecutionResult::Int(0))
+    );
+    program.invoke_builtin_method(
+        &show,
+        Some(&test_invocation(vec![controller, DexValue::Int(1)])),
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &is_visible,
+            Some(&test_invocation(vec![consumed, DexValue::Int(1)]))
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+}

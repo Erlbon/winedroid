@@ -510,6 +510,7 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         ],
         instance_fields: &[],
         methods: &[
+            // cite: frameworks-base Toast.java#makeText, show, cancel, setText, setDuration, getDuration, setGravity, getGravity, getXOffset, getYOffset, setView, getView
             MethodSpec {
                 name: "makeText",
                 proto: "(Landroid/content/Context;Ljava/lang/CharSequence;I)Landroid/widget/Toast;",
@@ -518,17 +519,67 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
             MethodSpec {
                 name: "makeText",
                 proto: "(Landroid/content/Context;II)Landroid/widget/Toast;",
-                handler: toast_make_text,
+                handler: toast_make_text_res,
             },
             MethodSpec {
                 name: "show",
                 proto: "()V",
-                handler: noop_void,
+                handler: toast_show,
             },
             MethodSpec {
                 name: "cancel",
                 proto: "()V",
-                handler: noop_void,
+                handler: toast_cancel,
+            },
+            MethodSpec {
+                name: "setText",
+                proto: "(Ljava/lang/CharSequence;)V",
+                handler: toast_set_text,
+            },
+            MethodSpec {
+                name: "setText",
+                proto: "(I)V",
+                handler: toast_set_text_res,
+            },
+            MethodSpec {
+                name: "setDuration",
+                proto: "(I)V",
+                handler: toast_set_duration,
+            },
+            MethodSpec {
+                name: "getDuration",
+                proto: "()I",
+                handler: toast_get_duration,
+            },
+            MethodSpec {
+                name: "setGravity",
+                proto: "(III)V",
+                handler: toast_set_gravity,
+            },
+            MethodSpec {
+                name: "getGravity",
+                proto: "()I",
+                handler: toast_get_gravity,
+            },
+            MethodSpec {
+                name: "getXOffset",
+                proto: "()I",
+                handler: toast_get_x_offset,
+            },
+            MethodSpec {
+                name: "getYOffset",
+                proto: "()I",
+                handler: toast_get_y_offset,
+            },
+            MethodSpec {
+                name: "setView",
+                proto: "(Landroid/view/View;)V",
+                handler: toast_set_view,
+            },
+            MethodSpec {
+                name: "getView",
+                proto: "()Landroid/view/View;",
+                handler: toast_get_view,
             },
         ],
     },
@@ -957,9 +1008,373 @@ fn array_adapter_get_item_id(call: &mut FrameworkCall<'_>) -> Result<Option<DexE
     )))))
 }
 
+fn toast_field(name: &str, type_descriptor: &str) -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Landroid/widget/Toast;".to_owned(),
+        type_descriptor: type_descriptor.to_owned(),
+        name: name.to_owned(),
+    }
+}
+
+fn toast_init_common(call: &mut FrameworkCall<'_>, text: String, duration: i32) -> DexValue {
+    let toast = call
+        .vm()
+        .allocate_object("Landroid/widget/Toast;".to_owned());
+    call.write_field(
+        &toast,
+        &toast_field("mText", "Ljava/lang/String;"),
+        DexValue::String(std::rc::Rc::from(text)),
+    );
+    call.write_field(
+        &toast,
+        &toast_field("mDuration", "I"),
+        DexValue::Int(duration),
+    );
+    call.write_field(
+        &toast,
+        &toast_field("mGravity", "I"),
+        DexValue::Int(
+            crate::window_manager::GRAVITY_BOTTOM
+                | crate::window_manager::GRAVITY_CENTER_HORIZONTAL,
+        ),
+    );
+    call.write_field(&toast, &toast_field("mXOffset", "I"), DexValue::Int(0));
+    call.write_field(&toast, &toast_field("mYOffset", "I"), DexValue::Int(64));
+    toast
+}
+
 fn toast_make_text(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    Ok(Some(DexExecutionResult::Value(
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    let text = args
+        .get(1)
+        .and_then(|v| call.vm().char_sequence_text(v))
+        .unwrap_or_default();
+    let duration = match args.get(2) {
+        Some(DexValue::Int(d)) => *d,
+        _ => 0,
+    };
+    Ok(Some(DexExecutionResult::Value(toast_init_common(
+        call, text, duration,
+    ))))
+}
+
+fn toast_make_text_res(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    let text = match args.get(1) {
+        Some(DexValue::Int(res_id)) if *res_id > 0 => call
+            .vm()
+            .resolve_string_resource_text(*res_id as u32)
+            .ok()
+            .flatten()
+            .unwrap_or_default(),
+        _ => String::new(),
+    };
+    let duration = match args.get(2) {
+        Some(DexValue::Int(d)) => *d,
+        _ => 0,
+    };
+    Ok(Some(DexExecutionResult::Value(toast_init_common(
+        call, text, duration,
+    ))))
+}
+
+fn toast_set_text(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 2 || !call.value_is_object_like(&args[0]) {
+        return Ok(None);
+    }
+    let text = call.vm().char_sequence_text(&args[1]).unwrap_or_default();
+    call.write_field(
+        &args[0],
+        &toast_field("mText", "Ljava/lang/String;"),
+        DexValue::String(std::rc::Rc::from(text)),
+    );
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn toast_set_text_res(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 2 || !call.value_is_object_like(&args[0]) {
+        return Ok(None);
+    }
+    let DexValue::Int(res_id) = args[1] else {
+        return Ok(None);
+    };
+    let text = if res_id > 0 {
         call.vm()
-            .allocate_object("Landroid/widget/Toast;".to_owned()),
-    )))
+            .resolve_string_resource_text(res_id as u32)
+            .ok()
+            .flatten()
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
+    call.write_field(
+        &args[0],
+        &toast_field("mText", "Ljava/lang/String;"),
+        DexValue::String(std::rc::Rc::from(text)),
+    );
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn toast_set_duration(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 2 || !call.value_is_object_like(&args[0]) {
+        return Ok(None);
+    }
+    let DexValue::Int(duration) = args[1] else {
+        return Ok(None);
+    };
+    call.write_field(
+        &args[0],
+        &toast_field("mDuration", "I"),
+        DexValue::Int(duration),
+    );
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn toast_get_duration(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 1 || !call.value_is_object_like(&args[0]) {
+        return Ok(None);
+    }
+    let value = match call.read_field(&args[0], &toast_field("mDuration", "I")) {
+        Some(DexValue::Int(v)) => v,
+        _ => 0,
+    };
+    Ok(Some(DexExecutionResult::Int(value)))
+}
+
+fn toast_set_gravity(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 4 || !call.value_is_object_like(&args[0]) {
+        return Ok(None);
+    }
+    let (DexValue::Int(gravity), DexValue::Int(x_off), DexValue::Int(y_off)) =
+        (&args[1], &args[2], &args[3])
+    else {
+        return Ok(None);
+    };
+    call.write_field(
+        &args[0],
+        &toast_field("mGravity", "I"),
+        DexValue::Int(*gravity),
+    );
+    call.write_field(
+        &args[0],
+        &toast_field("mXOffset", "I"),
+        DexValue::Int(*x_off),
+    );
+    call.write_field(
+        &args[0],
+        &toast_field("mYOffset", "I"),
+        DexValue::Int(*y_off),
+    );
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn toast_get_gravity(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 1 || !call.value_is_object_like(&args[0]) {
+        return Ok(None);
+    }
+    let value = match call.read_field(&args[0], &toast_field("mGravity", "I")) {
+        Some(DexValue::Int(v)) => v,
+        _ => {
+            crate::window_manager::GRAVITY_BOTTOM | crate::window_manager::GRAVITY_CENTER_HORIZONTAL
+        }
+    };
+    Ok(Some(DexExecutionResult::Int(value)))
+}
+
+fn toast_get_x_offset(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 1 || !call.value_is_object_like(&args[0]) {
+        return Ok(None);
+    }
+    let value = match call.read_field(&args[0], &toast_field("mXOffset", "I")) {
+        Some(DexValue::Int(v)) => v,
+        _ => 0,
+    };
+    Ok(Some(DexExecutionResult::Int(value)))
+}
+
+fn toast_get_y_offset(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 1 || !call.value_is_object_like(&args[0]) {
+        return Ok(None);
+    }
+    let value = match call.read_field(&args[0], &toast_field("mYOffset", "I")) {
+        Some(DexValue::Int(v)) => v,
+        _ => 64,
+    };
+    Ok(Some(DexExecutionResult::Int(value)))
+}
+
+fn toast_set_view(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 2 || !call.value_is_object_like(&args[0]) {
+        return Ok(None);
+    }
+    let view = if matches!(args[1], DexValue::Null | DexValue::Int(0)) {
+        DexValue::Null
+    } else if call.value_is_object_like(&args[1]) {
+        args[1].clone()
+    } else {
+        return Ok(None);
+    };
+    call.write_field(
+        &args[0],
+        &toast_field("mNextView", "Landroid/view/View;"),
+        view,
+    );
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn toast_get_view(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 1 || !call.value_is_object_like(&args[0]) {
+        return Ok(None);
+    }
+    let view = call
+        .read_field(&args[0], &toast_field("mNextView", "Landroid/view/View;"))
+        .unwrap_or(DexValue::Null);
+    Ok(Some(DexExecutionResult::Value(view)))
+}
+
+// cite: frameworks-base Toast.java#show, LENGTH_SHORT, LENGTH_LONG
+fn toast_show(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 1 || !call.value_is_object_like(&args[0]) {
+        return Ok(None);
+    }
+    let toast = &args[0];
+    let toast_key = call.value_identity_key(toast);
+    let text = match call.read_field(toast, &toast_field("mText", "Ljava/lang/String;")) {
+        Some(DexValue::String(s)) => s.to_string(),
+        _ => String::new(),
+    };
+    let duration_ms = match call.read_field(toast, &toast_field("mDuration", "I")) {
+        Some(DexValue::Int(1)) => crate::window_manager::TOAST_LONG_DURATION_MS,
+        _ => crate::window_manager::TOAST_SHORT_DURATION_MS,
+    };
+    let gravity = match call.read_field(toast, &toast_field("mGravity", "I")) {
+        Some(DexValue::Int(g)) => g,
+        _ => {
+            crate::window_manager::GRAVITY_BOTTOM | crate::window_manager::GRAVITY_CENTER_HORIZONTAL
+        }
+    };
+    let x_offset = match call.read_field(toast, &toast_field("mXOffset", "I")) {
+        Some(DexValue::Int(v)) => v,
+        _ => 0,
+    };
+    let y_offset = match call.read_field(toast, &toast_field("mYOffset", "I")) {
+        Some(DexValue::Int(v)) => v,
+        _ => 64,
+    };
+    let custom_view = call
+        .read_field(toast, &toast_field("mNextView", "Landroid/view/View;"))
+        .filter(|v| call.value_is_object_like(v));
+    let root_view_key = custom_view.as_ref().map(|v| call.value_identity_key(v));
+
+    let mut params = crate::framework::state::WindowLayoutParams::default();
+    params.window_type = crate::window_manager::TYPE_TOAST;
+    params.flags = crate::window_manager::FLAG_NOT_FOCUSABLE
+        | crate::window_manager::FLAG_NOT_TOUCHABLE
+        | crate::window_manager::FLAG_KEEP_SCREEN_ON;
+    params.width = crate::window_manager::LAYOUT_PARAMS_WRAP_CONTENT;
+    params.height = crate::window_manager::LAYOUT_PARAMS_WRAP_CONTENT;
+    params.gravity = gravity;
+    params.x = x_offset;
+    params.y = y_offset;
+
+    let display_size = call.display_size();
+    let now_nanos = call.vm().current_monotonic_time_nanos();
+    let owner_activity_key = call
+        .vm()
+        .active_activity_receiver()
+        .map(|receiver| call.value_identity_key(&receiver));
+    let est_w = ((text.chars().count() as u32) * 9 + 40)
+        .clamp(120, display_size.width().saturating_sub(32).max(120));
+    let est_h = 44u32;
+    {
+        let mut window_state = call.vm().framework().window.borrow_mut();
+        window_state.set_display_size(display_size.width(), display_size.height());
+        window_state.add_or_update_window(crate::window_manager::WindowRegistration {
+            key: toast_key.clone(),
+            token_key: toast_key,
+            parent_token_key: None,
+            owner_activity_key,
+            kind: crate::framework::state::WindowKind::Toast,
+            layout_params: params,
+            measured_size: Some((est_w, est_h)),
+            root_view: custom_view,
+            root_view_key,
+            root_class_descriptor: None,
+            dialog_obj: None,
+            popup_obj: None,
+            popup_anchor: None,
+            toast_content: Some(crate::framework::state::WindowToastContent {
+                text,
+                duration_ms,
+                shown_at_nanos: now_nanos,
+            }),
+            cancel_on_touch_outside: false,
+            cancelable: false,
+        });
+    }
+    call.vm()
+        .framework()
+        .view
+        .borrow_mut()
+        .request_draw_traversal();
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base Toast.java#cancel
+fn toast_cancel(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 1 || !call.value_is_object_like(&args[0]) {
+        return Ok(None);
+    }
+    let toast_key = call.value_identity_key(&args[0]);
+    call.vm()
+        .framework()
+        .window
+        .borrow_mut()
+        .remove_window(&toast_key);
+    call.vm()
+        .framework()
+        .view
+        .borrow_mut()
+        .request_draw_traversal();
+    Ok(Some(DexExecutionResult::Void))
 }

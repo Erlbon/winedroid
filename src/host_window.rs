@@ -20,6 +20,7 @@ pub struct ActivityWindowRequest {
     pub runtime_canvas_frames: Vec<ActivityRuntimeCanvasFrame>,
     pub overlays: Vec<ActivityOverlay>,
     pub dialogs: Vec<ActivityDialogOverlay>,
+    pub window_layers: Vec<ActivityWindowLayer>,
     pub action_bar: Option<ActivityActionBar>,
     pub frame_interval_nanos: Option<i64>,
     pub screenshots_dir: Option<crate::external_storage::ScreenshotDirectory>,
@@ -137,6 +138,7 @@ impl ActivityWindowRequest {
             runtime_canvas_frames: Vec::new(),
             overlays: Vec::new(),
             dialogs: Vec::new(),
+            window_layers: Vec::new(),
             action_bar: None,
             frame_interval_nanos: None,
             screenshots_dir: None,
@@ -160,6 +162,11 @@ impl ActivityWindowRequest {
 
     pub fn with_frame_interval_nanos(mut self, frame_interval_nanos: Option<i64>) -> Self {
         self.frame_interval_nanos = frame_interval_nanos;
+        self
+    }
+
+    pub fn with_window_layers(mut self, window_layers: Vec<ActivityWindowLayer>) -> Self {
+        self.window_layers = window_layers;
         self
     }
 
@@ -247,6 +254,7 @@ mod tests {
             runtime_canvas_frames: Vec::new(),
             overlays: Vec::new(),
             dialogs: Vec::new(),
+            window_layers: Vec::new(),
             action_bar: None,
             floating_panel: None,
             window_background: None,
@@ -478,6 +486,7 @@ mod tests {
             runtime_canvas_frames: Vec::new(),
             overlays: Vec::new(),
             dialogs: Vec::new(),
+            window_layers: Vec::new(),
             action_bar: None,
             floating_panel: None,
             window_background: None,
@@ -875,6 +884,7 @@ mod tests {
                     enabled: true,
                 }],
             }],
+            window_layers: Vec::new(),
             action_bar: None,
             floating_panel: None,
             window_background: None,

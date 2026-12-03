@@ -2434,9 +2434,22 @@ fn popup_window_supports_two_phase_list_adapter_and_rejects_unsupported_content(
     assert_eq!(
         program
             .fw()
-            .show_popup_window(&test_invocation(vec![custom_popup, anchor])),
-        None
+            .show_popup_window(&test_invocation(vec![custom_popup.clone(), anchor])),
+        Some(())
     );
+    assert_eq!(
+        program
+            .fw()
+            .popup_window_is_showing(&test_invocation(vec![custom_popup.clone()])),
+        Some(1)
+    );
+    assert!(program
+        .runtime
+        .framework
+        .window
+        .borrow()
+        .window_by_key(&map_identity_key(&custom_popup))
+        .is_some());
 }
 
 #[test]

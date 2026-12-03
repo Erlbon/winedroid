@@ -3,12 +3,14 @@ use std::rc::Rc;
 use crate::dex::DexFieldId;
 use crate::dex_interpreter::{DexExecutionResult, DexValue};
 use crate::error::Result;
+use crate::framework::state::WindowLayoutParams;
 use crate::framework::{
-    FrameworkCall, FrameworkClassSpec, FrameworkNewInstanceKind, MethodSpec, ACC_ABSTRACT,
-    ACC_FINAL, ACC_INTERFACE, ACC_PUBLIC,
+    FrameworkCall, FrameworkClassSpec, FrameworkNewInstanceKind, MethodSpec, StaticFieldSpec,
+    StaticFieldValue, ACC_ABSTRACT, ACC_FINAL, ACC_INTERFACE, ACC_PUBLIC,
 };
+use crate::window_manager;
 
-// cite: frameworks-base Window.java#Window, Callback
+// cite: frameworks-base Window.java#Window, Callback, FEATURE_OPTIONS_PANEL, FEATURE_NO_TITLE, FEATURE_PROGRESS, FEATURE_LEFT_ICON, FEATURE_RIGHT_ICON, FEATURE_INDETERMINATE_PROGRESS, FEATURE_CONTEXT_MENU, FEATURE_CUSTOM_TITLE, FEATURE_ACTION_BAR, FEATURE_ACTION_BAR_OVERLAY, FEATURE_ACTION_MODE_OVERLAY, FEATURE_CONTENT_TRANSITIONS, FEATURE_ACTIVITY_TRANSITIONS, ID_ANDROID_CONTENT
 // cite: frameworks-base WindowInsetsController.java#WindowInsetsController
 // cite: frameworks-base WindowMetrics.java#WindowMetrics
 // cite: frameworks-base Display.java#Display
@@ -32,14 +34,71 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         modifiers: ACC_PUBLIC | ACC_ABSTRACT,
         new_instance: Some(FrameworkNewInstanceKind::Abstract),
         enum_constants: &[],
-        static_fields: &[],
+        static_fields: &[
+            // cite: frameworks-base Window.java#FEATURE_OPTIONS_PANEL, FEATURE_NO_TITLE, FEATURE_CONTEXT_MENU, FEATURE_CUSTOM_TITLE, FEATURE_ACTION_BAR, FEATURE_ACTION_BAR_OVERLAY, FEATURE_ACTION_MODE_OVERLAY, FEATURE_CONTENT_TRANSITIONS, FEATURE_ACTIVITY_TRANSITIONS, ID_ANDROID_CONTENT
+            StaticFieldSpec {
+                name: "FEATURE_OPTIONS_PANEL",
+                type_descriptor: "I",
+                value: StaticFieldValue::Int(0),
+            },
+            StaticFieldSpec {
+                name: "FEATURE_NO_TITLE",
+                type_descriptor: "I",
+                value: StaticFieldValue::Int(1),
+            },
+            StaticFieldSpec {
+                name: "FEATURE_CONTEXT_MENU",
+                type_descriptor: "I",
+                value: StaticFieldValue::Int(6),
+            },
+            StaticFieldSpec {
+                name: "FEATURE_CUSTOM_TITLE",
+                type_descriptor: "I",
+                value: StaticFieldValue::Int(7),
+            },
+            StaticFieldSpec {
+                name: "FEATURE_ACTION_BAR",
+                type_descriptor: "I",
+                value: StaticFieldValue::Int(8),
+            },
+            StaticFieldSpec {
+                name: "FEATURE_ACTION_BAR_OVERLAY",
+                type_descriptor: "I",
+                value: StaticFieldValue::Int(9),
+            },
+            StaticFieldSpec {
+                name: "FEATURE_ACTION_MODE_OVERLAY",
+                type_descriptor: "I",
+                value: StaticFieldValue::Int(10),
+            },
+            StaticFieldSpec {
+                name: "FEATURE_CONTENT_TRANSITIONS",
+                type_descriptor: "I",
+                value: StaticFieldValue::Int(12),
+            },
+            StaticFieldSpec {
+                name: "FEATURE_ACTIVITY_TRANSITIONS",
+                type_descriptor: "I",
+                value: StaticFieldValue::Int(13),
+            },
+            StaticFieldSpec {
+                name: "ID_ANDROID_CONTENT",
+                type_descriptor: "I",
+                value: StaticFieldValue::Int(0x0102_0002),
+            },
+        ],
         instance_fields: &[],
         methods: &[
-            // cite: frameworks-base PhoneWindow.java#requestFeature
+            // cite: frameworks-base Window.java#requestFeature, hasFeature
             MethodSpec {
                 name: "requestFeature",
                 proto: "(I)Z",
                 handler: window_request_feature,
+            },
+            MethodSpec {
+                name: "hasFeature",
+                proto: "(I)Z",
+                handler: window_has_feature,
             },
             // cite: frameworks-base PhoneWindow.java#getDecorView, peekDecorView
             MethodSpec {
@@ -73,11 +132,16 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(Landroid/view/WindowManager$LayoutParams;)V",
                 handler: window_set_attributes,
             },
-            // cite: frameworks-base Window.java#setDecorFitsSystemWindows, setStatusBarContrastEnforced, setNavigationBarContrastEnforced, isStatusBarContrastEnforced, isNavigationBarContrastEnforced
+            // cite: frameworks-base Window.java#setDecorFitsSystemWindows, decorFitsSystemWindows, setStatusBarContrastEnforced, setNavigationBarContrastEnforced, isStatusBarContrastEnforced, isNavigationBarContrastEnforced
             MethodSpec {
                 name: "setDecorFitsSystemWindows",
                 proto: "(Z)V",
                 handler: window_set_decor_fits_system_windows,
+            },
+            MethodSpec {
+                name: "decorFitsSystemWindows",
+                proto: "()Z",
+                handler: window_decor_fits_system_windows,
             },
             MethodSpec {
                 name: "setStatusBarContrastEnforced",
@@ -99,7 +163,7 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "()Z",
                 handler: window_is_contrast_enforced,
             },
-            // cite: frameworks-base Window.java#addFlags, setBackgroundDrawableResource, setBackgroundDrawable, setBackgroundBlurRadius, setLayout, setGravity, setDimAmount, setWindowAnimations, setSoftInputMode, clearFlags, setFlags, setType
+            // cite: frameworks-base Window.java#addFlags, clearFlags, setFlags, setLayout, setGravity, setType, setFormat, setDimAmount, setWindowAnimations, setSoftInputMode, setBackgroundDrawableResource, setBackgroundDrawable, setBackgroundBlurRadius
             // cite: frameworks-base PhoneWindow.java#setElevation
             MethodSpec {
                 name: "addFlags",
@@ -107,64 +171,69 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 handler: window_add_flags,
             },
             MethodSpec {
-                name: "setBackgroundDrawableResource",
-                proto: "(I)V",
-                handler: noop_void,
-            },
-            MethodSpec {
-                name: "setBackgroundDrawable",
-                proto: "(Landroid/graphics/drawable/Drawable;)V",
-                handler: noop_void,
-            },
-            MethodSpec {
-                name: "setBackgroundBlurRadius",
-                proto: "(I)V",
-                handler: noop_void,
-            },
-            MethodSpec {
-                name: "setLayout",
-                proto: "(II)V",
-                handler: noop_void,
-            },
-            MethodSpec {
-                name: "setGravity",
-                proto: "(I)V",
-                handler: noop_void,
-            },
-            MethodSpec {
-                name: "setDimAmount",
-                proto: "(F)V",
-                handler: noop_void,
-            },
-            MethodSpec {
-                name: "setWindowAnimations",
-                proto: "(I)V",
-                handler: noop_void,
-            },
-            MethodSpec {
-                name: "setSoftInputMode",
-                proto: "(I)V",
-                handler: noop_void,
-            },
-            MethodSpec {
                 name: "clearFlags",
                 proto: "(I)V",
-                handler: noop_void,
-            },
-            MethodSpec {
-                name: "setElevation",
-                proto: "(F)V",
-                handler: noop_void,
+                handler: window_clear_flags,
             },
             MethodSpec {
                 name: "setFlags",
                 proto: "(II)V",
-                handler: noop_void,
+                handler: window_set_flags,
+            },
+            MethodSpec {
+                name: "setLayout",
+                proto: "(II)V",
+                handler: window_set_layout,
+            },
+            MethodSpec {
+                name: "setGravity",
+                proto: "(I)V",
+                handler: window_set_gravity,
             },
             MethodSpec {
                 name: "setType",
                 proto: "(I)V",
-                handler: noop_void,
+                handler: window_set_type,
+            },
+            MethodSpec {
+                name: "setFormat",
+                proto: "(I)V",
+                handler: window_set_format,
+            },
+            MethodSpec {
+                name: "setDimAmount",
+                proto: "(F)V",
+                handler: window_set_dim_amount,
+            },
+            MethodSpec {
+                name: "setWindowAnimations",
+                proto: "(I)V",
+                handler: window_set_window_animations,
+            },
+            MethodSpec {
+                name: "setSoftInputMode",
+                proto: "(I)V",
+                handler: window_set_soft_input_mode,
+            },
+            MethodSpec {
+                name: "setBackgroundDrawableResource",
+                proto: "(I)V",
+                handler: window_set_background_drawable_resource,
+            },
+            MethodSpec {
+                name: "setBackgroundDrawable",
+                proto: "(Landroid/graphics/drawable/Drawable;)V",
+                handler: window_set_background_drawable,
+            },
+            MethodSpec {
+                name: "setBackgroundBlurRadius",
+                proto: "(I)V",
+                handler: window_set_background_blur_radius,
+            },
+            MethodSpec {
+                name: "setElevation",
+                proto: "(F)V",
+                handler: window_set_elevation,
             },
             // cite: frameworks-base Window.java#setStatusBarColor, setNavigationBarColor, getStatusBarColor, getNavigationBarColor
             MethodSpec {
@@ -187,11 +256,26 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "()I",
                 handler: window_get_bar_color,
             },
-            // cite: frameworks-base Window.java#findViewById, getInsetsController, setContentView
+            // cite: frameworks-base Window.java#findViewById, getCurrentFocus, isFloating, getWindowManager, getInsetsController, setContentView, setCloseOnTouchOutside, setCloseOnTouchOutsideIfNotSet, shouldCloseOnTouch, getOnBackInvokedDispatcher
             MethodSpec {
                 name: "findViewById",
                 proto: "(I)Landroid/view/View;",
                 handler: window_find_view_by_id,
+            },
+            MethodSpec {
+                name: "getCurrentFocus",
+                proto: "()Landroid/view/View;",
+                handler: window_get_current_focus,
+            },
+            MethodSpec {
+                name: "isFloating",
+                proto: "()Z",
+                handler: window_is_floating,
+            },
+            MethodSpec {
+                name: "getWindowManager",
+                proto: "()Landroid/view/WindowManager;",
+                handler: window_get_window_manager,
             },
             MethodSpec {
                 name: "getInsetsController",
@@ -202,6 +286,26 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 name: "setContentView",
                 proto: "(Landroid/view/View;)V",
                 handler: window_set_content_view,
+            },
+            MethodSpec {
+                name: "setCloseOnTouchOutside",
+                proto: "(Z)V",
+                handler: window_set_close_on_touch_outside,
+            },
+            MethodSpec {
+                name: "setCloseOnTouchOutsideIfNotSet",
+                proto: "(Z)V",
+                handler: window_set_close_on_touch_outside_if_not_set,
+            },
+            MethodSpec {
+                name: "shouldCloseOnTouch",
+                proto: "(Landroid/content/Context;Landroid/view/MotionEvent;)Z",
+                handler: window_should_close_on_touch,
+            },
+            MethodSpec {
+                name: "getOnBackInvokedDispatcher",
+                proto: "()Landroid/window/OnBackInvokedDispatcher;",
+                handler: window_get_on_back_invoked_dispatcher,
             },
         ],
     },
@@ -245,10 +349,32 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         modifiers: ACC_PUBLIC | ACC_INTERFACE | ACC_ABSTRACT,
         new_instance: None,
         enum_constants: &[],
-        static_fields: &[],
+        static_fields: &[
+            // cite: frameworks-base WindowInsetsController.java#APPEARANCE_LIGHT_STATUS_BARS, APPEARANCE_LIGHT_NAVIGATION_BARS, BEHAVIOR_DEFAULT, BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            StaticFieldSpec {
+                name: "APPEARANCE_LIGHT_STATUS_BARS",
+                type_descriptor: "I",
+                value: StaticFieldValue::Int(1 << 3),
+            },
+            StaticFieldSpec {
+                name: "APPEARANCE_LIGHT_NAVIGATION_BARS",
+                type_descriptor: "I",
+                value: StaticFieldValue::Int(1 << 4),
+            },
+            StaticFieldSpec {
+                name: "BEHAVIOR_DEFAULT",
+                type_descriptor: "I",
+                value: StaticFieldValue::Int(1),
+            },
+            StaticFieldSpec {
+                name: "BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE",
+                type_descriptor: "I",
+                value: StaticFieldValue::Int(2),
+            },
+        ],
         instance_fields: &[],
         methods: &[
-            // cite: frameworks-base WindowInsetsController.java#setSystemBarsAppearance, getSystemBarsAppearance, show, hide, setSystemBarsBehavior, addOnControllableInsetsChangedListener, removeOnControllableInsetsChangedListener
+            // cite: frameworks-base WindowInsetsController.java#setSystemBarsAppearance, getSystemBarsAppearance, show, hide, setSystemBarsBehavior, getSystemBarsBehavior, addOnControllableInsetsChangedListener, removeOnControllableInsetsChangedListener
             MethodSpec {
                 name: "setSystemBarsAppearance",
                 proto: "(II)V",
@@ -267,12 +393,17 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
             MethodSpec {
                 name: "hide",
                 proto: "(I)V",
-                handler: noop_void,
+                handler: controller_hide,
             },
             MethodSpec {
                 name: "setSystemBarsBehavior",
                 proto: "(I)V",
-                handler: noop_void,
+                handler: controller_set_system_bars_behavior,
+            },
+            MethodSpec {
+                name: "getSystemBarsBehavior",
+                proto: "()I",
+                handler: controller_get_system_bars_behavior,
             },
             MethodSpec {
                 name: "addOnControllableInsetsChangedListener",
@@ -298,11 +429,16 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         static_fields: &[],
         instance_fields: &[],
         methods: &[
-            // cite: frameworks-base WindowMetrics.java#getBounds
+            // cite: frameworks-base WindowMetrics.java#getBounds, getWindowInsets
             MethodSpec {
                 name: "getBounds",
                 proto: "()Landroid/graphics/Rect;",
                 handler: window_metrics_get_bounds,
+            },
+            MethodSpec {
+                name: "getWindowInsets",
+                proto: "()Landroid/view/WindowInsets;",
+                handler: window_metrics_get_window_insets,
             },
         ],
     },
@@ -363,6 +499,82 @@ fn return_null(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResul
     Ok(Some(DexExecutionResult::Value(DexValue::Null)))
 }
 
+fn window_field(name: &str, type_descriptor: &str) -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Landroid/view/Window;".to_owned(),
+        type_descriptor: type_descriptor.to_owned(),
+        name: name.to_owned(),
+    }
+}
+
+fn window_features_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Landroid/view/WindowManager$LayoutParams;".to_owned(),
+        type_descriptor: "I".to_owned(),
+        name: "features".to_owned(),
+    }
+}
+
+fn window_attrs_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Landroid/view/Window;".to_owned(),
+        type_descriptor: "Landroid/view/WindowManager$LayoutParams;".to_owned(),
+        name: "attributes".to_owned(),
+    }
+}
+
+fn window_record_key_for_window(call: &FrameworkCall<'_>, window: &DexValue) -> String {
+    if let DexValue::Reference(raw) = window {
+        if let Some(key) = raw.strip_prefix("Landroid/view/Window;:activity:") {
+            return key.to_owned();
+        }
+        if let Some(key) = raw.strip_prefix("Landroid/view/Window;:dialog:") {
+            return key.to_owned();
+        }
+    }
+    call.value_identity_key(window)
+}
+
+fn ensure_window_attributes_obj(call: &mut FrameworkCall<'_>, window: &DexValue) -> DexValue {
+    if let Some(existing) = call.read_field(window, &window_attrs_field()) {
+        if call.value_is_object_like(&existing) {
+            return existing;
+        }
+    }
+    let attrs = DexValue::Reference(Rc::from(format!(
+        "Landroid/view/WindowManager$LayoutParams;:window:{}",
+        call.value_identity_key(window)
+    )));
+    let mut defaults = WindowLayoutParams::default();
+    if matches!(window, DexValue::Reference(r) if r.starts_with("Landroid/view/Window;:dialog:")) {
+        defaults.window_type = window_manager::TYPE_APPLICATION_ATTACHED_DIALOG;
+        defaults.flags = window_manager::FLAG_DIM_BEHIND;
+        defaults.dim_amount = 0.6;
+        defaults.width = window_manager::LAYOUT_PARAMS_WRAP_CONTENT;
+        defaults.height = window_manager::LAYOUT_PARAMS_WRAP_CONTENT;
+        defaults.gravity = window_manager::GRAVITY_CENTER;
+    }
+    window_manager::write_layout_params_to_vm(call.vm(), &attrs, &defaults);
+    call.write_field(window, &window_attrs_field(), attrs.clone());
+    attrs
+}
+
+fn mutate_window_attributes(
+    call: &mut FrameworkCall<'_>,
+    window: &DexValue,
+    mutate: impl FnOnce(&mut WindowLayoutParams),
+) {
+    let attrs_obj = ensure_window_attributes_obj(call, window);
+    let mut params = window_manager::read_layout_params_from_vm(call.vm(), &attrs_obj);
+    mutate(&mut params);
+    window_manager::write_layout_params_to_vm(call.vm(), &attrs_obj, &params);
+    let record_key = window_record_key_for_window(call, window);
+    let display_size = call.display_size();
+    let mut window_state = call.vm().framework().window.borrow_mut();
+    window_state.set_display_size(display_size.width(), display_size.height());
+    window_state.update_window_layout(&record_key, params, None);
+}
+
 fn window_request_feature(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(args) = call.args() else {
         return Ok(None);
@@ -373,13 +585,34 @@ fn window_request_feature(call: &mut FrameworkCall<'_>) -> Result<Option<DexExec
     let Some(DexValue::Int(feature_id)) = args.get(1) else {
         return Ok(None);
     };
-    let field = DexFieldId {
-        class_descriptor: "Landroid/view/WindowManager$LayoutParams;".to_owned(),
-        type_descriptor: "I".to_owned(),
-        name: "features".to_owned(),
+    let field = window_features_field();
+    let existing = match call.read_field(receiver, &field) {
+        Some(DexValue::Int(bits)) => bits,
+        _ => (1 << 0) | (1 << 6),
     };
-    call.write_field(receiver, &field, DexValue::Int(1 << feature_id));
+    let flag = 1i32.checked_shl(*feature_id as u32).unwrap_or(0);
+    call.write_field(receiver, &field, DexValue::Int(existing | flag));
     Ok(Some(DexExecutionResult::Int(1)))
+}
+
+fn window_has_feature(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 2 || !call.value_is_object_like(&args[0]) {
+        return Ok(None);
+    }
+    let DexValue::Int(feature_id) = args[1] else {
+        return Ok(None);
+    };
+    let existing = match call.read_field(&args[0], &window_features_field()) {
+        Some(DexValue::Int(bits)) => bits,
+        _ => (1 << 0) | (1 << 6),
+    };
+    let flag = 1i32.checked_shl(feature_id as u32).unwrap_or(0);
+    Ok(Some(DexExecutionResult::Int(i32::from(
+        (existing & flag) != 0,
+    ))))
 }
 
 fn window_decor_view(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
@@ -409,23 +642,39 @@ fn window_set_callback(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecuti
 }
 
 fn window_get_attributes(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    let Some(invocation) = call.invocation() else {
+    let Some(args) = call.args() else {
         return Ok(None);
     };
-    Ok(call
-        .vm()
-        .window_layout_params(invocation)
-        .map(DexExecutionResult::Value))
+    if args.len() != 1 || !call.value_is_object_like(&args[0]) {
+        return Ok(None);
+    }
+    let window = args[0].clone();
+    let attrs = ensure_window_attributes_obj(call, &window);
+    Ok(Some(DexExecutionResult::Value(attrs)))
 }
 
 fn window_set_attributes(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    let Some(invocation) = call.invocation() else {
+    let Some(args) = call.args() else {
         return Ok(None);
     };
-    Ok(call
-        .vm()
-        .write_window_layout_params(invocation)
-        .map(|()| DexExecutionResult::Void))
+    if args.len() != 2
+        || !call.value_is_object_like(&args[0])
+        || !call.value_is_object_like(&args[1])
+    {
+        return Ok(None);
+    }
+    let window = args[0].clone();
+    let incoming = args[1].clone();
+    let params = window_manager::read_layout_params_from_vm(call.vm(), &incoming);
+    call.write_field(&window, &window_attrs_field(), incoming);
+    let record_key = window_record_key_for_window(call, &window);
+    let display_size = call.display_size();
+    {
+        let mut window_state = call.vm().framework().window.borrow_mut();
+        window_state.set_display_size(display_size.width(), display_size.height());
+        window_state.update_window_layout(&record_key, params, None);
+    }
+    Ok(Some(DexExecutionResult::Void))
 }
 
 fn window_set_decor_fits_system_windows(
@@ -434,15 +683,41 @@ fn window_set_decor_fits_system_windows(
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
-    let field = DexFieldId {
-        class_descriptor: "Landroid/view/Window;".to_owned(),
-        type_descriptor: "Z".to_owned(),
-        name: "decorFitsSystemWindows".to_owned(),
-    };
+    if let Some(DexValue::Int(val)) = invocation.arguments.get(1) {
+        call.vm()
+            .framework()
+            .window
+            .borrow_mut()
+            .decor_fits_system_windows = *val != 0;
+    }
+    let field = window_field("decorFitsSystemWindows", "Z");
     Ok(call
         .vm()
         .write_window_boolean(invocation, &field)
         .map(|()| DexExecutionResult::Void))
+}
+
+fn window_decor_fits_system_windows(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 1 || !call.value_is_object_like(&args[0]) {
+        return Ok(None);
+    }
+    let field = window_field("decorFitsSystemWindows", "Z");
+    let value = match call.read_field(&args[0], &field) {
+        Some(DexValue::Int(v)) => i32::from(v != 0),
+        _ => i32::from(
+            call.vm()
+                .framework()
+                .window
+                .borrow()
+                .decor_fits_system_windows,
+        ),
+    };
+    Ok(Some(DexExecutionResult::Int(value)))
 }
 
 fn contrast_enforced_field(method_name: &str) -> DexFieldId {
@@ -451,11 +726,7 @@ fn contrast_enforced_field(method_name: &str) -> DexFieldId {
     } else {
         "statusBarContrastEnforced"
     };
-    DexFieldId {
-        class_descriptor: "Landroid/view/Window;".to_owned(),
-        type_descriptor: "Z".to_owned(),
-        name: name.to_owned(),
-    }
+    window_field(name, "Z")
 }
 
 fn window_set_contrast_enforced(
@@ -486,16 +757,274 @@ fn window_is_contrast_enforced(call: &mut FrameworkCall<'_>) -> Result<Option<De
         .map(DexExecutionResult::Int))
 }
 
+// cite: frameworks-base Window.java#addFlags
 fn window_add_flags(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(args) = call.args() else {
         return Ok(None);
     };
-    if args.len() != 2
-        || !call.value_is_object_like(&args[0])
-        || !matches!(args[1], DexValue::Int(_))
-    {
+    if args.len() != 2 || !call.value_is_object_like(&args[0]) {
         return Ok(None);
     }
+    let DexValue::Int(flags) = args[1] else {
+        return Ok(None);
+    };
+    let window = args[0].clone();
+    mutate_window_attributes(call, &window, |params| {
+        params.flags |= flags;
+    });
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base Window.java#clearFlags
+fn window_clear_flags(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 2 || !call.value_is_object_like(&args[0]) {
+        return Ok(None);
+    }
+    let DexValue::Int(flags) = args[1] else {
+        return Ok(None);
+    };
+    let window = args[0].clone();
+    mutate_window_attributes(call, &window, |params| {
+        params.flags &= !flags;
+    });
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base Window.java#setFlags
+fn window_set_flags(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 3 || !call.value_is_object_like(&args[0]) {
+        return Ok(None);
+    }
+    let (DexValue::Int(flags), DexValue::Int(mask)) = (&args[1], &args[2]) else {
+        return Ok(None);
+    };
+    let window = args[0].clone();
+    let (flags, mask) = (*flags, *mask);
+    mutate_window_attributes(call, &window, |params| {
+        params.flags = (params.flags & !mask) | (flags & mask);
+    });
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base Window.java#setLayout
+fn window_set_layout(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 3 || !call.value_is_object_like(&args[0]) {
+        return Ok(None);
+    }
+    let (DexValue::Int(width), DexValue::Int(height)) = (&args[1], &args[2]) else {
+        return Ok(None);
+    };
+    let window = args[0].clone();
+    let (width, height) = (*width, *height);
+    mutate_window_attributes(call, &window, |params| {
+        params.width = width;
+        params.height = height;
+    });
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base Window.java#setGravity
+fn window_set_gravity(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 2 || !call.value_is_object_like(&args[0]) {
+        return Ok(None);
+    }
+    let DexValue::Int(gravity) = args[1] else {
+        return Ok(None);
+    };
+    let window = args[0].clone();
+    mutate_window_attributes(call, &window, |params| {
+        params.gravity = gravity;
+    });
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base Window.java#setType
+fn window_set_type(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 2 || !call.value_is_object_like(&args[0]) {
+        return Ok(None);
+    }
+    let DexValue::Int(window_type) = args[1] else {
+        return Ok(None);
+    };
+    let window = args[0].clone();
+    mutate_window_attributes(call, &window, |params| {
+        params.window_type = window_type;
+    });
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base Window.java#setFormat
+fn window_set_format(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 2 || !call.value_is_object_like(&args[0]) {
+        return Ok(None);
+    }
+    let DexValue::Int(format) = args[1] else {
+        return Ok(None);
+    };
+    let window = args[0].clone();
+    mutate_window_attributes(call, &window, |params| {
+        params.format = format;
+    });
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base Window.java#setDimAmount
+fn window_set_dim_amount(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 2 || !call.value_is_object_like(&args[0]) {
+        return Ok(None);
+    }
+    let amount = match args[1] {
+        DexValue::Float(v) => v,
+        DexValue::Int(bits) => f32::from_bits(bits as u32),
+        _ => return Ok(None),
+    };
+    let window = args[0].clone();
+    mutate_window_attributes(call, &window, |params| {
+        params.dim_amount = amount;
+    });
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base Window.java#setWindowAnimations
+fn window_set_window_animations(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 2 || !call.value_is_object_like(&args[0]) {
+        return Ok(None);
+    }
+    let DexValue::Int(res_id) = args[1] else {
+        return Ok(None);
+    };
+    let window = args[0].clone();
+    mutate_window_attributes(call, &window, |params| {
+        params.window_animations = res_id;
+    });
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base Window.java#setSoftInputMode
+fn window_set_soft_input_mode(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 2 || !call.value_is_object_like(&args[0]) {
+        return Ok(None);
+    }
+    let DexValue::Int(mode) = args[1] else {
+        return Ok(None);
+    };
+    let window = args[0].clone();
+    mutate_window_attributes(call, &window, |params| {
+        params.soft_input_mode = mode;
+    });
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn window_set_background_drawable_resource(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 2 || !call.value_is_object_like(&args[0]) {
+        return Ok(None);
+    }
+    let DexValue::Int(res_id) = args[1] else {
+        return Ok(None);
+    };
+    call.write_field(
+        &args[0],
+        &window_field("backgroundDrawableResource", "I"),
+        DexValue::Int(res_id),
+    );
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn window_set_background_drawable(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 2 || !call.value_is_object_like(&args[0]) {
+        return Ok(None);
+    }
+    let drawable = if matches!(args[1], DexValue::Null | DexValue::Int(0)) {
+        DexValue::Null
+    } else if call.value_is_object_like(&args[1]) {
+        args[1].clone()
+    } else {
+        return Ok(None);
+    };
+    call.write_field(
+        &args[0],
+        &window_field("backgroundDrawable", "Landroid/graphics/drawable/Drawable;"),
+        drawable,
+    );
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn window_set_background_blur_radius(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 2 || !call.value_is_object_like(&args[0]) {
+        return Ok(None);
+    }
+    let DexValue::Int(radius) = args[1] else {
+        return Ok(None);
+    };
+    call.write_field(
+        &args[0],
+        &window_field("backgroundBlurRadius", "I"),
+        DexValue::Int(radius),
+    );
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn window_set_elevation(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 2 || !call.value_is_object_like(&args[0]) {
+        return Ok(None);
+    }
+    let elevation = match args[1] {
+        DexValue::Float(v) => v,
+        DexValue::Int(bits) => f32::from_bits(bits as u32),
+        _ => return Ok(None),
+    };
+    call.write_field(
+        &args[0],
+        &window_field("elevation", "F"),
+        DexValue::Float(elevation),
+    );
     Ok(Some(DexExecutionResult::Void))
 }
 
@@ -505,17 +1034,21 @@ fn bar_color_field(method_name: &str) -> DexFieldId {
     } else {
         "statusBarColor"
     };
-    DexFieldId {
-        class_descriptor: "Landroid/view/Window;".to_owned(),
-        type_descriptor: "I".to_owned(),
-        name: name.to_owned(),
-    }
+    window_field(name, "I")
 }
 
 fn window_set_bar_color(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
+    if let Some(DexValue::Int(color)) = invocation.arguments.get(1) {
+        let mut window_state = call.vm().framework().window.borrow_mut();
+        if call.method().name.contains("NavigationBar") {
+            window_state.navigation_bar_color = *color;
+        } else {
+            window_state.status_bar_color = *color;
+        }
+    }
     Ok(call
         .vm()
         .write_window_color(invocation, &bar_color_field(call.method().name.as_str()))
@@ -542,6 +1075,43 @@ fn window_find_view_by_id(call: &mut FrameworkCall<'_>) -> Result<Option<DexExec
         .map(DexExecutionResult::Value))
 }
 
+fn window_get_current_focus(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 1 || !call.value_is_object_like(&args[0]) {
+        return Ok(None);
+    }
+    let record_key = window_record_key_for_window(call, &args[0]);
+    let focused = call
+        .vm()
+        .framework()
+        .window
+        .borrow()
+        .window_by_key(&record_key)
+        .and_then(|w| w.focused_view.clone())
+        .or_else(|| call.vm().framework().view.borrow().focused_view.clone())
+        .unwrap_or(DexValue::Null);
+    Ok(Some(DexExecutionResult::Value(focused)))
+}
+
+fn window_is_floating(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 1 || !call.value_is_object_like(&args[0]) {
+        return Ok(None);
+    }
+    let is_dialog = matches!(&args[0], DexValue::Reference(r) if r.starts_with("Landroid/view/Window;:dialog:"));
+    Ok(Some(DexExecutionResult::Int(i32::from(is_dialog))))
+}
+
+fn window_get_window_manager(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Value(DexValue::Reference(
+        Rc::from("Landroid/view/WindowManagerImpl;.bootstrap"),
+    ))))
+}
+
 fn window_get_insets_controller(
     call: &mut FrameworkCall<'_>,
 ) -> Result<Option<DexExecutionResult>> {
@@ -562,6 +1132,146 @@ fn window_set_content_view(call: &mut FrameworkCall<'_>) -> Result<Option<DexExe
         .vm()
         .activity_set_content_view(invocation)
         .map(|()| DexExecutionResult::Void))
+}
+
+// cite: frameworks-base Window.java#setCloseOnTouchOutside
+fn window_set_close_on_touch_outside(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 2 || !call.value_is_object_like(&args[0]) {
+        return Ok(None);
+    }
+    let DexValue::Int(close) = args[1] else {
+        return Ok(None);
+    };
+    let close_bool = close != 0;
+    call.write_field(
+        &args[0],
+        &window_field("mCloseOnTouchOutside", "Z"),
+        DexValue::Int(i32::from(close_bool)),
+    );
+    call.write_field(
+        &args[0],
+        &window_field("mSetCloseOnTouchOutside", "Z"),
+        DexValue::Int(1),
+    );
+    let record_key = window_record_key_for_window(call, &args[0]);
+    if let Some(window) = call
+        .vm()
+        .framework()
+        .window
+        .borrow_mut()
+        .window_by_key_mut(&record_key)
+    {
+        window.cancel_on_touch_outside = close_bool;
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base Window.java#setCloseOnTouchOutsideIfNotSet
+fn window_set_close_on_touch_outside_if_not_set(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 2 || !call.value_is_object_like(&args[0]) {
+        return Ok(None);
+    }
+    if matches!(
+        call.read_field(&args[0], &window_field("mSetCloseOnTouchOutside", "Z")),
+        Some(DexValue::Int(v)) if v != 0
+    ) {
+        return Ok(Some(DexExecutionResult::Void));
+    }
+    window_set_close_on_touch_outside(call)
+}
+
+// cite: frameworks-base Window.java#shouldCloseOnTouch
+fn window_should_close_on_touch(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 3
+        || !call.value_is_object_like(&args[0])
+        || !call.value_is_object_like(&args[2])
+    {
+        return Ok(None);
+    }
+    let close_on_outside = matches!(
+        call.read_field(&args[0], &window_field("mCloseOnTouchOutside", "Z")),
+        Some(DexValue::Int(v)) if v != 0
+    );
+    if !close_on_outside {
+        return Ok(Some(DexExecutionResult::Int(0)));
+    }
+    let action_field = DexFieldId {
+        class_descriptor: "Landroid/view/MotionEvent;".to_owned(),
+        type_descriptor: "I".to_owned(),
+        name: "action".to_owned(),
+    };
+    let action = match call.read_field(&args[2], &action_field) {
+        Some(DexValue::Int(a)) => a & 0xff,
+        _ => -1,
+    };
+    const ACTION_OUTSIDE: i32 = 4;
+    const ACTION_UP: i32 = 1;
+    if action == ACTION_OUTSIDE {
+        return Ok(Some(DexExecutionResult::Int(1)));
+    }
+    if action == ACTION_UP {
+        let x_field = DexFieldId {
+            class_descriptor: "Landroid/view/MotionEvent;".to_owned(),
+            type_descriptor: "F".to_owned(),
+            name: "x".to_owned(),
+        };
+        let y_field = DexFieldId {
+            class_descriptor: "Landroid/view/MotionEvent;".to_owned(),
+            type_descriptor: "F".to_owned(),
+            name: "y".to_owned(),
+        };
+        let x = match call.read_field(&args[2], &x_field) {
+            Some(DexValue::Float(v)) => v as i32,
+            _ => 0,
+        };
+        let y = match call.read_field(&args[2], &y_field) {
+            Some(DexValue::Float(v)) => v as i32,
+            _ => 0,
+        };
+        let record_key = window_record_key_for_window(call, &args[0]);
+        let (w, h) = call
+            .vm()
+            .framework()
+            .window
+            .borrow()
+            .window_by_key(&record_key)
+            .map(|r| {
+                (
+                    r.resolved_frame.width as i32,
+                    r.resolved_frame.height as i32,
+                )
+            })
+            .unwrap_or((
+                call.display_size().width_i32(),
+                call.display_size().height_i32(),
+            ));
+        let out_of_bounds = x < 0 || y < 0 || x > w || y > h;
+        return Ok(Some(DexExecutionResult::Int(i32::from(out_of_bounds))));
+    }
+    Ok(Some(DexExecutionResult::Int(0)))
+}
+
+fn window_get_on_back_invoked_dispatcher(
+    _call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Value(DexValue::Reference(
+        Rc::from("Landroid/window/OnBackInvokedDispatcher;.bootstrap"),
+    ))))
 }
 
 fn callback_on_create_panel_menu(
@@ -599,6 +1309,13 @@ fn controller_set_system_bars_appearance(
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
+    if let (Some(DexValue::Int(appearance)), Some(DexValue::Int(mask))) =
+        (invocation.arguments.get(1), invocation.arguments.get(2))
+    {
+        let mut window_state = call.vm().framework().window.borrow_mut();
+        window_state.system_bars_appearance =
+            (window_state.system_bars_appearance & !mask) | (*appearance & *mask);
+    }
     Ok(call
         .vm()
         .write_window_insets_controller_system_bars_appearance(invocation)
@@ -617,17 +1334,77 @@ fn controller_get_system_bars_appearance(
         .map(DexExecutionResult::Int))
 }
 
+// cite: frameworks-base WindowInsetsController.java#show
 fn controller_show(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(args) = call.args() else {
         return Ok(None);
     };
-    if args.len() != 2
-        || !call.value_is_object_like(&args[0])
-        || !matches!(args[1], DexValue::Int(_))
-    {
+    if args.len() != 2 || !call.value_is_object_like(&args[0]) {
         return Ok(None);
     }
+    let DexValue::Int(types) = args[1] else {
+        return Ok(None);
+    };
+    call.vm()
+        .framework()
+        .window
+        .borrow_mut()
+        .hidden_insets_types &= !types;
     Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base WindowInsetsController.java#hide
+fn controller_hide(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 2 || !call.value_is_object_like(&args[0]) {
+        return Ok(None);
+    }
+    let DexValue::Int(types) = args[1] else {
+        return Ok(None);
+    };
+    call.vm()
+        .framework()
+        .window
+        .borrow_mut()
+        .hidden_insets_types |= types;
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base WindowInsetsController.java#setSystemBarsBehavior, getSystemBarsBehavior
+fn controller_set_system_bars_behavior(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 2 || !call.value_is_object_like(&args[0]) {
+        return Ok(None);
+    }
+    let DexValue::Int(behavior) = args[1] else {
+        return Ok(None);
+    };
+    call.vm()
+        .framework()
+        .window
+        .borrow_mut()
+        .system_bars_behavior = behavior;
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn controller_get_system_bars_behavior(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 1 || !call.value_is_object_like(&args[0]) {
+        return Ok(None);
+    }
+    Ok(Some(DexExecutionResult::Int(
+        call.vm().framework().window.borrow().system_bars_behavior,
+    )))
 }
 
 fn window_metrics_get_bounds(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
@@ -645,6 +1422,21 @@ fn window_metrics_get_bounds(call: &mut FrameworkCall<'_>) -> Result<Option<DexE
     Ok(call
         .read_field(&args[0], &field)
         .map(DexExecutionResult::Value))
+}
+
+// cite: frameworks-base WindowMetrics.java#getWindowInsets
+fn window_metrics_get_window_insets(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 1 || !call.value_is_object_like(&args[0]) {
+        return Ok(None);
+    }
+    Ok(Some(DexExecutionResult::Value(DexValue::Reference(
+        Rc::from("Landroid/view/WindowInsets;.CONSUMED"),
+    ))))
 }
 
 fn display_get_size(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

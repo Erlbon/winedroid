@@ -329,6 +329,17 @@ fn project_activity_surface_inner(
     let window_background = activity_window_background_color(apk, &activity_view_snapshot);
     drop(activity_view_snapshot);
     let message = active_activity_message(package_name, &activity_start, &layout_summary);
+    let runtime_canvas_frame_keys = activity_start
+        .view_snapshot
+        .runtime_canvas_frames
+        .iter()
+        .map(|f| f.root_view_key.clone())
+        .collect::<Vec<_>>();
+    let window_layers = project_window_layers(
+        &activity_start.view_snapshot.windows,
+        &runtime_canvas_frame_keys,
+        !dialogs.is_empty(),
+    );
     let runtime_canvas_frames = if consume_canvas_frames {
         take_activity_runtime_canvas_frames(&mut activity_start.view_snapshot, &text_elements)
     } else {
@@ -340,6 +351,7 @@ fn project_activity_surface_inner(
         runtime_canvas_frames,
         overlays,
         dialogs,
+        window_layers,
         action_bar,
         floating_panel,
         window_background,
@@ -347,6 +359,69 @@ fn project_activity_surface_inner(
     };
 
     Ok((activity_start, layout_summary, surface))
+}
+
+fn project_window_layers(
+    windows: &[crate::framework::model::DexWindowSnapshot],
+    runtime_canvas_frame_keys: &[String],
+    has_xml_dialog_overlays: bool,
+) -> Vec<crate::ui::ActivityWindowLayer> {
+    use crate::framework::model::DexWindowKind;
+    use crate::ui::{
+        ActivityRect, ActivityWindowLayer, ActivityWindowLayerContent, ActivityWindowLayerKind,
+    };
+
+    windows
+        .iter()
+        .map(|window| {
+            let kind = match window.kind {
+                DexWindowKind::Activity => ActivityWindowLayerKind::Activity,
+                DexWindowKind::Dialog => ActivityWindowLayerKind::Dialog,
+                DexWindowKind::Popup => ActivityWindowLayerKind::Popup,
+                DexWindowKind::Toast => ActivityWindowLayerKind::Toast,
+                DexWindowKind::ApplicationSubPanel => ActivityWindowLayerKind::SubPanel,
+                DexWindowKind::ApplicationOverlay => ActivityWindowLayerKind::Overlay,
+            };
+            let content = if let Some(text) = &window.toast_text {
+                ActivityWindowLayerContent::Toast { text: text.clone() }
+            } else if let Some(root_key) = &window.root_view_key {
+                runtime_canvas_frame_keys
+                    .iter()
+                    .position(|k| k == root_key)
+                    .map(
+                        |frame_index| ActivityWindowLayerContent::RuntimeCanvasFrame {
+                            frame_index,
+                        },
+                    )
+                    .unwrap_or(ActivityWindowLayerContent::None)
+            } else {
+                ActivityWindowLayerContent::None
+            };
+            let focusable = (window.flags & crate::window_manager::FLAG_NOT_FOCUSABLE) == 0;
+            let touchable = (window.flags & crate::window_manager::FLAG_NOT_TOUCHABLE) == 0;
+            let modal =
+                focusable && (window.flags & crate::window_manager::FLAG_NOT_TOUCH_MODAL) == 0;
+            let draws_own_scrim =
+                !(kind == ActivityWindowLayerKind::Dialog && has_xml_dialog_overlays);
+            ActivityWindowLayer {
+                window_id: window.id,
+                kind,
+                frame: ActivityRect {
+                    x: u32::try_from(window.frame.x.max(0)).unwrap_or(0),
+                    y: u32::try_from(window.frame.y.max(0)).unwrap_or(0),
+                    width: window.frame.width,
+                    height: window.frame.height,
+                },
+                dim_amount: window.dim_amount,
+                alpha: window.alpha,
+                focusable,
+                touchable,
+                modal,
+                draws_own_scrim,
+                content,
+            }
+        })
+        .collect()
 }
 
 fn floating_activity_panel(
@@ -486,6 +561,7 @@ pub(super) fn activity_dialog_overlays(
             container_layouts: Vec::new(),
             activity_overlays: Vec::new(),
             dialog_overlays: Vec::new(),
+            windows: Vec::new(),
             action_bar_title: None,
             action_bar_nav_icon: None,
             action_bar_overflow_open: false,

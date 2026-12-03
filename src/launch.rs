@@ -280,6 +280,7 @@ fn run_installed(
         .with_window_background(initial_surface.window_background)
         .with_text_elements(initial_surface.text_elements)
         .with_runtime_canvas_frames(initial_surface.runtime_canvas_frames)
+        .with_window_layers(initial_surface.window_layers)
         .with_action_bar(initial_surface.action_bar)
         .with_resource_id_names(initial_surface.resource_id_names);
     let host_context = std::rc::Rc::new(ActivityHostContext {
@@ -551,6 +552,7 @@ mod tests {
             container_layouts: Vec::new(),
             activity_overlays: Vec::new(),
             dialog_overlays: Vec::new(),
+            windows: Vec::new(),
             action_bar_title: None,
             action_bar_nav_icon: None,
             action_bar_overflow_open: false,

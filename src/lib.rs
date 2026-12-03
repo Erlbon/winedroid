@@ -54,6 +54,7 @@ mod trace;
 mod tzdata;
 mod ui;
 mod vm_abi;
+mod window_manager;
 
 pub use error::{Result, WinedroidError};
 

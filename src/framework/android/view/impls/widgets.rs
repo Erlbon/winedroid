@@ -1,44 +1,58 @@
 use crate::framework::prelude::*;
-
-const WINDOW_MANAGER_LAYOUT_PARAMS_TYPE_APPLICATION: i32 = 2;
-const WINDOW_MANAGER_LAYOUT_PARAMS_FORMAT_OPAQUE: i32 = -1;
+use crate::window_manager;
 
 impl dyn FrameworkVm + '_ {
+    // cite: frameworks-base WindowManager.java#LayoutParams
     pub(crate) fn init_window_manager_layout_params(
         &self,
         invocation: &DexInvocation,
     ) -> Option<()> {
-        if invocation.arguments.len() != 1 {
+        let receiver = invocation.arguments.first()?;
+        if !dex_value_is_object_like(receiver) {
             return None;
         }
 
-        if !dex_value_is_object_like(&invocation.arguments[0]) {
-            return None;
+        let mut params = WindowLayoutParams::default();
+        let arg_int = |idx: usize| -> Option<i32> {
+            match invocation.arguments.get(idx) {
+                Some(DexValue::Int(v)) => Some(*v),
+                _ => None,
+            }
+        };
+        match invocation.arguments.len() {
+            1 => {}
+            2 => {
+                params.window_type = arg_int(1)?;
+            }
+            3 => {
+                params.window_type = arg_int(1)?;
+                params.flags = arg_int(2)?;
+            }
+            4 => {
+                params.window_type = arg_int(1)?;
+                params.flags = arg_int(2)?;
+                params.format = arg_int(3)?;
+            }
+            6 => {
+                params.width = arg_int(1)?;
+                params.height = arg_int(2)?;
+                params.window_type = arg_int(3)?;
+                params.flags = arg_int(4)?;
+                params.format = arg_int(5)?;
+            }
+            8 => {
+                params.width = arg_int(1)?;
+                params.height = arg_int(2)?;
+                params.x = arg_int(3)?;
+                params.y = arg_int(4)?;
+                params.window_type = arg_int(5)?;
+                params.flags = arg_int(6)?;
+                params.format = arg_int(7)?;
+            }
+            _ => return None,
         }
 
-        let receiver = &invocation.arguments[0];
-        let wrote_width = self.write_stored_instance_field(
-            receiver,
-            &view_group_layout_params_int_field("width"),
-            DexValue::Int(-1),
-        );
-        let wrote_height = self.write_stored_instance_field(
-            receiver,
-            &view_group_layout_params_int_field("height"),
-            DexValue::Int(-1),
-        );
-        let wrote_type = self.write_stored_instance_field(
-            receiver,
-            &window_manager_layout_params_int_field("type"),
-            DexValue::Int(WINDOW_MANAGER_LAYOUT_PARAMS_TYPE_APPLICATION),
-        );
-        let wrote_format = self.write_stored_instance_field(
-            receiver,
-            &window_manager_layout_params_int_field("format"),
-            DexValue::Int(WINDOW_MANAGER_LAYOUT_PARAMS_FORMAT_OPAQUE),
-        );
-
-        (wrote_width && wrote_height && wrote_type && wrote_format).then_some(())
+        window_manager::write_layout_params_to_vm(self, receiver, &params).then_some(())
     }
 
     pub(crate) fn window_manager_layout_params_set_title(
@@ -174,50 +188,6 @@ impl dyn FrameworkVm + '_ {
 
         self.write_stored_instance_field(&invocation.arguments[0], &window_callback_field(), value)
             .then_some(())
-    }
-
-    pub(crate) fn window_layout_params(&self, invocation: &DexInvocation) -> Option<DexValue> {
-        if invocation.arguments.len() != 1 {
-            return None;
-        }
-
-        if !dex_value_is_object_like(&invocation.arguments[0]) {
-            return None;
-        }
-
-        if let Some(value) =
-            self.read_stored_instance_field(&invocation.arguments[0], &window_layout_params_field())
-        {
-            if dex_value_is_object_like(&value) {
-                return Some(value);
-            }
-
-            return None;
-        }
-
-        Some(DexValue::Reference(std::rc::Rc::from(format!(
-            "Landroid/view/WindowManager$LayoutParams;:window:{}",
-            map_identity_key(&invocation.arguments[0])
-        ))))
-    }
-
-    pub(crate) fn write_window_layout_params(&self, invocation: &DexInvocation) -> Option<()> {
-        if invocation.arguments.len() != 2 {
-            return None;
-        }
-
-        if !dex_value_is_object_like(&invocation.arguments[0])
-            || !dex_value_is_object_like(&invocation.arguments[1])
-        {
-            return None;
-        }
-
-        self.write_stored_instance_field(
-            &invocation.arguments[0],
-            &window_layout_params_field(),
-            invocation.arguments[1].clone(),
-        )
-        .then_some(())
     }
 
     pub(crate) fn read_window_boolean(
@@ -757,6 +727,44 @@ impl dyn FrameworkVm + '_ {
             items,
             menu_item_click_listener,
         };
+        let mut params = WindowLayoutParams::default();
+        params.window_type = window_manager::TYPE_APPLICATION_PANEL;
+        params.flags = window_manager::FLAG_WATCH_OUTSIDE_TOUCH;
+        params.width = window_manager::LAYOUT_PARAMS_WRAP_CONTENT;
+        params.height = window_manager::LAYOUT_PARAMS_WRAP_CONTENT;
+        let owner_activity_key = self
+            .active_activity_receiver()
+            .map(|receiver| map_identity_key(&receiver));
+        let display_size = self.display_size();
+        {
+            let mut window_state = self.framework().window.borrow_mut();
+            window_state.set_display_size(display_size.width(), display_size.height());
+            window_state.add_or_update_window(window_manager::WindowRegistration {
+                key: popup_key.clone(),
+                token_key: popup_key.clone(),
+                parent_token_key: owner_activity_key.clone(),
+                owner_activity_key,
+                kind: WindowKind::Popup,
+                layout_params: params,
+                measured_size: None,
+                root_view: Some(popup.clone()),
+                root_view_key: Some(popup_key.clone()),
+                root_class_descriptor: value_class_descriptor(popup).map(str::to_owned),
+                dialog_obj: None,
+                popup_obj: Some(popup.clone()),
+                popup_anchor: Some(WindowPopupAnchor {
+                    anchor_view_id,
+                    x_offset: 0,
+                    y_offset: 0,
+                    gravity: window_manager::GRAVITY_TOP | window_manager::GRAVITY_START,
+                    is_dropdown: true,
+                    overlap_anchor: false,
+                }),
+                toast_content: None,
+                cancel_on_touch_outside: true,
+                cancelable: true,
+            });
+        }
         let mut runtime = self.framework().app.borrow_mut();
         runtime
             .active_menu_overlays
@@ -767,6 +775,10 @@ impl dyn FrameworkVm + '_ {
 
     pub(crate) fn dismiss_popup_menu(&self, invocation: &DexInvocation) -> Option<()> {
         let popup_key = map_identity_key(invocation.arguments.first()?);
+        self.framework()
+            .window
+            .borrow_mut()
+            .remove_window(&popup_key);
         self.framework()
             .app
             .borrow_mut()
@@ -781,6 +793,10 @@ impl dyn FrameworkVm + '_ {
         let Some(overlay) = overlay else {
             return false;
         };
+        self.framework()
+            .window
+            .borrow_mut()
+            .remove_window(&overlay.popup_key);
         let signature = self.field_signature(&popup_window_showing_field());
         self.set_raw_field(&overlay.popup_key, &signature, DexValue::Int(0));
         true
@@ -800,12 +816,101 @@ impl dyn FrameworkVm + '_ {
             };
             app.active_menu_overlays.remove(index)
         };
+        self.framework()
+            .window
+            .borrow_mut()
+            .remove_window(&overlay.popup_key);
         self.set_raw_field(&overlay.popup_key, &signature, DexValue::Int(0));
         true
     }
 
+    // cite: frameworks-base PopupWindow.java#computeFlags, createPopupLayoutParams
+    fn popup_window_layout_params(&self, popup: &DexValue) -> WindowLayoutParams {
+        let read_bool = |name: &str, default: bool| -> bool {
+            let field = DexFieldId {
+                class_descriptor: "Landroid/widget/PopupWindow;".to_owned(),
+                type_descriptor: "Z".to_owned(),
+                name: name.to_owned(),
+            };
+            match self.read_stored_instance_field(popup, &field) {
+                Some(DexValue::Int(v)) => v != 0,
+                _ => default,
+            }
+        };
+        let read_int = |name: &str, default: i32| -> i32 {
+            let field = DexFieldId {
+                class_descriptor: "Landroid/widget/PopupWindow;".to_owned(),
+                type_descriptor: "I".to_owned(),
+                name: name.to_owned(),
+            };
+            match self.read_stored_instance_field(popup, &field) {
+                Some(DexValue::Int(v)) => v,
+                _ => default,
+            }
+        };
+
+        let focusable = read_bool("mFocusable", false);
+        let touchable = read_bool("mTouchable", true);
+        let outside_touchable = read_bool("mOutsideTouchable", false);
+        let clipping_enabled = read_bool("mClippingEnabled", true);
+        let clip_to_screen = read_bool("mClipToScreen", false);
+        let touch_modal = read_bool("mTouchModal", true);
+        let input_method_mode =
+            match self.read_stored_instance_field(popup, &popup_window_input_method_mode_field()) {
+                Some(DexValue::Int(v)) => v,
+                _ => 0,
+            };
+        let window_type = match self
+            .read_stored_instance_field(popup, &popup_window_window_layout_type_field())
+        {
+            Some(DexValue::Int(v)) if v != 0 => v,
+            _ => window_manager::TYPE_APPLICATION_PANEL,
+        };
+
+        let mut flags = 0i32;
+        if !focusable {
+            flags |= window_manager::FLAG_NOT_FOCUSABLE;
+            if input_method_mode == 1 {
+                flags |= window_manager::FLAG_ALT_FOCUSABLE_IM;
+            }
+        } else if input_method_mode == 2 {
+            flags |= window_manager::FLAG_ALT_FOCUSABLE_IM;
+        }
+        if !touchable {
+            flags |= window_manager::FLAG_NOT_TOUCHABLE;
+        }
+        if outside_touchable {
+            flags |= window_manager::FLAG_WATCH_OUTSIDE_TOUCH;
+        }
+        if !clipping_enabled || clip_to_screen {
+            flags |= window_manager::FLAG_LAYOUT_NO_LIMITS;
+        }
+        if !touch_modal {
+            flags |= window_manager::FLAG_NOT_TOUCH_MODAL;
+        }
+
+        let mut params = WindowLayoutParams::default();
+        params.window_type = window_type;
+        params.flags = flags;
+        params.width = read_int("mWidth", window_manager::LAYOUT_PARAMS_WRAP_CONTENT);
+        params.height = read_int("mHeight", window_manager::LAYOUT_PARAMS_WRAP_CONTENT);
+        params.soft_input_mode = read_int("mSoftInputMode", 0);
+        params.window_animations = read_int("mAnimationStyle", -1);
+        params
+    }
+
     // cite: frameworks-base PopupWindow.java#showAsDropDown, showAtLocation
+    #[cfg(test)]
     pub(crate) fn show_popup_window(&self, invocation: &DexInvocation) -> Option<()> {
+        self.show_popup_window_with_mode(invocation, true)
+    }
+
+    // cite: frameworks-base PopupWindow.java#showAsDropDown, showAtLocation
+    pub(crate) fn show_popup_window_with_mode(
+        &self,
+        invocation: &DexInvocation,
+        is_dropdown: bool,
+    ) -> Option<()> {
         if invocation.arguments.len() < 2 {
             return None;
         }
@@ -835,23 +940,104 @@ impl dyn FrameworkVm + '_ {
             Some(view) => view,
         };
 
-        let popup_key = map_identity_key(&invocation.arguments[0]);
-        let overlay = self.popup_window_overlay_for_content(
-            &content_view,
-            &popup_key,
-            self.view_id_from_value(&invocation.arguments[1]),
-        )?;
+        let popup = &invocation.arguments[0];
+        let popup_key = map_identity_key(popup);
+        let anchor_view_id = self.view_id_from_value(&invocation.arguments[1]);
+        let (gravity, x_offset, y_offset) = if is_dropdown {
+            let x_off = match invocation.arguments.get(2) {
+                Some(DexValue::Int(v)) => *v,
+                _ => 0,
+            };
+            let y_off = match invocation.arguments.get(3) {
+                Some(DexValue::Int(v)) => *v,
+                _ => 0,
+            };
+            let grav = match invocation.arguments.get(4) {
+                Some(DexValue::Int(v)) => *v,
+                _ => window_manager::GRAVITY_TOP | window_manager::GRAVITY_START,
+            };
+            (grav, x_off, y_off)
+        } else {
+            let grav = match invocation.arguments.get(2) {
+                Some(DexValue::Int(v)) => *v,
+                _ => window_manager::GRAVITY_NO_GRAVITY,
+            };
+            let x_off = match invocation.arguments.get(3) {
+                Some(DexValue::Int(v)) => *v,
+                _ => 0,
+            };
+            let y_off = match invocation.arguments.get(4) {
+                Some(DexValue::Int(v)) => *v,
+                _ => 0,
+            };
+            (grav, x_off, y_off)
+        };
+        let overlap_anchor = matches!(
+            self.read_stored_instance_field(popup, &popup_window_overlap_anchor_field()),
+            Some(DexValue::Int(v)) if v != 0
+        );
+        let mut params = self.popup_window_layout_params(popup);
+        params.gravity = gravity;
+        params.x = x_offset;
+        params.y = y_offset;
+
+        let owner_activity_key = self
+            .active_activity_receiver()
+            .map(|receiver| map_identity_key(&receiver));
+        let display_size = self.display_size();
+        let cancel_on_touch_outside = (params.flags & window_manager::FLAG_WATCH_OUTSIDE_TOUCH)
+            != 0
+            || (params.flags & window_manager::FLAG_NOT_FOCUSABLE) == 0;
+        let cancelable = (params.flags & window_manager::FLAG_NOT_FOCUSABLE) == 0;
+        let content_key = map_identity_key(&content_view);
+        {
+            let mut window_state = self.framework().window.borrow_mut();
+            window_state.set_display_size(display_size.width(), display_size.height());
+            window_state.add_or_update_window(window_manager::WindowRegistration {
+                key: popup_key.clone(),
+                token_key: popup_key.clone(),
+                parent_token_key: owner_activity_key.clone(),
+                owner_activity_key,
+                kind: WindowKind::Popup,
+                layout_params: params,
+                measured_size: None,
+                root_view: Some(content_view.clone()),
+                root_view_key: Some(content_key),
+                root_class_descriptor: value_class_descriptor(&content_view).map(str::to_owned),
+                dialog_obj: None,
+                popup_obj: Some(popup.clone()),
+                popup_anchor: Some(WindowPopupAnchor {
+                    anchor_view_id,
+                    x_offset,
+                    y_offset,
+                    gravity,
+                    is_dropdown,
+                    overlap_anchor,
+                }),
+                toast_content: None,
+                cancel_on_touch_outside,
+                cancelable,
+            });
+        }
 
         self.write_stored_instance_field(
             &invocation.arguments[0],
             &popup_window_showing_field(),
             DexValue::Int(1),
         );
-        let mut runtime = self.framework().app.borrow_mut();
-        runtime
-            .active_menu_overlays
-            .retain(|active| active.popup_key != popup_key);
-        runtime.active_menu_overlays.push(overlay);
+        if let Some(overlay) =
+            self.popup_window_overlay_for_content(&content_view, &popup_key, anchor_view_id)
+        {
+            let mut runtime = self.framework().app.borrow_mut();
+            runtime
+                .active_menu_overlays
+                .retain(|active| active.popup_key != popup_key);
+            runtime.active_menu_overlays.push(overlay);
+        }
+        self.framework()
+            .view
+            .borrow_mut()
+            .request_layout_traversal();
 
         Some(())
     }
@@ -886,6 +1072,58 @@ impl dyn FrameworkVm + '_ {
             .arguments
             .get(1)
             .and_then(|value| self.view_id_from_value(value));
+        let mut params = self.popup_window_layout_params(popup);
+        match invocation.arguments.len() {
+            3 => {
+                if let (Some(DexValue::Int(w)), Some(DexValue::Int(h))) =
+                    (invocation.arguments.get(1), invocation.arguments.get(2))
+                {
+                    if *w >= -2 {
+                        params.width = *w;
+                    }
+                    if *h >= -2 {
+                        params.height = *h;
+                    }
+                }
+            }
+            5 | 6 if anchor_view_id.is_none() => {
+                if let (
+                    Some(DexValue::Int(x)),
+                    Some(DexValue::Int(y)),
+                    Some(DexValue::Int(w)),
+                    Some(DexValue::Int(h)),
+                ) = (
+                    invocation.arguments.get(1),
+                    invocation.arguments.get(2),
+                    invocation.arguments.get(3),
+                    invocation.arguments.get(4),
+                ) {
+                    params.x = *x;
+                    params.y = *y;
+                    if *w >= -2 {
+                        params.width = *w;
+                    }
+                    if *h >= -2 {
+                        params.height = *h;
+                    }
+                }
+            }
+            _ => {}
+        }
+        let display_size = self.display_size();
+        {
+            let mut window_state = self.framework().window.borrow_mut();
+            window_state.set_display_size(display_size.width(), display_size.height());
+            if let Some(existing) = window_state.window_by_key_mut(&popup_key) {
+                if let (Some(anchor), Some(popup_anchor)) =
+                    (anchor_view_id, existing.popup_anchor.as_mut())
+                {
+                    popup_anchor.anchor_view_id = Some(anchor);
+                }
+            }
+            window_state.update_window_layout(&popup_key, params, None);
+        }
+
         let existing_anchor = self
             .framework()
             .app
@@ -894,17 +1132,21 @@ impl dyn FrameworkVm + '_ {
             .iter()
             .find(|active| active.popup_key == popup_key)
             .and_then(|active| active.anchor_view_id);
-        let overlay = self.popup_window_overlay_for_content(
+        if let Some(overlay) = self.popup_window_overlay_for_content(
             &content_view,
             &popup_key,
             anchor_view_id.or(existing_anchor),
-        )?;
-
-        let mut runtime = self.framework().app.borrow_mut();
-        runtime
-            .active_menu_overlays
-            .retain(|active| active.popup_key != popup_key);
-        runtime.active_menu_overlays.push(overlay);
+        ) {
+            let mut runtime = self.framework().app.borrow_mut();
+            runtime
+                .active_menu_overlays
+                .retain(|active| active.popup_key != popup_key);
+            runtime.active_menu_overlays.push(overlay);
+        }
+        self.framework()
+            .view
+            .borrow_mut()
+            .request_layout_traversal();
         Some(())
     }
 
@@ -930,10 +1172,18 @@ impl dyn FrameworkVm + '_ {
         );
         let popup_key = map_identity_key(&invocation.arguments[0]);
         self.framework()
+            .window
+            .borrow_mut()
+            .remove_window(&popup_key);
+        self.framework()
             .app
             .borrow_mut()
             .active_menu_overlays
             .retain(|active| active.popup_key != popup_key);
+        self.framework()
+            .view
+            .borrow_mut()
+            .request_layout_traversal();
 
         Some(())
     }

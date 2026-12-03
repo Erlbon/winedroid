@@ -1,3 +1,5 @@
+use super::window::ActivityWindowLayer;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ActivitySurfaceState {
     pub message: String,
@@ -5,6 +7,7 @@ pub struct ActivitySurfaceState {
     pub runtime_canvas_frames: Vec<ActivityRuntimeCanvasFrame>,
     pub overlays: Vec<ActivityOverlay>,
     pub dialogs: Vec<ActivityDialogOverlay>,
+    pub window_layers: Vec<ActivityWindowLayer>,
     pub action_bar: Option<ActivityActionBar>,
     pub floating_panel: Option<ActivityRect>,
     pub window_background: Option<u32>,

@@ -128,7 +128,7 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[FrameworkClassSpec {
             proto: "(Landroid/content/DialogInterface$OnDismissListener;)V",
             handler: set_on_dismiss_listener,
         },
-        // cite: frameworks-base Dialog.java#show, dismiss, isShowing, getOnBackInvokedDispatcher
+        // cite: frameworks-base Dialog.java#show, dismiss, cancel, isShowing, onWindowAttributesChanged, getOnBackInvokedDispatcher
         MethodSpec {
             name: "show",
             proto: "()V",
@@ -140,9 +140,19 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[FrameworkClassSpec {
             handler: dismiss,
         },
         MethodSpec {
+            name: "cancel",
+            proto: "()V",
+            handler: cancel,
+        },
+        MethodSpec {
             name: "isShowing",
             proto: "()Z",
             handler: is_showing,
+        },
+        MethodSpec {
+            name: "onWindowAttributesChanged",
+            proto: "(Landroid/view/WindowManager$LayoutParams;)V",
+            handler: on_window_attributes_changed,
         },
         MethodSpec {
             name: "getOnBackInvokedDispatcher",
@@ -298,6 +308,37 @@ fn dismiss(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     };
     call.vm()
         .dialog_dismiss_runtime_view(invocation, call.depth())?;
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn cancel(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    call.vm()
+        .dialog_cancel_runtime_view(invocation, call.depth())?;
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn on_window_attributes_changed(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 2
+        || !call.value_is_object_like(&args[0])
+        || !call.value_is_object_like(&args[1])
+    {
+        return Ok(None);
+    }
+    let dialog_key = call.value_identity_key(&args[0]);
+    let params = crate::window_manager::read_layout_params_from_vm(call.vm(), &args[1]);
+    call.vm()
+        .framework()
+        .window
+        .borrow_mut()
+        .update_window_layout(&dialog_key, params, None);
     Ok(Some(DexExecutionResult::Void))
 }
 

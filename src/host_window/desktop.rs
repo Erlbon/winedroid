@@ -117,31 +117,17 @@ impl DesktopApp {
         let scale = window.scale_factor() as f32;
         with_scrolled_active_render_surface(width, height, |render_state| {
             if include_png {
-                skia_renderer::render_activity_surface_pixels_and_png_scaled(
+                skia_renderer::render_surface_state_pixels_and_png_scaled(
                     width,
                     height,
-                    &render_state.message,
-                    &render_state.text_elements,
-                    &render_state.runtime_canvas_frames,
-                    &render_state.overlays,
-                    &render_state.dialogs,
-                    render_state.action_bar.as_ref(),
-                    render_state.floating_panel,
-                    render_state.window_background,
+                    render_state,
                     scale,
                 )
             } else {
-                skia_renderer::render_activity_surface_pixels_scaled(
+                skia_renderer::render_surface_state_pixels_scaled(
                     width,
                     height,
-                    &render_state.message,
-                    &render_state.text_elements,
-                    &render_state.runtime_canvas_frames,
-                    &render_state.overlays,
-                    &render_state.dialogs,
-                    render_state.action_bar.as_ref(),
-                    render_state.floating_panel,
-                    render_state.window_background,
+                    render_state,
                     scale,
                 )
             }
@@ -220,17 +206,10 @@ impl DesktopApp {
                 ))
             })?;
             let rendered = with_scrolled_active_render_surface(width, height, |render_state| {
-                skia_renderer::render_activity_surface_pixels_into_scaled(
+                skia_renderer::render_surface_state_pixels_into_scaled(
                     width,
                     height,
-                    &render_state.message,
-                    &render_state.text_elements,
-                    &render_state.runtime_canvas_frames,
-                    &render_state.overlays,
-                    &render_state.dialogs,
-                    render_state.action_bar.as_ref(),
-                    render_state.floating_panel,
-                    render_state.window_background,
+                    render_state,
                     scale,
                     &mut buffer,
                 )
