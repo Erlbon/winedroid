@@ -21,9 +21,34 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[FrameworkClassSpec {
             proto: "(Landroid/content/Context;)Landroid/view/ViewConfiguration;",
             handler: get_instance,
         },
-        // cite: frameworks-base ViewConfiguration.java#getScaledTouchSlop, getScaledMinimumFlingVelocity, getScaledMaximumFlingVelocity, getTapTimeout, getLongPressTimeout
+        // cite: frameworks-base ViewConfiguration.java#getScaledTouchSlop, getTouchSlop, getScaledPagingTouchSlop, getScaledDoubleTapSlop, getScaledWindowTouchSlop, getScaledHoverSlop, getScaledMinimumFlingVelocity, getMinimumFlingVelocity, getScaledMaximumFlingVelocity, getMaximumFlingVelocity, getTapTimeout, getLongPressTimeout, getDoubleTapTimeout, getJumpTapTimeout, getPressedStateDuration
         MethodSpec {
             name: "getScaledTouchSlop",
+            proto: "()I",
+            handler: int_metric,
+        },
+        MethodSpec {
+            name: "getTouchSlop",
+            proto: "()I",
+            handler: int_metric,
+        },
+        MethodSpec {
+            name: "getScaledPagingTouchSlop",
+            proto: "()I",
+            handler: int_metric,
+        },
+        MethodSpec {
+            name: "getScaledDoubleTapSlop",
+            proto: "()I",
+            handler: int_metric,
+        },
+        MethodSpec {
+            name: "getScaledWindowTouchSlop",
+            proto: "()I",
+            handler: int_metric,
+        },
+        MethodSpec {
+            name: "getScaledHoverSlop",
             proto: "()I",
             handler: int_metric,
         },
@@ -33,7 +58,17 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[FrameworkClassSpec {
             handler: int_metric,
         },
         MethodSpec {
+            name: "getMinimumFlingVelocity",
+            proto: "()I",
+            handler: int_metric,
+        },
+        MethodSpec {
             name: "getScaledMaximumFlingVelocity",
+            proto: "()I",
+            handler: int_metric,
+        },
+        MethodSpec {
+            name: "getMaximumFlingVelocity",
             proto: "()I",
             handler: int_metric,
         },
@@ -44,6 +79,21 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[FrameworkClassSpec {
         },
         MethodSpec {
             name: "getLongPressTimeout",
+            proto: "()I",
+            handler: int_metric,
+        },
+        MethodSpec {
+            name: "getDoubleTapTimeout",
+            proto: "()I",
+            handler: int_metric,
+        },
+        MethodSpec {
+            name: "getJumpTapTimeout",
+            proto: "()I",
+            handler: int_metric,
+        },
+        MethodSpec {
+            name: "getPressedStateDuration",
             proto: "()I",
             handler: int_metric,
         },
@@ -81,11 +131,16 @@ fn get_instance(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResu
 
 fn int_metric(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let value = match call.method().name.as_str() {
-        "getScaledTouchSlop" => 8,
-        "getScaledMinimumFlingVelocity" => 50,
-        "getScaledMaximumFlingVelocity" => 8000,
+        "getScaledTouchSlop" | "getTouchSlop" => 8,
+        "getScaledPagingTouchSlop" | "getScaledWindowTouchSlop" => 16,
+        "getScaledDoubleTapSlop" => 100,
+        "getScaledHoverSlop" => 4,
+        "getScaledMinimumFlingVelocity" | "getMinimumFlingVelocity" => 50,
+        "getScaledMaximumFlingVelocity" | "getMaximumFlingVelocity" => 8000,
         "getTapTimeout" => 100,
-        "getLongPressTimeout" => 500,
+        "getLongPressTimeout" | "getJumpTapTimeout" => 500,
+        "getDoubleTapTimeout" => 300,
+        "getPressedStateDuration" => 64,
         _ => return Ok(None),
     };
     Ok(Some(DexExecutionResult::Int(value)))

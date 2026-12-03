@@ -115,6 +115,7 @@ pub(crate) fn view_layout_direction_field() -> DexFieldId {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn view_clickable_field() -> DexFieldId {
     DexFieldId {
         class_descriptor: "Landroid/view/View;".to_owned(),
@@ -123,6 +124,7 @@ pub(crate) fn view_clickable_field() -> DexFieldId {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn view_long_clickable_field() -> DexFieldId {
     DexFieldId {
         class_descriptor: "Landroid/view/View;".to_owned(),
@@ -760,59 +762,12 @@ pub(crate) fn view_drag_listener_field() -> DexFieldId {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn motion_event_action_field() -> DexFieldId {
     DexFieldId {
         class_descriptor: "Landroid/view/MotionEvent;".to_owned(),
         type_descriptor: "I".to_owned(),
         name: "action".to_owned(),
-    }
-}
-
-pub(crate) fn motion_event_meta_state_field() -> DexFieldId {
-    DexFieldId {
-        class_descriptor: "Landroid/view/MotionEvent;".to_owned(),
-        type_descriptor: "I".to_owned(),
-        name: "metaState".to_owned(),
-    }
-}
-
-pub(crate) fn motion_event_down_time_field() -> DexFieldId {
-    DexFieldId {
-        class_descriptor: "Landroid/view/MotionEvent;".to_owned(),
-        type_descriptor: "J".to_owned(),
-        name: "downTime".to_owned(),
-    }
-}
-
-pub(crate) fn motion_event_event_time_field() -> DexFieldId {
-    DexFieldId {
-        class_descriptor: "Landroid/view/MotionEvent;".to_owned(),
-        type_descriptor: "J".to_owned(),
-        name: "eventTime".to_owned(),
-    }
-}
-
-pub(crate) fn motion_event_x_field() -> DexFieldId {
-    DexFieldId {
-        class_descriptor: "Landroid/view/MotionEvent;".to_owned(),
-        type_descriptor: "F".to_owned(),
-        name: "x".to_owned(),
-    }
-}
-
-pub(crate) fn motion_event_y_field() -> DexFieldId {
-    DexFieldId {
-        class_descriptor: "Landroid/view/MotionEvent;".to_owned(),
-        type_descriptor: "F".to_owned(),
-        name: "y".to_owned(),
-    }
-}
-
-pub(crate) fn motion_event_pressure_field() -> DexFieldId {
-    DexFieldId {
-        class_descriptor: "Landroid/view/MotionEvent;".to_owned(),
-        type_descriptor: "F".to_owned(),
-        name: "pressure".to_owned(),
     }
 }
 

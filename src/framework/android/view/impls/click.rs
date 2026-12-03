@@ -6,7 +6,6 @@ const MOTION_EVENT_ACTION_UP: i32 = 1;
 const MOTION_EVENT_ACTION_MOVE: i32 = 2;
 const SYNTHETIC_SWIPE_STEP_MILLIS: u64 = 16;
 const SYNTHETIC_SWIPE_MAX_STEPS: u32 = 64;
-const MOTION_EVENT_ACTION_MASK: i32 = 0xff;
 const MOTION_EVENT_META_STATE_NONE: i32 = 0;
 const MOTION_EVENT_PRESSURE_TOUCH: f32 = 1.0;
 const MOTION_EVENT_SOURCE_TOUCHSCREEN: i32 = 0x0000_1002;
@@ -639,69 +638,34 @@ impl dyn FrameworkVm + '_ {
         down_time: i64,
         event_time: i64,
     ) -> Result<DexValue> {
-        let event = self.allocate_object("Landroid/view/MotionEvent;".to_owned());
-        if !self.write_stored_instance_field(
-            &event,
-            &motion_event_action_field(),
-            DexValue::Int(action),
-        ) {
-            return Err(WinedroidError::new(
-                "failed to store MotionEvent action field",
-            ));
-        }
-        if !self.write_stored_instance_field(
-            &event,
-            &motion_event_meta_state_field(),
-            DexValue::Int(MOTION_EVENT_META_STATE_NONE),
-        ) {
-            return Err(WinedroidError::new(
-                "failed to store MotionEvent metaState field",
-            ));
-        }
-        if !self.write_stored_instance_field(
-            &event,
-            &motion_event_down_time_field(),
-            DexValue::Long(down_time),
-        ) {
-            return Err(WinedroidError::new(
-                "failed to store MotionEvent downTime field",
-            ));
-        }
-        if !self.write_stored_instance_field(
-            &event,
-            &motion_event_event_time_field(),
-            DexValue::Long(event_time),
-        ) {
-            return Err(WinedroidError::new(
-                "failed to store MotionEvent eventTime field",
-            ));
-        }
-        if !self.write_stored_instance_field(&event, &motion_event_x_field(), DexValue::Float(x)) {
-            return Err(WinedroidError::new("failed to store MotionEvent x field"));
-        }
-        if !self.write_stored_instance_field(&event, &motion_event_y_field(), DexValue::Float(y)) {
-            return Err(WinedroidError::new("failed to store MotionEvent y field"));
-        }
-        if !self.write_stored_instance_field(
-            &event,
-            &motion_event_pressure_field(),
-            DexValue::Float(MOTION_EVENT_PRESSURE_TOUCH),
-        ) {
-            return Err(WinedroidError::new(
-                "failed to store MotionEvent pressure field",
-            ));
-        }
-        if !self.write_stored_instance_field(
-            &event,
-            &motion_event_source_field(),
-            DexValue::Int(source),
-        ) {
-            return Err(WinedroidError::new(
-                "failed to store MotionEvent source field",
-            ));
-        }
-
-        Ok(event)
+        Ok(crate::input_dispatcher::allocate_motion_event(
+            self,
+            crate::framework::state::MotionEventData {
+                action,
+                down_time,
+                event_time,
+                source,
+                device_id: 0,
+                meta_state: MOTION_EVENT_META_STATE_NONE,
+                button_state: 0,
+                edge_flags: 0,
+                flags: 0,
+                x_offset: 0.0,
+                y_offset: 0.0,
+                pointers: vec![crate::framework::state::MotionPointerSample {
+                    pointer_id: 0,
+                    x,
+                    y,
+                    raw_x: x,
+                    raw_y: y,
+                    pressure: MOTION_EVENT_PRESSURE_TOUCH,
+                    size: 1.0,
+                    tool_type: crate::input_dispatcher::TOOL_TYPE_FINGER,
+                    vscroll: 0.0,
+                    hscroll: 0.0,
+                }],
+            },
+        ))
     }
 
     fn dispatch_runtime_view_motion_event(
@@ -714,252 +678,13 @@ impl dyn FrameworkVm + '_ {
         event_time: i64,
         depth: usize,
     ) -> Result<i32> {
-        let Some(class_descriptor) = value_class_descriptor(view) else {
+        if value_class_descriptor(view).is_none() {
             return Err(WinedroidError::new(format!(
                 "runtime touch dispatch requires an object-backed View root\nroot: {view}"
             )));
-        };
+        }
         let event = self.allocate_motion_event_with_times(action, x, y, down_time, event_time)?;
-
-        if let Some(handled) = self.execute_optional_view_motion_method(
-            view,
-            class_descriptor,
-            "dispatchTouchEvent",
-            &event,
-            depth,
-        )? {
-            return Ok(handled);
-        }
-
-        if self.dispatch_runtime_view_motion_event_to_children(
-            view, action, x, y, down_time, event_time, depth,
-        )? != 0
-        {
-            return Ok(1);
-        }
-
-        if let Some(handled) = self.execute_optional_view_motion_method(
-            view,
-            class_descriptor,
-            "onTouchEvent",
-            &event,
-            depth,
-        )? {
-            return Ok(handled);
-        }
-
-        Ok(0)
-    }
-
-    fn dispatch_runtime_view_motion_event_to_children(
-        &self,
-        view: &DexValue,
-        action: i32,
-        x: f32,
-        y: f32,
-        down_time: i64,
-        event_time: i64,
-        depth: usize,
-    ) -> Result<i32> {
-        for child in self.view_group_child_snapshot(view).into_iter().rev() {
-            let left = self.read_view_bound(&child, "left") as f32;
-            let top = self.read_view_bound(&child, "top") as f32;
-            let right = self.read_view_bound(&child, "right") as f32;
-            let bottom = self.read_view_bound(&child, "bottom") as f32;
-
-            if x < left || x >= right || y < top || y >= bottom {
-                continue;
-            }
-
-            let handled = self.dispatch_runtime_view_motion_event(
-                &child,
-                action,
-                x - left,
-                y - top,
-                down_time,
-                event_time,
-                depth + 1,
-            )?;
-            if handled != 0 {
-                return Ok(1);
-            }
-        }
-
-        Ok(0)
-    }
-
-    fn execute_optional_view_motion_method(
-        &self,
-        view: &DexValue,
-        class_descriptor: &str,
-        method_name: &str,
-        event: &DexValue,
-        depth: usize,
-    ) -> Result<Option<i32>> {
-        let method = DexMethodId {
-            class_descriptor: class_descriptor.to_owned(),
-            name: method_name.to_owned(),
-            proto: crate::dex::DexProto {
-                shorty: "ZL".to_owned(),
-                return_type: "Z".to_owned(),
-                parameters: vec!["Landroid/view/MotionEvent;".to_owned()],
-            },
-        };
-        let Some(resolved) =
-            self.resolve_exact_method_in_class_hierarchy(class_descriptor, &method)?
-        else {
-            trace::event(
-                "runtime",
-                format!(
-                    "runtime View touch method missing class={class_descriptor} method={method_name}"
-                ),
-            );
-            return Ok(None);
-        };
-        let result = self.execute_method(
-            None,
-            &resolved,
-            Some(&[view.clone(), event.clone()]),
-            depth + 1,
-        )?;
-
-        match result {
-            DexExecutionResult::Int(value) => {
-                let handled = i32::from(value != 0);
-                trace::event(
-                    "runtime",
-                    format!(
-                        "runtime View touch method class={class_descriptor} resolved_class={} method={method_name} handled={}",
-                        resolved.class_descriptor,
-                        handled != 0
-                    ),
-                );
-                Ok(Some(handled))
-            }
-            DexExecutionResult::Void
-            | DexExecutionResult::Value(_)
-            | DexExecutionResult::Throw(_) => Err(WinedroidError::new(format!(
-                "runtime View touch method did not return boolean\nclass: {class_descriptor}\nmethod: {}\nresult: {result}",
-                method.display_signature()
-            ))),
-            DexExecutionResult::Parked(execution) => {
-                self.discard_parked_execution(&execution);
-                Err(WinedroidError::new(format!(
-                    "runtime View touch method did not return boolean\nclass: {class_descriptor}\nmethod: {}\nresult: parked",
-                    method.display_signature()
-                )))
-            }
-        }
-    }
-
-    pub(crate) fn motion_event_action(&self, invocation: &DexInvocation) -> Option<i32> {
-        let event = invocation.arguments.first()?;
-        let DexValue::Int(action) =
-            self.read_stored_instance_field(event, &motion_event_action_field())?
-        else {
-            return None;
-        };
-
-        Some(action)
-    }
-
-    pub(crate) fn motion_event_meta_state(&self, invocation: &DexInvocation) -> Option<i32> {
-        let event = invocation.arguments.first()?;
-        let DexValue::Int(meta_state) =
-            self.read_stored_instance_field(event, &motion_event_meta_state_field())?
-        else {
-            return None;
-        };
-
-        Some(meta_state)
-    }
-
-    pub(crate) fn motion_event_time(
-        &self,
-        invocation: &DexInvocation,
-        field: &DexFieldId,
-    ) -> Option<i64> {
-        let event = invocation.arguments.first()?;
-        let DexValue::Long(time_millis) = self.read_stored_instance_field(event, field)? else {
-            return None;
-        };
-
-        Some(time_millis)
-    }
-
-    pub(crate) fn motion_event_action_masked(&self, invocation: &DexInvocation) -> Option<i32> {
-        Some(self.motion_event_action(invocation)? & MOTION_EVENT_ACTION_MASK)
-    }
-
-    pub(crate) fn view_on_touch_event(&self, invocation: &DexInvocation) -> Option<i32> {
-        if invocation.arguments.len() != 2
-            || !dex_value_is_object_like(&invocation.arguments[0])
-            || !dex_value_is_object_like(&invocation.arguments[1])
-        {
-            return None;
-        }
-
-        let DexValue::Int(_) = self
-            .read_stored_instance_field(&invocation.arguments[1], &motion_event_action_field())?
-        else {
-            return None;
-        };
-
-        let clickable =
-            self.view_bool_value(&invocation.arguments[0], &view_clickable_field(), 0)?;
-        let long_clickable =
-            self.view_bool_value(&invocation.arguments[0], &view_long_clickable_field(), 0)?;
-        let handled = clickable != 0
-            || long_clickable != 0
-            || self.view_has_click_binding(&invocation.arguments[0]);
-
-        Some(i32::from(handled))
-    }
-
-    fn view_bool_value(&self, view: &DexValue, field: &DexFieldId, default: i32) -> Option<i32> {
-        let value = self
-            .read_stored_instance_field(view, field)
-            .unwrap_or(DexValue::Int(default));
-        let DexValue::Int(value) = value else {
-            return None;
-        };
-
-        Some(i32::from(value != 0))
-    }
-
-    pub(crate) fn motion_event_axis_value(
-        &self,
-        invocation: &DexInvocation,
-        field: &DexFieldId,
-    ) -> Option<f32> {
-        let event = invocation.arguments.first()?;
-        let DexValue::Float(value) = self.read_stored_instance_field(event, field)? else {
-            return None;
-        };
-
-        Some(value)
-    }
-
-    pub(crate) fn motion_event_pressure(&self, invocation: &DexInvocation) -> Option<f32> {
-        let event = invocation.arguments.first()?;
-        let DexValue::Float(value) =
-            self.read_stored_instance_field(event, &motion_event_pressure_field())?
-        else {
-            return None;
-        };
-
-        Some(value)
-    }
-
-    pub(crate) fn motion_event_source(&self, invocation: &DexInvocation) -> Option<i32> {
-        let event = invocation.arguments.first()?;
-        let DexValue::Int(source) =
-            self.read_stored_instance_field(event, &motion_event_source_field())?
-        else {
-            return None;
-        };
-
-        Some(source)
+        crate::input_dispatcher::dispatch_view_touch_event(self, view, &event, depth)
     }
 
     pub(crate) fn input_event_is_from_source(&self, invocation: &DexInvocation) -> Option<i32> {
@@ -970,30 +695,13 @@ impl dyn FrameworkVm + '_ {
         let DexValue::Int(requested_source) = &invocation.arguments[1] else {
             return None;
         };
-        let source = self.motion_event_source(invocation)?;
+        let DexValue::Int(source) = self
+            .read_stored_instance_field(&invocation.arguments[0], &motion_event_source_field())?
+        else {
+            return None;
+        };
 
         Some(i32::from((source & *requested_source) == *requested_source))
-    }
-
-    pub(crate) fn motion_event_obtain_no_history(
-        &self,
-        invocation: &DexInvocation,
-    ) -> Option<DexValue> {
-        if invocation.arguments.len() != 1 {
-            return None;
-        }
-
-        let action = self.motion_event_action(invocation)?;
-        let x = self.motion_event_axis_value(invocation, &motion_event_x_field())?;
-        let y = self.motion_event_axis_value(invocation, &motion_event_y_field())?;
-        let source = self.motion_event_source(invocation)?;
-        let down_time = self.motion_event_time(invocation, &motion_event_down_time_field())?;
-        let event_time = self.motion_event_time(invocation, &motion_event_event_time_field())?;
-
-        self.allocate_motion_event_with_source_and_times(
-            action, x, y, source, down_time, event_time,
-        )
-        .ok()
     }
 
     pub(crate) fn view_has_click_binding(&self, view: &DexValue) -> bool {

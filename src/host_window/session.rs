@@ -1478,6 +1478,21 @@ pub(in crate::host_window) fn session_touch_swipe(
     Ok(())
 }
 
+pub(in crate::host_window) fn session_dispatch_host_input(
+    host: &dyn SessionSurfaceHost,
+    event: crate::input::HostInputEvent,
+) -> Result<crate::input::InputDispatchOutcome> {
+    let Some(handler) = SessionState::with_active_click_handler(|handler| handler.borrow().clone())
+    else {
+        return Ok(crate::input::InputDispatchOutcome::default());
+    };
+    let outcome = handler.dispatch_host_input(event)?;
+    if outcome.handled != 0 {
+        let _ = refresh_after_click(host, &handler, PostInputRefresh::DeferToScheduledFrame)?;
+    }
+    Ok(outcome)
+}
+
 pub(in crate::host_window) fn print_click_target(target: RenderedClickTarget) {
     match target {
         RenderedClickTarget::View(view_id) => println!("  view id: {view_id}"),

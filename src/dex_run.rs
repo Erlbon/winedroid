@@ -234,6 +234,13 @@ impl DexActivityRuntime {
         )
     }
 
+    pub fn dispatch_host_input(
+        &self,
+        event: crate::input::HostInputEvent,
+    ) -> Result<crate::input::InputDispatchOutcome> {
+        crate::input_dispatcher::dispatch_host_input(self.program.fw(), &event, 0)
+    }
+
     pub fn focus_view(&self, view_id: i32) -> Result<i32> {
         self.program.fw().focus_view_by_id(view_id)
     }

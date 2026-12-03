@@ -63,6 +63,15 @@ impl host_window::ActivityHostBridge for ActivityHostContext {
         Ok(handled)
     }
 
+    fn dispatch_host_input(
+        &self,
+        event: crate::input::HostInputEvent,
+    ) -> Result<crate::input::InputDispatchOutcome> {
+        let outcome = self.activity_runtime.dispatch_host_input(event)?;
+        run_pending_activity_host_actions(&self.activity_runtime)?;
+        Ok(outcome)
+    }
+
     fn focus_view(&self, view_id: i32) -> Result<i32> {
         let handled = self.activity_runtime.focus_view(view_id)?;
         run_pending_activity_host_actions(&self.activity_runtime)?;

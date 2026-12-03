@@ -1,6 +1,6 @@
 use crate::dex_run;
 use crate::error::Result;
-use crate::input::InputKey;
+use crate::input::{HostInputEvent, InputDispatchOutcome, InputKey};
 use crate::trace;
 
 const HOST_REFRESH_UI_WORK_ITEMS_PER_PASS: usize = 4;
@@ -111,6 +111,13 @@ impl ActivityRuntimeWorker {
         steps: Option<u32>,
     ) -> Result<i32> {
         self.runtime.touch_swipe(start, end, duration_ms, steps)
+    }
+
+    pub(crate) fn dispatch_host_input(
+        &self,
+        event: HostInputEvent,
+    ) -> Result<InputDispatchOutcome> {
+        self.runtime.dispatch_host_input(event)
     }
 
     pub(crate) fn focus_view(&self, view_id: i32) -> Result<i32> {

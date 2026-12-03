@@ -7,11 +7,13 @@ use std::time::{Duration, Instant};
 use softbuffer::{Context, Surface};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
-use winit::event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event::{
+    ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent,
+};
 use winit::event_loop::{ActiveEventLoop, EventLoop, OwnedDisplayHandle};
 use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
 use winit::platform::pump_events::{EventLoopExtPumpEvents, PumpStatus};
-use winit::window::{Window, WindowId};
+use winit::window::{CursorIcon, Window, WindowId};
 
 use crate::error::{Result, WinedroidError};
 use crate::frame_clock::{frame_interval_nanos_for_fps, FrameClock};
@@ -20,14 +22,16 @@ use crate::host_window::session::{
     automation_interactive_input, automation_script_from_env, click_rendered_target,
     drive_session_frame, idle_wake_seconds, initial_render_scroll_y, install_render_surface_state,
     interactive_pointer_release_action, perform_session_auto_clicks, refresh_idle_render_surface,
-    rendered_click_target_at, run_automation_script, save_screenshot_png, session_key_input,
-    session_touch_swipe, should_autoclose, with_scrolled_active_render_surface,
-    ActiveClickHandlerGuard, ActiveRenderSurfaceGuard, InteractivePointerMotionState,
-    InteractivePointerReleaseAction, SessionLoopHost, SessionSurfaceHost,
-    FALLBACK_FRAMES_PER_SECOND, MAX_EVENT_WAKE_SECONDS, NANOS_PER_SECOND_F64,
+    rendered_click_target_at, run_automation_script, save_screenshot_png,
+    session_dispatch_host_input, session_key_input, session_touch_swipe, should_autoclose,
+    with_scrolled_active_render_surface, ActiveClickHandlerGuard, ActiveRenderSurfaceGuard,
+    InteractivePointerMotionState, InteractivePointerReleaseAction, RenderedClickTarget,
+    SessionLoopHost, SessionSurfaceHost, FALLBACK_FRAMES_PER_SECOND, MAX_EVENT_WAKE_SECONDS,
+    NANOS_PER_SECOND_F64,
 };
 use crate::host_window::{ActivityClickHandler, ActivityWindowRequest};
-use crate::input::InputKey;
+use crate::input::{HostCursorKind, HostInputEvent, InputKey, PointerToolType};
+use crate::input_dispatcher::BUTTON_PRIMARY;
 use crate::skia_renderer;
 
 // cite: frameworks-base ViewConfiguration.java#TOUCH_SLOP
@@ -37,9 +41,39 @@ const NANOS_PER_SECOND_MILLIHERTZ: u64 = 1_000_000_000_000;
 struct PointerGesture {
     start: (f64, f64),
     last: (f64, f64),
-    target: Option<crate::host_window::session::RenderedClickTarget>,
+    target: Option<RenderedClickTarget>,
     pressed_at: Instant,
     motion: InteractivePointerMotionState,
+    live_runtime_pointer: bool,
+}
+
+fn desktop_meta_state(modifiers: ModifiersState) -> i32 {
+    // cite: frameworks-base KeyEvent.java#META_SHIFT_ON, META_ALT_ON, META_CTRL_ON, META_META_ON
+    let mut meta = 0;
+    if modifiers.shift_key() {
+        meta |= 0x1;
+    }
+    if modifiers.alt_key() {
+        meta |= 0x2;
+    }
+    if modifiers.control_key() {
+        meta |= 0x1000;
+    }
+    if modifiers.super_key() {
+        meta |= 0x10000;
+    }
+    meta
+}
+
+fn host_cursor_to_winit(cursor: HostCursorKind) -> CursorIcon {
+    match cursor {
+        HostCursorKind::Default => CursorIcon::Default,
+        HostCursorKind::Pointer => CursorIcon::Pointer,
+        HostCursorKind::Text => CursorIcon::Text,
+        HostCursorKind::Crosshair => CursorIcon::Crosshair,
+        HostCursorKind::Grab => CursorIcon::Grab,
+        HostCursorKind::Grabbing => CursorIcon::Grabbing,
+    }
 }
 
 struct ScreenshotFlash {
@@ -293,12 +327,29 @@ impl DesktopApp {
         }
         let target =
             rendered_click_target_at(self.cursor, self.logical_size.0, self.logical_size.1);
+        let live_runtime_pointer = matches!(target, Some(RenderedClickTarget::Point { .. }));
+        if live_runtime_pointer {
+            if let Some(host) = self.window_host() {
+                let event = HostInputEvent::PointerDown {
+                    pointer_id: 0,
+                    x: self.cursor.0 as f32,
+                    y: self.cursor.1 as f32,
+                    button_state: BUTTON_PRIMARY,
+                    tool_type: PointerToolType::Mouse,
+                    modifiers: desktop_meta_state(self.modifiers),
+                };
+                if let Err(error) = session_dispatch_host_input(&host, event) {
+                    self.set_error(error);
+                }
+            }
+        }
         self.gesture = Some(PointerGesture {
             start: self.cursor,
             last: self.cursor,
             target,
             pressed_at: Instant::now(),
             motion: InteractivePointerMotionState::new(),
+            live_runtime_pointer,
         });
     }
 
@@ -312,6 +363,20 @@ impl DesktopApp {
         let Some(host) = self.window_host() else {
             return;
         };
+        if gesture.live_runtime_pointer {
+            let event = HostInputEvent::PointerUp {
+                pointer_id: 0,
+                x: gesture.last.0 as f32,
+                y: gesture.last.1 as f32,
+                button_state: 0,
+                tool_type: PointerToolType::Mouse,
+                modifiers: desktop_meta_state(self.modifiers),
+            };
+            if let Err(error) = session_dispatch_host_input(&host, event) {
+                self.set_error(error);
+            }
+            return;
+        }
         let (width, height) = self.logical_size;
         match interactive_pointer_release_action(
             gesture.start,
@@ -428,16 +493,61 @@ impl ApplicationHandler for DesktopApp {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = self.logical_point(position);
+                let mut stream_live_move = false;
                 if let Some(gesture) = self.gesture.as_mut() {
                     gesture.last = self.cursor;
-                    gesture.motion.update(
-                        gesture.start,
-                        gesture.last,
-                        MOUSE_TOUCH_SLOP,
-                        gesture.target.as_ref(),
-                        self.logical_size.0,
-                        self.logical_size.1,
-                    );
+                    if gesture.live_runtime_pointer {
+                        stream_live_move = true;
+                    } else {
+                        gesture.motion.update(
+                            gesture.start,
+                            gesture.last,
+                            MOUSE_TOUCH_SLOP,
+                            gesture.target.as_ref(),
+                            self.logical_size.0,
+                            self.logical_size.1,
+                        );
+                    }
+                }
+                if stream_live_move {
+                    if let Some(host) = self.window_host() {
+                        let event = HostInputEvent::PointerMove {
+                            pointer_id: 0,
+                            x: self.cursor.0 as f32,
+                            y: self.cursor.1 as f32,
+                            button_state: BUTTON_PRIMARY,
+                            tool_type: PointerToolType::Mouse,
+                            modifiers: desktop_meta_state(self.modifiers),
+                        };
+                        if let Err(error) = session_dispatch_host_input(&host, event) {
+                            self.set_error(error);
+                        }
+                    }
+                } else if self.interactive_input && self.gesture.is_none() {
+                    if let Some(host) = self.window_host() {
+                        let event = HostInputEvent::PointerHover {
+                            x: self.cursor.0 as f32,
+                            y: self.cursor.1 as f32,
+                            modifiers: desktop_meta_state(self.modifiers),
+                        };
+                        if let Ok(outcome) = session_dispatch_host_input(&host, event) {
+                            if let Some(window) = self.window.as_ref() {
+                                window.set_cursor(host_cursor_to_winit(outcome.cursor));
+                            }
+                        }
+                    }
+                }
+            }
+            WindowEvent::CursorLeft { .. } if self.interactive_input => {
+                if let Some(host) = self.window_host() {
+                    let event = HostInputEvent::PointerHoverExit {
+                        x: self.cursor.0 as f32,
+                        y: self.cursor.1 as f32,
+                    };
+                    let _ = session_dispatch_host_input(&host, event);
+                }
+                if let Some(window) = self.window.as_ref() {
+                    window.set_cursor(CursorIcon::Default);
                 }
             }
             WindowEvent::MouseInput {
@@ -449,12 +559,27 @@ impl ApplicationHandler for DesktopApp {
                 ElementState::Released => self.pointer_released(),
             },
             WindowEvent::MouseWheel { delta, .. } if self.interactive_input => {
-                let delta_y = match delta {
-                    MouseScrollDelta::LineDelta(_, y) => (y * -48.0).round() as i32,
-                    MouseScrollDelta::PixelDelta(position) => (-position.y).round() as i32,
+                let (hscroll, vscroll, delta_y) = match delta {
+                    MouseScrollDelta::LineDelta(x, y) => (x, y, (y * -48.0).round() as i32),
+                    MouseScrollDelta::PixelDelta(position) => (
+                        (position.x / 48.0) as f32,
+                        (position.y / 48.0) as f32,
+                        (-position.y).round() as i32,
+                    ),
                 };
-                if delta_y != 0 {
-                    if let Some(host) = self.window_host() {
+                if let Some(host) = self.window_host() {
+                    let dispatched = session_dispatch_host_input(
+                        &host,
+                        HostInputEvent::Scroll {
+                            x: self.cursor.0 as f32,
+                            y: self.cursor.1 as f32,
+                            delta_x: hscroll,
+                            delta_y: vscroll,
+                            modifiers: desktop_meta_state(self.modifiers),
+                        },
+                    );
+                    let handled = matches!(dispatched, Ok(outcome) if outcome.handled != 0);
+                    if !handled && delta_y != 0 {
                         crate::host_window::session::scroll_active_surface(
                             &host,
                             delta_y,
@@ -462,6 +587,58 @@ impl ApplicationHandler for DesktopApp {
                             self.logical_size.0,
                             self.logical_size.1,
                         );
+                    }
+                }
+            }
+            WindowEvent::Focused(false) if self.interactive_input => {
+                if let Some(gesture) = self.gesture.take() {
+                    if gesture.live_runtime_pointer {
+                        if let Some(host) = self.window_host() {
+                            let _ = session_dispatch_host_input(
+                                &host,
+                                HostInputEvent::PointerCancel {
+                                    pointer_id: Some(0),
+                                },
+                            );
+                        }
+                    }
+                }
+            }
+            WindowEvent::Touch(touch) if self.interactive_input => {
+                let (x, y) = self.logical_point(touch.location);
+                let pointer_id = (touch.id & 0x7fff_ffff) as i32;
+                let event = match touch.phase {
+                    TouchPhase::Started => HostInputEvent::PointerDown {
+                        pointer_id,
+                        x: x as f32,
+                        y: y as f32,
+                        button_state: 0,
+                        tool_type: PointerToolType::Finger,
+                        modifiers: desktop_meta_state(self.modifiers),
+                    },
+                    TouchPhase::Moved => HostInputEvent::PointerMove {
+                        pointer_id,
+                        x: x as f32,
+                        y: y as f32,
+                        button_state: 0,
+                        tool_type: PointerToolType::Finger,
+                        modifiers: desktop_meta_state(self.modifiers),
+                    },
+                    TouchPhase::Ended => HostInputEvent::PointerUp {
+                        pointer_id,
+                        x: x as f32,
+                        y: y as f32,
+                        button_state: 0,
+                        tool_type: PointerToolType::Finger,
+                        modifiers: desktop_meta_state(self.modifiers),
+                    },
+                    TouchPhase::Cancelled => HostInputEvent::PointerCancel {
+                        pointer_id: Some(pointer_id),
+                    },
+                };
+                if let Some(host) = self.window_host() {
+                    if let Err(error) = session_dispatch_host_input(&host, event) {
+                        self.set_error(error);
                     }
                 }
             }

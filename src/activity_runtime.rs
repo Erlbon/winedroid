@@ -3,7 +3,7 @@ use std::thread;
 
 use crate::dex_run;
 use crate::error::{Result, WinedroidError};
-use crate::input::InputKey;
+use crate::input::{HostInputEvent, InputDispatchOutcome, InputKey};
 use crate::trace;
 
 const DEX_RUNTIME_STACK_BYTES: usize = 64 * 1024 * 1024;
@@ -84,6 +84,10 @@ enum ActivityRuntimeCommand {
         duration_ms: u64,
         steps: Option<u32>,
         response: mpsc::Sender<Result<i32>>,
+    },
+    DispatchHostInput {
+        event: HostInputEvent,
+        response: mpsc::Sender<Result<InputDispatchOutcome>>,
     },
     FocusView {
         view_id: i32,
@@ -273,6 +277,15 @@ impl ActivityRuntimeWorker {
             steps,
             response,
         })?;
+        receive_activity_runtime_response(receiver)
+    }
+
+    pub(crate) fn dispatch_host_input(
+        &self,
+        event: HostInputEvent,
+    ) -> Result<InputDispatchOutcome> {
+        let (response, receiver) = mpsc::channel();
+        self.send(ActivityRuntimeCommand::DispatchHostInput { event, response })?;
         receive_activity_runtime_response(receiver)
     }
 
@@ -552,6 +565,9 @@ fn run_activity_runtime_worker(
                     response,
                     runtime.touch_swipe(start, end, duration_ms, steps),
                 );
+            }
+            ActivityRuntimeCommand::DispatchHostInput { event, response } => {
+                send_activity_runtime_response(response, runtime.dispatch_host_input(event));
             }
             ActivityRuntimeCommand::FocusView { view_id, response } => {
                 send_activity_runtime_response(response, runtime.focus_view(view_id));

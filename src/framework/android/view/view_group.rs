@@ -56,6 +56,27 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(Z)V",
                 handler: request_disallow_intercept_touch_event,
             },
+            // cite: frameworks-base ViewGroup.java#dispatchTouchEvent, onInterceptTouchEvent, dispatchHoverEvent, dispatchGenericMotionEvent
+            MethodSpec {
+                name: "dispatchTouchEvent",
+                proto: "(Landroid/view/MotionEvent;)Z",
+                handler: dispatch_touch_event,
+            },
+            MethodSpec {
+                name: "onInterceptTouchEvent",
+                proto: "(Landroid/view/MotionEvent;)Z",
+                handler: on_intercept_touch_event,
+            },
+            MethodSpec {
+                name: "dispatchHoverEvent",
+                proto: "(Landroid/view/MotionEvent;)Z",
+                handler: dispatch_hover_event,
+            },
+            MethodSpec {
+                name: "dispatchGenericMotionEvent",
+                proto: "(Landroid/view/MotionEvent;)Z",
+                handler: dispatch_generic_motion_event,
+            },
             // cite: frameworks-base ViewGroup.java#onDescendantInvalidated
             MethodSpec {
                 name: "onDescendantInvalidated",
@@ -323,6 +344,69 @@ fn request_disallow_intercept_touch_event(
         DexValue::Int(i32::from(disallow != 0)),
     );
     Ok(Some(DexExecutionResult::Void))
+}
+
+fn on_intercept_touch_event(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Int(0)))
+}
+
+fn dispatch_touch_event(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 2
+        || !call.value_is_object_like(&args[0])
+        || !call.value_is_object_like(&args[1])
+    {
+        return Ok(None);
+    }
+    let handled = crate::input_dispatcher::dispatch_view_touch_event_default(
+        call.vm(),
+        &args[0],
+        &args[1],
+        call.depth(),
+    )?;
+    Ok(Some(DexExecutionResult::Int(handled)))
+}
+
+fn dispatch_hover_event(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 2
+        || !call.value_is_object_like(&args[0])
+        || !call.value_is_object_like(&args[1])
+    {
+        return Ok(None);
+    }
+    let handled = crate::input_dispatcher::dispatch_view_hover_event_default(
+        call.vm(),
+        &args[0],
+        &args[1],
+        call.depth(),
+    )?;
+    Ok(Some(DexExecutionResult::Int(handled)))
+}
+
+fn dispatch_generic_motion_event(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 2
+        || !call.value_is_object_like(&args[0])
+        || !call.value_is_object_like(&args[1])
+    {
+        return Ok(None);
+    }
+    let handled = crate::input_dispatcher::dispatch_view_generic_motion_event_default(
+        call.vm(),
+        &args[0],
+        &args[1],
+        call.depth(),
+    )?;
+    Ok(Some(DexExecutionResult::Int(handled)))
 }
 
 fn on_descendant_invalidated(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

@@ -13,6 +13,7 @@ pub(crate) mod popup_menu;
 pub(crate) mod popup_window;
 pub(crate) mod relative_layout;
 pub(crate) mod scroll_view;
+pub(crate) mod scroller;
 pub(crate) mod table_layout;
 pub(crate) mod text_view;
 pub(crate) mod widgets_misc;

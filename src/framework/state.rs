@@ -1,6 +1,7 @@
 mod app;
 mod collections;
 mod graphics;
+mod input;
 mod io_net;
 mod object_map;
 mod resources;
@@ -14,6 +15,7 @@ use std::cell::RefCell;
 pub(crate) use app::*;
 pub(crate) use collections::*;
 pub(crate) use graphics::*;
+pub(crate) use input::*;
 pub(crate) use io_net::*;
 pub(crate) use object_map::*;
 pub(crate) use resources::*;
@@ -29,6 +31,7 @@ pub(crate) struct FrameworkState {
     pub(crate) view: RefCell<ViewState>,
     pub(crate) app: RefCell<AppState>,
     pub(crate) window: RefCell<WindowManagerState>,
+    pub(crate) input: RefCell<InputState>,
     pub(crate) resources: RefCell<ResourcesState>,
     pub(crate) storage: RefCell<StorageState>,
     pub(crate) sqlite_sessions: SqliteSessionPool,
@@ -44,6 +47,7 @@ impl FrameworkState {
             view: RefCell::new(ViewState::new()),
             app: RefCell::new(AppState::new()),
             window: RefCell::new(WindowManagerState::new()),
+            input: RefCell::new(InputState::new()),
             resources: RefCell::new(ResourcesState::new()),
             storage: RefCell::new(StorageState::new()),
             sqlite_sessions: SqliteSessionPool::new(),

@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use crate::error::Result;
-use crate::input::InputKey;
+use crate::input::{HostInputEvent, InputDispatchOutcome, InputKey};
 
 mod headless;
 mod session;
@@ -47,6 +47,9 @@ pub trait ActivityHostBridge {
         duration_ms: u64,
         steps: Option<u32>,
     ) -> Result<i32>;
+    fn dispatch_host_input(&self, _event: HostInputEvent) -> Result<InputDispatchOutcome> {
+        Ok(InputDispatchOutcome::default())
+    }
     fn click_dialog_button(&self, dialog_index: usize, button_index: usize) -> Result<i32>;
     fn click_dialog_item(&self, dialog_index: usize, item_index: usize) -> Result<i32>;
     fn focus_view(&self, view_id: i32) -> Result<i32>;
@@ -90,6 +93,10 @@ impl ActivityClickHandler {
         steps: Option<u32>,
     ) -> Result<i32> {
         self.bridge.touch_swipe(start, end, duration_ms, steps)
+    }
+
+    fn dispatch_host_input(&self, event: HostInputEvent) -> Result<InputDispatchOutcome> {
+        self.bridge.dispatch_host_input(event)
     }
 
     fn click_dialog_button(&self, dialog_index: usize, button_index: usize) -> Result<i32> {

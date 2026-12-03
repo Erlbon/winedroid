@@ -33,6 +33,7 @@ mod guest_filesystem;
 mod host_bridge;
 mod host_window;
 mod input;
+mod input_dispatcher;
 mod inspect;
 mod install;
 #[cfg(all(feature = "jit", not(target_family = "wasm")))]

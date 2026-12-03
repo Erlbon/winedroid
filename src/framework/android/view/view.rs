@@ -3,12 +3,14 @@ use std::rc::Rc;
 use crate::dex::DexFieldId;
 use crate::dex_interpreter::{DexExecutionResult, DexValue};
 use crate::error::Result;
+use crate::framework::helpers::map_identity_key;
 use crate::framework::{
-    FrameworkCall, FrameworkClassSpec, FrameworkNewInstanceKind, MethodSpec, ACC_ABSTRACT,
-    ACC_INTERFACE, ACC_PUBLIC,
+    FrameworkCall, FrameworkClassSpec, FrameworkNewInstanceKind, MethodSpec, StaticFieldSpec,
+    StaticFieldValue, ACC_ABSTRACT, ACC_FINAL, ACC_INTERFACE, ACC_PUBLIC,
 };
 
-// cite: frameworks-base View.java#View, MeasureSpec, AccessibilityDelegate, OnClickListener, OnLongClickListener, OnKeyListener, OnTouchListener, OnDragListener, OnAttachStateChangeListener, OnApplyWindowInsetsListener
+// cite: frameworks-base View.java#View, MeasureSpec, AccessibilityDelegate, OnClickListener, OnLongClickListener, OnKeyListener, OnTouchListener, OnHoverListener, OnGenericMotionListener, OnDragListener, OnAttachStateChangeListener, OnApplyWindowInsetsListener
+// cite: frameworks-base PointerIcon.java#PointerIcon
 pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
     FrameworkClassSpec {
         descriptor: "Landroid/view/View;",
@@ -457,12 +459,43 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
             MethodSpec {
                 name: "getScrollX",
                 proto: "()I",
-                handler: get_dimension,
+                handler: get_scroll_x,
             },
             MethodSpec {
                 name: "getScrollY",
                 proto: "()I",
-                handler: get_dimension,
+                handler: get_scroll_y,
+            },
+            // cite: frameworks-base View.java#setScrollX, setScrollY, scrollTo, scrollBy, canScrollVertically, canScrollHorizontally
+            MethodSpec {
+                name: "setScrollX",
+                proto: "(I)V",
+                handler: set_scroll_x,
+            },
+            MethodSpec {
+                name: "setScrollY",
+                proto: "(I)V",
+                handler: set_scroll_y,
+            },
+            MethodSpec {
+                name: "scrollTo",
+                proto: "(II)V",
+                handler: scroll_to,
+            },
+            MethodSpec {
+                name: "scrollBy",
+                proto: "(II)V",
+                handler: scroll_by,
+            },
+            MethodSpec {
+                name: "canScrollVertically",
+                proto: "(I)Z",
+                handler: can_scroll_vertically,
+            },
+            MethodSpec {
+                name: "canScrollHorizontally",
+                proto: "(I)Z",
+                handler: can_scroll_horizontally,
             },
             MethodSpec {
                 name: "getMinimumWidth",
@@ -538,7 +571,7 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(Landroid/view/translation/ViewTranslationCallback;)V",
                 handler: set_view_translation_callback,
             },
-            // cite: frameworks-base View.java#setOnClickListener, setOnLongClickListener, setOnKeyListener, setOnTouchListener, setOnDragListener, playSoundEffect, setAccessibilityDelegate
+            // cite: frameworks-base View.java#setOnClickListener, setOnLongClickListener, setOnKeyListener, setOnTouchListener, setOnHoverListener, setOnGenericMotionListener, setOnDragListener, setPointerIcon, getPointerIcon, onResolvePointerIcon, playSoundEffect, setAccessibilityDelegate
             MethodSpec {
                 name: "setOnClickListener",
                 proto: "(Landroid/view/View$OnClickListener;)V",
@@ -547,7 +580,7 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
             MethodSpec {
                 name: "setOnLongClickListener",
                 proto: "(Landroid/view/View$OnLongClickListener;)V",
-                handler: noop_void,
+                handler: set_on_long_click_listener,
             },
             MethodSpec {
                 name: "setOnKeyListener",
@@ -560,9 +593,34 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 handler: set_on_touch_listener,
             },
             MethodSpec {
+                name: "setOnHoverListener",
+                proto: "(Landroid/view/View$OnHoverListener;)V",
+                handler: set_on_hover_listener,
+            },
+            MethodSpec {
+                name: "setOnGenericMotionListener",
+                proto: "(Landroid/view/View$OnGenericMotionListener;)V",
+                handler: set_on_generic_motion_listener,
+            },
+            MethodSpec {
                 name: "setOnDragListener",
                 proto: "(Landroid/view/View$OnDragListener;)V",
                 handler: set_on_drag_listener,
+            },
+            MethodSpec {
+                name: "setPointerIcon",
+                proto: "(Landroid/view/PointerIcon;)V",
+                handler: set_pointer_icon,
+            },
+            MethodSpec {
+                name: "getPointerIcon",
+                proto: "()Landroid/view/PointerIcon;",
+                handler: get_pointer_icon,
+            },
+            MethodSpec {
+                name: "onResolvePointerIcon",
+                proto: "(Landroid/view/MotionEvent;I)Landroid/view/PointerIcon;",
+                handler: get_pointer_icon,
             },
             MethodSpec {
                 name: "playSoundEffect",
@@ -909,7 +967,7 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(Landroid/content/Context;[ILandroid/util/AttributeSet;Landroid/content/res/TypedArray;II)V",
                 handler: save_attribute_data_for_styleable,
             },
-            // cite: frameworks-base View.java#setId, getId, getUniqueDrawingId, getDrawingTime, findViewById, onTouchEvent
+            // cite: frameworks-base View.java#setId, getId, getUniqueDrawingId, getDrawingTime, findViewById, dispatchTouchEvent, onTouchEvent, dispatchHoverEvent, onHoverEvent, dispatchGenericMotionEvent, onGenericMotionEvent, performLongClick, setPressed, isPressed
             MethodSpec {
                 name: "setId",
                 proto: "(I)V",
@@ -936,9 +994,54 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 handler: find_view_by_id,
             },
             MethodSpec {
+                name: "dispatchTouchEvent",
+                proto: "(Landroid/view/MotionEvent;)Z",
+                handler: dispatch_touch_event,
+            },
+            MethodSpec {
                 name: "onTouchEvent",
                 proto: "(Landroid/view/MotionEvent;)Z",
                 handler: on_touch_event,
+            },
+            MethodSpec {
+                name: "dispatchHoverEvent",
+                proto: "(Landroid/view/MotionEvent;)Z",
+                handler: dispatch_hover_event,
+            },
+            MethodSpec {
+                name: "onHoverEvent",
+                proto: "(Landroid/view/MotionEvent;)Z",
+                handler: return_zero,
+            },
+            MethodSpec {
+                name: "dispatchGenericMotionEvent",
+                proto: "(Landroid/view/MotionEvent;)Z",
+                handler: dispatch_generic_motion_event,
+            },
+            MethodSpec {
+                name: "onGenericMotionEvent",
+                proto: "(Landroid/view/MotionEvent;)Z",
+                handler: on_generic_motion_event,
+            },
+            MethodSpec {
+                name: "performLongClick",
+                proto: "()Z",
+                handler: perform_long_click,
+            },
+            MethodSpec {
+                name: "performLongClick",
+                proto: "(FF)Z",
+                handler: perform_long_click,
+            },
+            MethodSpec {
+                name: "setPressed",
+                proto: "(Z)V",
+                handler: set_pressed,
+            },
+            MethodSpec {
+                name: "isPressed",
+                proto: "()Z",
+                handler: is_pressed,
             },
         ],
     },
@@ -1032,6 +1135,88 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         static_fields: &[],
         instance_fields: &[],
         methods: &[],
+    },
+    FrameworkClassSpec {
+        descriptor: "Landroid/view/View$OnHoverListener;",
+        superclass: None,
+        interfaces: &[],
+        modifiers: ACC_PUBLIC | ACC_INTERFACE | ACC_ABSTRACT,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[],
+    },
+    FrameworkClassSpec {
+        descriptor: "Landroid/view/View$OnGenericMotionListener;",
+        superclass: None,
+        interfaces: &[],
+        modifiers: ACC_PUBLIC | ACC_INTERFACE | ACC_ABSTRACT,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[],
+    },
+    FrameworkClassSpec {
+        descriptor: "Landroid/view/PointerIcon;",
+        superclass: Some("Ljava/lang/Object;"),
+        interfaces: &["Landroid/os/Parcelable;"],
+        modifiers: ACC_PUBLIC | ACC_FINAL,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[
+            // cite: frameworks-base PointerIcon.java#TYPE_NULL, TYPE_ARROW, TYPE_DEFAULT, TYPE_HAND, TYPE_CROSSHAIR, TYPE_TEXT, TYPE_GRAB, TYPE_GRABBING
+            StaticFieldSpec {
+                name: "TYPE_NULL",
+                type_descriptor: "I",
+                value: StaticFieldValue::Int(0),
+            },
+            StaticFieldSpec {
+                name: "TYPE_ARROW",
+                type_descriptor: "I",
+                value: StaticFieldValue::Int(1000),
+            },
+            StaticFieldSpec {
+                name: "TYPE_DEFAULT",
+                type_descriptor: "I",
+                value: StaticFieldValue::Int(1000),
+            },
+            StaticFieldSpec {
+                name: "TYPE_HAND",
+                type_descriptor: "I",
+                value: StaticFieldValue::Int(1002),
+            },
+            StaticFieldSpec {
+                name: "TYPE_CROSSHAIR",
+                type_descriptor: "I",
+                value: StaticFieldValue::Int(1007),
+            },
+            StaticFieldSpec {
+                name: "TYPE_TEXT",
+                type_descriptor: "I",
+                value: StaticFieldValue::Int(1008),
+            },
+            StaticFieldSpec {
+                name: "TYPE_GRAB",
+                type_descriptor: "I",
+                value: StaticFieldValue::Int(1020),
+            },
+            StaticFieldSpec {
+                name: "TYPE_GRABBING",
+                type_descriptor: "I",
+                value: StaticFieldValue::Int(1021),
+            },
+        ],
+        instance_fields: &[],
+        methods: &[
+            // cite: frameworks-base PointerIcon.java#getSystemIcon
+            MethodSpec {
+                name: "getSystemIcon",
+                proto: "(Landroid/content/Context;I)Landroid/view/PointerIcon;",
+                handler: pointer_icon_get_system_icon,
+            },
+        ],
     },
     FrameworkClassSpec {
         descriptor: "Landroid/view/View$OnDragListener;",
@@ -2407,13 +2592,426 @@ fn find_view_by_id(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRe
 }
 
 fn on_touch_event(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    let Some(invocation) = call.invocation() else {
+    let Some(args) = call.args() else {
         return Ok(None);
     };
-    Ok(call
+    if args.len() != 2
+        || !call.value_is_object_like(&args[0])
+        || !call.value_is_object_like(&args[1])
+    {
+        return Ok(None);
+    }
+    let handled = crate::input_dispatcher::builtin_view_on_touch_event(
+        call.vm(),
+        &args[0],
+        &args[1],
+        call.depth(),
+    )?;
+    Ok(Some(DexExecutionResult::Int(handled)))
+}
+
+fn dispatch_touch_event(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 2
+        || !call.value_is_object_like(&args[0])
+        || !call.value_is_object_like(&args[1])
+    {
+        return Ok(None);
+    }
+    let handled = crate::input_dispatcher::dispatch_view_touch_event_default(
+        call.vm(),
+        &args[0],
+        &args[1],
+        call.depth(),
+    )?;
+    Ok(Some(DexExecutionResult::Int(handled)))
+}
+
+fn dispatch_hover_event(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 2
+        || !call.value_is_object_like(&args[0])
+        || !call.value_is_object_like(&args[1])
+    {
+        return Ok(None);
+    }
+    let handled = crate::input_dispatcher::dispatch_view_hover_event_default(
+        call.vm(),
+        &args[0],
+        &args[1],
+        call.depth(),
+    )?;
+    Ok(Some(DexExecutionResult::Int(handled)))
+}
+
+fn dispatch_generic_motion_event(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 2
+        || !call.value_is_object_like(&args[0])
+        || !call.value_is_object_like(&args[1])
+    {
+        return Ok(None);
+    }
+    let handled = crate::input_dispatcher::dispatch_view_generic_motion_event_default(
+        call.vm(),
+        &args[0],
+        &args[1],
+        call.depth(),
+    )?;
+    Ok(Some(DexExecutionResult::Int(handled)))
+}
+
+fn on_generic_motion_event(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 2
+        || !call.value_is_object_like(&args[0])
+        || !call.value_is_object_like(&args[1])
+    {
+        return Ok(None);
+    }
+    let handled = crate::input_dispatcher::builtin_view_on_generic_motion_event(
+        call.vm(),
+        &args[0],
+        &args[1],
+    )?;
+    Ok(Some(DexExecutionResult::Int(handled)))
+}
+
+fn set_on_long_click_listener(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(Some(DexExecutionResult::Void));
+    };
+    if args.len() != 2 || !call.value_is_object_like(&args[0]) {
+        return Ok(None);
+    }
+    let view = args[0].clone();
+    let listener = args[1].clone();
+    let non_null = call.value_is_object_like(&listener);
+    call.vm().write_stored_instance_field(
+        &view,
+        &view_field(
+            "Landroid/view/View$OnLongClickListener;",
+            "onLongClickListener",
+        ),
+        listener,
+    );
+    if non_null {
+        call.vm().write_stored_instance_field(
+            &view,
+            &view_field("Z", "longClickable"),
+            DexValue::Int(1),
+        );
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn set_on_hover_listener(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(Some(DexExecutionResult::Void));
+    };
+    if args.len() != 2 || !call.value_is_object_like(&args[0]) {
+        return Ok(None);
+    }
+    call.vm().write_stored_instance_field(
+        &args[0],
+        &view_field("Landroid/view/View$OnHoverListener;", "onHoverListener"),
+        args[1].clone(),
+    );
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn set_on_generic_motion_listener(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(Some(DexExecutionResult::Void));
+    };
+    if args.len() != 2 || !call.value_is_object_like(&args[0]) {
+        return Ok(None);
+    }
+    call.vm().write_stored_instance_field(
+        &args[0],
+        &view_field(
+            "Landroid/view/View$OnGenericMotionListener;",
+            "onGenericMotionListener",
+        ),
+        args[1].clone(),
+    );
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn set_pointer_icon(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(Some(DexExecutionResult::Void));
+    };
+    if args.len() != 2 || !call.value_is_object_like(&args[0]) {
+        return Ok(None);
+    }
+    call.vm().write_stored_instance_field(
+        &args[0],
+        &view_field("Landroid/view/PointerIcon;", "mPointerIcon"),
+        args[1].clone(),
+    );
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn get_pointer_icon(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(Some(DexExecutionResult::Value(DexValue::Null)));
+    };
+    let Some(receiver) = args.first() else {
+        return Ok(Some(DexExecutionResult::Value(DexValue::Null)));
+    };
+    let icon = call
         .vm()
-        .view_on_touch_event(invocation)
-        .map(DexExecutionResult::Int))
+        .read_stored_instance_field(
+            receiver,
+            &view_field("Landroid/view/PointerIcon;", "mPointerIcon"),
+        )
+        .unwrap_or(DexValue::Null);
+    Ok(Some(DexExecutionResult::Value(icon)))
+}
+
+fn pointer_icon_get_system_icon(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 2 {
+        return Ok(None);
+    }
+    let DexValue::Int(icon_type) = args[1] else {
+        return Ok(None);
+    };
+    let icon = call
+        .vm()
+        .allocate_object("Landroid/view/PointerIcon;".to_owned());
+    call.vm().write_stored_instance_field(
+        &icon,
+        &DexFieldId {
+            class_descriptor: "Landroid/view/PointerIcon;".to_owned(),
+            type_descriptor: "I".to_owned(),
+            name: "mType".to_owned(),
+        },
+        DexValue::Int(icon_type),
+    );
+    Ok(Some(DexExecutionResult::Value(icon)))
+}
+
+fn perform_long_click(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(Some(DexExecutionResult::Int(0)));
+    };
+    let Some(receiver) = args.first() else {
+        return Ok(Some(DexExecutionResult::Int(0)));
+    };
+    let handled =
+        crate::input_dispatcher::perform_view_long_click(call.vm(), receiver, call.depth())?;
+    Ok(Some(DexExecutionResult::Int(handled)))
+}
+
+fn set_pressed(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(Some(DexExecutionResult::Void));
+    };
+    if args.len() != 2 || !call.value_is_object_like(&args[0]) {
+        return Ok(None);
+    }
+    let DexValue::Int(v) = args[1] else {
+        return Ok(None);
+    };
+    call.vm().write_stored_instance_field(
+        &args[0],
+        &view_field("Z", "pressed"),
+        DexValue::Int(i32::from(v != 0)),
+    );
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn is_pressed(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(Some(DexExecutionResult::Int(0)));
+    };
+    let Some(receiver) = args.first() else {
+        return Ok(Some(DexExecutionResult::Int(0)));
+    };
+    let pressed = matches!(
+        call.vm()
+            .read_stored_instance_field(receiver, &view_field("Z", "pressed")),
+        Some(DexValue::Int(v)) if v != 0
+    );
+    Ok(Some(DexExecutionResult::Int(i32::from(pressed))))
+}
+
+fn get_scroll_x(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(Some(DexExecutionResult::Int(0)));
+    };
+    let Some(receiver) = args.first() else {
+        return Ok(Some(DexExecutionResult::Int(0)));
+    };
+    let key = map_identity_key(receiver);
+    let x = call
+        .vm()
+        .framework()
+        .input
+        .borrow()
+        .view_scroll_offsets
+        .get(&key)
+        .map(|(x, _)| *x)
+        .unwrap_or(0);
+    Ok(Some(DexExecutionResult::Int(x)))
+}
+
+fn get_scroll_y(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(Some(DexExecutionResult::Int(0)));
+    };
+    let Some(receiver) = args.first() else {
+        return Ok(Some(DexExecutionResult::Int(0)));
+    };
+    let key = map_identity_key(receiver);
+    let y = call
+        .vm()
+        .framework()
+        .input
+        .borrow()
+        .view_scroll_offsets
+        .get(&key)
+        .map(|(_, y)| *y)
+        .unwrap_or(0);
+    Ok(Some(DexExecutionResult::Int(y)))
+}
+
+fn set_scroll_x(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(Some(DexExecutionResult::Void));
+    };
+    if args.len() != 2 || !call.value_is_object_like(&args[0]) {
+        return Ok(None);
+    }
+    let DexValue::Int(x) = args[1] else {
+        return Ok(None);
+    };
+    let key = map_identity_key(&args[0]);
+    let mut input = call.vm().framework().input.borrow_mut();
+    let entry = input.view_scroll_offsets.entry(key).or_insert((0, 0));
+    entry.0 = x;
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn set_scroll_y(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(Some(DexExecutionResult::Void));
+    };
+    if args.len() != 2 || !call.value_is_object_like(&args[0]) {
+        return Ok(None);
+    }
+    let DexValue::Int(y) = args[1] else {
+        return Ok(None);
+    };
+    let key = map_identity_key(&args[0]);
+    let mut input = call.vm().framework().input.borrow_mut();
+    let entry = input.view_scroll_offsets.entry(key).or_insert((0, 0));
+    entry.1 = y;
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn scroll_to(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(Some(DexExecutionResult::Void));
+    };
+    if args.len() != 3 || !call.value_is_object_like(&args[0]) {
+        return Ok(None);
+    }
+    let (DexValue::Int(x), DexValue::Int(y)) = (&args[1], &args[2]) else {
+        return Ok(None);
+    };
+    let key = map_identity_key(&args[0]);
+    call.vm()
+        .framework()
+        .input
+        .borrow_mut()
+        .view_scroll_offsets
+        .insert(key, (*x, *y));
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn scroll_by(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(Some(DexExecutionResult::Void));
+    };
+    if args.len() != 3 || !call.value_is_object_like(&args[0]) {
+        return Ok(None);
+    }
+    let (DexValue::Int(dx), DexValue::Int(dy)) = (&args[1], &args[2]) else {
+        return Ok(None);
+    };
+    let key = map_identity_key(&args[0]);
+    let mut input = call.vm().framework().input.borrow_mut();
+    let entry = input.view_scroll_offsets.entry(key).or_insert((0, 0));
+    entry.0 = entry.0.saturating_add(*dx);
+    entry.1 = entry.1.saturating_add(*dy);
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn can_scroll_vertically(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(Some(DexExecutionResult::Int(0)));
+    };
+    if args.len() != 2 || !call.value_is_object_like(&args[0]) {
+        return Ok(Some(DexExecutionResult::Int(0)));
+    }
+    let DexValue::Int(direction) = args[1] else {
+        return Ok(Some(DexExecutionResult::Int(0)));
+    };
+    let key = map_identity_key(&args[0]);
+    let y = call
+        .vm()
+        .framework()
+        .input
+        .borrow()
+        .view_scroll_offsets
+        .get(&key)
+        .map(|(_, y)| *y)
+        .unwrap_or(0);
+    let can = if direction < 0 { y > 0 } else { false };
+    Ok(Some(DexExecutionResult::Int(i32::from(can))))
+}
+
+fn can_scroll_horizontally(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(Some(DexExecutionResult::Int(0)));
+    };
+    if args.len() != 2 || !call.value_is_object_like(&args[0]) {
+        return Ok(Some(DexExecutionResult::Int(0)));
+    }
+    let DexValue::Int(direction) = args[1] else {
+        return Ok(Some(DexExecutionResult::Int(0)));
+    };
+    let key = map_identity_key(&args[0]);
+    let x = call
+        .vm()
+        .framework()
+        .input
+        .borrow()
+        .view_scroll_offsets
+        .get(&key)
+        .map(|(x, _)| *x)
+        .unwrap_or(0);
+    let can = if direction < 0 { x > 0 } else { false };
+    Ok(Some(DexExecutionResult::Int(i32::from(can))))
 }
 
 fn measure_spec_make(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

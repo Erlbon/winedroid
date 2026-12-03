@@ -126,35 +126,6 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         ],
     },
     FrameworkClassSpec {
-        descriptor: "Landroid/widget/OverScroller;",
-        superclass: Some("Ljava/lang/Object;"),
-        interfaces: &[],
-        modifiers: ACC_PUBLIC,
-        new_instance: None,
-        enum_constants: &[],
-        static_fields: &[],
-        instance_fields: &[],
-        methods: &[
-            // cite: frameworks-base OverScroller.java#OverScroller
-            MethodSpec {
-                name: "<init>",
-                proto: "(Landroid/content/Context;)V",
-                handler: noop_void,
-            },
-            MethodSpec {
-                name: "<init>",
-                proto: "(Landroid/content/Context;Landroid/view/animation/Interpolator;)V",
-                handler: noop_void,
-            },
-            // cite: frameworks-base OverScroller.java#abortAnimation
-            MethodSpec {
-                name: "abortAnimation",
-                proto: "()V",
-                handler: noop_void,
-            },
-        ],
-    },
-    FrameworkClassSpec {
         descriptor: "Landroid/widget/EdgeEffect;",
         superclass: Some("Ljava/lang/Object;"),
         interfaces: &[],

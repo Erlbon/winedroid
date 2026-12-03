@@ -8815,3 +8815,1016 @@ fn toast_lifecycle_and_window_insets_controller_update_window_manager_state() {
         Some(DexExecutionResult::Int(1))
     );
 }
+
+// cite: frameworks-base MotionEvent.java#getPointerCount, getPointerId, findPointerIndex, getX, getY, getRawX, getRawY, getAxisValue, offsetLocation, setLocation, transform, obtain, recycle
+#[test]
+fn motion_event_multi_touch_axes_and_coordinate_transforms_match_aosp() {
+    let program = DexProgram::new(Vec::new());
+    let event = crate::input_dispatcher::allocate_motion_event(
+        &program,
+        crate::framework::state::MotionEventData {
+            action: crate::input_dispatcher::ACTION_POINTER_DOWN
+                | (1 << crate::input_dispatcher::ACTION_POINTER_INDEX_SHIFT),
+            down_time: 100,
+            event_time: 120,
+            source: crate::input_dispatcher::SOURCE_TOUCHSCREEN,
+            device_id: 7,
+            meta_state: 1,
+            button_state: crate::input_dispatcher::BUTTON_PRIMARY,
+            edge_flags: 0,
+            flags: 0,
+            x_offset: 0.0,
+            y_offset: 0.0,
+            pointers: vec![
+                crate::framework::state::MotionPointerSample {
+                    pointer_id: 10,
+                    x: 20.0,
+                    y: 30.0,
+                    raw_x: 120.0,
+                    raw_y: 130.0,
+                    pressure: 0.8,
+                    size: 0.5,
+                    tool_type: crate::input_dispatcher::TOOL_TYPE_FINGER,
+                    vscroll: -1.5,
+                    hscroll: 0.25,
+                },
+                crate::framework::state::MotionPointerSample {
+                    pointer_id: 42,
+                    x: 80.0,
+                    y: 90.0,
+                    raw_x: 180.0,
+                    raw_y: 190.0,
+                    pressure: 0.9,
+                    size: 0.6,
+                    tool_type: crate::input_dispatcher::TOOL_TYPE_STYLUS,
+                    vscroll: 0.0,
+                    hscroll: 0.0,
+                },
+            ],
+        },
+    );
+
+    let invoke = |name: &str, ret: &str, params: Vec<&str>, args: Vec<DexValue>| {
+        let shorty = format!(
+            "{}{}",
+            ret.chars().next().unwrap_or('V'),
+            params
+                .iter()
+                .map(|p| p.chars().next().unwrap_or('L'))
+                .collect::<String>()
+        );
+        let method = DexMethodId {
+            class_descriptor: "Landroid/view/MotionEvent;".to_owned(),
+            name: name.to_owned(),
+            proto: crate::dex::DexProto {
+                shorty,
+                return_type: ret.to_owned(),
+                parameters: params.into_iter().map(str::to_owned).collect(),
+            },
+        };
+        program.invoke_builtin_method(&method, Some(&test_invocation(args)))
+    };
+
+    assert_eq!(
+        invoke("getPointerCount", "I", vec![], vec![event.clone()]),
+        Some(DexExecutionResult::Int(2))
+    );
+    assert_eq!(
+        invoke("getActionMasked", "I", vec![], vec![event.clone()]),
+        Some(DexExecutionResult::Int(
+            crate::input_dispatcher::ACTION_POINTER_DOWN
+        ))
+    );
+    assert_eq!(
+        invoke("getActionIndex", "I", vec![], vec![event.clone()]),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert_eq!(
+        invoke(
+            "getPointerId",
+            "I",
+            vec!["I"],
+            vec![event.clone(), DexValue::Int(1)]
+        ),
+        Some(DexExecutionResult::Int(42))
+    );
+    assert_eq!(
+        invoke(
+            "findPointerIndex",
+            "I",
+            vec!["I"],
+            vec![event.clone(), DexValue::Int(42)]
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert_eq!(
+        invoke(
+            "findPointerIndex",
+            "I",
+            vec!["I"],
+            vec![event.clone(), DexValue::Int(999)]
+        ),
+        Some(DexExecutionResult::Int(
+            crate::input_dispatcher::INVALID_POINTER_ID
+        ))
+    );
+    assert_eq!(
+        invoke(
+            "getX",
+            "F",
+            vec!["I"],
+            vec![event.clone(), DexValue::Int(1)]
+        ),
+        Some(DexExecutionResult::Value(DexValue::Float(80.0)))
+    );
+    assert_eq!(
+        invoke(
+            "getRawX",
+            "F",
+            vec!["I"],
+            vec![event.clone(), DexValue::Int(1)]
+        ),
+        Some(DexExecutionResult::Value(DexValue::Float(180.0)))
+    );
+    assert_eq!(
+        invoke(
+            "getAxisValue",
+            "F",
+            vec!["I"],
+            vec![
+                event.clone(),
+                DexValue::Int(crate::input_dispatcher::AXIS_VSCROLL)
+            ]
+        ),
+        Some(DexExecutionResult::Value(DexValue::Float(-1.5)))
+    );
+    assert_eq!(
+        invoke(
+            "getAxisValue",
+            "F",
+            vec!["I"],
+            vec![
+                event.clone(),
+                DexValue::Int(crate::input_dispatcher::AXIS_HSCROLL)
+            ]
+        ),
+        Some(DexExecutionResult::Value(DexValue::Float(0.25)))
+    );
+    assert_eq!(
+        invoke(
+            "getToolType",
+            "I",
+            vec!["I"],
+            vec![event.clone(), DexValue::Int(1)]
+        ),
+        Some(DexExecutionResult::Int(
+            crate::input_dispatcher::TOOL_TYPE_STYLUS
+        ))
+    );
+    assert_eq!(
+        invoke("getButtonState", "I", vec![], vec![event.clone()]),
+        Some(DexExecutionResult::Int(
+            crate::input_dispatcher::BUTTON_PRIMARY
+        ))
+    );
+    assert_eq!(
+        invoke("getDeviceId", "I", vec![], vec![event.clone()]),
+        Some(DexExecutionResult::Int(7))
+    );
+
+    invoke(
+        "offsetLocation",
+        "V",
+        vec!["F", "F"],
+        vec![event.clone(), DexValue::Float(-5.0), DexValue::Float(10.0)],
+    );
+    assert_eq!(
+        invoke("getX", "F", vec![], vec![event.clone()]),
+        Some(DexExecutionResult::Value(DexValue::Float(15.0)))
+    );
+    assert_eq!(
+        invoke("getY", "F", vec![], vec![event.clone()]),
+        Some(DexExecutionResult::Value(DexValue::Float(40.0)))
+    );
+    assert_eq!(
+        invoke("getRawX", "F", vec![], vec![event.clone()]),
+        Some(DexExecutionResult::Value(DexValue::Float(120.0)))
+    );
+
+    let matrix = program.allocate_object("Landroid/graphics/Matrix;".to_owned());
+    let set_translate = DexMethodId {
+        class_descriptor: "Landroid/graphics/Matrix;".to_owned(),
+        name: "setTranslate".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "VFF".to_owned(),
+            return_type: "V".to_owned(),
+            parameters: vec!["F".to_owned(), "F".to_owned()],
+        },
+    };
+    program.invoke_builtin_method(
+        &set_translate,
+        Some(&test_invocation(vec![
+            matrix.clone(),
+            DexValue::Float(100.0),
+            DexValue::Float(-20.0),
+        ])),
+    );
+    invoke(
+        "transform",
+        "V",
+        vec!["Landroid/graphics/Matrix;"],
+        vec![event.clone(), matrix],
+    );
+    assert_eq!(
+        invoke("getX", "F", vec![], vec![event.clone()]),
+        Some(DexExecutionResult::Value(DexValue::Float(115.0)))
+    );
+    assert_eq!(
+        invoke("getY", "F", vec![], vec![event.clone()]),
+        Some(DexExecutionResult::Value(DexValue::Float(20.0)))
+    );
+
+    let basic = invoke(
+        "obtain",
+        "Landroid/view/MotionEvent;",
+        vec!["J", "J", "I", "F", "F", "I"],
+        vec![
+            DexValue::Long(50),
+            DexValue::Long(50),
+            DexValue::Long(75),
+            DexValue::Long(75),
+            DexValue::Int(crate::input_dispatcher::ACTION_DOWN),
+            DexValue::Float(12.0),
+            DexValue::Float(34.0),
+            DexValue::Int(2),
+        ],
+    );
+    let Some(DexExecutionResult::Value(basic_ev)) = basic else {
+        panic!("expected MotionEvent from obtain");
+    };
+    assert_eq!(
+        invoke("getDownTime", "J", vec![], vec![basic_ev.clone()]),
+        Some(DexExecutionResult::Value(DexValue::Long(50)))
+    );
+    assert_eq!(
+        invoke("getX", "F", vec![], vec![basic_ev.clone()]),
+        Some(DexExecutionResult::Value(DexValue::Float(12.0)))
+    );
+    invoke("recycle", "V", vec![], vec![basic_ev]);
+}
+
+// cite: frameworks-base ViewRootImpl.java#processPointerEvent, processGenericMotionEvent
+// cite: frameworks-base AbsSeekBar.java#onTouchEvent, trackTouchEvent
+// cite: frameworks-base ScrollView.java#onGenericMotionEvent
+// cite: frameworks-base PopupWindow.java#onTouchEvent
+#[test]
+fn input_dispatcher_streams_live_seekbar_drag_hover_scroll_and_popup_dismiss() {
+    let program = DexProgram::new(Vec::new());
+    let root = program.allocate_object("Landroid/widget/FrameLayout;".to_owned());
+    let seek_bar = program.allocate_object("Landroid/widget/SeekBar;".to_owned());
+    let scroll_view = program.allocate_object("Landroid/widget/ScrollView;".to_owned());
+
+    let layout_method = DexMethodId {
+        class_descriptor: "Landroid/view/View;".to_owned(),
+        name: "layout".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "VIIII".to_owned(),
+            return_type: "V".to_owned(),
+            parameters: vec![
+                "I".to_owned(),
+                "I".to_owned(),
+                "I".to_owned(),
+                "I".to_owned(),
+            ],
+        },
+    };
+    let add_view = DexMethodId {
+        class_descriptor: "Landroid/view/ViewGroup;".to_owned(),
+        name: "addView".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "VL".to_owned(),
+            return_type: "V".to_owned(),
+            parameters: vec!["Landroid/view/View;".to_owned()],
+        },
+    };
+
+    program.invoke_builtin_method(
+        &layout_method,
+        Some(&test_invocation(vec![
+            root.clone(),
+            DexValue::Int(0),
+            DexValue::Int(0),
+            DexValue::Int(400),
+            DexValue::Int(800),
+        ])),
+    );
+    program.invoke_builtin_method(
+        &layout_method,
+        Some(&test_invocation(vec![
+            seek_bar.clone(),
+            DexValue::Int(0),
+            DexValue::Int(0),
+            DexValue::Int(200),
+            DexValue::Int(50),
+        ])),
+    );
+    program.invoke_builtin_method(
+        &layout_method,
+        Some(&test_invocation(vec![
+            scroll_view.clone(),
+            DexValue::Int(0),
+            DexValue::Int(100),
+            DexValue::Int(400),
+            DexValue::Int(500),
+        ])),
+    );
+    program.invoke_builtin_method(
+        &add_view,
+        Some(&test_invocation(vec![root.clone(), seek_bar.clone()])),
+    );
+    program.invoke_builtin_method(
+        &add_view,
+        Some(&test_invocation(vec![root.clone(), scroll_view.clone()])),
+    );
+
+    let get_sys_icon = DexMethodId {
+        class_descriptor: "Landroid/view/PointerIcon;".to_owned(),
+        name: "getSystemIcon".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "LLI".to_owned(),
+            return_type: "Landroid/view/PointerIcon;".to_owned(),
+            parameters: vec!["Landroid/content/Context;".to_owned(), "I".to_owned()],
+        },
+    };
+    let Some(DexExecutionResult::Value(hand_icon)) = program.invoke_builtin_method(
+        &get_sys_icon,
+        Some(&test_invocation(vec![DexValue::Null, DexValue::Int(1002)])),
+    ) else {
+        panic!("expected PointerIcon");
+    };
+    let set_icon = DexMethodId {
+        class_descriptor: "Landroid/view/View;".to_owned(),
+        name: "setPointerIcon".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "VL".to_owned(),
+            return_type: "V".to_owned(),
+            parameters: vec!["Landroid/view/PointerIcon;".to_owned()],
+        },
+    };
+    program.invoke_builtin_method(
+        &set_icon,
+        Some(&test_invocation(vec![seek_bar.clone(), hand_icon])),
+    );
+
+    {
+        let mut ws = program.runtime.framework.window.borrow_mut();
+        ws.set_display_size(400, 800);
+        ws.add_or_update_window(crate::window_manager::WindowRegistration {
+            key: "main".to_owned(),
+            token_key: "token:main".to_owned(),
+            parent_token_key: None,
+            owner_activity_key: None,
+            kind: crate::framework::state::WindowKind::Activity,
+            layout_params: crate::framework::state::WindowLayoutParams::default(),
+            measured_size: Some((400, 800)),
+            root_view: Some(root.clone()),
+            root_view_key: None,
+            root_class_descriptor: None,
+            dialog_obj: None,
+            popup_obj: None,
+            popup_anchor: None,
+            toast_content: None,
+            cancel_on_touch_outside: false,
+            cancelable: false,
+        });
+    }
+
+    let hover = crate::input_dispatcher::dispatch_host_input(
+        &program,
+        &crate::input::HostInputEvent::PointerHover {
+            x: 50.0,
+            y: 25.0,
+            modifiers: 0,
+        },
+        0,
+    )
+    .expect("hover dispatch");
+    assert_eq!(hover.cursor, crate::input::HostCursorKind::Pointer);
+
+    let down = crate::input_dispatcher::dispatch_host_input(
+        &program,
+        &crate::input::HostInputEvent::PointerDown {
+            pointer_id: 0,
+            x: 50.0,
+            y: 25.0,
+            button_state: crate::input_dispatcher::BUTTON_PRIMARY,
+            tool_type: crate::input::PointerToolType::Mouse,
+            modifiers: 0,
+        },
+        0,
+    )
+    .expect("pointer down");
+    assert_eq!(down.handled, 1);
+
+    let move_ev = crate::input_dispatcher::dispatch_host_input(
+        &program,
+        &crate::input::HostInputEvent::PointerMove {
+            pointer_id: 0,
+            x: 150.0,
+            y: 25.0,
+            button_state: crate::input_dispatcher::BUTTON_PRIMARY,
+            tool_type: crate::input::PointerToolType::Mouse,
+            modifiers: 0,
+        },
+        0,
+    )
+    .expect("pointer move");
+    assert_eq!(move_ev.handled, 1);
+
+    let get_progress = DexMethodId {
+        class_descriptor: "Landroid/widget/ProgressBar;".to_owned(),
+        name: "getProgress".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "I".to_owned(),
+            return_type: "I".to_owned(),
+            parameters: vec![],
+        },
+    };
+    assert_eq!(
+        program.invoke_builtin_method(&get_progress, Some(&test_invocation(vec![seek_bar]))),
+        Some(DexExecutionResult::Int(75))
+    );
+
+    let _ = crate::input_dispatcher::dispatch_host_input(
+        &program,
+        &crate::input::HostInputEvent::PointerUp {
+            pointer_id: 0,
+            x: 150.0,
+            y: 25.0,
+            button_state: 0,
+            tool_type: crate::input::PointerToolType::Mouse,
+            modifiers: 0,
+        },
+        0,
+    )
+    .expect("pointer up");
+
+    let scroll = crate::input_dispatcher::dispatch_host_input(
+        &program,
+        &crate::input::HostInputEvent::Scroll {
+            x: 100.0,
+            y: 200.0,
+            delta_x: 0.0,
+            delta_y: -2.0,
+            modifiers: 0,
+        },
+        0,
+    )
+    .expect("scroll");
+    assert_eq!(scroll.handled, 1);
+
+    let get_scroll_y = DexMethodId {
+        class_descriptor: "Landroid/view/View;".to_owned(),
+        name: "getScrollY".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "I".to_owned(),
+            return_type: "I".to_owned(),
+            parameters: vec![],
+        },
+    };
+    assert_eq!(
+        program.invoke_builtin_method(&get_scroll_y, Some(&test_invocation(vec![scroll_view]))),
+        Some(DexExecutionResult::Int(128))
+    );
+
+    let mut popup_params = crate::framework::state::WindowLayoutParams::default();
+    popup_params.width = 100;
+    popup_params.height = 100;
+    popup_params.x = 200;
+    popup_params.y = 200;
+    popup_params.flags = crate::window_manager::FLAG_NOT_TOUCH_MODAL
+        | crate::window_manager::FLAG_WATCH_OUTSIDE_TOUCH;
+    {
+        let mut ws = program.runtime.framework.window.borrow_mut();
+        ws.add_or_update_window(crate::window_manager::WindowRegistration {
+            key: "popup:1".to_owned(),
+            token_key: "token:popup:1".to_owned(),
+            parent_token_key: Some("token:main".to_owned()),
+            owner_activity_key: None,
+            kind: crate::framework::state::WindowKind::Popup,
+            layout_params: popup_params,
+            measured_size: Some((100, 100)),
+            root_view: None,
+            root_view_key: None,
+            root_class_descriptor: None,
+            dialog_obj: None,
+            popup_obj: None,
+            popup_anchor: None,
+            toast_content: None,
+            cancel_on_touch_outside: true,
+            cancelable: true,
+        });
+    }
+    assert_eq!(program.runtime.framework.window.borrow().windows.len(), 2);
+    let _ = crate::input_dispatcher::dispatch_host_input(
+        &program,
+        &crate::input::HostInputEvent::PointerDown {
+            pointer_id: 0,
+            x: 10.0,
+            y: 10.0,
+            button_state: crate::input_dispatcher::BUTTON_PRIMARY,
+            tool_type: crate::input::PointerToolType::Mouse,
+            modifiers: 0,
+        },
+        0,
+    )
+    .expect("outside touch");
+    assert_eq!(program.runtime.framework.window.borrow().windows.len(), 1);
+}
+
+// cite: frameworks-base VelocityTracker.java#obtain, addMovement, computeCurrentVelocity, getXVelocity, getYVelocity, clear, recycle
+#[test]
+fn velocity_tracker_computes_per_pointer_velocity_from_motion_samples() {
+    let program = DexProgram::new(Vec::new());
+    let invoke = |name: &str, ret: &str, params: Vec<&str>, args: Vec<DexValue>| {
+        let shorty = format!(
+            "{}{}",
+            ret.chars().next().unwrap_or('V'),
+            params
+                .iter()
+                .map(|p| p.chars().next().unwrap_or('L'))
+                .collect::<String>()
+        );
+        let method = DexMethodId {
+            class_descriptor: "Landroid/view/VelocityTracker;".to_owned(),
+            name: name.to_owned(),
+            proto: crate::dex::DexProto {
+                shorty,
+                return_type: ret.to_owned(),
+                parameters: params.into_iter().map(str::to_owned).collect(),
+            },
+        };
+        program.invoke_builtin_method(&method, Some(&test_invocation(args)))
+    };
+
+    let Some(DexExecutionResult::Value(tracker)) =
+        invoke("obtain", "Landroid/view/VelocityTracker;", vec![], vec![])
+    else {
+        panic!("expected VelocityTracker");
+    };
+
+    let ev1 = crate::input_dispatcher::allocate_motion_event(
+        &program,
+        crate::framework::state::MotionEventData {
+            action: crate::input_dispatcher::ACTION_DOWN,
+            down_time: 1000,
+            event_time: 1000,
+            source: crate::input_dispatcher::SOURCE_TOUCHSCREEN,
+            device_id: 0,
+            meta_state: 0,
+            button_state: 0,
+            edge_flags: 0,
+            flags: 0,
+            x_offset: 0.0,
+            y_offset: 0.0,
+            pointers: vec![crate::framework::state::MotionPointerSample {
+                pointer_id: 0,
+                x: 10.0,
+                y: 20.0,
+                raw_x: 10.0,
+                raw_y: 20.0,
+                pressure: 1.0,
+                size: 1.0,
+                tool_type: crate::input_dispatcher::TOOL_TYPE_FINGER,
+                vscroll: 0.0,
+                hscroll: 0.0,
+            }],
+        },
+    );
+    let ev2 = crate::input_dispatcher::allocate_motion_event(
+        &program,
+        crate::framework::state::MotionEventData {
+            action: crate::input_dispatcher::ACTION_MOVE,
+            down_time: 1000,
+            event_time: 1050,
+            source: crate::input_dispatcher::SOURCE_TOUCHSCREEN,
+            device_id: 0,
+            meta_state: 0,
+            button_state: 0,
+            edge_flags: 0,
+            flags: 0,
+            x_offset: 0.0,
+            y_offset: 0.0,
+            pointers: vec![crate::framework::state::MotionPointerSample {
+                pointer_id: 0,
+                x: 60.0,
+                y: 120.0,
+                raw_x: 60.0,
+                raw_y: 120.0,
+                pressure: 1.0,
+                size: 1.0,
+                tool_type: crate::input_dispatcher::TOOL_TYPE_FINGER,
+                vscroll: 0.0,
+                hscroll: 0.0,
+            }],
+        },
+    );
+
+    invoke(
+        "addMovement",
+        "V",
+        vec!["Landroid/view/MotionEvent;"],
+        vec![tracker.clone(), ev1],
+    );
+    invoke(
+        "addMovement",
+        "V",
+        vec!["Landroid/view/MotionEvent;"],
+        vec![tracker.clone(), ev2],
+    );
+    invoke(
+        "computeCurrentVelocity",
+        "V",
+        vec!["I"],
+        vec![tracker.clone(), DexValue::Int(1000)],
+    );
+
+    assert_eq!(
+        invoke("getXVelocity", "F", vec![], vec![tracker.clone()]),
+        Some(DexExecutionResult::Value(DexValue::Float(1000.0)))
+    );
+    assert_eq!(
+        invoke("getYVelocity", "F", vec![], vec![tracker.clone()]),
+        Some(DexExecutionResult::Value(DexValue::Float(2000.0)))
+    );
+
+    invoke("clear", "V", vec![], vec![tracker.clone()]);
+    assert_eq!(
+        invoke("getXVelocity", "F", vec![], vec![tracker.clone()]),
+        Some(DexExecutionResult::Value(DexValue::Float(0.0)))
+    );
+    invoke("recycle", "V", vec![], vec![tracker]);
+}
+
+// cite: frameworks-base Scroller.java#startScroll, computeScrollOffset, getCurrX, getCurrY, isFinished, abortAnimation
+// cite: frameworks-base OverScroller.java#fling, getFinalY, computeScrollOffset
+#[test]
+fn scroller_and_over_scroller_interpolate_and_fling() {
+    let program = DexProgram::new(Vec::new());
+    let scroller = program.allocate_object("Landroid/widget/Scroller;".to_owned());
+    let invoke = |class: &str, name: &str, ret: &str, params: Vec<&str>, args: Vec<DexValue>| {
+        let shorty = format!(
+            "{}{}",
+            ret.chars().next().unwrap_or('V'),
+            params
+                .iter()
+                .map(|p| p.chars().next().unwrap_or('L'))
+                .collect::<String>()
+        );
+        let method = DexMethodId {
+            class_descriptor: class.to_owned(),
+            name: name.to_owned(),
+            proto: crate::dex::DexProto {
+                shorty,
+                return_type: ret.to_owned(),
+                parameters: params.into_iter().map(str::to_owned).collect(),
+            },
+        };
+        program.invoke_builtin_method(&method, Some(&test_invocation(args)))
+    };
+
+    invoke(
+        "Landroid/widget/Scroller;",
+        "<init>",
+        "V",
+        vec!["Landroid/content/Context;"],
+        vec![scroller.clone(), DexValue::Null],
+    );
+    let t0 = program.main_thread_uptime_millis();
+    invoke(
+        "Landroid/widget/Scroller;",
+        "startScroll",
+        "V",
+        vec!["I", "I", "I", "I", "I"],
+        vec![
+            scroller.clone(),
+            DexValue::Int(0),
+            DexValue::Int(100),
+            DexValue::Int(200),
+            DexValue::Int(400),
+            DexValue::Int(200),
+        ],
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/widget/Scroller;",
+            "isFinished",
+            "Z",
+            vec![],
+            vec![scroller.clone()]
+        ),
+        Some(DexExecutionResult::Int(0))
+    );
+    program.advance_main_thread_uptime(t0 + 100);
+    assert_eq!(
+        invoke(
+            "Landroid/widget/Scroller;",
+            "computeScrollOffset",
+            "Z",
+            vec![],
+            vec![scroller.clone()]
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/widget/Scroller;",
+            "getCurrX",
+            "I",
+            vec![],
+            vec![scroller.clone()]
+        ),
+        Some(DexExecutionResult::Int(100))
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/widget/Scroller;",
+            "getCurrY",
+            "I",
+            vec![],
+            vec![scroller.clone()]
+        ),
+        Some(DexExecutionResult::Int(300))
+    );
+    invoke(
+        "Landroid/widget/Scroller;",
+        "abortAnimation",
+        "V",
+        vec![],
+        vec![scroller.clone()],
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/widget/Scroller;",
+            "isFinished",
+            "Z",
+            vec![],
+            vec![scroller.clone()]
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/widget/Scroller;",
+            "getCurrY",
+            "I",
+            vec![],
+            vec![scroller]
+        ),
+        Some(DexExecutionResult::Int(500))
+    );
+
+    let over = program.allocate_object("Landroid/widget/OverScroller;".to_owned());
+    invoke(
+        "Landroid/widget/OverScroller;",
+        "<init>",
+        "V",
+        vec!["Landroid/content/Context;"],
+        vec![over.clone(), DexValue::Null],
+    );
+    invoke(
+        "Landroid/widget/OverScroller;",
+        "fling",
+        "V",
+        vec!["I", "I", "I", "I", "I", "I", "I", "I"],
+        vec![
+            over.clone(),
+            DexValue::Int(0),
+            DexValue::Int(0),
+            DexValue::Int(0),
+            DexValue::Int(2000),
+            DexValue::Int(0),
+            DexValue::Int(0),
+            DexValue::Int(0),
+            DexValue::Int(1000),
+        ],
+    );
+    let Some(DexExecutionResult::Int(final_y)) = invoke(
+        "Landroid/widget/OverScroller;",
+        "getFinalY",
+        "I",
+        vec![],
+        vec![over],
+    ) else {
+        panic!("expected finalY");
+    };
+    assert!(final_y > 0 && final_y <= 1000);
+}
+
+// cite: frameworks-base ScaleGestureDetector.java#onTouchEvent, getFocusX, getFocusY, getCurrentSpan, getScaleFactor
+#[test]
+fn scale_gesture_detector_tracks_two_finger_span_and_scale_factor() {
+    let program = DexProgram::new(Vec::new());
+    let detector = program.allocate_object("Landroid/view/ScaleGestureDetector;".to_owned());
+    let listener = program.allocate_object(
+        "Landroid/view/ScaleGestureDetector$SimpleOnScaleGestureListener;".to_owned(),
+    );
+    let invoke = |name: &str, ret: &str, params: Vec<&str>, args: Vec<DexValue>| {
+        let shorty = format!(
+            "{}{}",
+            ret.chars().next().unwrap_or('V'),
+            params
+                .iter()
+                .map(|p| p.chars().next().unwrap_or('L'))
+                .collect::<String>()
+        );
+        let method = DexMethodId {
+            class_descriptor: "Landroid/view/ScaleGestureDetector;".to_owned(),
+            name: name.to_owned(),
+            proto: crate::dex::DexProto {
+                shorty,
+                return_type: ret.to_owned(),
+                parameters: params.into_iter().map(str::to_owned).collect(),
+            },
+        };
+        program.invoke_builtin_method(&method, Some(&test_invocation(args)))
+    };
+
+    invoke(
+        "<init>",
+        "V",
+        vec![
+            "Landroid/content/Context;",
+            "Landroid/view/ScaleGestureDetector$OnScaleGestureListener;",
+        ],
+        vec![detector.clone(), DexValue::Null, listener],
+    );
+
+    let two_finger_down = crate::input_dispatcher::allocate_motion_event(
+        &program,
+        crate::framework::state::MotionEventData {
+            action: crate::input_dispatcher::ACTION_POINTER_DOWN
+                | (1 << crate::input_dispatcher::ACTION_POINTER_INDEX_SHIFT),
+            down_time: 100,
+            event_time: 100,
+            source: crate::input_dispatcher::SOURCE_TOUCHSCREEN,
+            device_id: 0,
+            meta_state: 0,
+            button_state: 0,
+            edge_flags: 0,
+            flags: 0,
+            x_offset: 0.0,
+            y_offset: 0.0,
+            pointers: vec![
+                crate::framework::state::MotionPointerSample {
+                    pointer_id: 0,
+                    x: 100.0,
+                    y: 200.0,
+                    raw_x: 100.0,
+                    raw_y: 200.0,
+                    pressure: 1.0,
+                    size: 1.0,
+                    tool_type: crate::input_dispatcher::TOOL_TYPE_FINGER,
+                    vscroll: 0.0,
+                    hscroll: 0.0,
+                },
+                crate::framework::state::MotionPointerSample {
+                    pointer_id: 1,
+                    x: 200.0,
+                    y: 200.0,
+                    raw_x: 200.0,
+                    raw_y: 200.0,
+                    pressure: 1.0,
+                    size: 1.0,
+                    tool_type: crate::input_dispatcher::TOOL_TYPE_FINGER,
+                    vscroll: 0.0,
+                    hscroll: 0.0,
+                },
+            ],
+        },
+    );
+    invoke(
+        "onTouchEvent",
+        "Z",
+        vec!["Landroid/view/MotionEvent;"],
+        vec![detector.clone(), two_finger_down],
+    );
+    assert_eq!(
+        invoke("isInProgress", "Z", vec![], vec![detector.clone()]),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert_eq!(
+        invoke("getFocusX", "F", vec![], vec![detector.clone()]),
+        Some(DexExecutionResult::Value(DexValue::Float(150.0)))
+    );
+    assert_eq!(
+        invoke("getCurrentSpan", "F", vec![], vec![detector.clone()]),
+        Some(DexExecutionResult::Value(DexValue::Float(100.0)))
+    );
+    let two_finger_move = crate::input_dispatcher::allocate_motion_event(
+        &program,
+        crate::framework::state::MotionEventData {
+            action: crate::input_dispatcher::ACTION_MOVE,
+            down_time: 100,
+            event_time: 120,
+            source: crate::input_dispatcher::SOURCE_TOUCHSCREEN,
+            device_id: 0,
+            meta_state: 0,
+            button_state: 0,
+            edge_flags: 0,
+            flags: 0,
+            x_offset: 0.0,
+            y_offset: 0.0,
+            pointers: vec![
+                crate::framework::state::MotionPointerSample {
+                    pointer_id: 0,
+                    x: 50.0,
+                    y: 200.0,
+                    raw_x: 50.0,
+                    raw_y: 200.0,
+                    pressure: 1.0,
+                    size: 1.0,
+                    tool_type: crate::input_dispatcher::TOOL_TYPE_FINGER,
+                    vscroll: 0.0,
+                    hscroll: 0.0,
+                },
+                crate::framework::state::MotionPointerSample {
+                    pointer_id: 1,
+                    x: 250.0,
+                    y: 200.0,
+                    raw_x: 250.0,
+                    raw_y: 200.0,
+                    pressure: 1.0,
+                    size: 1.0,
+                    tool_type: crate::input_dispatcher::TOOL_TYPE_FINGER,
+                    vscroll: 0.0,
+                    hscroll: 0.0,
+                },
+            ],
+        },
+    );
+    invoke(
+        "onTouchEvent",
+        "Z",
+        vec!["Landroid/view/MotionEvent;"],
+        vec![detector.clone(), two_finger_move],
+    );
+    assert_eq!(
+        invoke("getCurrentSpan", "F", vec![], vec![detector.clone()]),
+        Some(DexExecutionResult::Value(DexValue::Float(200.0)))
+    );
+    assert_eq!(
+        invoke("getScaleFactor", "F", vec![], vec![detector]),
+        Some(DexExecutionResult::Value(DexValue::Float(2.0)))
+    );
+}
+
+// cite: frameworks-base ViewConfiguration.java#getScaledTouchSlop, getDoubleTapTimeout, getScaledDoubleTapSlop, getScaledPagingTouchSlop, getScaledHoverSlop, getJumpTapTimeout, getPressedStateDuration
+#[test]
+fn view_configuration_returns_aosp_slops_and_timeouts() {
+    let program = DexProgram::new(Vec::new());
+    let vc = DexValue::Reference(std::rc::Rc::from(
+        "Landroid/view/ViewConfiguration;.bootstrap",
+    ));
+    let call_int = |name: &str| {
+        let method = DexMethodId {
+            class_descriptor: "Landroid/view/ViewConfiguration;".to_owned(),
+            name: name.to_owned(),
+            proto: crate::dex::DexProto {
+                shorty: "I".to_owned(),
+                return_type: "I".to_owned(),
+                parameters: vec![],
+            },
+        };
+        program.invoke_builtin_method(&method, Some(&test_invocation(vec![vc.clone()])))
+    };
+
+    assert_eq!(
+        call_int("getScaledTouchSlop"),
+        Some(DexExecutionResult::Int(8))
+    );
+    assert_eq!(
+        call_int("getScaledPagingTouchSlop"),
+        Some(DexExecutionResult::Int(16))
+    );
+    assert_eq!(
+        call_int("getScaledDoubleTapSlop"),
+        Some(DexExecutionResult::Int(100))
+    );
+    assert_eq!(
+        call_int("getScaledHoverSlop"),
+        Some(DexExecutionResult::Int(4))
+    );
+    assert_eq!(
+        call_int("getDoubleTapTimeout"),
+        Some(DexExecutionResult::Int(300))
+    );
+    assert_eq!(
+        call_int("getJumpTapTimeout"),
+        Some(DexExecutionResult::Int(500))
+    );
+    assert_eq!(
+        call_int("getPressedStateDuration"),
+        Some(DexExecutionResult::Int(64))
+    );
+}
