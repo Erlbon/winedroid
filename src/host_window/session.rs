@@ -782,10 +782,7 @@ fn max_render_scroll_y(surface: &ActivitySurfaceState, _surface_height: u32) -> 
 }
 
 fn is_scrollable_render_element(element: &ActivityTextElement) -> bool {
-    matches!(
-        element.kind,
-        ActivityTextKind::ListItem | ActivityTextKind::Label
-    ) && element.clip.is_some()
+    element.clip.is_some()
 }
 
 pub(in crate::host_window) fn session_click_surface_size() -> Option<(u32, u32)> {

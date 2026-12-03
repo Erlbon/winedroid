@@ -64,11 +64,130 @@ pub(crate) fn measure_constraint_layout_children(
         }
     }
 
+    resolve_horizontal_constraint_chains(&children, content, &mut frames, &mut id_frames);
+
     children
         .into_iter()
         .zip(frames)
         .filter(|(child, _)| !is_constraint_guideline(child))
         .collect()
+}
+
+// cite: androidx Chain.java#applyChainConstraints
+fn resolve_horizontal_constraint_chains(
+    children: &[&ViewNode],
+    content: LayoutFrame,
+    frames: &mut [LayoutFrame],
+    id_frames: &mut BTreeMap<u32, LayoutFrame>,
+) {
+    let mut index_by_id = BTreeMap::new();
+    for (index, child) in children.iter().enumerate() {
+        if let Some(id) = node_id(child) {
+            index_by_id.insert(id, index);
+        }
+    }
+
+    let mut visited = vec![false; children.len()];
+    for start_idx in 0..children.len() {
+        if visited[start_idx] || is_constraint_guideline(children[start_idx]) {
+            continue;
+        }
+        let head = children[start_idx];
+        let starts_at_parent = matches!(
+            constraint_reference(head, "layout_constraintStart_toStartOf")
+                .or_else(|| constraint_reference(head, "layout_constraintLeft_toLeftOf")),
+            Some(ConstraintReference::Parent)
+        );
+        if !starts_at_parent {
+            continue;
+        }
+        let mut chain = vec![start_idx];
+        let mut current_idx = start_idx;
+        let mut valid_chain = false;
+        while chain.len() <= children.len() {
+            let node = children[current_idx];
+            let next_ref = constraint_reference(node, "layout_constraintEnd_toStartOf")
+                .or_else(|| constraint_reference(node, "layout_constraintRight_toLeftOf"));
+            match next_ref {
+                Some(ConstraintReference::View(next_id)) => {
+                    let Some(&next_idx) = index_by_id.get(&next_id) else {
+                        break;
+                    };
+                    if chain.contains(&next_idx) {
+                        break;
+                    }
+                    let back_ref =
+                        constraint_reference(children[next_idx], "layout_constraintStart_toEndOf")
+                            .or_else(|| {
+                                constraint_reference(
+                                    children[next_idx],
+                                    "layout_constraintLeft_toRightOf",
+                                )
+                            });
+                    if node_id(node)
+                        .is_none_or(|id| back_ref != Some(ConstraintReference::View(id)))
+                    {
+                        break;
+                    }
+                    chain.push(next_idx);
+                    current_idx = next_idx;
+                }
+                _ => {
+                    let ends_at_parent = matches!(
+                        constraint_reference(node, "layout_constraintEnd_toEndOf").or_else(|| {
+                            constraint_reference(node, "layout_constraintRight_toRightOf")
+                        }),
+                        Some(ConstraintReference::Parent)
+                    );
+                    if ends_at_parent && chain.len() >= 2 {
+                        valid_chain = true;
+                    }
+                    break;
+                }
+            }
+        }
+        if !valid_chain {
+            continue;
+        }
+        let total_margins: u32 = chain
+            .iter()
+            .map(|&idx| margin_edges(children[idx]).horizontal())
+            .sum();
+        let mut fixed_width = 0u32;
+        let mut match_constraint_count = 0u32;
+        for &idx in &chain {
+            if signed_dimension_attribute(children[idx], "layout_width") == Some(0) {
+                match_constraint_count += 1;
+            } else {
+                fixed_width = fixed_width.saturating_add(frames[idx].width);
+            }
+        }
+        if match_constraint_count == 0 {
+            continue;
+        }
+        let remaining = content
+            .width
+            .saturating_sub(total_margins)
+            .saturating_sub(fixed_width);
+        let each_width = remaining / match_constraint_count;
+        let mut cursor_x = content.x;
+        for &idx in &chain {
+            visited[idx] = true;
+            let margins = margin_edges(children[idx]);
+            cursor_x = cursor_x.saturating_add(margins.left);
+            let width = if signed_dimension_attribute(children[idx], "layout_width") == Some(0) {
+                each_width
+            } else {
+                frames[idx].width
+            };
+            frames[idx].x = cursor_x;
+            frames[idx].width = width;
+            if let Some(id) = node_id(children[idx]) {
+                id_frames.insert(id, frames[idx]);
+            }
+            cursor_x = cursor_x.saturating_add(width).saturating_add(margins.right);
+        }
+    }
 }
 
 pub(crate) fn measure_constraint_guideline(
@@ -159,18 +278,23 @@ pub(crate) fn measure_constraint_child(
         width,
         top.is_some() && bottom.is_some(),
     );
+    // cite: androidx ConstraintLayout.java#applyConstraintsFromLayoutParams
+    let horizontal_bias = float_attribute(child, "layout_constraintHorizontal_bias")
+        .unwrap_or(0.5)
+        .clamp(0.0, 1.0);
+    let vertical_bias = float_attribute(child, "layout_constraintVertical_bias")
+        .unwrap_or(0.5)
+        .clamp(0.0, 1.0);
     let x = match (left, right) {
         (None, Some(_)) => available_right.saturating_sub(width),
-        (Some(_), Some(_)) if width < available_width => {
-            available_left.saturating_add((available_width - width) / 2)
-        }
+        (Some(_), Some(_)) if width < available_width => available_left
+            .saturating_add((((available_width - width) as f32) * horizontal_bias).round() as u32),
         _ => available_left,
     };
     let y = match (top, bottom) {
         (None, Some(_)) => available_bottom.saturating_sub(height),
-        (Some(_), Some(_)) if height < available_height => {
-            available_top.saturating_add((available_height - height) / 2)
-        }
+        (Some(_), Some(_)) if height < available_height => available_top
+            .saturating_add((((available_height - height) as f32) * vertical_bias).round() as u32),
         _ => available_top,
     };
 

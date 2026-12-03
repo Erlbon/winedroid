@@ -70,6 +70,53 @@ impl dyn FrameworkVm + '_ {
         result
     }
 
+    // cite: frameworks-base ViewGroup.java#addView
+    // cite: androidx FragmentStateManager.java#createView
+    pub(crate) fn container_layouts_snapshot(
+        &self,
+        content_layouts: &[i32],
+        inflated_layouts: &[i32],
+    ) -> Vec<(u32, i32)> {
+        let mut result = Vec::new();
+        let view = self.framework().view.borrow();
+        for (key, children) in view.view_group_children.iter_other() {
+            let Some(container_id) = view_id_from_layout_child_reference_key(key) else {
+                continue;
+            };
+            if container_id == ANDROID_CONTENT_VIEW_ID as u32
+                || view.adapter_rows.contains_key(&(container_id as i32))
+            {
+                continue;
+            }
+            let container_layout_id = key
+                .split_once(":layout/")
+                .and_then(|(_, rest)| rest.split('/').next())
+                .and_then(|id| id.parse::<i32>().ok());
+            if let Some(layout_id) = children.iter().rev().find_map(|child| {
+                let DexValue::Reference(reference) = child else {
+                    return None;
+                };
+                if reference.contains("/id/") || reference.contains("/node/") {
+                    return None;
+                }
+                let id = layout_id_from_view_value(child)?;
+                if id > 0
+                    && Some(id) != container_layout_id
+                    && inflated_layouts.contains(&id)
+                    && !content_layouts.contains(&id)
+                {
+                    Some(id)
+                } else {
+                    None
+                }
+            }) {
+                result.push((container_id, layout_id));
+            }
+        }
+        result.sort_by_key(|(container_id, _)| *container_id);
+        result
+    }
+
     fn materialize_dynamic_view(&self, view: &DexValue, depth: usize) -> Option<DexDynamicView> {
         // cite: frameworks-base LayoutInflater.java#inflate
         if depth > MAX_DYNAMIC_VIEW_DEPTH || !matches!(view, DexValue::Object(_)) {

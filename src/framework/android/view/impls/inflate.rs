@@ -1,13 +1,19 @@
 use crate::framework::prelude::*;
 
 impl dyn FrameworkVm + '_ {
-    pub(crate) fn record_content_layout(&self, invocation: &DexInvocation) -> Option<()> {
+    // cite: frameworks-base PhoneWindow.java#setContentView
+    // cite: androidx AppCompatDelegateImpl.java#setContentView
+    pub(crate) fn record_content_layout_at_depth(
+        &self,
+        invocation: &DexInvocation,
+        depth: usize,
+    ) -> Result<Option<()>> {
         if invocation.arguments.len() != 2 {
-            return None;
+            return Ok(None);
         }
 
         let DexValue::Int(layout_id) = invocation.arguments[1] else {
-            return None;
+            return Ok(None);
         };
 
         self.framework()
@@ -16,9 +22,24 @@ impl dyn FrameworkVm + '_ {
             .content_layouts
             .push(layout_id);
         let root = self.layout_reference_for_id(layout_id);
-        self.register_inflated_layout_tree(layout_id, &root).ok()?;
+        self.register_initialized_layout_tree(layout_id, &root, depth)?;
 
-        Some(())
+        // cite: frameworks-base PhoneWindow.java#generateLayout
+        // cite: androidx AppCompatDelegateImpl.java#setContentView
+        let content = view_reference(ANDROID_CONTENT_VIEW_ID);
+        let content_key = map_identity_key(&content);
+        let root_key = map_identity_key(&root);
+        let mut runtime = self.framework().view.borrow_mut();
+        runtime.view_parents.insert(root_key, content);
+        let siblings = runtime.view_group_children.entry(content_key).or_default();
+        if !siblings
+            .iter()
+            .any(|child| map_identity_key(child) == map_identity_key(&root))
+        {
+            siblings.push(root);
+        }
+
+        Ok(Some(()))
     }
 
     pub(crate) fn record_content_view_argument(
@@ -26,14 +47,35 @@ impl dyn FrameworkVm + '_ {
         invocation: &DexInvocation,
         view_argument_index: usize,
     ) -> bool {
+        self.record_content_view_argument_inner(invocation, view_argument_index, None)
+            .unwrap_or(false)
+    }
+
+    // cite: frameworks-base Activity.java#setContentView
+    // cite: frameworks-base PhoneWindow.java#setContentView
+    pub(crate) fn record_content_view_argument_at_depth(
+        &self,
+        invocation: &DexInvocation,
+        view_argument_index: usize,
+        depth: usize,
+    ) -> Result<bool> {
+        self.record_content_view_argument_inner(invocation, view_argument_index, Some(depth))
+    }
+
+    fn record_content_view_argument_inner(
+        &self,
+        invocation: &DexInvocation,
+        view_argument_index: usize,
+        initialization_depth: Option<usize>,
+    ) -> Result<bool> {
         let Some(argument) = invocation.arguments.get(view_argument_index) else {
-            return false;
+            return Ok(false);
         };
         let (layout_id, is_layout_resource) = match argument {
             DexValue::Int(layout_id) => (*layout_id, true),
             _ => match layout_id_from_view_value(argument) {
                 Some(layout_id) => (layout_id, false),
-                None => return false,
+                None => return Ok(false),
             },
         };
 
@@ -47,7 +89,10 @@ impl dyn FrameworkVm + '_ {
         // cite: frameworks-base PhoneWindow.java#setContentView
         if is_layout_resource {
             let root = self.layout_reference_for_id(layout_id);
-            let _ = self.register_inflated_layout_tree(layout_id, &root);
+            match initialization_depth {
+                Some(depth) => self.register_initialized_layout_tree(layout_id, &root, depth)?,
+                None => self.register_inflated_layout_tree(layout_id, &root)?,
+            }
 
             // cite: frameworks-base PhoneWindow.java#generateLayout
             let content = view_reference(ANDROID_CONTENT_VIEW_ID);
@@ -64,7 +109,7 @@ impl dyn FrameworkVm + '_ {
             }
         }
 
-        true
+        Ok(true)
     }
 
     pub(crate) fn activity_set_content_view(&self, invocation: &DexInvocation) -> Option<()> {
@@ -549,6 +594,7 @@ impl dyn FrameworkVm + '_ {
                     if let Some(initialization_depth) = initialization_depth {
                         // cite: frameworks-base LayoutInflater.java#createViewFromTag, createView, mConstructorSignature
                         self.initialize_inflated_layout_root(&view, attrs, initialization_depth)?;
+                        self.register_custom_inflated_canvas_view(&view, &descriptor)?;
                     }
                     let parent = stack
                         .last()
@@ -661,6 +707,49 @@ impl dyn FrameworkVm + '_ {
             )));
         }
 
+        Ok(())
+    }
+
+    // cite: frameworks-base View.java#onDraw
+    fn register_custom_inflated_canvas_view(
+        &self,
+        view: &DexValue,
+        class_descriptor: &str,
+    ) -> Result<()> {
+        if class_descriptor.starts_with("Landroid/")
+            || class_descriptor.starts_with("Landroidx/")
+            || class_descriptor.starts_with("Lcom/google/android/material/")
+        {
+            return Ok(());
+        }
+        let on_draw = DexMethodId {
+            class_descriptor: class_descriptor.to_owned(),
+            name: "onDraw".to_owned(),
+            proto: crate::dex::DexProto {
+                shorty: "VL".to_owned(),
+                return_type: "V".to_owned(),
+                parameters: vec!["Landroid/graphics/Canvas;".to_owned()],
+            },
+        };
+        if self
+            .resolve_exact_method_in_class_hierarchy(class_descriptor, &on_draw)?
+            .is_none()
+        {
+            return Ok(());
+        }
+        let view_key = map_identity_key(view);
+        let mut view_state = self.framework().view.borrow_mut();
+        if !view_state
+            .runtime_view_roots
+            .iter()
+            .any(|root| root.view_key == view_key)
+        {
+            view_state.runtime_view_roots.push(DexRuntimeViewRoot {
+                view_key,
+                class_descriptor: class_descriptor.to_owned(),
+            });
+            view_state.request_layout_traversal();
+        }
         Ok(())
     }
 

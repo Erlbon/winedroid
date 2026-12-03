@@ -52,6 +52,7 @@ pub struct DexViewSnapshot {
     pub declared_on_click_handlers: Vec<DexDeclaredOnClickHandler>,
     pub adapter_rows: Vec<DexAdapterRows>,
     pub dynamic_children: Vec<DexDynamicViewGroup>,
+    pub container_layouts: Vec<(u32, i32)>,
     pub activity_overlays: Vec<DexActivityOverlay>,
     pub dialog_overlays: Vec<DexDialogOverlay>,
     pub action_bar_title: Option<String>,

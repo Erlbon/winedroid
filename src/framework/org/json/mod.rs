@@ -55,6 +55,11 @@ const JSON_OBJECT_METHODS: &[MethodSpec] = &[
         handler: json_object_opt_json_array,
     },
     MethodSpec {
+        name: "has",
+        proto: "(Ljava/lang/String;)Z",
+        handler: json_object_has,
+    },
+    MethodSpec {
         name: "getString",
         proto: "(Ljava/lang/String;)Ljava/lang/String;",
         handler: json_object_get_string,
@@ -63,6 +68,11 @@ const JSON_OBJECT_METHODS: &[MethodSpec] = &[
         name: "optString",
         proto: "(Ljava/lang/String;)Ljava/lang/String;",
         handler: json_object_opt_string,
+    },
+    MethodSpec {
+        name: "optString",
+        proto: "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+        handler: json_object_opt_string_default,
     },
 ];
 
@@ -263,17 +273,42 @@ fn json_object_json_array(call: &FrameworkCall<'_>, optional: bool) -> Option<De
     }
 }
 
+fn json_object_has(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    // cite: libcore JSONObject.java#has
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    let present = call.vm().json_object_get_value(invocation).is_some();
+    Ok(Some(DexExecutionResult::Int(i32::from(present))))
+}
+
 fn json_object_get_string(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     // cite: libcore JSONObject.java#getString
-    Ok(json_object_string(call, false))
+    Ok(json_object_string(call, false, None))
 }
 
 fn json_object_opt_string(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     // cite: libcore JSONObject.java#optString
-    Ok(json_object_string(call, true))
+    Ok(json_object_string(call, true, None))
 }
 
-fn json_object_string(call: &FrameworkCall<'_>, optional: bool) -> Option<DexExecutionResult> {
+fn json_object_opt_string_default(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    // cite: libcore JSONObject.java#optString
+    let fallback = match call.arg(2) {
+        Some(DexValue::String(s)) => Some(s.to_string()),
+        Some(DexValue::Null) => None,
+        _ => Some(String::new()),
+    };
+    Ok(json_object_string(call, true, Some(fallback)))
+}
+
+fn json_object_string(
+    call: &FrameworkCall<'_>,
+    optional: bool,
+    explicit_fallback: Option<Option<String>>,
+) -> Option<DexExecutionResult> {
     let invocation = call.invocation()?;
     let DexValue::String(entry_key) = invocation.arguments.get(1)? else {
         return None;
@@ -288,9 +323,15 @@ fn json_object_string(call: &FrameworkCall<'_>, optional: bool) -> Option<DexExe
         Some(value) => Some(DexExecutionResult::Value(DexValue::String(
             std::rc::Rc::from(value),
         ))),
-        None if optional => Some(DexExecutionResult::Value(DexValue::String(
-            std::rc::Rc::from(String::new()),
-        ))),
+        None if optional => match explicit_fallback {
+            Some(Some(fallback)) => Some(DexExecutionResult::Value(DexValue::String(
+                std::rc::Rc::from(fallback),
+            ))),
+            Some(None) => Some(DexExecutionResult::Value(DexValue::Null)),
+            None => Some(DexExecutionResult::Value(DexValue::String(
+                std::rc::Rc::from(String::new()),
+            ))),
+        },
         None => Some(DexExecutionResult::Throw(json_exception(
             call,
             &format!("No value for {entry_key}"),

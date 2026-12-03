@@ -98,7 +98,7 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(I)Ljava/lang/CharSequence;",
                 handler: get_text,
             },
-            // cite: frameworks-base Resources.java#getColor
+            // cite: frameworks-base Resources.java#getColor, getColorStateList
             MethodSpec {
                 name: "getColor",
                 proto: "(I)I",
@@ -108,6 +108,17 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 name: "getColor",
                 proto: "(ILandroid/content/res/Resources$Theme;)I",
                 handler: get_color,
+            },
+            MethodSpec {
+                name: "getColorStateList",
+                proto: "(I)Landroid/content/res/ColorStateList;",
+                handler: get_color_state_list,
+            },
+            MethodSpec {
+                name: "getColorStateList",
+                proto:
+                    "(ILandroid/content/res/Resources$Theme;)Landroid/content/res/ColorStateList;",
+                handler: get_color_state_list,
             },
             // cite: frameworks-base Resources.java#getDisplayMetrics
             MethodSpec {
@@ -421,6 +432,32 @@ fn get_color(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>>
             call.vm().resource_not_found_exception(error),
         ))),
     }
+}
+
+fn get_color_state_list(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    let color = match call.vm().resources_get_color(invocation) {
+        Ok(Some(DexExecutionResult::Int(color))) => color,
+        Ok(Some(DexExecutionResult::Throw(exc))) => {
+            return Ok(Some(DexExecutionResult::Throw(exc)));
+        }
+        Ok(Some(_)) | Ok(None) => return Ok(None),
+        Err(error) => {
+            return Ok(Some(DexExecutionResult::Throw(
+                call.vm().resource_not_found_exception(error),
+            )));
+        }
+    };
+    let csl_invocation = crate::dex_interpreter::DexInvocation {
+        arguments: smallvec::smallvec![DexValue::Int(color)],
+        ..invocation.clone()
+    };
+    Ok(call
+        .vm()
+        .color_state_list_value_of(&csl_invocation)
+        .map(DexExecutionResult::Value))
 }
 
 fn get_display_metrics(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

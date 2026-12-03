@@ -57,9 +57,14 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[FrameworkClassSpec {
             proto: "(II)I",
             handler: get_resource_id,
         },
-        // cite: frameworks-base TypedArray.java#getInt
+        // cite: frameworks-base TypedArray.java#getInt, getInteger
         MethodSpec {
             name: "getInt",
+            proto: "(II)I",
+            handler: get_int,
+        },
+        MethodSpec {
+            name: "getInteger",
             proto: "(II)I",
             handler: get_int,
         },

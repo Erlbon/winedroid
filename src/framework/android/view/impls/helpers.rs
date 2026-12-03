@@ -1647,6 +1647,8 @@ pub(crate) fn canvas_float_argument(value: &DexValue) -> Option<f32> {
     }
 }
 
+// cite: frameworks-base PhoneLayoutInflater.java#sClassPrefixList, onCreateView
+// cite: frameworks-base LayoutInflater.java#onCreateView
 pub(crate) fn layout_element_class_descriptor(name: &str) -> Option<String> {
     if name == "merge" || name == "include" {
         return Some("Landroid/view/View;".to_owned());
@@ -1656,26 +1658,20 @@ pub(crate) fn layout_element_class_descriptor(name: &str) -> Option<String> {
         return Some(format!("L{};", name.replace('.', "/")));
     }
 
-    let descriptor = match name {
-        "View" => "Landroid/view/View;",
-        "ViewGroup" => "Landroid/view/ViewGroup;",
-        "TextView" => "Landroid/widget/TextView;",
-        "EditText" => "Landroid/widget/EditText;",
-        "Button" => "Landroid/widget/Button;",
-        "ImageButton" => "Landroid/widget/ImageButton;",
-        "ImageView" => "Landroid/widget/ImageView;",
-        "LinearLayout" => "Landroid/widget/LinearLayout;",
-        "FrameLayout" => "Landroid/widget/FrameLayout;",
-        "RelativeLayout" => "Landroid/widget/RelativeLayout;",
-        "TableLayout" => "Landroid/widget/TableLayout;",
-        "TableRow" => "Landroid/widget/TableRow;",
-        "ListView" => "Landroid/widget/ListView;",
-        "Space" => "Landroid/widget/Space;",
-        "HorizontalScrollView" => "Landroid/widget/HorizontalScrollView;",
-        _ => return None,
-    };
+    let registry = crate::framework::FrameworkRegistry::global();
+    for prefix in [
+        "Landroid/widget/",
+        "Landroid/webkit/",
+        "Landroid/app/",
+        "Landroid/view/",
+    ] {
+        let candidate = format!("{prefix}{name};");
+        if registry.is_framework_class(&candidate) {
+            return Some(candidate);
+        }
+    }
 
-    Some(descriptor.to_owned())
+    None
 }
 
 #[cfg(test)]

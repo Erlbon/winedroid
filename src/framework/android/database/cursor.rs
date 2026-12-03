@@ -6,7 +6,7 @@ use crate::framework::{
     FrameworkCall, FrameworkClassSpec, MethodSpec, ACC_ABSTRACT, ACC_INTERFACE, ACC_PUBLIC,
 };
 
-// cite: frameworks-base Cursor.java#Cursor, getColumnCount, getColumnName, getColumnIndex, getColumnIndexOrThrow, close, getString, getInt, getLong, isNull, moveToNext
+// cite: frameworks-base Cursor.java#Cursor, getCount, getColumnCount, getColumnName, getColumnIndex, getColumnIndexOrThrow, close, getString, getInt, getLong, isNull, moveToFirst, moveToNext
 // cite: frameworks-base CrossProcessCursor.java#CrossProcessCursor
 // cite: frameworks-base AbstractCursor.java#AbstractCursor
 // cite: frameworks-base AbstractWindowedCursor.java#AbstractWindowedCursor
@@ -66,6 +66,16 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 name: "isNull",
                 proto: "(I)Z",
                 handler: is_null,
+            },
+            MethodSpec {
+                name: "getCount",
+                proto: "()I",
+                handler: get_count,
+            },
+            MethodSpec {
+                name: "moveToFirst",
+                proto: "()Z",
+                handler: move_to_first,
             },
             MethodSpec {
                 name: "moveToNext",
@@ -197,6 +207,26 @@ fn is_null(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     Ok(call
         .vm()
         .fw_sqlite_cursor_is_null(invocation)
+        .map(DexExecutionResult::Int))
+}
+
+fn get_count(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .vm()
+        .fw_sqlite_cursor_get_count(invocation)
+        .map(DexExecutionResult::Int))
+}
+
+fn move_to_first(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .vm()
+        .fw_sqlite_cursor_move_to_first(invocation)
         .map(DexExecutionResult::Int))
 }
 

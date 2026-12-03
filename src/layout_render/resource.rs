@@ -56,11 +56,26 @@ pub fn summarize_activity_layouts(
         .map(|container| (container.container_view_id, container))
         .collect();
     let dynamic_children_ids: BTreeSet<u32> = dynamic_children_by_id.keys().copied().collect();
+    let content_layout_ids: BTreeSet<u32> = snapshot
+        .content_layouts
+        .iter()
+        .filter_map(|value| positive_resource_id(*value))
+        .collect();
+    let container_layouts_by_id: BTreeMap<u32, u32> = snapshot
+        .container_layouts
+        .iter()
+        .filter_map(|(container_id, layout_id)| {
+            positive_resource_id(*layout_id)
+                .filter(|id| !content_layout_ids.contains(id))
+                .map(|id| (*container_id, id))
+        })
+        .collect();
+    let spliced_layout_ids: BTreeSet<u32> = container_layouts_by_id.values().copied().collect();
 
     let mut cache = LayoutResolutionCache::with_table(std::sync::Arc::clone(&table));
 
     for layout_id in layout_ids {
-        if adapter_item_layout_ids.contains(&layout_id) {
+        if adapter_item_layout_ids.contains(&layout_id) || spliced_layout_ids.contains(&layout_id) {
             continue;
         }
         let resource = {
@@ -83,6 +98,17 @@ pub fn summarize_activity_layouts(
                 &mut BTreeSet::new(),
             )?
         };
+        if !container_layouts_by_id.is_empty() {
+            splice_container_layouts(
+                &mut tree,
+                apk,
+                &table,
+                resources,
+                &theme,
+                &container_layouts_by_id,
+                0,
+            )?;
+        }
         apply_runtime_visibility(&mut tree, &runtime_visibility_by_id);
         apply_runtime_texts(&mut tree, &runtime_texts_by_id);
         apply_theme_attribute_dimensions(&mut tree, resources, &theme, &mut cache);
@@ -146,11 +172,14 @@ pub fn summarize_activity_layouts(
                 height: window_height,
             };
             let mut dynamic_frames = BTreeMap::new();
-            collect_adapter_view_frames(
+            let mut dynamic_clips = BTreeMap::new();
+            collect_adapter_view_frames_with_clip(
                 &tree,
                 window_frame,
+                None,
                 &dynamic_children_ids,
                 &mut dynamic_frames,
+                &mut dynamic_clips,
             );
             for (view_id, list_frame) in dynamic_frames {
                 let Some(container) = dynamic_children_by_id.get(&view_id) else {
@@ -159,6 +188,7 @@ pub fn summarize_activity_layouts(
                 collect_dynamic_children_elements_cached(
                     container,
                     list_frame,
+                    dynamic_clips.get(&view_id).copied(),
                     window_height,
                     Some(resources),
                     Some(&theme),
@@ -1592,4 +1622,54 @@ pub(crate) fn android_framework_attr_resource_id(name: &str) -> Option<u32> {
         "backgroundDimEnabled" => Some(0x0101_021f),
         _ => None,
     }
+}
+
+// cite: frameworks-base ViewGroup.java#addView
+// cite: androidx FragmentStateManager.java#createView
+fn splice_container_layouts(
+    node: &mut ViewNode,
+    apk: &CachedApk,
+    table: &resource_table::ResourceTable,
+    resources: &[u8],
+    theme: &LayoutTheme,
+    container_layouts_by_id: &BTreeMap<u32, u32>,
+    depth: usize,
+) -> Result<()> {
+    if depth > 8 {
+        return Ok(());
+    }
+    if let Some(view_id) = node_id(node) {
+        if let Some(&child_layout_id) = container_layouts_by_id.get(&view_id) {
+            if let Ok(resource) =
+                resolve_layout_resource_from_table(table, child_layout_id, theme.config)
+            {
+                if let Ok(events) = read_layout_events(apk, &resource) {
+                    if let Ok(child_tree) = load_layout_tree_with_events(
+                        apk,
+                        resources,
+                        &resource,
+                        &events,
+                        theme,
+                        0,
+                        &mut BTreeSet::new(),
+                    ) {
+                        node.children.clear();
+                        node.children.push(child_tree);
+                    }
+                }
+            }
+        }
+    }
+    for child in &mut node.children {
+        splice_container_layouts(
+            child,
+            apk,
+            table,
+            resources,
+            theme,
+            container_layouts_by_id,
+            depth + 1,
+        )?;
+    }
+    Ok(())
 }

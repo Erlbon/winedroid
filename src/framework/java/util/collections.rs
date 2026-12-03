@@ -294,6 +294,12 @@ const ARRAY_LIST_METHODS: &[MethodSpec] = &[
         proto: "()V",
         handler: list_clear,
     },
+    // cite: libcore ArrayList.java#ensureCapacity
+    MethodSpec {
+        name: "ensureCapacity",
+        proto: "(I)V",
+        handler: array_list_ensure_capacity,
+    },
     MethodSpec {
         name: "size",
         proto: "()I",
@@ -1282,6 +1288,16 @@ fn list_remove_at(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRes
         .vm()
         .remove_array_list_value(invocation)
         .map(DexExecutionResult::Value))
+}
+
+fn array_list_ensure_capacity(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, DexValue::Int(_)]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    Ok(Some(DexExecutionResult::Void))
 }
 
 fn list_clear(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

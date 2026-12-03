@@ -128,10 +128,15 @@ impl AutomationScript {
 }
 
 fn strip_comment(line: &str) -> &str {
-    match line.split_once('#') {
-        Some((before, _)) => before,
-        None => line,
+    let mut in_quotes = false;
+    for (byte_index, ch) in line.char_indices() {
+        match ch {
+            '"' => in_quotes = !in_quotes,
+            '#' if !in_quotes => return &line[..byte_index],
+            _ => {}
+        }
     }
+    line
 }
 
 fn tokenize(line: &str, source_line: usize) -> Result<Vec<String>> {

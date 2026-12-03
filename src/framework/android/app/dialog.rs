@@ -128,11 +128,16 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[FrameworkClassSpec {
             proto: "(Landroid/content/DialogInterface$OnDismissListener;)V",
             handler: set_on_dismiss_listener,
         },
-        // cite: frameworks-base Dialog.java#show, isShowing, getOnBackInvokedDispatcher
+        // cite: frameworks-base Dialog.java#show, dismiss, isShowing, getOnBackInvokedDispatcher
         MethodSpec {
             name: "show",
             proto: "()V",
             handler: show,
+        },
+        MethodSpec {
+            name: "dismiss",
+            proto: "()V",
+            handler: dismiss,
         },
         MethodSpec {
             name: "isShowing",
@@ -282,10 +287,18 @@ fn show(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
-    Ok(call
-        .vm()
-        .dialog_show(invocation)
-        .map(|()| DexExecutionResult::Void))
+    call.vm()
+        .dialog_show_runtime_view(invocation, call.depth())?;
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn dismiss(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    call.vm()
+        .dialog_dismiss_runtime_view(invocation, call.depth())?;
+    Ok(Some(DexExecutionResult::Void))
 }
 
 fn is_showing(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

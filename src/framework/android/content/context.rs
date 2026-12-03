@@ -2,13 +2,84 @@ use std::rc::Rc;
 
 use crate::dex_interpreter::{DexExecutionResult, DexValue};
 use crate::error::Result;
-use crate::framework::{FrameworkCall, FrameworkClassSpec, MethodSpec, ACC_ABSTRACT, ACC_PUBLIC};
+use crate::framework::{
+    FrameworkCall, FrameworkClassSpec, MethodSpec, ACC_ABSTRACT, ACC_INTERFACE, ACC_PUBLIC,
+};
 use crate::guest_filesystem::PrivateStorageKind;
 
 // cite: frameworks-base Context.java#Context
 // cite: frameworks-base ContextWrapper.java#ContextWrapper
 // cite: frameworks-base ClipboardManager.java#ClipboardManager
+// cite: frameworks-base ComponentCallbacks.java#ComponentCallbacks
+// cite: frameworks-base ComponentCallbacks2.java#ComponentCallbacks2
+// cite: frameworks-base DialogInterface.java#DialogInterface, OnClickListener, OnCancelListener, OnDismissListener
 pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
+    FrameworkClassSpec {
+        descriptor: "Landroid/content/DialogInterface;",
+        superclass: None,
+        interfaces: &[],
+        modifiers: ACC_PUBLIC | ACC_INTERFACE | ACC_ABSTRACT,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[],
+    },
+    FrameworkClassSpec {
+        descriptor: "Landroid/content/DialogInterface$OnClickListener;",
+        superclass: None,
+        interfaces: &[],
+        modifiers: ACC_PUBLIC | ACC_INTERFACE | ACC_ABSTRACT,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[],
+    },
+    FrameworkClassSpec {
+        descriptor: "Landroid/content/DialogInterface$OnCancelListener;",
+        superclass: None,
+        interfaces: &[],
+        modifiers: ACC_PUBLIC | ACC_INTERFACE | ACC_ABSTRACT,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[],
+    },
+    FrameworkClassSpec {
+        descriptor: "Landroid/content/DialogInterface$OnDismissListener;",
+        superclass: None,
+        interfaces: &[],
+        modifiers: ACC_PUBLIC | ACC_INTERFACE | ACC_ABSTRACT,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[],
+    },
+    FrameworkClassSpec {
+        descriptor: "Landroid/content/ComponentCallbacks;",
+        superclass: None,
+        interfaces: &[],
+        modifiers: ACC_PUBLIC | ACC_INTERFACE | ACC_ABSTRACT,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[],
+    },
+    FrameworkClassSpec {
+        descriptor: "Landroid/content/ComponentCallbacks2;",
+        superclass: None,
+        interfaces: &["Landroid/content/ComponentCallbacks;"],
+        modifiers: ACC_PUBLIC | ACC_INTERFACE | ACC_ABSTRACT,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[],
+    },
     FrameworkClassSpec {
         descriptor: "Landroid/text/ClipboardManager;",
         superclass: Some("Ljava/lang/Object;"),

@@ -2045,3 +2045,121 @@ fn builtin_string_builder_append_long_formats_decimal_value() {
         )))
     );
 }
+
+#[test]
+fn builtin_string_trim_and_format_float_precision_match_libcore() {
+    // cite: libcore String.java#trim, format
+    // cite: libcore Formatter.java#format
+    let program = DexProgram::new(Vec::new());
+    let trim = DexMethodId {
+        class_descriptor: "Ljava/lang/String;".to_owned(),
+        name: "trim".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "L".to_owned(),
+            return_type: "Ljava/lang/String;".to_owned(),
+            parameters: Vec::new(),
+        },
+    };
+    assert_eq!(
+        program.invoke_builtin_method(
+            &trim,
+            Some(&test_invocation(vec![DexValue::String(std::rc::Rc::from(
+                " \t winedroid \n "
+            ))]))
+        ),
+        Some(DexExecutionResult::Value(DexValue::String(
+            std::rc::Rc::from("winedroid")
+        )))
+    );
+
+    let format = DexMethodId {
+        class_descriptor: "Ljava/lang/String;".to_owned(),
+        name: "format".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "LLL".to_owned(),
+            return_type: "Ljava/lang/String;".to_owned(),
+            parameters: vec![
+                "Ljava/lang/String;".to_owned(),
+                "[Ljava/lang/Object;".to_owned(),
+            ],
+        },
+    };
+    let float_value_of = DexMethodId {
+        class_descriptor: "Ljava/lang/Float;".to_owned(),
+        name: "valueOf".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "LF".to_owned(),
+            return_type: "Ljava/lang/Float;".to_owned(),
+            parameters: vec!["F".to_owned()],
+        },
+    };
+    let Some(DexExecutionResult::Value(boxed_float)) = program.invoke_builtin_method(
+        &float_value_of,
+        Some(&test_invocation(vec![DexValue::Float(12.345)])),
+    ) else {
+        panic!("Float.valueOf should box a float");
+    };
+    let args = program.allocate_filled_array("[Ljava/lang/Object;".to_owned(), vec![boxed_float]);
+    assert_eq!(
+        program.invoke_builtin_method(
+            &format,
+            Some(&test_invocation(vec![
+                DexValue::String(std::rc::Rc::from("fps=%.1f")),
+                args,
+            ]))
+        ),
+        Some(DexExecutionResult::Value(DexValue::String(
+            std::rc::Rc::from("fps=12.3")
+        )))
+    );
+}
+
+#[test]
+fn builtin_standard_charsets_and_charset_for_name_resolve_utf8() {
+    // cite: libcore StandardCharsets.java#UTF_8
+    // cite: libcore Charset.java#forName, name, isSupported
+    let program = DexProgram::new(Vec::new());
+    let utf8_field = DexFieldId {
+        class_descriptor: "Ljava/nio/charset/StandardCharsets;".to_owned(),
+        type_descriptor: "Ljava/nio/charset/Charset;".to_owned(),
+        name: "UTF_8".to_owned(),
+    };
+    let utf8 = program
+        .bootstrap_static_field(&utf8_field)
+        .expect("StandardCharsets.UTF_8 should resolve");
+
+    let name_method = DexMethodId {
+        class_descriptor: "Ljava/nio/charset/Charset;".to_owned(),
+        name: "name".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "L".to_owned(),
+            return_type: "Ljava/lang/String;".to_owned(),
+            parameters: Vec::new(),
+        },
+    };
+    assert_eq!(
+        program.invoke_builtin_method(&name_method, Some(&test_invocation(vec![utf8]))),
+        Some(DexExecutionResult::Value(DexValue::String(
+            std::rc::Rc::from("UTF-8")
+        )))
+    );
+
+    let is_supported = DexMethodId {
+        class_descriptor: "Ljava/nio/charset/Charset;".to_owned(),
+        name: "isSupported".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "ZL".to_owned(),
+            return_type: "Z".to_owned(),
+            parameters: vec!["Ljava/lang/String;".to_owned()],
+        },
+    };
+    assert_eq!(
+        program.invoke_builtin_method(
+            &is_supported,
+            Some(&test_invocation(vec![DexValue::String(std::rc::Rc::from(
+                "UTF-8"
+            ))]))
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+}

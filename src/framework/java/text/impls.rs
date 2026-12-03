@@ -1758,6 +1758,7 @@ impl dyn FrameworkVm + '_ {
         line.checked_mul(line_height)
     }
 
+    // cite: frameworks-base Layout.java#getLineBottom, getLineTop
     pub(crate) fn text_layout_get_line_bottom(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 2 {
             return None;
@@ -1770,13 +1771,14 @@ impl dyn FrameworkVm + '_ {
         let DexValue::Int(line) = invocation.arguments[1] else {
             return None;
         };
+        let next_line = line.checked_add(1)?;
         let line_count = self.text_layout_line_count_for_layout(&invocation.arguments[0])?;
-        if line < 0 || line >= line_count {
+        if next_line < 0 || next_line > line_count {
             return None;
         }
 
         let line_height = self.text_layout_line_height(&invocation.arguments[0], line_count)?;
-        line.checked_add(1)?.checked_mul(line_height)
+        next_line.checked_mul(line_height)
     }
 
     pub(crate) fn text_layout_get_text(&self, invocation: &DexInvocation) -> Option<DexValue> {
@@ -2986,7 +2988,9 @@ impl dyn FrameworkVm + '_ {
             DexValue::Int(value) => Some(value.to_string()),
             DexValue::Long(value) => Some(value.to_string()),
             DexValue::Null => Some("null".to_owned()),
-            DexValue::Object(_) | DexValue::Reference(_) => self.object_value_to_string(value),
+            DexValue::Object(_) | DexValue::Reference(_) => self
+                .string_text(value)
+                .or_else(|| self.object_value_to_string(value)),
             DexValue::Float(value) => Some(value.to_string()),
             DexValue::Uninitialized => None,
         }
@@ -3166,6 +3170,32 @@ impl dyn FrameworkVm + '_ {
         self.push_string_writer_text(&invocation.arguments[0], &slice)
     }
 
+    // cite: libcore StringWriter.java#write
+    pub(crate) fn write_string_writer_char_array_range(
+        &self,
+        writer: &DexValue,
+        array_arg: &DexValue,
+        offset: i32,
+        length: i32,
+    ) -> Option<()> {
+        let offset = usize::try_from(offset).ok()?;
+        let length = usize::try_from(length).ok()?;
+        let array_len = self.array_len(array_arg)?;
+        if offset > array_len || length > array_len - offset {
+            return None;
+        }
+        let mut units = Vec::with_capacity(length);
+        for idx in offset..offset + length {
+            let value = self.array_get(array_arg, idx)?;
+            let DexValue::Int(ch) = value else {
+                return None;
+            };
+            units.push(ch as u16);
+        }
+        let text = String::from_utf16_lossy(&units);
+        self.push_string_writer_text(writer, &text)
+    }
+
     pub(crate) fn write_string_writer_char(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
@@ -3322,6 +3352,23 @@ pub(crate) fn format_java_string(format: &str, arguments: &[DexValue]) -> Option
             }
         }
 
+        let mut precision: Option<usize> = None;
+        if chars.peek() == Some(&'.') {
+            chars.next();
+            let mut prec_value = 0usize;
+            let mut saw_prec_digits = false;
+            while let Some(digit) = chars.peek().and_then(|value| value.to_digit(10)) {
+                chars.next();
+                saw_prec_digits = true;
+                prec_value = prec_value.checked_mul(10)?.checked_add(digit as usize)?;
+            }
+            if !saw_prec_digits {
+                return None;
+            }
+            precision = Some(prec_value);
+        }
+
+        // cite: libcore Formatter.java#FormatSpecifier, checkFloat
         let conversion = chars.next()?;
         let argument = match explicit_index {
             Some(index) => arguments.get(index)?,
@@ -3333,9 +3380,25 @@ pub(crate) fn format_java_string(format: &str, arguments: &[DexValue]) -> Option
         };
         let formatted = match conversion {
             's' => format_string_argument(argument)?,
+            'S' => format_string_argument(argument)?.to_uppercase(),
             'd' => format_integer_argument(argument)?.to_string(),
             'x' => format!("{:x}", format_integer_argument(argument)?),
             'X' => format!("{:X}", format_integer_argument(argument)?),
+            'f' => {
+                let value = format_float_argument(argument)?;
+                let digits = precision.unwrap_or(6);
+                if value.is_nan() {
+                    "NaN".to_owned()
+                } else if value.is_infinite() {
+                    if value.is_sign_negative() {
+                        "-Infinity".to_owned()
+                    } else {
+                        "Infinity".to_owned()
+                    }
+                } else {
+                    format!("{value:.digits$}")
+                }
+            }
             _ => return None,
         };
 
@@ -3370,6 +3433,22 @@ pub(crate) fn format_integer_argument(value: &DexValue) -> Option<i64> {
         DexValue::Uninitialized
         | DexValue::Null
         | DexValue::Float(_)
+        | DexValue::String(_)
+        | DexValue::Object(_) => None,
+    }
+}
+
+// cite: libcore Formatter.java#checkFloat
+pub(crate) fn format_float_argument(value: &DexValue) -> Option<f64> {
+    match value {
+        DexValue::Float(value) => Some(f64::from(*value)),
+        DexValue::Long(bits) => Some(f64::from_bits(*bits as u64)),
+        DexValue::Reference(reference) => boxed_double_reference_value(reference)
+            .map(|bits| f64::from_bits(bits as u64))
+            .or_else(|| boxed_float_reference_value(reference).map(f64::from)),
+        DexValue::Uninitialized
+        | DexValue::Null
+        | DexValue::Int(_)
         | DexValue::String(_)
         | DexValue::Object(_) => None,
     }

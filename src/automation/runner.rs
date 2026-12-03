@@ -623,6 +623,10 @@ fn surface_matches_text(
                     || dialog.buttons.iter().any(|button| matches(&button.text))
             })
             || surface
+                .action_bar
+                .as_ref()
+                .is_some_and(|bar| matches(&bar.title))
+            || surface
                 .runtime_canvas_frames
                 .iter()
                 .any(|frame| canvas_ops_match_text(&frame.ops, &matches))

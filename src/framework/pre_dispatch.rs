@@ -15,8 +15,25 @@ fn records_content_view_method(method: &DexMethodId) -> bool {
         )
 }
 
+// cite: androidx RecyclerView.java#setAdapter, notifyDataSetChanged
+fn is_adapter_observer_method(method: &DexMethodId) -> bool {
+    matches!(
+        method.name.as_str(),
+        "setAdapter"
+            | "notifyDataSetChanged"
+            | "notifyItemInserted"
+            | "notifyItemRemoved"
+            | "notifyItemChanged"
+            | "notifyItemRangeChanged"
+            | "notifyItemRangeInserted"
+            | "notifyItemRangeRemoved"
+    )
+}
+
 pub(crate) fn method_has_host_observer(method: &DexMethodId) -> bool {
-    is_menu_inflater_inflate_method(method) || records_content_view_method(method)
+    is_menu_inflater_inflate_method(method)
+        || records_content_view_method(method)
+        || is_adapter_observer_method(method)
 }
 
 impl dyn FrameworkVm + '_ {
@@ -56,14 +73,6 @@ impl dyn FrameworkVm + '_ {
         invocation: &DexInvocation,
         depth: usize,
     ) -> Result<Option<DexExecutionResult>> {
-        if method.class_descriptor == "Ljava/lang/Thread;"
-            && method.name == "start"
-            && proto_descriptor == "()V"
-        {
-            self.start_thread(invocation)?;
-            return Ok(Some(DexExecutionResult::Void));
-        }
-
         if adapter_view_set_adapter_method(method) {
             if let (Some(adapter_view), Some(adapter)) =
                 (invocation.arguments.first(), invocation.arguments.get(1))
@@ -87,12 +96,47 @@ impl dyn FrameworkVm + '_ {
             }
         }
 
-        if method.name == "notifyDataSetChanged"
-            && proto_descriptor == "()V"
-            && invocation
-                .arguments
-                .first()
-                .is_some_and(dex_value_is_object_like)
+        if method.name == "setAdapter"
+            && proto_descriptor == "(Landroidx/recyclerview/widget/RecyclerView$Adapter;)V"
+        {
+            if let (Some(recycler_view), Some(adapter)) =
+                (invocation.arguments.first(), invocation.arguments.get(1))
+            {
+                if dex_value_is_object_like(recycler_view) {
+                    let adapter = adapter.clone();
+                    let recycler_view = recycler_view.clone();
+                    self.recycler_view_set_adapter(invocation);
+                    if dex_value_is_object_like(&adapter) {
+                        self.framework()
+                            .view
+                            .borrow_mut()
+                            .adapter_bound_view
+                            .insert(map_identity_key(&adapter), recycler_view.clone());
+                        self.materialize_recycler_view(&recycler_view, &adapter, depth)?;
+                    } else {
+                        self.clear_view_group_children(&recycler_view);
+                        if let Some(view_id) = self.view_id_from_value(&recycler_view) {
+                            self.clear_adapter_rows(view_id);
+                        }
+                    }
+                    return Ok(Some(DexExecutionResult::Void));
+                }
+            }
+        }
+
+        if matches!(
+            method.name.as_str(),
+            "notifyDataSetChanged"
+                | "notifyItemInserted"
+                | "notifyItemRemoved"
+                | "notifyItemChanged"
+                | "notifyItemRangeChanged"
+                | "notifyItemRangeInserted"
+                | "notifyItemRangeRemoved"
+        ) && invocation
+            .arguments
+            .first()
+            .is_some_and(dex_value_is_object_like)
         {
             if let Some(adapter) = invocation.arguments.first() {
                 let adapter = adapter.clone();
@@ -104,7 +148,17 @@ impl dyn FrameworkVm + '_ {
                     .get(&map_identity_key(&adapter))
                     .cloned();
                 if let Some(adapter_view) = bound_view {
-                    self.materialize_adapter_view(&adapter_view, &adapter, depth)?;
+                    let is_recycler = value_class_descriptor(&adapter_view).is_some_and(|desc| {
+                        self.descriptor_matches_type(
+                            desc,
+                            "Landroidx/recyclerview/widget/RecyclerView;",
+                        )
+                    });
+                    if is_recycler {
+                        self.materialize_recycler_view(&adapter_view, &adapter, depth)?;
+                    } else {
+                        self.materialize_adapter_view(&adapter_view, &adapter, depth)?;
+                    }
                     return Ok(Some(DexExecutionResult::Void));
                 }
             }
@@ -112,16 +166,6 @@ impl dyn FrameworkVm + '_ {
 
         if activity_set_content_view_runtime_view_method(method) {
             self.activity_set_content_view_runtime_view(invocation, depth)?;
-            return Ok(Some(DexExecutionResult::Void));
-        }
-
-        if dialog_show_runtime_view_method(method) {
-            self.dialog_show_runtime_view(invocation, depth)?;
-            return Ok(Some(DexExecutionResult::Void));
-        }
-
-        if dialog_dismiss_runtime_view_method(method) {
-            self.dialog_dismiss_runtime_view(invocation, depth)?;
             return Ok(Some(DexExecutionResult::Void));
         }
 
@@ -422,6 +466,151 @@ impl dyn FrameworkVm + '_ {
         Ok(())
     }
 
+    // cite: androidx RecyclerView.java#dispatchLayoutStep2, createViewHolder, bindViewHolder
+    fn materialize_recycler_view(
+        &self,
+        recycler_view: &DexValue,
+        adapter: &DexValue,
+        depth: usize,
+    ) -> Result<()> {
+        let proto = |return_type: &str, parameters: &[&str]| {
+            let shorty: String = std::iter::once(type_shorty(return_type))
+                .chain(parameters.iter().map(|parameter| type_shorty(parameter)))
+                .collect();
+            crate::dex::DexProto {
+                shorty,
+                return_type: return_type.to_owned(),
+                parameters: parameters
+                    .iter()
+                    .map(|parameter| (*parameter).to_owned())
+                    .collect(),
+            }
+        };
+
+        let count = match self.dispatch_object_value_method(
+            adapter,
+            "getItemCount",
+            proto("I", &[]),
+            Vec::new(),
+            "RecyclerView adapter item count",
+            depth,
+        )? {
+            DexValue::Int(count) => count.max(0),
+            _ => 0,
+        };
+
+        self.clear_view_group_children(recycler_view);
+        let adapter_view_id = self.view_id_from_value(recycler_view);
+        if let Some(adapter_view_id) = adapter_view_id {
+            self.clear_adapter_item_clicks(adapter_view_id);
+        }
+
+        let item_view_field = DexFieldId {
+            class_descriptor: "Landroidx/recyclerview/widget/RecyclerView$ViewHolder;".to_owned(),
+            type_descriptor: "Landroid/view/View;".to_owned(),
+            name: "itemView".to_owned(),
+        };
+
+        let mut captured_rows = Vec::new();
+        let mut item_layout_id = None;
+        for position in 0..count {
+            let view_type = match self.dispatch_object_value_method(
+                adapter,
+                "getItemViewType",
+                proto("I", &["I"]),
+                vec![DexValue::Int(position)],
+                "RecyclerView item view type",
+                depth,
+            ) {
+                Ok(DexValue::Int(vt)) => vt,
+                _ => 0,
+            };
+
+            let holder = self.dispatch_object_value_method(
+                adapter,
+                "onCreateViewHolder",
+                proto(
+                    "Landroidx/recyclerview/widget/RecyclerView$ViewHolder;",
+                    &["Landroid/view/ViewGroup;", "I"],
+                ),
+                vec![recycler_view.clone(), DexValue::Int(view_type)],
+                "RecyclerView createViewHolder",
+                depth,
+            )?;
+            if !dex_value_is_object_like(&holder) {
+                continue;
+            }
+            let _ = self.dispatch_object_value_method(
+                adapter,
+                "onBindViewHolder",
+                proto(
+                    "V",
+                    &[
+                        "Landroidx/recyclerview/widget/RecyclerView$ViewHolder;",
+                        "I",
+                    ],
+                ),
+                vec![holder.clone(), DexValue::Int(position)],
+                "RecyclerView bindViewHolder",
+                depth,
+            )?;
+
+            let item_view = self
+                .read_stored_instance_field(&holder, &item_view_field)
+                .or_else(|| {
+                    value_class_descriptor(&holder).and_then(|desc| {
+                        self.read_stored_instance_field(
+                            &holder,
+                            &DexFieldId {
+                                class_descriptor: desc.to_owned(),
+                                type_descriptor: "Landroid/view/View;".to_owned(),
+                                name: "itemView".to_owned(),
+                            },
+                        )
+                    })
+                });
+            let Some(item_view) = item_view else {
+                continue;
+            };
+            if dex_value_is_object_like(&item_view) {
+                if let Some(layout_id) = self.row_view_layout_id(&item_view) {
+                    item_layout_id.get_or_insert(layout_id);
+                    let mut row = self.capture_adapter_row(&item_view, layout_id)?;
+                    if let Some(adapter_view_id) = adapter_view_id {
+                        row.click_id = self.register_adapter_item_click(
+                            recycler_view,
+                            adapter_view_id,
+                            position,
+                        );
+                    }
+                    captured_rows.push(row);
+                }
+            }
+        }
+
+        crate::trace::event(
+            "ui",
+            format!(
+                "materialize_recycler_view view_id={adapter_view_id:?} count={count} item_layout_id={item_layout_id:?} rows={}",
+                captured_rows.len()
+            ),
+        );
+
+        match (adapter_view_id, item_layout_id) {
+            (Some(adapter_view_id), Some(item_layout_id)) if !captured_rows.is_empty() => {
+                self.store_adapter_rows(DexAdapterRows {
+                    adapter_view_id,
+                    item_layout_id,
+                    rows: captured_rows,
+                });
+            }
+            (Some(adapter_view_id), _) => self.clear_adapter_rows(adapter_view_id),
+            _ => {}
+        }
+
+        Ok(())
+    }
+
     fn append_string_builder_object(
         &self,
         invocation: &DexInvocation,
@@ -506,25 +695,6 @@ impl dyn FrameworkVm + '_ {
         }
     }
 
-    // cite: libcore Thread.java#start
-    fn start_thread(&self, invocation: &DexInvocation) -> Result<()> {
-        if invocation.arguments.len() != 1 {
-            return Err(WinedroidError::new(format!(
-                "Thread.start expected receiver only, got {} arguments",
-                invocation.arguments.len()
-            )));
-        }
-
-        self.thread_start(invocation).ok_or_else(|| {
-            WinedroidError::new("Thread.start requires an object-backed Thread receiver")
-        })?;
-
-        let thread = invocation.arguments[0].clone();
-        self.post_main_thread_start_thread(thread);
-
-        Ok(())
-    }
-
     // cite: frameworks-base Dialog.java#show, dispatchOnCreate, onStart
     // cite: frameworks-base WindowManagerGlobal.java#addView
     fn dispatch_dialog_lifecycle_method(
@@ -585,7 +755,11 @@ impl dyn FrameworkVm + '_ {
         }
     }
 
-    fn dialog_show_runtime_view(&self, invocation: &DexInvocation, depth: usize) -> Result<()> {
+    pub(crate) fn dialog_show_runtime_view(
+        &self,
+        invocation: &DexInvocation,
+        depth: usize,
+    ) -> Result<()> {
         // cite: frameworks-base Dialog.java#show
         let dialog = invocation.arguments[0].clone();
         let lifecycle = self
@@ -598,10 +772,14 @@ impl dyn FrameworkVm + '_ {
         }
 
         let content_view = self.dialog_content_view(invocation);
+        let is_runtime_view_content = matches!(content_view, Some(DexValue::Object(_)));
 
-        self.dialog_show_with_overlay(invocation, content_view.is_none())
+        self.dialog_show_with_overlay(invocation, !is_runtime_view_content)
             .ok_or_else(|| WinedroidError::new("Dialog.show() received invalid arguments"))?;
 
+        if !is_runtime_view_content {
+            return Ok(());
+        }
         let Some(content_view) = content_view else {
             return Ok(());
         };
@@ -617,7 +795,11 @@ impl dyn FrameworkVm + '_ {
     }
 
     // cite: frameworks-base Dialog.java#dismiss, dismissDialog
-    fn dialog_dismiss_runtime_view(&self, invocation: &DexInvocation, depth: usize) -> Result<()> {
+    pub(crate) fn dialog_dismiss_runtime_view(
+        &self,
+        invocation: &DexInvocation,
+        depth: usize,
+    ) -> Result<()> {
         if invocation.arguments.is_empty() {
             return Err(WinedroidError::new(
                 "Dialog.dismiss() expected a receiver argument",
@@ -788,21 +970,6 @@ fn activity_set_content_view_runtime_view_method(method: &DexMethodId) -> bool {
             "(Landroid/view/View;)V"
                 | "(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V"
         )
-}
-
-// cite: frameworks-base Dialog.java#show
-// cite: frameworks-base WindowManagerGlobal.java#addView
-fn dialog_show_runtime_view_method(method: &DexMethodId) -> bool {
-    method.class_descriptor == "Landroid/app/Dialog;"
-        && method.name == "show"
-        && method.proto.descriptor_is("()V")
-}
-
-// cite: frameworks-base Dialog.java#dismiss, dismissDialog
-fn dialog_dismiss_runtime_view_method(method: &DexMethodId) -> bool {
-    method.class_descriptor == "Landroid/app/Dialog;"
-        && method.name == "dismiss"
-        && method.proto.descriptor_is("()V")
 }
 
 fn adapter_view_set_adapter_method(method: &DexMethodId) -> bool {

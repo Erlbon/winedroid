@@ -163,9 +163,15 @@ pub(crate) fn transaction_replace(
     let Some(args) = call.args() else {
         return Ok(None);
     };
+    let container_id = match args.get(1) {
+        Some(DexValue::Int(id)) if *id > 0 => Some(*id),
+        _ => None,
+    };
     if let Some(fragment) = args.get(2) {
         if matches!(fragment, DexValue::Object(_) | DexValue::Reference(_)) {
-            call.app_mut().pending_fragment = Some(fragment.clone());
+            let mut app = call.app_mut();
+            app.pending_fragment = Some(fragment.clone());
+            app.pending_fragment_container_id = container_id;
         }
     }
     Ok(args.first().cloned().map(DexExecutionResult::Value))

@@ -47,6 +47,11 @@ const THROWABLE_METHODS: &[MethodSpec] = &[
         handler: throwable_init_cause,
     },
     MethodSpec {
+        name: "getMessage",
+        proto: "()Ljava/lang/String;",
+        handler: throwable_get_message,
+    },
+    MethodSpec {
         name: "printStackTrace",
         proto: "()V",
         handler: throwable_print_stack_trace,
@@ -284,6 +289,22 @@ fn throwable_init_cause(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecut
         }
     }
     Ok(Some(DexExecutionResult::Void))
+}
+
+fn throwable_get_message(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    // cite: libcore Throwable.java#getMessage
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let field = crate::dex::DexFieldId {
+        class_descriptor: "Ljava/lang/Throwable;".to_owned(),
+        type_descriptor: "Ljava/lang/String;".to_owned(),
+        name: "detailMessage".to_owned(),
+    };
+    let value = call
+        .read_field(receiver, &field)
+        .unwrap_or(crate::dex_interpreter::DexValue::Null);
+    Ok(Some(DexExecutionResult::Value(value)))
 }
 
 fn throwable_print_stack_trace(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

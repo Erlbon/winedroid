@@ -6,3 +6,4 @@ pub(crate) mod impls;
 pub(crate) mod map;
 pub(crate) mod misc;
 pub(crate) mod regex;
+pub(crate) mod service_loader;

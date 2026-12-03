@@ -4,6 +4,7 @@
 0    assert text "Inputs"
 0    assert text "List"
 0    assert text "System"
+200  scroll 220
 200  tap text "Cycle Visibility"
 0    waittext "State: INVISIBLE" 3000
 200  tap text "+ Child"

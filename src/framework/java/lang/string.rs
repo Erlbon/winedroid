@@ -18,6 +18,37 @@ const STRING_METHODS: &[MethodSpec] = &[
         proto: "([C)V",
         handler: string_init_char_array,
     },
+    // cite: libcore String.java#String
+    MethodSpec {
+        name: "<init>",
+        proto: "([B)V",
+        handler: string_init_byte_array,
+    },
+    MethodSpec {
+        name: "<init>",
+        proto: "([BLjava/nio/charset/Charset;)V",
+        handler: string_init_byte_array,
+    },
+    MethodSpec {
+        name: "<init>",
+        proto: "([BLjava/lang/String;)V",
+        handler: string_init_byte_array,
+    },
+    MethodSpec {
+        name: "<init>",
+        proto: "([BII)V",
+        handler: string_init_byte_array_range,
+    },
+    MethodSpec {
+        name: "<init>",
+        proto: "([BIILjava/nio/charset/Charset;)V",
+        handler: string_init_byte_array_range,
+    },
+    MethodSpec {
+        name: "<init>",
+        proto: "([BIILjava/lang/String;)V",
+        handler: string_init_byte_array_range,
+    },
     MethodSpec {
         name: "toString",
         proto: "()Ljava/lang/String;",
@@ -57,6 +88,34 @@ const STRING_METHODS: &[MethodSpec] = &[
         name: "format",
         proto: "(Ljava/util/Locale;Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;",
         handler: string_format,
+    },
+    // cite: libcore String.java#trim
+    MethodSpec {
+        name: "trim",
+        proto: "()Ljava/lang/String;",
+        handler: string_trim,
+    },
+    // cite: libcore String.java#join
+    MethodSpec {
+        name: "join",
+        proto: "(Ljava/lang/CharSequence;Ljava/lang/Iterable;)Ljava/lang/String;",
+        handler: string_join_iterable,
+    },
+    // cite: libcore String.java#getBytes
+    MethodSpec {
+        name: "getBytes",
+        proto: "()[B",
+        handler: string_get_bytes,
+    },
+    MethodSpec {
+        name: "getBytes",
+        proto: "(Ljava/nio/charset/Charset;)[B",
+        handler: string_get_bytes,
+    },
+    MethodSpec {
+        name: "getBytes",
+        proto: "(Ljava/lang/String;)[B",
+        handler: string_get_bytes,
     },
     MethodSpec {
         name: "equals",
@@ -491,6 +550,131 @@ fn string_equals(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResu
         .vm()
         .string_equals(invocation)
         .map(DexExecutionResult::Int))
+}
+
+// cite: libcore String.java#String
+fn string_init_byte_array(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() < 2 {
+        return Ok(None);
+    }
+    let Some(len) = call.vm().array_len(&args[1]) else {
+        return Ok(None);
+    };
+    string_init_from_bytes(call, &args[0], &args[1], 0, len)
+}
+
+// cite: libcore String.java#String
+fn string_init_byte_array_range(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() < 4 {
+        return Ok(None);
+    }
+    let DexValue::Int(offset) = args[2] else {
+        return Ok(None);
+    };
+    let DexValue::Int(length) = args[3] else {
+        return Ok(None);
+    };
+    let (Ok(offset), Ok(length)) = (usize::try_from(offset), usize::try_from(length)) else {
+        return Ok(None);
+    };
+    string_init_from_bytes(call, &args[0], &args[1], offset, length)
+}
+
+fn string_init_from_bytes(
+    call: &mut FrameworkCall<'_>,
+    receiver: &DexValue,
+    array: &DexValue,
+    offset: usize,
+    length: usize,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(total) = call.vm().array_len(array) else {
+        return Ok(None);
+    };
+    if offset.checked_add(length).is_none_or(|end| end > total) {
+        return Ok(None);
+    }
+    let mut bytes = Vec::with_capacity(length);
+    for idx in offset..offset + length {
+        match call.vm().array_get(array, idx) {
+            Some(DexValue::Int(v)) => bytes.push(v as u8),
+            _ => return Ok(None),
+        }
+    }
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    let key = call.value_identity_key(receiver);
+    call.text_mut().string_values.insert(key, text);
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: libcore String.java#trim
+fn string_trim(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(DexValue::String(text)) = call.arg(0) else {
+        return Ok(None);
+    };
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let mut start = 0usize;
+    let mut end = units.len();
+    while start < end && units[start] <= 0x20 {
+        start += 1;
+    }
+    while start < end && units[end - 1] <= 0x20 {
+        end -= 1;
+    }
+    let trimmed = String::from_utf16_lossy(&units[start..end]);
+    Ok(Some(DexExecutionResult::Value(DexValue::String(
+        std::rc::Rc::from(trimmed),
+    ))))
+}
+
+// cite: libcore String.java#join
+fn string_join_iterable(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 2 {
+        return Ok(None);
+    }
+    let delimiter = call.char_sequence_text(&args[0]).unwrap_or_default();
+    let key = call.value_identity_key(&args[1]);
+    let items = call
+        .collections()
+        .list_entries
+        .get(&key)
+        .cloned()
+        .unwrap_or_default();
+    let parts: Vec<String> = items
+        .iter()
+        .map(|item| match item {
+            DexValue::Null => "null".to_owned(),
+            other => call.char_sequence_text(other).unwrap_or_default(),
+        })
+        .collect();
+    Ok(Some(DexExecutionResult::Value(DexValue::String(
+        std::rc::Rc::from(parts.join(&delimiter)),
+    ))))
+}
+
+// cite: libcore String.java#getBytes
+fn string_get_bytes(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(DexValue::String(text)) = call.arg(0) else {
+        return Ok(None);
+    };
+    let elements = text
+        .as_bytes()
+        .iter()
+        .map(|&byte| DexValue::Int(i32::from(byte as i8)))
+        .collect();
+    Ok(Some(DexExecutionResult::Value(
+        call.alloc_filled_array("[B", elements),
+    )))
 }
 
 fn string_content_equals(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

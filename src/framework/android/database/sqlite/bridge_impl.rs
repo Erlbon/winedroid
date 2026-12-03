@@ -494,6 +494,30 @@ impl dyn FrameworkVm + '_ {
         Some(Ok(self.sqlite_execute_insert_statement(statement)?))
     }
 
+    // cite: frameworks-base SQLiteDatabase.java#rawQuery
+    fn sqlite_database_raw_query(
+        &self,
+        invocation: &DexInvocation,
+    ) -> Option<std::result::Result<DexValue, SqliteTransactionError>> {
+        if invocation.arguments.len() != 3 || !dex_value_is_object_like(&invocation.arguments[0]) {
+            return None;
+        }
+        let bridged = DexInvocation {
+            kind: invocation.kind,
+            range: invocation.range,
+            method_index: invocation.method_index,
+            argument_registers: Default::default(),
+            arguments: smallvec::smallvec![
+                invocation.arguments[0].clone(),
+                DexValue::Null,
+                invocation.arguments[1].clone(),
+                invocation.arguments[2].clone(),
+                DexValue::Null,
+            ],
+        };
+        self.sqlite_database_raw_query_with_factory(&bridged)
+    }
+
     fn sqlite_database_raw_query_with_factory(
         &self,
         invocation: &DexInvocation,
@@ -716,6 +740,27 @@ impl dyn FrameworkVm + '_ {
             .get(cursor_key)
             .map(|cursor| cursor.columns.clone())
             .unwrap_or_default()
+    }
+
+    // cite: frameworks-base AbstractCursor.java#moveToFirst, moveToPosition
+    fn sqlite_cursor_move_to_first(&self, invocation: &DexInvocation) -> Option<i32> {
+        let cursor_key = sqlite_cursor_key(invocation)?;
+        let mut runtime = self.framework().storage.borrow_mut();
+        let cursor = runtime.sqlite_cursors.get_mut(&cursor_key)?;
+        if cursor.rows.is_empty() {
+            cursor.position = 0;
+            return Some(0);
+        }
+        cursor.position = 0;
+        Some(1)
+    }
+
+    // cite: frameworks-base Cursor.java#getCount
+    fn sqlite_cursor_get_count(&self, invocation: &DexInvocation) -> Option<i32> {
+        let cursor_key = sqlite_cursor_key(invocation)?;
+        let runtime = self.framework().storage.borrow();
+        let cursor = runtime.sqlite_cursors.get(&cursor_key)?;
+        i32::try_from(cursor.rows.len()).ok()
     }
 
     fn sqlite_cursor_move_to_next(&self, invocation: &DexInvocation) -> Option<i32> {
@@ -1107,6 +1152,20 @@ impl dyn FrameworkVm + '_ {
         self.sqlite_database_compile_statement(invocation)
     }
 
+    pub(crate) fn fw_sqlite_database_raw_query(
+        &self,
+        invocation: &DexInvocation,
+    ) -> Option<DexExecutionResult> {
+        Some(match self.sqlite_database_raw_query(invocation)? {
+            Ok(value) => DexExecutionResult::Value(value),
+            Err(error) => DexExecutionResult::Throw(self.sqlite_transaction_exception(error)),
+        })
+    }
+
+    pub(crate) fn fw_sqlite_database_delete(&self, invocation: &DexInvocation) -> Option<i32> {
+        self.sqlite_delete_rows(invocation)
+    }
+
     pub(crate) fn fw_sqlite_database_raw_query_with_factory(
         &self,
         invocation: &DexInvocation,
@@ -1199,6 +1258,14 @@ impl dyn FrameworkVm + '_ {
 
     pub(crate) fn fw_sqlite_cursor_is_null(&self, invocation: &DexInvocation) -> Option<i32> {
         self.sqlite_cursor_is_null(invocation)
+    }
+
+    pub(crate) fn fw_sqlite_cursor_move_to_first(&self, invocation: &DexInvocation) -> Option<i32> {
+        self.sqlite_cursor_move_to_first(invocation)
+    }
+
+    pub(crate) fn fw_sqlite_cursor_get_count(&self, invocation: &DexInvocation) -> Option<i32> {
+        self.sqlite_cursor_get_count(invocation)
     }
 
     pub(crate) fn fw_sqlite_cursor_move_to_next(&self, invocation: &DexInvocation) -> Option<i32> {

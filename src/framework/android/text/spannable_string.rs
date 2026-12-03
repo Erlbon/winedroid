@@ -2,7 +2,7 @@ use crate::dex_interpreter::DexExecutionResult;
 use crate::error::Result;
 use crate::framework::{FrameworkCall, FrameworkClassSpec, MethodSpec, ACC_ABSTRACT, ACC_PUBLIC};
 
-use super::spanned::spannable_set_span;
+use super::spanned::{spannable_set_span, SPANNABLE_METHODS};
 
 // cite: frameworks-base SpannableStringInternal.java#SpannableStringInternal
 // cite: frameworks-base SpannableString.java#SpannableString, setSpan
@@ -16,11 +16,7 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         enum_constants: &[],
         static_fields: &[],
         instance_fields: &[],
-        methods: &[MethodSpec {
-            name: "setSpan",
-            proto: "(Ljava/lang/Object;III)V",
-            handler: spannable_set_span,
-        }],
+        methods: SPANNABLE_METHODS,
     },
     FrameworkClassSpec {
         descriptor: "Landroid/text/SpannableString;",

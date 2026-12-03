@@ -49,7 +49,7 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
             MethodSpec {
                 name: "addObserver",
                 proto: "(Landroidx/lifecycle/LifecycleObserver;)V",
-                handler: noop_void,
+                handler: add_observer,
             },
         ],
     },
@@ -146,11 +146,23 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
     },
 ];
 
-fn noop_void(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+fn add_observer(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    if call
+        .arg(0)
+        .is_some_and(|receiver| matches!(receiver, DexValue::Object(_)))
+    {
+        return Ok(None);
+    }
     Ok(Some(DexExecutionResult::Void))
 }
 
 fn owner_get_lifecycle(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    if call
+        .arg(0)
+        .is_some_and(|receiver| matches!(receiver, DexValue::Object(_)))
+    {
+        return Ok(None);
+    }
     Ok(Some(DexExecutionResult::Value(DexValue::Reference(
         Rc::from(call.method().display_signature()),
     ))))

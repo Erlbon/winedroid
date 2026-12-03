@@ -120,6 +120,12 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(Landroid/graphics/RectF;[FLandroid/graphics/Path$Direction;)V",
                 handler: add_round_rect,
             },
+            // cite: frameworks-base Path.java#addCircle
+            MethodSpec {
+                name: "addCircle",
+                proto: "(FFFLandroid/graphics/Path$Direction;)V",
+                handler: add_circle,
+            },
             // cite: frameworks-base Path.java#close
             MethodSpec {
                 name: "close",
@@ -317,6 +323,16 @@ fn add_round_rect(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRes
     Ok(call
         .vm()
         .path_add_round_rect(invocation)
+        .map(|()| DexExecutionResult::Void))
+}
+
+fn add_circle(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .vm()
+        .path_add_circle(invocation)
         .map(|()| DexExecutionResult::Void))
 }
 

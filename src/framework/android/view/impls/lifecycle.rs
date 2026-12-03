@@ -1468,11 +1468,26 @@ impl dyn FrameworkVm + '_ {
             measure_spec_size(height_spec),
         );
 
-        // cite: frameworks-base View.java#layout, setFrame
-        let bounds_changed = self.view_int_field(view, &view_bounds_int_field("left")) != Some(0)
-            || self.view_int_field(view, &view_bounds_int_field("top")) != Some(0)
-            || self.view_int_field(view, &view_bounds_int_field("right")) != Some(measured_width)
-            || self.view_int_field(view, &view_bounds_int_field("bottom")) != Some(measured_height);
+        // cite: frameworks-base View.java#layout, setFrame, sizeChange
+        let old_left = self
+            .view_int_field(view, &view_bounds_int_field("left"))
+            .unwrap_or(0);
+        let old_top = self
+            .view_int_field(view, &view_bounds_int_field("top"))
+            .unwrap_or(0);
+        let old_right = self
+            .view_int_field(view, &view_bounds_int_field("right"))
+            .unwrap_or(0);
+        let old_bottom = self
+            .view_int_field(view, &view_bounds_int_field("bottom"))
+            .unwrap_or(0);
+        let old_width = old_right - old_left;
+        let old_height = old_bottom - old_top;
+        let bounds_changed = old_left != 0
+            || old_top != 0
+            || old_right != measured_width
+            || old_bottom != measured_height;
+        let size_changed = measured_width != old_width || measured_height != old_height;
         let layout_required = matches!(
             self.read_stored_instance_field(view, &view_layout_required_field()),
             Some(DexValue::Int(value)) if value != 0
@@ -1481,6 +1496,26 @@ impl dyn FrameworkVm + '_ {
         if bounds_changed || layout_required {
             self.write_view_bounds(view, 0, 0, measured_width, measured_height);
             self.mark_view_render_node_dirty(view);
+            if size_changed {
+                self.execute_optional_view_void_method(
+                    view,
+                    "onSizeChanged",
+                    vec![
+                        "I".to_owned(),
+                        "I".to_owned(),
+                        "I".to_owned(),
+                        "I".to_owned(),
+                    ],
+                    vec![
+                        view.clone(),
+                        DexValue::Int(measured_width),
+                        DexValue::Int(measured_height),
+                        DexValue::Int(old_width),
+                        DexValue::Int(old_height),
+                    ],
+                    depth,
+                )?;
+            }
             {
                 let _span = trace::span("runtime", "View.onLayout");
                 let _stat = trace::stat_span("perf", "runtime View.onLayout");

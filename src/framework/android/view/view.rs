@@ -212,7 +212,22 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(I)V",
                 handler: set_bound,
             },
-            // cite: frameworks-base View.java#setMeasuredDimension, onMeasure, onLayout
+            // cite: frameworks-base View.java#onSizeChanged, setStateDescription, refreshDrawableState
+            MethodSpec {
+                name: "onSizeChanged",
+                proto: "(IIII)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "setStateDescription",
+                proto: "(Ljava/lang/CharSequence;)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "refreshDrawableState",
+                proto: "()V",
+                handler: noop_void,
+            },
             MethodSpec {
                 name: "setMeasuredDimension",
                 proto: "(II)V",

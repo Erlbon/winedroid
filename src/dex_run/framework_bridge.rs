@@ -759,6 +759,10 @@ impl crate::framework::vm::FrameworkVm for DexProgram {
             .post_main_thread_task(super::runtime::MainThreadTask::StartThread { thread });
     }
 
+    fn pump_pending_threads(&self, depth: usize) -> Result<bool> {
+        self.pump_pending_started_threads(depth)
+    }
+
     fn dispatch_pending_main_loop(&self, width: u32, height: u32, depth: usize) -> Result<usize> {
         DexProgram::dispatch_pending_main_loop(self, width, height, depth)
     }

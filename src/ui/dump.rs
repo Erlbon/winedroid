@@ -366,7 +366,266 @@ pub(crate) fn build_activity_surface_dump_tree(
         root.children.push(text_element_dump_node(element, names));
     }
 
+    for frame in &surface.runtime_canvas_frames {
+        collect_runtime_canvas_text_dump_nodes(frame, width, height, &mut root.children);
+    }
+
     root
+}
+
+#[derive(Clone, Copy)]
+struct CanvasDumpTransform {
+    m: [f32; 9],
+    clip: Option<[f32; 4]>,
+}
+
+impl CanvasDumpTransform {
+    fn translate_origin(x: f32, y: f32, width: f32, height: f32) -> Self {
+        Self {
+            m: [1.0, 0.0, x, 0.0, 1.0, y, 0.0, 0.0, 1.0],
+            clip: Some([0.0, 0.0, width, height]),
+        }
+    }
+
+    fn concat(&self, rhs: [f32; 9]) -> Self {
+        let a = self.m;
+        let b = rhs;
+        let mut out = [0.0f32; 9];
+        for r in 0..3 {
+            for c in 0..3 {
+                out[r * 3 + c] =
+                    a[r * 3] * b[c] + a[r * 3 + 1] * b[3 + c] + a[r * 3 + 2] * b[6 + c];
+            }
+        }
+        Self {
+            m: out,
+            clip: self.clip,
+        }
+    }
+
+    fn translate(&self, dx: f32, dy: f32) -> Self {
+        self.concat([1.0, 0.0, dx, 0.0, 1.0, dy, 0.0, 0.0, 1.0])
+    }
+
+    fn scale(&self, sx: f32, sy: f32) -> Self {
+        self.concat([sx, 0.0, 0.0, 0.0, sy, 0.0, 0.0, 0.0, 1.0])
+    }
+
+    fn rotate(&self, degrees: f32) -> Self {
+        let rad = degrees.to_radians();
+        let (s, c) = rad.sin_cos();
+        self.concat([c, -s, 0.0, s, c, 0.0, 0.0, 0.0, 1.0])
+    }
+
+    fn map_point(&self, x: f32, y: f32) -> (f32, f32) {
+        let m = self.m;
+        let w = m[6] * x + m[7] * y + m[8];
+        let inv_w = if w.abs() > 1e-6 { 1.0 / w } else { 1.0 };
+        (
+            (m[0] * x + m[1] * y + m[2]) * inv_w,
+            (m[3] * x + m[4] * y + m[5]) * inv_w,
+        )
+    }
+
+    fn map_rect(&self, left: f32, top: f32, right: f32, bottom: f32) -> [f32; 4] {
+        let corners = [
+            self.map_point(left, top),
+            self.map_point(right, top),
+            self.map_point(left, bottom),
+            self.map_point(right, bottom),
+        ];
+        let min_x = corners.iter().map(|p| p.0).fold(f32::INFINITY, f32::min);
+        let min_y = corners.iter().map(|p| p.1).fold(f32::INFINITY, f32::min);
+        let max_x = corners
+            .iter()
+            .map(|p| p.0)
+            .fold(f32::NEG_INFINITY, f32::max);
+        let max_y = corners
+            .iter()
+            .map(|p| p.1)
+            .fold(f32::NEG_INFINITY, f32::max);
+        [min_x, min_y, max_x, max_y]
+    }
+
+    fn intersect_clip(&mut self, left: f32, top: f32, right: f32, bottom: f32) {
+        let mapped = self.map_rect(left, top, right, bottom);
+        self.clip = Some(match self.clip {
+            Some(existing) => [
+                existing[0].max(mapped[0]),
+                existing[1].max(mapped[1]),
+                existing[2].min(mapped[2]),
+                existing[3].min(mapped[3]),
+            ],
+            None => mapped,
+        });
+    }
+}
+
+fn collect_runtime_canvas_text_dump_nodes(
+    frame: &ActivityRuntimeCanvasFrame,
+    surface_width: u32,
+    surface_height: u32,
+    out: &mut Vec<UiDumpNode>,
+) {
+    let mut stack = vec![CanvasDumpTransform::translate_origin(
+        frame.x as f32,
+        frame.y as f32,
+        surface_width as f32,
+        surface_height as f32,
+    )];
+    walk_runtime_canvas_ops_for_text(&frame.ops, &mut stack, surface_width, surface_height, out);
+}
+
+fn walk_runtime_canvas_ops_for_text(
+    ops: &[ActivityRuntimeCanvasOp],
+    stack: &mut Vec<CanvasDumpTransform>,
+    surface_width: u32,
+    surface_height: u32,
+    out: &mut Vec<UiDumpNode>,
+) {
+    for op in ops {
+        match op {
+            ActivityRuntimeCanvasOp::Save => {
+                if let Some(&top) = stack.last() {
+                    stack.push(top);
+                }
+            }
+            ActivityRuntimeCanvasOp::Restore => {
+                if stack.len() > 1 {
+                    stack.pop();
+                }
+            }
+            ActivityRuntimeCanvasOp::Translate { dx, dy } => {
+                if let Some(top) = stack.last_mut() {
+                    *top = top.translate(*dx, *dy);
+                }
+            }
+            ActivityRuntimeCanvasOp::Scale { sx, sy } => {
+                if let Some(top) = stack.last_mut() {
+                    *top = top.scale(*sx, *sy);
+                }
+            }
+            ActivityRuntimeCanvasOp::Rotate { degrees } => {
+                if let Some(top) = stack.last_mut() {
+                    *top = top.rotate(*degrees);
+                }
+            }
+            ActivityRuntimeCanvasOp::ConcatMatrix { values } => {
+                if let Some(top) = stack.last_mut() {
+                    *top = top.concat(*values);
+                }
+            }
+            ActivityRuntimeCanvasOp::ClipRect {
+                left,
+                top,
+                right,
+                bottom,
+                op: ActivityRuntimeCanvasClipOp::Intersect,
+            } => {
+                if let Some(state) = stack.last_mut() {
+                    state.intersect_clip(*left, *top, *right, *bottom);
+                }
+            }
+            ActivityRuntimeCanvasOp::RenderNode {
+                left,
+                top,
+                right,
+                bottom,
+                scale_x,
+                scale_y,
+                clip_to_bounds,
+                ops,
+                ..
+            } => {
+                let save_depth = stack.len();
+                if let Some(&current) = stack.last() {
+                    let mut next = current.translate(*left, *top);
+                    let w = (right - left).max(0.0);
+                    let h = (bottom - top).max(0.0);
+                    if *clip_to_bounds && w > 0.0 && h > 0.0 {
+                        next.intersect_clip(0.0, 0.0, w, h);
+                    }
+                    if *scale_x != 1.0 || *scale_y != 1.0 {
+                        next = next.scale(*scale_x, *scale_y);
+                    }
+                    stack.push(next);
+                    walk_runtime_canvas_ops_for_text(
+                        ops,
+                        stack,
+                        surface_width,
+                        surface_height,
+                        out,
+                    );
+                    stack.truncate(save_depth);
+                }
+            }
+            ActivityRuntimeCanvasOp::Bitmap {
+                left,
+                top,
+                right,
+                bottom,
+                bitmap_width,
+                bitmap_height,
+                ops,
+                ..
+            } if !ops.is_empty() => {
+                let save_depth = stack.len();
+                if let Some(&current) = stack.last() {
+                    let mut next = current.translate(*left, *top);
+                    let bw = (*bitmap_width).max(1) as f32;
+                    let bh = (*bitmap_height).max(1) as f32;
+                    let sx = (right - left) / bw;
+                    let sy = (bottom - top) / bh;
+                    if (sx - 1.0).abs() > 1e-4 || (sy - 1.0).abs() > 1e-4 {
+                        next = next.scale(sx, sy);
+                    }
+                    stack.push(next);
+                    walk_runtime_canvas_ops_for_text(
+                        ops,
+                        stack,
+                        surface_width,
+                        surface_height,
+                        out,
+                    );
+                    stack.truncate(save_depth);
+                }
+            }
+            ActivityRuntimeCanvasOp::Text {
+                text,
+                x,
+                y,
+                text_size,
+                ..
+            } if !text.is_empty() => {
+                let Some(state) = stack.last() else {
+                    continue;
+                };
+                let size = (*text_size).max(1.0);
+                let est_w = (text.chars().count().max(1) as f32) * size * 0.55;
+                let rect = state.map_rect(*x, *y - size * 0.85, *x + est_w, *y + size * 0.25);
+                if let Some(clip) = state.clip {
+                    if rect[2] <= clip[0]
+                        || rect[0] >= clip[2]
+                        || rect[3] <= clip[1]
+                        || rect[1] >= clip[3]
+                    {
+                        continue;
+                    }
+                }
+                let left = rect[0].clamp(0.0, surface_width as f32) as u32;
+                let top = rect[1].clamp(0.0, surface_height as f32) as u32;
+                let right = rect[2].clamp(left as f32, surface_width as f32) as u32;
+                let bottom = rect[3].clamp(top as f32, surface_height as f32) as u32;
+                if right <= left || bottom <= top {
+                    continue;
+                }
+                let mut node = UiDumpNode::new("android.widget.TextView", left, top, right, bottom);
+                node.text = text.clone();
+                out.push(node);
+            }
+            _ => {}
+        }
+    }
 }
 
 pub struct UiDumpNode {

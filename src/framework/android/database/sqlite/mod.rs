@@ -34,8 +34,8 @@ const PROGRAM_BIND_METHODS: &[MethodSpec] = &[
 // cite: frameworks-base SQLiteClosable.java#SQLiteClosable, close
 // cite: frameworks-base SQLiteCursor.java#SQLiteCursor
 // cite: frameworks-base SQLiteCursorDriver.java#SQLiteCursorDriver
-// cite: frameworks-base SQLiteDatabase.java#SQLiteDatabase, CursorFactory, execSQL, beginTransaction, beginTransactionNonExclusive, setTransactionSuccessful, endTransaction, inTransaction, insert, isOpen, getVersion, setVersion, setMaxSqlCacheSize, compileStatement, rawQueryWithFactory
-// cite: frameworks-base SQLiteOpenHelper.java#SQLiteOpenHelper, getWritableDatabase, setWriteAheadLoggingEnabled, getDatabaseName, close
+// cite: frameworks-base SQLiteDatabase.java#SQLiteDatabase, CursorFactory, execSQL, beginTransaction, beginTransactionNonExclusive, setTransactionSuccessful, endTransaction, inTransaction, insert, delete, isOpen, getVersion, setVersion, setMaxSqlCacheSize, compileStatement, rawQuery, rawQueryWithFactory
+// cite: frameworks-base SQLiteOpenHelper.java#SQLiteOpenHelper, getWritableDatabase, getReadableDatabase, setWriteAheadLoggingEnabled, getDatabaseName, close
 // cite: frameworks-base SQLiteProgram.java#SQLiteProgram, bindString, bindLong, bindNull, clearBindings
 // cite: frameworks-base SQLiteQuery.java#SQLiteQuery
 // cite: frameworks-base SQLiteStatement.java#SQLiteStatement, execute, executeInsert
@@ -143,6 +143,11 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 handler: db_insert,
             },
             MethodSpec {
+                name: "delete",
+                proto: "(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;)I",
+                handler: db_delete,
+            },
+            MethodSpec {
                 name: "isOpen",
                 proto: "()Z",
                 handler: db_is_open,
@@ -166,6 +171,11 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 name: "compileStatement",
                 proto: "(Ljava/lang/String;)Landroid/database/sqlite/SQLiteStatement;",
                 handler: db_compile_statement,
+            },
+            MethodSpec {
+                name: "rawQuery",
+                proto: "(Ljava/lang/String;[Ljava/lang/String;)Landroid/database/Cursor;",
+                handler: db_raw_query,
             },
             MethodSpec {
                 name: "rawQueryWithFactory",
@@ -196,6 +206,11 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
             },
             MethodSpec {
                 name: "getWritableDatabase",
+                proto: "()Landroid/database/sqlite/SQLiteDatabase;",
+                handler: helper_get_writable_database,
+            },
+            MethodSpec {
+                name: "getReadableDatabase",
                 proto: "()Landroid/database/sqlite/SQLiteDatabase;",
                 handler: helper_get_writable_database,
             },
@@ -397,6 +412,16 @@ fn db_insert(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>>
         .map(|row_id| DexExecutionResult::Value(DexValue::Long(row_id))))
 }
 
+fn db_delete(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .vm()
+        .fw_sqlite_database_delete(invocation)
+        .map(DexExecutionResult::Int))
+}
+
 fn db_is_open(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(invocation) = call.invocation() else {
         return Ok(None);
@@ -445,6 +470,13 @@ fn db_compile_statement(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecut
         .vm()
         .fw_sqlite_database_compile_statement(invocation)
         .map(DexExecutionResult::Value))
+}
+
+fn db_raw_query(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call.vm().fw_sqlite_database_raw_query(invocation))
 }
 
 fn db_raw_query_with_factory(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

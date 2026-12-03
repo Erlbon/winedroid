@@ -322,7 +322,8 @@ fn set_content_view_res_id(call: &mut FrameworkCall<'_>) -> Result<Option<DexExe
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
-    call.vm().record_content_view_argument(invocation, 1);
+    call.vm()
+        .record_content_view_argument_at_depth(invocation, 1, call.depth())?;
     Ok(Some(DexExecutionResult::Void))
 }
 

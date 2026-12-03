@@ -5,7 +5,7 @@ use crate::framework::{
     ACC_PUBLIC,
 };
 
-// cite: frameworks-base Paint.java#Paint, Style, Cap, Join, FontMetrics, FontMetricsInt
+// cite: frameworks-base Paint.java#Paint, Style, Cap, Join, Align, FontMetrics, FontMetricsInt
 pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
     FrameworkClassSpec {
         descriptor: "Landroid/graphics/Paint;",
@@ -215,6 +215,18 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(Landroid/graphics/ColorFilter;)Landroid/graphics/ColorFilter;",
                 handler: set_color_filter,
             },
+            // cite: frameworks-base Paint.java#getTextAlign
+            MethodSpec {
+                name: "getTextAlign",
+                proto: "()Landroid/graphics/Paint$Align;",
+                handler: get_text_align,
+            },
+            // cite: frameworks-base Paint.java#setTextAlign
+            MethodSpec {
+                name: "setTextAlign",
+                proto: "(Landroid/graphics/Paint$Align;)V",
+                handler: set_text_align,
+            },
             // cite: frameworks-base Paint.java#setTypeface
             MethodSpec {
                 name: "setTypeface",
@@ -278,6 +290,24 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         ],
     },
     FrameworkClassSpec {
+        descriptor: "Landroid/graphics/Paint$Align;",
+        superclass: Some("Ljava/lang/Enum;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC | ACC_FINAL | ACC_ENUM,
+        new_instance: None,
+        enum_constants: &["LEFT", "CENTER", "RIGHT"],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[
+            // cite: frameworks-base Paint.java#Align
+            MethodSpec {
+                name: "values",
+                proto: "()[Landroid/graphics/Paint$Align;",
+                handler: align_values,
+            },
+        ],
+    },
+    FrameworkClassSpec {
         descriptor: "Landroid/graphics/Paint$FontMetrics;",
         superclass: Some("Ljava/lang/Object;"),
         interfaces: &[],
@@ -316,6 +346,12 @@ fn cap_values(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>
 fn join_values(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     Ok(Some(DexExecutionResult::Value(
         call.vm().paint_join_values(),
+    )))
+}
+
+fn align_values(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Value(
+        call.vm().paint_align_values(),
     )))
 }
 
@@ -637,6 +673,26 @@ fn set_color_filter(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionR
         .vm()
         .paint_set_color_filter(invocation)
         .map(DexExecutionResult::Value))
+}
+
+fn get_text_align(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .vm()
+        .paint_get_text_align(invocation)
+        .map(DexExecutionResult::Value))
+}
+
+fn set_text_align(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .vm()
+        .paint_set_text_align(invocation)
+        .map(|()| DexExecutionResult::Void))
 }
 
 fn set_typeface(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

@@ -347,6 +347,50 @@ impl dyn FrameworkVm + '_ {
         })
     }
 
+    // cite: frameworks-base SQLiteDatabase.java#delete
+    pub(crate) fn sqlite_delete_rows(&self, invocation: &DexInvocation) -> Option<i32> {
+        if invocation.arguments.len() != 4 || !dex_value_is_object_like(&invocation.arguments[0]) {
+            return None;
+        }
+        let DexValue::String(table) = &invocation.arguments[1] else {
+            return None;
+        };
+        let where_clause = match &invocation.arguments[2] {
+            DexValue::String(clause) if !clause.is_empty() => Some(clause.as_ref()),
+            DexValue::String(_) | DexValue::Null | DexValue::Int(0) => None,
+            _ => return None,
+        };
+        let bind_args = match &invocation.arguments[3] {
+            DexValue::Null | DexValue::Int(0) => Vec::new(),
+            array => {
+                let len = self.array_len(array)?;
+                let mut values = Vec::with_capacity(len);
+                for index in 0..len {
+                    match self.array_get(array, index) {
+                        Some(DexValue::String(text)) => values.push(Value::Text(text.to_string())),
+                        Some(DexValue::Null) | None => values.push(Value::Null),
+                        Some(DexValue::Int(v)) => values.push(Value::Integer(i64::from(v))),
+                        Some(DexValue::Long(v)) => values.push(Value::Integer(v)),
+                        Some(DexValue::Float(v)) => values.push(Value::Real(f64::from(v))),
+                        _ => return None,
+                    }
+                }
+                values
+            }
+        };
+        let sql = match where_clause {
+            Some(clause) => format!("DELETE FROM {table} WHERE {clause}"),
+            None => format!("DELETE FROM {table}"),
+        };
+        self.with_sqlite_connection(&invocation.arguments[0], |connection| {
+            let deleted = connection
+                .execute(&sql, params_from_iter(bind_args.iter()))
+                .map_err(|error| self.trace_sqlite_error("delete", &error))
+                .ok()?;
+            i32::try_from(deleted).ok()
+        })
+    }
+
     pub(crate) fn sqlite_raw_query_result(
         &self,
         database: &DexValue,

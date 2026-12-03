@@ -50,6 +50,11 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
             },
             MethodSpec {
                 name: "read",
+                proto: "([C)I",
+                handler: reader_read_array,
+            },
+            MethodSpec {
+                name: "read",
                 proto: "([CII)I",
                 handler: reader_read_buffer,
             },
@@ -219,6 +224,16 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
             },
             MethodSpec {
                 name: "write",
+                proto: "([C)V",
+                handler: writer_write_char_array,
+            },
+            MethodSpec {
+                name: "write",
+                proto: "([CII)V",
+                handler: writer_write_char_array_range,
+            },
+            MethodSpec {
+                name: "write",
                 proto: "(I)V",
                 handler: writer_write_char,
             },
@@ -364,6 +379,16 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
             },
             MethodSpec {
                 name: "write",
+                proto: "([C)V",
+                handler: writer_write_char_array,
+            },
+            MethodSpec {
+                name: "write",
+                proto: "([CII)V",
+                handler: writer_write_char_array_range,
+            },
+            MethodSpec {
+                name: "write",
                 proto: "(I)V",
                 handler: string_writer_write_char,
             },
@@ -489,7 +514,64 @@ fn reader_read_char(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionR
         .map(DexExecutionResult::Int))
 }
 
+fn reader_read_array(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 2 {
+        return Ok(None);
+    }
+    let Some(array_len) = call.vm().array_len(&args[1]) else {
+        return Ok(None);
+    };
+    let Ok(len_i32) = i32::try_from(array_len) else {
+        return Ok(None);
+    };
+    if let Some(count) = call
+        .vm()
+        .reader_read_char_buffer(&args[0], &args[1], 0, len_i32)
+    {
+        return Ok(Some(DexExecutionResult::Int(count)));
+    }
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    let expanded = crate::dex_interpreter::DexInvocation {
+        arguments: smallvec::smallvec![
+            args[0].clone(),
+            args[1].clone(),
+            DexValue::Int(0),
+            DexValue::Int(len_i32),
+        ],
+        ..invocation.clone()
+    };
+    if call
+        .vm()
+        .require_string_reader_receiver(&expanded)
+        .is_none()
+    {
+        return Ok(None);
+    }
+    Ok(call
+        .vm()
+        .read_string_reader_buffer(&expanded)
+        .map(DexExecutionResult::Int))
+}
+
 fn reader_read_buffer(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() == 4 {
+        if let (DexValue::Int(offset), DexValue::Int(length)) = (&args[2], &args[3]) {
+            if let Some(count) = call
+                .vm()
+                .reader_read_char_buffer(&args[0], &args[1], *offset, *length)
+            {
+                return Ok(Some(DexExecutionResult::Int(count)));
+            }
+        }
+    }
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
@@ -574,6 +656,43 @@ fn writer_write_string_range(call: &mut FrameworkCall<'_>) -> Result<Option<DexE
     Ok(call
         .vm()
         .write_string_writer_string_range(invocation)
+        .map(|()| DexExecutionResult::Void))
+}
+
+fn writer_write_char_array(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 2 {
+        return Ok(None);
+    }
+    let Some(array_len) = call.vm().array_len(&args[1]) else {
+        return Ok(None);
+    };
+    let Ok(len_i32) = i32::try_from(array_len) else {
+        return Ok(None);
+    };
+    Ok(call
+        .vm()
+        .write_string_writer_char_array_range(&args[0], &args[1], 0, len_i32)
+        .map(|()| DexExecutionResult::Void))
+}
+
+fn writer_write_char_array_range(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 4 {
+        return Ok(None);
+    }
+    let (DexValue::Int(offset), DexValue::Int(length)) = (&args[2], &args[3]) else {
+        return Ok(None);
+    };
+    Ok(call
+        .vm()
+        .write_string_writer_char_array_range(&args[0], &args[1], *offset, *length)
         .map(|()| DexExecutionResult::Void))
 }
 

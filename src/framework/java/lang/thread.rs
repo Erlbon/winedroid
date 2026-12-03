@@ -87,6 +87,17 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "()J",
                 handler: thread_get_id,
             },
+            // cite: libcore Thread.java#join
+            MethodSpec {
+                name: "join",
+                proto: "()V",
+                handler: thread_join,
+            },
+            MethodSpec {
+                name: "join",
+                proto: "(J)V",
+                handler: thread_join,
+            },
         ],
     },
     FrameworkClassSpec {
@@ -153,12 +164,16 @@ fn thread_get_default_uncaught_exception_handler(
     )))
 }
 
+// cite: libcore Thread.java#start
 fn thread_start(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
     if call.vm().thread_start(invocation).is_none() {
         return Ok(None);
+    }
+    if let Some(thread) = invocation.arguments.first().cloned() {
+        call.vm().post_main_thread_start_thread(thread);
     }
     Ok(Some(DexExecutionResult::Void))
 }
@@ -207,6 +222,11 @@ fn thread_get_id(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResu
         return Ok(None);
     }
     Ok(Some(DexExecutionResult::Value(DexValue::Long(1))))
+}
+
+fn thread_join(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let _ = call.vm().pump_pending_threads(call.depth())?;
+    Ok(Some(DexExecutionResult::Void))
 }
 
 fn thread_uncaught_exception(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

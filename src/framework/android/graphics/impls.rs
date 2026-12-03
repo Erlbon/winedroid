@@ -967,6 +967,108 @@ impl dyn FrameworkVm + '_ {
         Some(())
     }
 
+    pub(crate) fn path_add_circle(&self, invocation: &DexInvocation) -> Option<()> {
+        if invocation.arguments.len() != 5 {
+            return None;
+        }
+        if !dex_value_is_object_like(&invocation.arguments[0])
+            || !dex_value_is_object_like(&invocation.arguments[4])
+        {
+            return None;
+        }
+        let cx = canvas_float_argument(&invocation.arguments[1])?;
+        let cy = canvas_float_argument(&invocation.arguments[2])?;
+        let radius = canvas_float_argument(&invocation.arguments[3])?;
+        if radius <= 0.0 {
+            return Some(());
+        }
+
+        // cite: frameworks-base Path.java#addCircle
+        let k = radius * 0.552_284_8;
+        let clockwise = path_direction_is_clockwise(&invocation.arguments[4]);
+        let mut ops = Vec::with_capacity(6);
+        ops.push(PathOp::MoveTo {
+            x: cx + radius,
+            y: cy,
+        });
+        if clockwise {
+            ops.push(PathOp::CubicTo {
+                x1: cx + radius,
+                y1: cy + k,
+                x2: cx + k,
+                y2: cy + radius,
+                x3: cx,
+                y3: cy + radius,
+            });
+            ops.push(PathOp::CubicTo {
+                x1: cx - k,
+                y1: cy + radius,
+                x2: cx - radius,
+                y2: cy + k,
+                x3: cx - radius,
+                y3: cy,
+            });
+            ops.push(PathOp::CubicTo {
+                x1: cx - radius,
+                y1: cy - k,
+                x2: cx - k,
+                y2: cy - radius,
+                x3: cx,
+                y3: cy - radius,
+            });
+            ops.push(PathOp::CubicTo {
+                x1: cx + k,
+                y1: cy - radius,
+                x2: cx + radius,
+                y2: cy - k,
+                x3: cx + radius,
+                y3: cy,
+            });
+        } else {
+            ops.push(PathOp::CubicTo {
+                x1: cx + radius,
+                y1: cy - k,
+                x2: cx + k,
+                y2: cy - radius,
+                x3: cx,
+                y3: cy - radius,
+            });
+            ops.push(PathOp::CubicTo {
+                x1: cx - k,
+                y1: cy - radius,
+                x2: cx - radius,
+                y2: cy - k,
+                x3: cx - radius,
+                y3: cy,
+            });
+            ops.push(PathOp::CubicTo {
+                x1: cx - radius,
+                y1: cy + k,
+                x2: cx - k,
+                y2: cy + radius,
+                x3: cx,
+                y3: cy + radius,
+            });
+            ops.push(PathOp::CubicTo {
+                x1: cx + k,
+                y1: cy + radius,
+                x2: cx + radius,
+                y2: cy + k,
+                x3: cx + radius,
+                y3: cy,
+            });
+        }
+        ops.push(PathOp::Close);
+        self.framework()
+            .graphics
+            .borrow_mut()
+            .path_ops
+            .entry(map_identity_key(&invocation.arguments[0]))
+            .or_default()
+            .extend(ops);
+        Some(())
+    }
+
     pub(crate) fn path_add_rect(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 3 {
             return None;
@@ -2111,6 +2213,65 @@ impl dyn FrameworkVm + '_ {
         Some(())
     }
 
+    // cite: frameworks-base Canvas.java#getSaveCount
+    pub(crate) fn canvas_get_save_count(&self, invocation: &DexInvocation) -> Option<i32> {
+        if invocation.arguments.len() != 1 || !dex_value_is_object_like(&invocation.arguments[0]) {
+            return None;
+        }
+        let count = self
+            .read_stored_instance_field(&invocation.arguments[0], &canvas_save_count_field())
+            .and_then(|field_value| match field_value {
+                DexValue::Int(value) => Some(value),
+                _ => None,
+            })
+            .unwrap_or(1);
+        Some(count)
+    }
+
+    // cite: frameworks-base Canvas.java#restoreToCount
+    pub(crate) fn canvas_restore_to_count(&self, invocation: &DexInvocation) -> Option<()> {
+        if invocation.arguments.len() != 2 || !dex_value_is_object_like(&invocation.arguments[0]) {
+            return None;
+        }
+        let DexValue::Int(target) = invocation.arguments[1] else {
+            return None;
+        };
+        let target = target.max(1);
+        let mut count = self
+            .read_stored_instance_field(&invocation.arguments[0], &canvas_save_count_field())
+            .and_then(|field_value| match field_value {
+                DexValue::Int(value) => Some(value),
+                _ => None,
+            })
+            .unwrap_or(1);
+        while count > target {
+            count -= 1;
+            self.record_canvas_draw_op(&invocation.arguments[0], CanvasDrawOp::Restore);
+        }
+        self.write_stored_instance_field(
+            &invocation.arguments[0],
+            &canvas_save_count_field(),
+            DexValue::Int(count),
+        );
+        Some(())
+    }
+
+    // cite: frameworks-base Canvas.java#getWidth
+    pub(crate) fn canvas_get_width(&self, invocation: &DexInvocation) -> Option<i32> {
+        if invocation.arguments.len() != 1 || !dex_value_is_object_like(&invocation.arguments[0]) {
+            return None;
+        }
+        Some(self.canvas_clip_size(&invocation.arguments[0]).0)
+    }
+
+    // cite: frameworks-base Canvas.java#getHeight
+    pub(crate) fn canvas_get_height(&self, invocation: &DexInvocation) -> Option<i32> {
+        if invocation.arguments.len() != 1 || !dex_value_is_object_like(&invocation.arguments[0]) {
+            return None;
+        }
+        Some(self.canvas_clip_size(&invocation.arguments[0]).1)
+    }
+
     pub(crate) fn canvas_init_with_bitmap(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 2 {
             return None;
@@ -2334,6 +2495,29 @@ impl dyn FrameworkVm + '_ {
         Some(i32::from(right > left && bottom > top))
     }
 
+    pub(crate) fn canvas_clip_path(&self, invocation: &DexInvocation) -> Option<i32> {
+        if invocation.arguments.len() != 2 {
+            return None;
+        }
+        if !dex_value_is_object_like(&invocation.arguments[0])
+            || !dex_value_is_object_like(&invocation.arguments[1])
+        {
+            return None;
+        }
+        // cite: frameworks-base Canvas.java#clipPath
+        let ops = self.current_path_ops(&invocation.arguments[1]);
+        self.record_canvas_draw_op(
+            &invocation.arguments[0],
+            CanvasDrawOp::ClipPath {
+                ops,
+                op: DexValue::Reference(std::rc::Rc::from(
+                    "Landroid/graphics/Region$Op;.INTERSECT",
+                )),
+            },
+        );
+        Some(1)
+    }
+
     pub(crate) fn canvas_clip_path_region_op(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 3 {
             return None;
@@ -2496,6 +2680,62 @@ impl dyn FrameworkVm + '_ {
             },
         );
 
+        Some(())
+    }
+
+    pub(crate) fn canvas_draw_round_rect_rectf(&self, invocation: &DexInvocation) -> Option<()> {
+        if invocation.arguments.len() != 5 {
+            return None;
+        }
+        if !dex_value_is_object_like(&invocation.arguments[0])
+            || !dex_value_is_object_like(&invocation.arguments[1])
+            || !dex_value_is_object_like(&invocation.arguments[4])
+        {
+            return None;
+        }
+        let [left, top, right, bottom] = self.rectf_components(&invocation.arguments[1])?;
+        let rx = canvas_float_argument(&invocation.arguments[2])?;
+        let ry = canvas_float_argument(&invocation.arguments[3])?;
+        let paint = invocation.arguments[4].clone();
+        self.record_canvas_draw_op(
+            &invocation.arguments[0],
+            CanvasDrawOp::RoundRect {
+                left,
+                top,
+                right,
+                bottom,
+                rx,
+                ry,
+                paint,
+            },
+        );
+        Some(())
+    }
+
+    pub(crate) fn canvas_draw_text(&self, invocation: &DexInvocation) -> Option<()> {
+        if invocation.arguments.len() != 5 {
+            return None;
+        }
+        if !dex_value_is_object_like(&invocation.arguments[0])
+            || !dex_value_is_object_like(&invocation.arguments[4])
+        {
+            return None;
+        }
+        let DexValue::String(text) = &invocation.arguments[1] else {
+            return None;
+        };
+        let x = canvas_float_argument(&invocation.arguments[2])?;
+        let y = canvas_float_argument(&invocation.arguments[3])?;
+        let paint = invocation.arguments[4].clone();
+        self.record_canvas_draw_op(
+            &invocation.arguments[0],
+            CanvasDrawOp::Text {
+                text: text.to_string(),
+                x,
+                y,
+                paint,
+            },
+        );
         Some(())
     }
 
@@ -2698,6 +2938,12 @@ impl dyn FrameworkVm + '_ {
                 source,
                 destination,
                 paint: self.snapshot_nullable_draw_paint(paint),
+            },
+            CanvasDrawOp::Text { text, x, y, paint } => CanvasDrawOp::Text {
+                text,
+                x,
+                y,
+                paint: self.snapshot_draw_paint(paint),
             },
             CanvasDrawOp::Save
             | CanvasDrawOp::Restore
@@ -3929,6 +4175,33 @@ impl dyn FrameworkVm + '_ {
         )
     }
 
+    pub(crate) fn paint_get_text_align(&self, invocation: &DexInvocation) -> Option<DexValue> {
+        if invocation.arguments.len() != 1 || !dex_value_is_object_like(&invocation.arguments[0]) {
+            return None;
+        }
+        Some(
+            self.read_stored_instance_field(&invocation.arguments[0], &paint_text_align_field())
+                .unwrap_or_else(|| {
+                    DexValue::Reference(std::rc::Rc::from("Landroid/graphics/Paint$Align;.LEFT"))
+                }),
+        )
+    }
+
+    pub(crate) fn paint_set_text_align(&self, invocation: &DexInvocation) -> Option<()> {
+        if invocation.arguments.len() != 2
+            || !dex_value_is_object_like(&invocation.arguments[0])
+            || !dex_value_is_object_like(&invocation.arguments[1])
+        {
+            return None;
+        }
+        self.write_stored_instance_field(
+            &invocation.arguments[0],
+            &paint_text_align_field(),
+            invocation.arguments[1].clone(),
+        )
+        .then_some(())
+    }
+
     pub(crate) fn paint_join_values(&self) -> DexValue {
         self.allocate_filled_array(
             "[Landroid/graphics/Paint$Join;".to_owned(),
@@ -3942,6 +4215,32 @@ impl dyn FrameworkVm + '_ {
                 .collect(),
         )
     }
+
+    pub(crate) fn paint_align_values(&self) -> DexValue {
+        self.allocate_filled_array(
+            "[Landroid/graphics/Paint$Align;".to_owned(),
+            paint_align_names()
+                .iter()
+                .map(|name| {
+                    DexValue::Reference(std::rc::Rc::from(format!(
+                        "Landroid/graphics/Paint$Align;.{name}"
+                    )))
+                })
+                .collect(),
+        )
+    }
+}
+
+fn paint_text_align_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Landroid/graphics/Paint;".to_owned(),
+        type_descriptor: "Landroid/graphics/Paint$Align;".to_owned(),
+        name: "textAlign".to_owned(),
+    }
+}
+
+fn paint_align_names() -> &'static [&'static str] {
+    &["LEFT", "CENTER", "RIGHT"]
 }
 
 fn paint_style_names() -> &'static [&'static str] {

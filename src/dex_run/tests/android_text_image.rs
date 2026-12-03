@@ -3636,3 +3636,348 @@ fn builtin_bitmapdrawable_getbitmap_returns_decoded_bitmap_field() {
         Some(DexExecutionResult::Value(bitmap))
     );
 }
+
+#[test]
+fn builtin_spanned_get_spans_and_next_span_transition_match_aosp_contract() {
+    // cite: frameworks-base SpannableStringInternal.java#setSpan, getSpans, getSpanStart, getSpanEnd, nextSpanTransition
+    let program = DexProgram::new(Vec::new());
+    let spannable = program.allocate_object("Landroid/text/SpannableString;".to_owned());
+    let init = DexMethodId {
+        class_descriptor: "Landroid/text/SpannableString;".to_owned(),
+        name: "<init>".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "VL".to_owned(),
+            return_type: "V".to_owned(),
+            parameters: vec!["Ljava/lang/CharSequence;".to_owned()],
+        },
+    };
+    assert_eq!(
+        program.invoke_builtin_method(
+            &init,
+            Some(&test_invocation(vec![
+                spannable.clone(),
+                DexValue::String(std::rc::Rc::from("hello world")),
+            ]))
+        ),
+        Some(DexExecutionResult::Void)
+    );
+
+    let span = program.allocate_object("Ljava/lang/Object;".to_owned());
+    let set_span = DexMethodId {
+        class_descriptor: "Landroid/text/Spannable;".to_owned(),
+        name: "setSpan".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "VLIII".to_owned(),
+            return_type: "V".to_owned(),
+            parameters: vec![
+                "Ljava/lang/Object;".to_owned(),
+                "I".to_owned(),
+                "I".to_owned(),
+                "I".to_owned(),
+            ],
+        },
+    };
+    assert_eq!(
+        program.invoke_builtin_method(
+            &set_span,
+            Some(&test_invocation(vec![
+                spannable.clone(),
+                span.clone(),
+                DexValue::Int(2),
+                DexValue::Int(7),
+                DexValue::Int(33),
+            ]))
+        ),
+        Some(DexExecutionResult::Void)
+    );
+
+    let get_spans = DexMethodId {
+        class_descriptor: "Landroid/text/Spanned;".to_owned(),
+        name: "getSpans".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "LIIL".to_owned(),
+            return_type: "[Ljava/lang/Object;".to_owned(),
+            parameters: vec![
+                "I".to_owned(),
+                "I".to_owned(),
+                "Ljava/lang/Class;".to_owned(),
+            ],
+        },
+    };
+    let object_class =
+        DexValue::Reference(std::rc::Rc::from("Ljava/lang/Class;:Ljava/lang/Object;"));
+    let Some(DexExecutionResult::Value(spans_array)) = program.invoke_builtin_method(
+        &get_spans,
+        Some(&test_invocation(vec![
+            spannable.clone(),
+            DexValue::Int(0),
+            DexValue::Int(11),
+            object_class.clone(),
+        ])),
+    ) else {
+        panic!("Spanned.getSpans should return an array");
+    };
+    assert_eq!(program.array_len(&spans_array), Some(1));
+    assert_eq!(program.array_get(&spans_array, 0), Some(span));
+
+    let next_transition = DexMethodId {
+        class_descriptor: "Landroid/text/Spanned;".to_owned(),
+        name: "nextSpanTransition".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "IIIL".to_owned(),
+            return_type: "I".to_owned(),
+            parameters: vec![
+                "I".to_owned(),
+                "I".to_owned(),
+                "Ljava/lang/Class;".to_owned(),
+            ],
+        },
+    };
+    assert_eq!(
+        program.invoke_builtin_method(
+            &next_transition,
+            Some(&test_invocation(vec![
+                spannable.clone(),
+                DexValue::Int(0),
+                DexValue::Int(11),
+                object_class.clone(),
+            ]))
+        ),
+        Some(DexExecutionResult::Int(2))
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &next_transition,
+            Some(&test_invocation(vec![
+                spannable,
+                DexValue::Int(2),
+                DexValue::Int(11),
+                object_class,
+            ]))
+        ),
+        Some(DexExecutionResult::Int(7))
+    );
+}
+
+#[test]
+fn builtin_layout_get_line_bottom_negative_one_returns_zero() {
+    // cite: frameworks-base Layout.java#getLineBottom, getLineTop
+    let program = DexProgram::new(Vec::new());
+    let layout = program.allocate_object("Landroid/text/StaticLayout;".to_owned());
+    assert!(program.write_stored_instance_field(
+        &layout,
+        &DexFieldId {
+            class_descriptor: "Landroid/text/Layout;".to_owned(),
+            type_descriptor: "Ljava/lang/CharSequence;".to_owned(),
+            name: "text".to_owned(),
+        },
+        DexValue::String(std::rc::Rc::from("abc")),
+    ));
+    assert!(program.write_stored_instance_field(
+        &layout,
+        &DexFieldId {
+            class_descriptor: "Landroid/text/BoringLayout;".to_owned(),
+            type_descriptor: "I".to_owned(),
+            name: "height".to_owned(),
+        },
+        DexValue::Int(20),
+    ));
+
+    let get_line_bottom = DexMethodId {
+        class_descriptor: "Landroid/text/Layout;".to_owned(),
+        name: "getLineBottom".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "II".to_owned(),
+            return_type: "I".to_owned(),
+            parameters: vec!["I".to_owned()],
+        },
+    };
+    assert_eq!(
+        program.invoke_builtin_method(
+            &get_line_bottom,
+            Some(&test_invocation(vec![layout.clone(), DexValue::Int(-1)]))
+        ),
+        Some(DexExecutionResult::Int(0))
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &get_line_bottom,
+            Some(&test_invocation(vec![layout, DexValue::Int(0)]))
+        ),
+        Some(DexExecutionResult::Int(20))
+    );
+}
+
+#[test]
+fn builtin_path_measure_computes_length_and_slices_segment() {
+    // cite: frameworks-base PathMeasure.java#PathMeasure, getLength, getSegment
+    let program = DexProgram::new(Vec::new());
+    let src_path = program.allocate_object("Landroid/graphics/Path;".to_owned());
+    let move_to = DexMethodId {
+        class_descriptor: "Landroid/graphics/Path;".to_owned(),
+        name: "moveTo".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "VFF".to_owned(),
+            return_type: "V".to_owned(),
+            parameters: vec!["F".to_owned(), "F".to_owned()],
+        },
+    };
+    let line_to = DexMethodId {
+        class_descriptor: "Landroid/graphics/Path;".to_owned(),
+        name: "lineTo".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "VFF".to_owned(),
+            return_type: "V".to_owned(),
+            parameters: vec!["F".to_owned(), "F".to_owned()],
+        },
+    };
+    assert_eq!(
+        program.invoke_builtin_method(
+            &move_to,
+            Some(&test_invocation(vec![
+                src_path.clone(),
+                DexValue::Float(0.0),
+                DexValue::Float(0.0),
+            ]))
+        ),
+        Some(DexExecutionResult::Void)
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &line_to,
+            Some(&test_invocation(vec![
+                src_path.clone(),
+                DexValue::Float(3.0),
+                DexValue::Float(4.0),
+            ]))
+        ),
+        Some(DexExecutionResult::Void)
+    );
+
+    let measure = program.allocate_object("Landroid/graphics/PathMeasure;".to_owned());
+    let init = DexMethodId {
+        class_descriptor: "Landroid/graphics/PathMeasure;".to_owned(),
+        name: "<init>".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "VLZ".to_owned(),
+            return_type: "V".to_owned(),
+            parameters: vec!["Landroid/graphics/Path;".to_owned(), "Z".to_owned()],
+        },
+    };
+    assert_eq!(
+        program.invoke_builtin_method(
+            &init,
+            Some(&test_invocation(vec![
+                measure.clone(),
+                src_path,
+                DexValue::Int(0),
+            ]))
+        ),
+        Some(DexExecutionResult::Void)
+    );
+
+    let get_length = DexMethodId {
+        class_descriptor: "Landroid/graphics/PathMeasure;".to_owned(),
+        name: "getLength".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "F".to_owned(),
+            return_type: "F".to_owned(),
+            parameters: Vec::new(),
+        },
+    };
+    assert_eq!(
+        program.invoke_builtin_method(&get_length, Some(&test_invocation(vec![measure.clone()]))),
+        Some(DexExecutionResult::Value(DexValue::Float(5.0)))
+    );
+
+    let dst_path = program.allocate_object("Landroid/graphics/Path;".to_owned());
+    let get_segment = DexMethodId {
+        class_descriptor: "Landroid/graphics/PathMeasure;".to_owned(),
+        name: "getSegment".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "ZFFLZ".to_owned(),
+            return_type: "Z".to_owned(),
+            parameters: vec![
+                "F".to_owned(),
+                "F".to_owned(),
+                "Landroid/graphics/Path;".to_owned(),
+                "Z".to_owned(),
+            ],
+        },
+    };
+    assert_eq!(
+        program.invoke_builtin_method(
+            &get_segment,
+            Some(&test_invocation(vec![
+                measure,
+                DexValue::Int(0),
+                DexValue::Float(2.5),
+                dst_path,
+                DexValue::Int(1),
+            ]))
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+}
+
+#[test]
+fn builtin_edge_effect_pull_distance_clamps_and_finishes() {
+    // cite: frameworks-base EdgeEffect.java#onPullDistance, getDistance, isFinished, finish
+    let program = DexProgram::new(Vec::new());
+    let effect = program.allocate_object("Landroid/widget/EdgeEffect;".to_owned());
+    let on_pull_distance = DexMethodId {
+        class_descriptor: "Landroid/widget/EdgeEffect;".to_owned(),
+        name: "onPullDistance".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "FFF".to_owned(),
+            return_type: "F".to_owned(),
+            parameters: vec!["F".to_owned(), "F".to_owned()],
+        },
+    };
+    let is_finished = DexMethodId {
+        class_descriptor: "Landroid/widget/EdgeEffect;".to_owned(),
+        name: "isFinished".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "Z".to_owned(),
+            return_type: "Z".to_owned(),
+            parameters: Vec::new(),
+        },
+    };
+    let finish = DexMethodId {
+        class_descriptor: "Landroid/widget/EdgeEffect;".to_owned(),
+        name: "finish".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "V".to_owned(),
+            return_type: "V".to_owned(),
+            parameters: Vec::new(),
+        },
+    };
+
+    assert_eq!(
+        program.invoke_builtin_method(&is_finished, Some(&test_invocation(vec![effect.clone()]))),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &on_pull_distance,
+            Some(&test_invocation(vec![
+                effect.clone(),
+                DexValue::Float(0.25),
+                DexValue::Float(0.5),
+            ]))
+        ),
+        Some(DexExecutionResult::Value(DexValue::Float(0.25)))
+    );
+    assert_eq!(
+        program.invoke_builtin_method(&is_finished, Some(&test_invocation(vec![effect.clone()]))),
+        Some(DexExecutionResult::Int(0))
+    );
+    assert_eq!(
+        program.invoke_builtin_method(&finish, Some(&test_invocation(vec![effect.clone()]))),
+        Some(DexExecutionResult::Void)
+    );
+    assert_eq!(
+        program.invoke_builtin_method(&is_finished, Some(&test_invocation(vec![effect]))),
+        Some(DexExecutionResult::Int(1))
+    );
+}

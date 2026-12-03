@@ -28,6 +28,11 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[FrameworkClassSpec {
         // cite: frameworks-base Log.java#e
         MethodSpec {
             name: "e",
+            proto: "(Ljava/lang/String;Ljava/lang/String;)I",
+            handler: return_zero,
+        },
+        MethodSpec {
+            name: "e",
             proto: "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)I",
             handler: return_zero,
         },

@@ -9,6 +9,8 @@
 200  tap text "Feed"
 0    waittext "Compose Card #1" 5000
 200  tap text "+Add"
+0    waittext "Visible: 41 / 41" 4000
+200  swipe 210:300 210:560 200 10
 0    waittext "Compose Card #41" 4000
 200  tap text "Draw"
 0    waittext "Interactive Sketchpad" 5000

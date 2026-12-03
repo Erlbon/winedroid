@@ -151,11 +151,21 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "()V",
                 handler: noop_void,
             },
-            // cite: androidx AppCompatDelegateImpl.java#setSupportActionBar
+            // cite: androidx AppCompatDelegateImpl.java#setSupportActionBar, getSupportActionBar, invalidateOptionsMenu
             MethodSpec {
                 name: "setSupportActionBar",
                 proto: "(Landroidx/appcompat/widget/Toolbar;)V",
                 handler: set_support_action_bar,
+            },
+            MethodSpec {
+                name: "getSupportActionBar",
+                proto: "()Landroidx/appcompat/app/ActionBar;",
+                handler: get_action_bar_shared,
+            },
+            MethodSpec {
+                name: "invalidateOptionsMenu",
+                proto: "()V",
+                handler: invalidate_options_menu,
             },
             // cite: androidx AppCompatDelegateImpl.java#getMenuInflater
             MethodSpec {
@@ -188,6 +198,14 @@ fn set_support_action_bar(call: &mut FrameworkCall<'_>) -> Result<Option<DexExec
     Ok(Some(DexExecutionResult::Void))
 }
 
+fn invalidate_options_menu(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(activity) = call.vm().active_activity_receiver() else {
+        return Ok(Some(DexExecutionResult::Void));
+    };
+    call.vm().post_main_thread_invalidate_options_menu(activity);
+    Ok(Some(DexExecutionResult::Void))
+}
+
 fn get_menu_inflater(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     Ok(Some(DexExecutionResult::Value(
         call.alloc_object("Landroid/view/MenuInflater;"),
@@ -200,7 +218,7 @@ fn set_content_view(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionR
     };
     Ok(call
         .vm()
-        .record_content_layout(invocation)
+        .record_content_layout_at_depth(invocation, call.depth())?
         .map(|()| DexExecutionResult::Void))
 }
 

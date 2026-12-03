@@ -250,9 +250,17 @@ impl dyn FrameworkVm + '_ {
 
         // cite: libcore FileInputStream.java#FileInputStream
         // cite: libcore IoBridge.java#open
-        match path.open_read() {
-            Ok(file) => match file.metadata() {
-                Ok(metadata) if !metadata.is_dir() => {}
+        let bytes = match path.open_read() {
+            Ok(mut file) => match file.metadata() {
+                Ok(metadata) if !metadata.is_dir() => {
+                    let mut buf = Vec::new();
+                    if let Err(error) = std::io::Read::read_to_end(&mut file, &mut buf) {
+                        let exception =
+                            self.file_not_found_exception_for_path(&guest_path, &error.to_string());
+                        return Some(DexExecutionResult::Throw(exception));
+                    }
+                    buf
+                }
                 Ok(_) => {
                     let exception =
                         self.file_not_found_exception_for_path(&guest_path, "Is a directory");
@@ -269,7 +277,16 @@ impl dyn FrameworkVm + '_ {
                     self.file_not_found_exception_for_path(&guest_path, &error.to_string());
                 return Some(DexExecutionResult::Throw(exception));
             }
-        }
+        };
+
+        self.framework()
+            .io_net
+            .borrow_mut()
+            .input_stream_values
+            .insert(
+                map_identity_key(&invocation.arguments[0]),
+                InputStreamState { bytes, position: 0 },
+            );
 
         self.write_stored_instance_field(
             &invocation.arguments[0],
@@ -277,6 +294,100 @@ impl dyn FrameworkVm + '_ {
             DexValue::String(std::rc::Rc::from(guest_path)),
         )
         .then_some(DexExecutionResult::Void)
+    }
+
+    // cite: libcore FileOutputStream.java#write
+    // cite: libcore OutputStream.java#write
+    pub(crate) fn output_stream_write_slice(
+        &self,
+        receiver: &DexValue,
+        bytes: &[u8],
+    ) -> Option<DexExecutionResult> {
+        let key = map_identity_key(receiver);
+        let socket_stream = self
+            .framework()
+            .io_net
+            .borrow()
+            .socket_output_streams
+            .get(&key)
+            .cloned();
+        if let Some(stream) = socket_stream {
+            let write_result = stream
+                .lock()
+                .map_err(|_| "socket stream lock poisoned".to_owned())
+                .and_then(|mut guard| {
+                    std::io::Write::write_all(&mut *guard, bytes).map_err(|error| error.to_string())
+                });
+            return Some(match write_result {
+                Ok(()) => DexExecutionResult::Void,
+                Err(detail) => {
+                    let exception = self.allocate_object("Ljava/io/IOException;".to_owned());
+                    self.write_stored_instance_field(
+                        &exception,
+                        &DexFieldId {
+                            class_descriptor: "Ljava/lang/Throwable;".to_owned(),
+                            type_descriptor: "Ljava/lang/String;".to_owned(),
+                            name: "detailMessage".to_owned(),
+                        },
+                        DexValue::String(std::rc::Rc::from(detail)),
+                    );
+                    DexExecutionResult::Throw(exception)
+                }
+            });
+        }
+
+        if let Some(DexValue::String(guest_path)) =
+            self.read_stored_instance_field(receiver, &file_output_stream_path_field())
+        {
+            let path = match self
+                .resolved_guest_path_result(&guest_path, ExternalStorageAccess::Write)
+            {
+                Ok(path) => path,
+                Err(detail) => {
+                    let exception = self.file_not_found_exception_for_path(&guest_path, &detail);
+                    return Some(DexExecutionResult::Throw(exception));
+                }
+            };
+            let write_result = path
+                .open_append()
+                .and_then(|mut file| std::io::Write::write_all(&mut file, bytes));
+            return Some(match write_result {
+                Ok(()) => DexExecutionResult::Void,
+                Err(error) => {
+                    let exception = self.allocate_object("Ljava/io/IOException;".to_owned());
+                    self.write_stored_instance_field(
+                        &exception,
+                        &DexFieldId {
+                            class_descriptor: "Ljava/lang/Throwable;".to_owned(),
+                            type_descriptor: "Ljava/lang/String;".to_owned(),
+                            name: "detailMessage".to_owned(),
+                        },
+                        DexValue::String(std::rc::Rc::from(error.to_string())),
+                    );
+                    DexExecutionResult::Throw(exception)
+                }
+            });
+        }
+
+        Some(DexExecutionResult::Void)
+    }
+
+    // cite: libcore OutputStream.java#flush
+    pub(crate) fn output_stream_flush(&self, receiver: &DexValue) -> Option<DexExecutionResult> {
+        let key = map_identity_key(receiver);
+        let socket_stream = self
+            .framework()
+            .io_net
+            .borrow()
+            .socket_output_streams
+            .get(&key)
+            .cloned();
+        if let Some(stream) = socket_stream {
+            if let Ok(mut guard) = stream.lock() {
+                let _ = std::io::Write::flush(&mut *guard);
+            }
+        }
+        Some(DexExecutionResult::Void)
     }
 
     pub(crate) fn file_output_stream_channel(
@@ -581,6 +692,61 @@ impl dyn FrameworkVm + '_ {
         };
 
         Some(DexValue::String(std::rc::Rc::from(line)))
+    }
+
+    // cite: libcore Reader.java#read
+    // cite: libcore InputStreamReader.java#read
+    pub(crate) fn reader_read_char_buffer(
+        &self,
+        reader: &DexValue,
+        array_arg: &DexValue,
+        offset: i32,
+        length: i32,
+    ) -> Option<i32> {
+        let offset = usize::try_from(offset).ok()?;
+        let length = usize::try_from(length).ok()?;
+        let array_len = self.array_len(array_arg)?;
+        if offset > array_len || length > array_len - offset {
+            return None;
+        }
+        let key = self.resolve_input_stream_key(reader)?;
+        let (units, eof) = {
+            let mut runtime = self.framework().io_net.borrow_mut();
+            let stream = runtime.input_stream_values.get_mut(&key)?;
+            if stream.position >= stream.bytes.len() {
+                (Vec::new(), true)
+            } else if length == 0 {
+                (Vec::new(), false)
+            } else {
+                let remaining = &stream.bytes[stream.position..];
+                let decoded = String::from_utf8_lossy(remaining);
+                let mut units = Vec::new();
+                let mut bytes_consumed = 0usize;
+                for ch in decoded.chars() {
+                    let mut buf = [0u16; 2];
+                    let encoded = ch.encode_utf16(&mut buf);
+                    if units.len() + encoded.len() > length {
+                        break;
+                    }
+                    units.extend_from_slice(encoded);
+                    bytes_consumed += ch.len_utf8();
+                }
+                if bytes_consumed == 0 && !remaining.is_empty() {
+                    bytes_consumed = remaining.len();
+                }
+                stream.position = (stream.position + bytes_consumed).min(stream.bytes.len());
+                (units, false)
+            }
+        };
+        if eof {
+            return Some(-1);
+        }
+        for (idx, unit) in units.iter().enumerate() {
+            if !self.array_set(array_arg, offset + idx, DexValue::Int(i32::from(*unit))) {
+                return None;
+            }
+        }
+        i32::try_from(units.len()).ok()
     }
 
     fn file_not_found_exception_for_path(&self, path: &str, detail: &str) -> DexValue {

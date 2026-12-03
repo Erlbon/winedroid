@@ -330,9 +330,9 @@ fn project_activity_surface_inner(
     drop(activity_view_snapshot);
     let message = active_activity_message(package_name, &activity_start, &layout_summary);
     let runtime_canvas_frames = if consume_canvas_frames {
-        take_activity_runtime_canvas_frames(&mut activity_start.view_snapshot)
+        take_activity_runtime_canvas_frames(&mut activity_start.view_snapshot, &text_elements)
     } else {
-        activity_runtime_canvas_frames(&activity_start.view_snapshot)
+        activity_runtime_canvas_frames(&activity_start.view_snapshot, &text_elements)
     };
     let surface = host_window::ActivitySurfaceState {
         message,
@@ -483,6 +483,7 @@ pub(super) fn activity_dialog_overlays(
             declared_on_click_handlers: activity_snapshot.declared_on_click_handlers.clone(),
             adapter_rows: Vec::new(),
             dynamic_children: Vec::new(),
+            container_layouts: Vec::new(),
             activity_overlays: Vec::new(),
             dialog_overlays: Vec::new(),
             action_bar_title: None,
@@ -950,33 +951,55 @@ pub(super) fn append_runtime_view_root_elements(
     });
 }
 
+fn align_runtime_canvas_frame_to_layout(
+    frame: &dex_run::DexRuntimeCanvasFrame,
+    elements: &[host_window::ActivityTextElement],
+) -> (i32, i32, u32, u32) {
+    if let Some(id_str) = frame.root_view_key.rsplit("/id/").next() {
+        if let Ok(view_id) = id_str.parse::<i32>() {
+            if let Some(el) = elements.iter().find(|e| e.view_id == Some(view_id)) {
+                return (el.x as i32, el.y as i32, el.width, el.height);
+            }
+        }
+    }
+    (frame.x, frame.y, frame.width, frame.height)
+}
+
 pub(super) fn activity_runtime_canvas_frames(
     snapshot: &dex_run::DexViewSnapshot,
+    elements: &[host_window::ActivityTextElement],
 ) -> Vec<host_window::ActivityRuntimeCanvasFrame> {
     snapshot
         .runtime_canvas_frames
         .iter()
-        .map(|frame| host_window::ActivityRuntimeCanvasFrame {
-            x: frame.x,
-            y: frame.y,
-            width: frame.width,
-            height: frame.height,
-            ops: frame.ops.clone(),
+        .map(|frame| {
+            let (x, y, width, height) = align_runtime_canvas_frame_to_layout(frame, elements);
+            host_window::ActivityRuntimeCanvasFrame {
+                x,
+                y,
+                width,
+                height,
+                ops: frame.ops.clone(),
+            }
         })
         .collect()
 }
 
 fn take_activity_runtime_canvas_frames(
     snapshot: &mut dex_run::DexViewSnapshot,
+    elements: &[host_window::ActivityTextElement],
 ) -> Vec<host_window::ActivityRuntimeCanvasFrame> {
     std::mem::take(&mut snapshot.runtime_canvas_frames)
         .into_iter()
-        .map(|frame| host_window::ActivityRuntimeCanvasFrame {
-            x: frame.x,
-            y: frame.y,
-            width: frame.width,
-            height: frame.height,
-            ops: frame.ops,
+        .map(|frame| {
+            let (x, y, width, height) = align_runtime_canvas_frame_to_layout(&frame, elements);
+            host_window::ActivityRuntimeCanvasFrame {
+                x,
+                y,
+                width,
+                height,
+                ops: frame.ops,
+            }
         })
         .collect()
 }
@@ -1115,7 +1138,7 @@ pub(super) fn build_activity_action_bar(
     snapshot: &dex_run::DexViewSnapshot,
 ) -> Result<Option<host_window::ActivityActionBar>> {
     let is_decor = layout_render::activity_has_decor_action_bar(apk, snapshot);
-    if !is_decor && snapshot.options_menu.is_empty() {
+    if !is_decor && !snapshot.action_bar_present && snapshot.options_menu.is_empty() {
         return Ok(None);
     }
 

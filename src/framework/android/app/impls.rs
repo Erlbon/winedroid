@@ -54,6 +54,8 @@ impl dyn FrameworkVm + '_ {
             self.framework().app.borrow().content_layouts[content_layout_start..].to_vec();
         let inflated_layouts = self.attached_inflated_layout_ids();
         let dynamic_children = self.dynamic_container_children_snapshot();
+        let container_layouts =
+            self.container_layouts_snapshot(&content_layouts, &inflated_layouts);
         let view_field_snapshot =
             view_field_snapshot(self, focused_view_key.as_deref(), &content_layouts);
         let display_size = self.display_size();
@@ -81,6 +83,7 @@ impl dyn FrameworkVm + '_ {
             ),
             adapter_rows: adapter_rows_snapshot(&view_state.adapter_rows),
             dynamic_children,
+            container_layouts,
             activity_overlays: activity_overlays_snapshot(&app_state),
             dialog_overlays: dialog_overlays_snapshot(&app_state),
             action_bar_title: app_state.action_bar_title.clone(),
@@ -1522,10 +1525,6 @@ impl dyn FrameworkVm + '_ {
         self.write_dialog_nullable_object_field(invocation, &dialog_on_dismiss_listener_field())
     }
 
-    pub(crate) fn dialog_show(&self, invocation: &DexInvocation) -> Option<()> {
-        self.dialog_show_with_overlay(invocation, true)
-    }
-
     // cite: frameworks-base Dialog.java#show
     pub(crate) fn dialog_show_with_overlay(
         &self,
@@ -1675,12 +1674,47 @@ impl dyn FrameworkVm + '_ {
             DexValue::Int(0),
         );
 
-        if let RuntimeDialogButtonAction::CommitEditTextPreference { preference_key } = action {
-            self.set_edit_text_preference_value(
-                &preference_key,
-                input_value.as_deref().unwrap_or_default(),
-                0,
-            )?;
+        match action {
+            RuntimeDialogButtonAction::CommitEditTextPreference { preference_key } => {
+                self.set_edit_text_preference_value(
+                    &preference_key,
+                    input_value.as_deref().unwrap_or_default(),
+                    0,
+                )?;
+            }
+            // cite: androidx AlertController.java#ButtonHandler
+            // cite: frameworks-base DialogInterface.java#OnClickListener
+            RuntimeDialogButtonAction::DialogInterfaceClick {
+                dialog,
+                listener,
+                which,
+            } => {
+                if let Some(class_descriptor) = value_class_descriptor(&listener) {
+                    let method = DexMethodId {
+                        class_descriptor: class_descriptor.to_owned(),
+                        name: "onClick".to_owned(),
+                        proto: crate::dex::DexProto {
+                            shorty: "VLI".to_owned(),
+                            return_type: "V".to_owned(),
+                            parameters: vec![
+                                "Landroid/content/DialogInterface;".to_owned(),
+                                "I".to_owned(),
+                            ],
+                        },
+                    };
+                    if let Some(resolved) =
+                        self.resolve_exact_method_in_class_hierarchy(class_descriptor, &method)?
+                    {
+                        let _ = self.execute_method(
+                            None,
+                            &resolved,
+                            Some(&[listener, dialog, DexValue::Int(which)]),
+                            0,
+                        )?;
+                    }
+                }
+            }
+            RuntimeDialogButtonAction::Dismiss => {}
         }
 
         Ok(1)
@@ -1715,6 +1749,7 @@ impl dyn FrameworkVm + '_ {
         };
 
         match action {
+            RuntimeDialogItemAction::None => return Ok(0),
             RuntimeDialogItemAction::ListPreferenceValue {
                 preference_key,
                 value,
@@ -1893,6 +1928,7 @@ impl dyn FrameworkVm + '_ {
             .collect()
     }
 
+    // cite: frameworks-base ViewGroup.java#findViewTraversal
     fn content_reachable_view_keys(&self) -> HashSet<String> {
         let runtime = self.framework().view.borrow();
         let mut visited = HashSet::new();
@@ -1903,6 +1939,11 @@ impl dyn FrameworkVm + '_ {
             }
             if let Some(children) = runtime.view_group_children.get(&key) {
                 for child in children {
+                    stack.push(map_identity_key(child));
+                }
+            }
+            for ((parent_key, _), child) in &runtime.inflated_view_children {
+                if parent_key == &key {
                     stack.push(map_identity_key(child));
                 }
             }
@@ -2303,6 +2344,11 @@ fn runtime_dialog_overlay_from_graph(
     dialog: &DexValue,
 ) -> RuntimeDialogOverlay {
     let dialog_key = map_identity_key(dialog);
+    // cite: androidx AlertDialog.java#mAlert
+    // cite: androidx AlertController.java#mTitle, mMessage, mButtonPositiveText, mButtonNegativeText, mButtonNeutralText, mButtonPositiveMessage, mButtonNegativeMessage, mButtonNeutralMessage
+    if let Some(alert_overlay) = alert_controller_dialog_overlay(runtime, dialog, &dialog_key) {
+        return alert_overlay;
+    }
     let object_keys = dialog_reachable_object_keys(runtime, &dialog_key);
     let state_keys = dialog_state_object_keys(runtime, &object_keys);
     let text_values = dialog_text_values(runtime, &state_keys);
@@ -2318,6 +2364,114 @@ fn runtime_dialog_overlay_from_graph(
         buttons,
         input_value: None,
     }
+}
+
+// cite: androidx AlertDialog.java#mAlert
+// cite: androidx AlertController.java#mTitle, mMessage, mButtonPositiveText, mButtonNegativeText, mButtonNeutralText, mButtonPositiveMessage, mButtonNegativeMessage, mButtonNeutralMessage
+fn alert_controller_dialog_overlay(
+    runtime: &dyn FrameworkVm,
+    dialog: &DexValue,
+    dialog_key: &str,
+) -> Option<RuntimeDialogOverlay> {
+    let dialog_fields = runtime.raw_fields_of_owner(dialog_key)?;
+    let alert_controller = dialog_fields.iter().find_map(|(field, value)| {
+        if field.ends_with(".mAlert:Landroidx/appcompat/app/AlertController;")
+            || field.ends_with(".mAlert:Lcom/android/internal/app/AlertController;")
+        {
+            dialog_reachable_object_key(value)
+        } else {
+            None
+        }
+    })?;
+    let controller_fields = runtime.raw_fields_of_owner(&alert_controller)?;
+    let find_text = |suffix: &str| -> Option<String> {
+        controller_fields.iter().find_map(|(field, value)| {
+            if field.ends_with(suffix) {
+                runtime_char_sequence_text(runtime, value)
+                    .map(|text| text.trim().to_owned())
+                    .filter(|text| !text.is_empty())
+            } else {
+                None
+            }
+        })
+    };
+    let find_button_listener = |suffix: &str| -> Option<DexValue> {
+        let msg = controller_fields.iter().find_map(|(field, value)| {
+            if field.ends_with(suffix) && dex_value_is_object_like(value) {
+                Some(value.clone())
+            } else {
+                None
+            }
+        })?;
+        let msg_key = map_identity_key(&msg);
+        let msg_fields = runtime.raw_fields_of_owner(&msg_key)?;
+        msg_fields.iter().find_map(|(field, value)| {
+            if field.ends_with(".obj:Ljava/lang/Object;") && dex_value_is_object_like(value) {
+                Some(value.clone())
+            } else {
+                None
+            }
+        })
+    };
+
+    let title = find_text(".mTitle:Ljava/lang/CharSequence;");
+    let message = find_text(".mMessage:Ljava/lang/CharSequence;");
+    let mut items = Vec::new();
+    if let Some(message) = message {
+        items.push(RuntimeDialogItem {
+            text: message,
+            selected: false,
+            enabled: false,
+            action: RuntimeDialogItemAction::None,
+        });
+    }
+    let mut buttons = Vec::new();
+    for (text_suffix, msg_suffix, which) in [
+        (
+            ".mButtonNeutralText:Ljava/lang/CharSequence;",
+            ".mButtonNeutralMessage:Landroid/os/Message;",
+            -3,
+        ),
+        (
+            ".mButtonNegativeText:Ljava/lang/CharSequence;",
+            ".mButtonNegativeMessage:Landroid/os/Message;",
+            -2,
+        ),
+        (
+            ".mButtonPositiveText:Ljava/lang/CharSequence;",
+            ".mButtonPositiveMessage:Landroid/os/Message;",
+            -1,
+        ),
+    ] {
+        if let Some(text) = find_text(text_suffix) {
+            let action = match find_button_listener(msg_suffix) {
+                Some(listener) => RuntimeDialogButtonAction::DialogInterfaceClick {
+                    dialog: dialog.clone(),
+                    listener,
+                    which,
+                },
+                None => RuntimeDialogButtonAction::Dismiss,
+            };
+            buttons.push(RuntimeDialogButton {
+                text,
+                enabled: true,
+                action,
+            });
+        }
+    }
+
+    if title.is_none() && items.is_empty() && buttons.is_empty() {
+        return None;
+    }
+
+    Some(RuntimeDialogOverlay {
+        dialog_key: dialog_key.to_owned(),
+        title,
+        content_layouts: Vec::new(),
+        items,
+        buttons,
+        input_value: None,
+    })
 }
 
 fn dialog_reachable_object_keys(runtime: &dyn FrameworkVm, start_key: &str) -> BTreeSet<String> {
@@ -3041,7 +3195,7 @@ impl RuntimeCanvasRawOpSummary {
             CanvasDrawOp::Rect { .. } => self.rect += 1,
             CanvasDrawOp::Circle { .. } => self.circle += 1,
             CanvasDrawOp::RoundRect { .. } => self.round_rect += 1,
-            CanvasDrawOp::TextLayout { .. } => self.text_layout += 1,
+            CanvasDrawOp::Text { .. } | CanvasDrawOp::TextLayout { .. } => self.text_layout += 1,
             CanvasDrawOp::Path { .. } => self.path += 1,
             CanvasDrawOp::Bitmap { .. } => self.bitmap += 1,
             CanvasDrawOp::RenderNode { .. } => self.render_node += 1,
@@ -3162,6 +3316,17 @@ fn runtime_canvas_op_snapshot(
             blend_mode: runtime_paint_blend_mode(runtime, paint),
             paint_style: runtime_paint_style(runtime, paint),
         }),
+        CanvasDrawOp::Text { text, x, y, paint } => {
+            let text_size = runtime_paint_text_size(runtime, paint);
+
+            Some(DexRuntimeCanvasOp::Text {
+                text: text.clone(),
+                x: *x,
+                y: *y,
+                color: runtime_paint_color(runtime, paint),
+                text_size,
+            })
+        }
         CanvasDrawOp::TextLayout { text, paint, .. } => {
             let text_size = runtime_paint_text_size(runtime, paint);
 

@@ -124,6 +124,12 @@ pub(crate) enum CanvasDrawOp {
         ry: f32,
         paint: DexValue,
     },
+    Text {
+        text: String,
+        x: f32,
+        y: f32,
+        paint: DexValue,
+    },
     TextLayout {
         text: String,
         paint: DexValue,

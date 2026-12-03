@@ -55,6 +55,12 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(Landroid/text/method/MovementMethod;)V",
                 handler: noop_void,
             },
+            // cite: frameworks-base TextView.java#getTransformationMethod
+            MethodSpec {
+                name: "getTransformationMethod",
+                proto: "()Landroid/text/method/TransformationMethod;",
+                handler: return_null,
+            },
             // cite: frameworks-base TextView.java#getText
             MethodSpec {
                 name: "getText",
@@ -186,6 +192,10 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
 
 fn noop_void(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     Ok(Some(DexExecutionResult::Void))
+}
+
+fn return_null(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Value(DexValue::Null)))
 }
 
 fn set_text_char_sequence(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

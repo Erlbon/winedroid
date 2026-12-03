@@ -138,6 +138,7 @@ pub(crate) mod tests {
             declared_on_click_handlers: Vec::new(),
             adapter_rows: Vec::new(),
             dynamic_children: Vec::new(),
+            container_layouts: Vec::new(),
             activity_overlays: Vec::new(),
             dialog_overlays: Vec::new(),
             action_bar_title: None,

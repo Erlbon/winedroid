@@ -43,6 +43,128 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         ],
     },
     FrameworkClassSpec {
+        descriptor: "Landroid/media/AudioFormat;",
+        superclass: Some("Ljava/lang/Object;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[],
+    },
+    FrameworkClassSpec {
+        descriptor: "Landroid/media/AudioFormat$Builder;",
+        superclass: Some("Ljava/lang/Object;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC | ACC_STATIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[
+            MethodSpec {
+                name: "<init>",
+                proto: "()V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "setEncoding",
+                proto: "(I)Landroid/media/AudioFormat$Builder;",
+                handler: return_self,
+            },
+            MethodSpec {
+                name: "setSampleRate",
+                proto: "(I)Landroid/media/AudioFormat$Builder;",
+                handler: return_self,
+            },
+            MethodSpec {
+                name: "setChannelMask",
+                proto: "(I)Landroid/media/AudioFormat$Builder;",
+                handler: return_self,
+            },
+            MethodSpec {
+                name: "build",
+                proto: "()Landroid/media/AudioFormat;",
+                handler: build_audio_format,
+            },
+        ],
+    },
+    FrameworkClassSpec {
+        descriptor: "Landroid/media/AudioTrack$Builder;",
+        superclass: Some("Ljava/lang/Object;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC | ACC_STATIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[
+            MethodSpec {
+                name: "<init>",
+                proto: "()V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "setAudioAttributes",
+                proto: "(Landroid/media/AudioAttributes;)Landroid/media/AudioTrack$Builder;",
+                handler: return_self,
+            },
+            MethodSpec {
+                name: "setAudioFormat",
+                proto: "(Landroid/media/AudioFormat;)Landroid/media/AudioTrack$Builder;",
+                handler: return_self,
+            },
+            MethodSpec {
+                name: "setBufferSizeInBytes",
+                proto: "(I)Landroid/media/AudioTrack$Builder;",
+                handler: return_self,
+            },
+            MethodSpec {
+                name: "setTransferMode",
+                proto: "(I)Landroid/media/AudioTrack$Builder;",
+                handler: return_self,
+            },
+            MethodSpec {
+                name: "build",
+                proto: "()Landroid/media/AudioTrack;",
+                handler: build_audio_track,
+            },
+        ],
+    },
+    FrameworkClassSpec {
+        descriptor: "Landroid/media/AudioTrack;",
+        superclass: Some("Ljava/lang/Object;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[
+            MethodSpec {
+                name: "write",
+                proto: "([SII)I",
+                handler: audio_track_write,
+            },
+            MethodSpec {
+                name: "play",
+                proto: "()V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "stop",
+                proto: "()V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "release",
+                proto: "()V",
+                handler: noop_void,
+            },
+        ],
+    },
+    FrameworkClassSpec {
         descriptor: "Landroid/media/SoundPool$Builder;",
         superclass: Some("Ljava/lang/Object;"),
         interfaces: &[],
@@ -154,6 +276,25 @@ fn build_audio_attributes(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExe
     Ok(Some(DexExecutionResult::Value(DexValue::Reference(
         Rc::from("Landroid/media/AudioAttributes;:default"),
     ))))
+}
+
+fn build_audio_format(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Value(DexValue::Reference(
+        Rc::from("Landroid/media/AudioFormat;:default"),
+    ))))
+}
+
+fn build_audio_track(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Value(DexValue::Reference(
+        Rc::from("Landroid/media/AudioTrack;:default"),
+    ))))
+}
+
+fn audio_track_write(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([_, _, _, DexValue::Int(size_in_shorts)]) = call.args() else {
+        return Ok(None);
+    };
+    Ok(Some(DexExecutionResult::Int((*size_in_shorts).max(0))))
 }
 
 fn build_sound_pool(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

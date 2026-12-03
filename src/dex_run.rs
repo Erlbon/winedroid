@@ -1126,25 +1126,61 @@ impl DexProgram {
 
         let (field, signature) = self.field_id_and_signature(dex_file_index, field_index)?;
         self.ensure_instance_class_layout(&field.class_descriptor)?;
-        let Some((_layout, slot)) = self
-            .runtime
-            .heap
-            .borrow()
-            .instance_fields
-            .class_field_slot(&field.class_descriptor, &signature)
-        else {
-            return Ok(None);
+        // cite: art class.cc#FindInstanceField
+        let (declaring_class, resolved_signature, slot) = {
+            let heap = self.runtime.heap.borrow();
+            if let Some((_layout, slot)) = heap
+                .instance_fields
+                .class_field_slot(&field.class_descriptor, &signature)
+            {
+                (field.class_descriptor.clone(), signature, slot)
+            } else {
+                let mut found = None;
+                let mut current = self.superclass_descriptor(&field.class_descriptor);
+                let mut visited = Vec::new();
+                while let Some(ancestor) = current {
+                    if visited.contains(&ancestor) {
+                        break;
+                    }
+                    visited.push(ancestor.clone());
+                    let candidate_sig =
+                        format!("{ancestor}.{}:{}", field.name, field.type_descriptor);
+                    if let Some((_layout, slot)) = heap
+                        .instance_fields
+                        .class_field_slot(&field.class_descriptor, &candidate_sig)
+                    {
+                        found = Some((ancestor, Rc::from(candidate_sig), slot));
+                        break;
+                    }
+                    current = self.superclass_descriptor(&ancestor);
+                }
+                let Some(found) = found else {
+                    return Ok(None);
+                };
+                found
+            }
         };
-        let access_flags = self.instance_field_access_flags(&field).unwrap_or(0);
+        let declaring_field = if declaring_class == field.class_descriptor {
+            field.clone()
+        } else {
+            Rc::new(DexFieldId {
+                class_descriptor: declaring_class.clone(),
+                name: field.name.clone(),
+                type_descriptor: field.type_descriptor.clone(),
+            })
+        };
+        let access_flags = self
+            .instance_field_access_flags(&declaring_field)
+            .unwrap_or(0);
         let resolved = Rc::new(ResolvedInstanceField {
-            declaring_class: field.class_descriptor.clone(),
+            declaring_class,
             type_descriptor: field.type_descriptor.clone(),
             access_flags,
             is_volatile: access_flags & DEX_ACC_VOLATILE != 0,
             slot,
             default_value: default_field_value(&field),
-            field,
-            signature,
+            field: declaring_field,
+            signature: resolved_signature,
         });
         self.store_resolved_instance_field(dex_file_index, field_index, &resolved);
         Ok(Some(resolved))
@@ -3215,6 +3251,27 @@ impl DexProgram {
     }
 
     // cite: libcore Thread.java#start, run
+    pub(super) fn pump_pending_started_threads(&self, depth: usize) -> Result<bool> {
+        let mut threads = Vec::new();
+        {
+            let mut vm = self.runtime.vm.borrow_mut();
+            let mut remaining = Vec::with_capacity(vm.main_thread_tasks.len());
+            for task in vm.main_thread_tasks.drain(..) {
+                match task {
+                    MainThreadTask::StartThread { thread } => threads.push(thread),
+                    other => remaining.push(other),
+                }
+            }
+            vm.main_thread_tasks = remaining;
+        }
+        let ran = !threads.is_empty();
+        for thread in threads {
+            self.run_started_thread(&thread, depth + 1)?;
+        }
+        Ok(ran)
+    }
+
+    // cite: libcore Thread.java#start, run
     fn run_started_thread(&self, thread: &DexValue, depth: usize) -> Result<()> {
         self.with_current_guest_thread(thread.clone(), || {
             self.run_started_thread_as_current(thread, depth)
@@ -4298,7 +4355,11 @@ impl DexRunInvocationHandler<'_> {
             return Ok(Some(invocation_result_from_execution(result)));
         }
 
-        if invocation.kind != DexInvokeKind::Interface {
+        // cite: art class.cc#FindClassMethod
+        if !matches!(
+            invocation.kind,
+            DexInvokeKind::Interface | DexInvokeKind::Virtual
+        ) {
             return Ok(None);
         }
 
@@ -4433,17 +4494,37 @@ fn invoke_uncached_code_from_frame(
     }
 
     match invocation.kind() {
-        DexInvokeKind::Static | DexInvokeKind::Direct => {
+        DexInvokeKind::Static => {
+            // cite: art class.cc#FindClassMethod
+            let Some(resolved) = handler
+                .program
+                .resolve_exact_method_in_class_hierarchy(&method.class_descriptor, &method)?
+            else {
+                return Ok(None);
+            };
+            invoke_resolved_code_from_frame(handler, invocation, method_key, None, resolved)
+        }
+        DexInvokeKind::Direct => {
             let Some(resolved) = handler.program.resolve_exact_method(&method)? else {
                 return Ok(None);
             };
             invoke_resolved_code_from_frame(handler, invocation, method_key, None, resolved)
         }
         DexInvokeKind::Super => {
-            let Some(resolved) = handler
+            // cite: art interpreter_common.h#FindMethodToCall
+            let resolved = match handler
                 .program
                 .resolve_exact_method_in_class_hierarchy(&method.class_descriptor, &method)?
-            else {
+            {
+                Some(resolved) => Some(resolved),
+                None => handler
+                    .program
+                    .resolve_interface_method_in_class_hierarchy(
+                        &method.class_descriptor,
+                        &method,
+                    )?,
+            };
+            let Some(resolved) = resolved else {
                 return Ok(None);
             };
             invoke_resolved_code_from_frame(handler, invocation, method_key, None, resolved)

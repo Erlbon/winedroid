@@ -14,6 +14,7 @@ pub(crate) struct AppState {
     pub(crate) intent_extras: HashMap<(String, String), DexValue>,
     pub(crate) intent_filter_actions: HashMap<String, Vec<String>>,
     pub(crate) pending_fragment: Option<DexValue>,
+    pub(crate) pending_fragment_container_id: Option<i32>,
     pub(crate) content_layouts: Vec<i32>,
     pub(crate) inflated_layouts: Vec<i32>,
     pub(crate) dialog_content_layouts: Vec<i32>,
@@ -43,6 +44,7 @@ impl AppState {
             intent_extras: HashMap::new(),
             intent_filter_actions: HashMap::new(),
             pending_fragment: None,
+            pending_fragment_container_id: None,
             content_layouts: Vec::new(),
             inflated_layouts: Vec::new(),
             dialog_content_layouts: Vec::new(),
@@ -109,7 +111,7 @@ pub(crate) struct RuntimeMenuOverlayItem {
     pub(crate) on_click: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct RuntimeDialogOverlay {
     pub(crate) dialog_key: String,
     pub(crate) title: Option<String>,
@@ -129,23 +131,31 @@ pub(crate) struct RuntimeDialogItem {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum RuntimeDialogItemAction {
+    None,
     ListPreferenceValue {
         preference_key: String,
         value: String,
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct RuntimeDialogButton {
     pub(crate) text: String,
     pub(crate) enabled: bool,
     pub(crate) action: RuntimeDialogButtonAction,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum RuntimeDialogButtonAction {
     Dismiss,
-    CommitEditTextPreference { preference_key: String },
+    CommitEditTextPreference {
+        preference_key: String,
+    },
+    DialogInterfaceClick {
+        dialog: DexValue,
+        listener: DexValue,
+        which: i32,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]

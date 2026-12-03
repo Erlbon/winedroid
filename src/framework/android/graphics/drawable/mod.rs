@@ -185,7 +185,7 @@ fn ripple_drawable_radius_field() -> DexFieldId {
 }
 
 fn is_nullable_object_like(call: &FrameworkCall<'_>, value: &DexValue) -> bool {
-    matches!(value, DexValue::Null) || call.value_is_object_like(value)
+    matches!(value, DexValue::Null | DexValue::Int(0)) || call.value_is_object_like(value)
 }
 
 fn drawable_set_bounds(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

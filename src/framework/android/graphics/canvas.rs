@@ -73,11 +73,31 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(FFFFLandroid/graphics/Paint;)I",
                 handler: save_layer,
             },
-            // cite: frameworks-base Canvas.java#restore
+            // cite: frameworks-base Canvas.java#restore, getSaveCount, restoreToCount, getWidth, getHeight
             MethodSpec {
                 name: "restore",
                 proto: "()V",
                 handler: restore,
+            },
+            MethodSpec {
+                name: "getSaveCount",
+                proto: "()I",
+                handler: get_save_count,
+            },
+            MethodSpec {
+                name: "restoreToCount",
+                proto: "(I)V",
+                handler: restore_to_count,
+            },
+            MethodSpec {
+                name: "getWidth",
+                proto: "()I",
+                handler: get_width,
+            },
+            MethodSpec {
+                name: "getHeight",
+                proto: "()I",
+                handler: get_height,
             },
             // cite: frameworks-base Canvas.java#enableZ
             MethodSpec {
@@ -102,6 +122,12 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 name: "clipRect",
                 proto: "(FFFFLandroid/graphics/Region$Op;)Z",
                 handler: clip_rect_region_op,
+            },
+            // cite: frameworks-base Canvas.java#clipPath
+            MethodSpec {
+                name: "clipPath",
+                proto: "(Landroid/graphics/Path;)Z",
+                handler: clip_path,
             },
             // cite: frameworks-base Canvas.java#clipPath
             MethodSpec {
@@ -144,6 +170,18 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 name: "drawRoundRect",
                 proto: "(FFFFFFLandroid/graphics/Paint;)V",
                 handler: draw_round_rect,
+            },
+            // cite: frameworks-base Canvas.java#drawRoundRect
+            MethodSpec {
+                name: "drawRoundRect",
+                proto: "(Landroid/graphics/RectF;FFLandroid/graphics/Paint;)V",
+                handler: draw_round_rect_rectf,
+            },
+            // cite: frameworks-base Canvas.java#drawText
+            MethodSpec {
+                name: "drawText",
+                proto: "(Ljava/lang/String;FFLandroid/graphics/Paint;)V",
+                handler: draw_text,
             },
             // cite: frameworks-base Canvas.java#drawPath
             MethodSpec {
@@ -269,6 +307,46 @@ fn restore(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
         .map(|()| DexExecutionResult::Void))
 }
 
+fn get_save_count(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .vm()
+        .canvas_get_save_count(invocation)
+        .map(DexExecutionResult::Int))
+}
+
+fn restore_to_count(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .vm()
+        .canvas_restore_to_count(invocation)
+        .map(|()| DexExecutionResult::Void))
+}
+
+fn get_width(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .vm()
+        .canvas_get_width(invocation)
+        .map(DexExecutionResult::Int))
+}
+
+fn get_height(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .vm()
+        .canvas_get_height(invocation)
+        .map(DexExecutionResult::Int))
+}
+
 fn enable_z(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(invocation) = call.invocation() else {
         return Ok(None);
@@ -306,6 +384,16 @@ fn clip_rect_region_op(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecuti
     Ok(call
         .vm()
         .canvas_clip_rect_region_op(invocation)
+        .map(DexExecutionResult::Int))
+}
+
+fn clip_path(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .vm()
+        .canvas_clip_path(invocation)
         .map(DexExecutionResult::Int))
 }
 
@@ -376,6 +464,26 @@ fn draw_round_rect(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRe
     Ok(call
         .vm()
         .canvas_draw_round_rect(invocation)
+        .map(|()| DexExecutionResult::Void))
+}
+
+fn draw_round_rect_rectf(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .vm()
+        .canvas_draw_round_rect_rectf(invocation)
+        .map(|()| DexExecutionResult::Void))
+}
+
+fn draw_text(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .vm()
+        .canvas_draw_text(invocation)
         .map(|()| DexExecutionResult::Void))
 }
 

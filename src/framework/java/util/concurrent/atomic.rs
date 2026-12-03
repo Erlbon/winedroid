@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use crate::dex::DexFieldId;
 use crate::dex_interpreter::{DexExecutionResult, DexValue};
 use crate::error::Result;
 use crate::framework::{
@@ -149,11 +150,83 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         superclass: Some("Ljava/lang/Number;"),
         interfaces: &["Ljava/io/Serializable;"],
         modifiers: ACC_PUBLIC,
-        new_instance: None,
+        new_instance: Some(FrameworkNewInstanceKind::PublicZeroArgumentConstructor),
         enum_constants: &[],
         static_fields: &[],
         instance_fields: &[],
-        methods: &[],
+        methods: &[
+            // cite: libcore AtomicLong.java#AtomicLong, get, set, lazySet, getAndSet, compareAndSet, weakCompareAndSet, getAndIncrement, getAndDecrement, getAndAdd, incrementAndGet, decrementAndGet, addAndGet
+            MethodSpec {
+                name: "<init>",
+                proto: "()V",
+                handler: al_init_zero,
+            },
+            MethodSpec {
+                name: "<init>",
+                proto: "(J)V",
+                handler: al_init_val,
+            },
+            MethodSpec {
+                name: "get",
+                proto: "()J",
+                handler: al_get,
+            },
+            MethodSpec {
+                name: "set",
+                proto: "(J)V",
+                handler: al_set,
+            },
+            MethodSpec {
+                name: "lazySet",
+                proto: "(J)V",
+                handler: al_set,
+            },
+            MethodSpec {
+                name: "getAndSet",
+                proto: "(J)J",
+                handler: al_get_and_set,
+            },
+            MethodSpec {
+                name: "compareAndSet",
+                proto: "(JJ)Z",
+                handler: al_cas,
+            },
+            MethodSpec {
+                name: "weakCompareAndSet",
+                proto: "(JJ)Z",
+                handler: al_cas,
+            },
+            MethodSpec {
+                name: "getAndIncrement",
+                proto: "()J",
+                handler: al_get_and_inc,
+            },
+            MethodSpec {
+                name: "getAndDecrement",
+                proto: "()J",
+                handler: al_get_and_dec,
+            },
+            MethodSpec {
+                name: "getAndAdd",
+                proto: "(J)J",
+                handler: al_get_and_add,
+            },
+            MethodSpec {
+                name: "incrementAndGet",
+                proto: "()J",
+                handler: al_inc_and_get,
+            },
+            MethodSpec {
+                name: "decrementAndGet",
+                proto: "()J",
+                handler: al_dec_and_get,
+            },
+            MethodSpec {
+                name: "addAndGet",
+                proto: "(J)J",
+                handler: al_add_and_get,
+            },
+        ],
     },
     FrameworkClassSpec {
         descriptor: "Ljava/util/concurrent/atomic/AtomicIntegerArray;",
@@ -522,6 +595,207 @@ fn ab_cas(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
         .vm()
         .atomic_boolean_compare_and_set(invocation)
         .map(DexExecutionResult::Int))
+}
+
+fn atomic_long_value_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Ljava/util/concurrent/atomic/AtomicLong;".to_owned(),
+        type_descriptor: "J".to_owned(),
+        name: "value".to_owned(),
+    }
+}
+
+fn al_read(call: &FrameworkCall<'_>, receiver: &DexValue) -> i64 {
+    match call.read_field(receiver, &atomic_long_value_field()) {
+        Some(DexValue::Long(value)) => value,
+        _ => 0,
+    }
+}
+
+fn al_init_zero(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    if !call.value_is_object_like(&receiver) {
+        return Ok(None);
+    }
+    Ok(call
+        .write_field(&receiver, &atomic_long_value_field(), DexValue::Long(0))
+        .then_some(DexExecutionResult::Void))
+}
+
+fn al_long_arg(args: &[DexValue], index: usize) -> Option<i64> {
+    match (args.get(index), args.get(index + 1)) {
+        (Some(DexValue::Long(low)), Some(DexValue::Long(high))) if low == high => Some(*low),
+        (Some(DexValue::Long(value)), None) => Some(*value),
+        _ => None,
+    }
+}
+
+fn al_init_val(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if !matches!(args.len(), 2 | 3) {
+        return Ok(None);
+    }
+    let receiver = args[0].clone();
+    let Some(initial) = al_long_arg(args, 1) else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(&receiver) {
+        return Ok(None);
+    }
+    Ok(call
+        .write_field(
+            &receiver,
+            &atomic_long_value_field(),
+            DexValue::Long(initial),
+        )
+        .then_some(DexExecutionResult::Void))
+}
+
+fn al_get(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    Ok(Some(DexExecutionResult::Value(DexValue::Long(al_read(
+        call, receiver,
+    )))))
+}
+
+fn al_set(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if !matches!(args.len(), 2 | 3) {
+        return Ok(None);
+    }
+    let receiver = args[0].clone();
+    let Some(value) = al_long_arg(args, 1) else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(&receiver) {
+        return Ok(None);
+    }
+    Ok(call
+        .write_field(&receiver, &atomic_long_value_field(), DexValue::Long(value))
+        .then_some(DexExecutionResult::Void))
+}
+
+fn al_get_and_set(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if !matches!(args.len(), 2 | 3) {
+        return Ok(None);
+    }
+    let receiver = args[0].clone();
+    let Some(next) = al_long_arg(args, 1) else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(&receiver) {
+        return Ok(None);
+    }
+    let prev = al_read(call, &receiver);
+    Ok(call
+        .write_field(&receiver, &atomic_long_value_field(), DexValue::Long(next))
+        .then_some(DexExecutionResult::Value(DexValue::Long(prev))))
+}
+
+fn al_cas(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    let (expect, update) = match args {
+        [_, DexValue::Long(e0), DexValue::Long(e1), DexValue::Long(u0), DexValue::Long(u1)]
+            if e0 == e1 && u0 == u1 =>
+        {
+            (*e0, *u0)
+        }
+        [_, DexValue::Long(e), DexValue::Long(u)] => (*e, *u),
+        _ => return Ok(None),
+    };
+    let receiver = args[0].clone();
+    if !call.value_is_object_like(&receiver) {
+        return Ok(None);
+    }
+    let current = al_read(call, &receiver);
+    if current != expect {
+        return Ok(Some(DexExecutionResult::Int(0)));
+    }
+    Ok(call
+        .write_field(
+            &receiver,
+            &atomic_long_value_field(),
+            DexValue::Long(update),
+        )
+        .then_some(DexExecutionResult::Int(1)))
+}
+
+fn al_get_and_inc(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    al_delta(call, 1, false)
+}
+
+fn al_get_and_dec(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    al_delta(call, -1, false)
+}
+
+fn al_inc_and_get(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    al_delta(call, 1, true)
+}
+
+fn al_dec_and_get(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    al_delta(call, -1, true)
+}
+
+fn al_get_and_add(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if !matches!(args.len(), 2 | 3) {
+        return Ok(None);
+    }
+    let Some(delta) = al_long_arg(args, 1) else {
+        return Ok(None);
+    };
+    al_delta(call, delta, false)
+}
+
+fn al_add_and_get(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if !matches!(args.len(), 2 | 3) {
+        return Ok(None);
+    }
+    let Some(delta) = al_long_arg(args, 1) else {
+        return Ok(None);
+    };
+    al_delta(call, delta, true)
+}
+
+fn al_delta(
+    call: &mut FrameworkCall<'_>,
+    delta: i64,
+    return_updated: bool,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0).cloned() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(&receiver) {
+        return Ok(None);
+    }
+    let prev = al_read(call, &receiver);
+    let next = prev.wrapping_add(delta);
+    let result = if return_updated { next } else { prev };
+    Ok(call
+        .write_field(&receiver, &atomic_long_value_field(), DexValue::Long(next))
+        .then_some(DexExecutionResult::Value(DexValue::Long(result))))
 }
 
 fn ai_init_zero(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

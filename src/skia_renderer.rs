@@ -413,6 +413,22 @@ fn with_rendered_activity_surface<R>(
                         theme_colors,
                     )?;
                 }
+                if !runtime_canvas_frames.is_empty()
+                    && !elements
+                        .iter()
+                        .any(|element| matches!(element.kind, ActivityTextKind::RuntimeViewRoot))
+                {
+                    let frame = Rect::from_xywh(0.0, 0.0, width as f32, height as f32);
+                    for runtime_canvas_frame in runtime_canvas_frames {
+                        draw_runtime_canvas_frame(
+                            canvas,
+                            &frame,
+                            width,
+                            height,
+                            runtime_canvas_frame,
+                        );
+                    }
+                }
                 for element in elements {
                     if is_background_only_element(element) {
                         continue;

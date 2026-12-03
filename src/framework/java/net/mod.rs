@@ -1,4 +1,8 @@
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use crate::dex::DexFieldId;
 use crate::dex_interpreter::{DexExecutionResult, DexValue};
@@ -24,6 +28,22 @@ const CONNECTION_METHODS: &[MethodSpec] = &[
         proto: "(Ljava/lang/String;Ljava/lang/String;)V",
         handler: set_request_property,
     },
+    // cite: libcore HttpURLConnection.java#setRequestMethod, getResponseCode, getErrorStream
+    MethodSpec {
+        name: "setRequestMethod",
+        proto: "(Ljava/lang/String;)V",
+        handler: set_request_method,
+    },
+    MethodSpec {
+        name: "getResponseCode",
+        proto: "()I",
+        handler: get_response_code,
+    },
+    MethodSpec {
+        name: "getErrorStream",
+        proto: "()Ljava/io/InputStream;",
+        handler: get_error_stream,
+    },
     MethodSpec {
         name: "connect",
         proto: "()V",
@@ -44,7 +64,9 @@ const CONNECTION_METHODS: &[MethodSpec] = &[
 // cite: libcore URI.java#URI
 // cite: libcore URL.java#URL
 // cite: libcore URLEncoder.java#URLEncoder
-// cite: libcore InetAddress.java#InetAddress
+// cite: libcore InetAddress.java#InetAddress, getByName, getHostAddress
+// cite: libcore ServerSocket.java#ServerSocket, setSoTimeout, getLocalPort, accept, close
+// cite: libcore Socket.java#Socket, setSoTimeout, getInputStream, getOutputStream, close
 pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
     FrameworkClassSpec {
         descriptor: "Ljava/net/InetAddress;",
@@ -55,7 +77,92 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         enum_constants: &[],
         static_fields: &[],
         instance_fields: &[],
-        methods: &[],
+        methods: &[
+            MethodSpec {
+                name: "getByName",
+                proto: "(Ljava/lang/String;)Ljava/net/InetAddress;",
+                handler: inet_address_get_by_name,
+            },
+            MethodSpec {
+                name: "getHostAddress",
+                proto: "()Ljava/lang/String;",
+                handler: inet_address_get_host_address,
+            },
+        ],
+    },
+    FrameworkClassSpec {
+        descriptor: "Ljava/net/ServerSocket;",
+        superclass: Some("Ljava/lang/Object;"),
+        interfaces: &["Ljava/io/Closeable;"],
+        modifiers: ACC_PUBLIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[
+            MethodSpec {
+                name: "<init>",
+                proto: "(I)V",
+                handler: server_socket_init_port,
+            },
+            MethodSpec {
+                name: "<init>",
+                proto: "(IILjava/net/InetAddress;)V",
+                handler: server_socket_init_port_backlog_addr,
+            },
+            MethodSpec {
+                name: "setSoTimeout",
+                proto: "(I)V",
+                handler: server_socket_set_so_timeout,
+            },
+            MethodSpec {
+                name: "getLocalPort",
+                proto: "()I",
+                handler: server_socket_get_local_port,
+            },
+            MethodSpec {
+                name: "accept",
+                proto: "()Ljava/net/Socket;",
+                handler: server_socket_accept,
+            },
+            MethodSpec {
+                name: "close",
+                proto: "()V",
+                handler: server_socket_close,
+            },
+        ],
+    },
+    FrameworkClassSpec {
+        descriptor: "Ljava/net/Socket;",
+        superclass: Some("Ljava/lang/Object;"),
+        interfaces: &["Ljava/io/Closeable;"],
+        modifiers: ACC_PUBLIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[
+            MethodSpec {
+                name: "setSoTimeout",
+                proto: "(I)V",
+                handler: socket_set_so_timeout,
+            },
+            MethodSpec {
+                name: "getInputStream",
+                proto: "()Ljava/io/InputStream;",
+                handler: socket_get_input_stream,
+            },
+            MethodSpec {
+                name: "getOutputStream",
+                proto: "()Ljava/io/OutputStream;",
+                handler: socket_get_output_stream,
+            },
+            MethodSpec {
+                name: "close",
+                proto: "()V",
+                handler: socket_close,
+            },
+        ],
     },
     FrameworkClassSpec {
         descriptor: "Ljava/net/URI;",
@@ -284,8 +391,59 @@ fn set_request_property(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecut
     Ok(Some(DexExecutionResult::Void))
 }
 
+fn set_request_method(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(connection) = call.arg(0) else {
+        return Ok(None);
+    };
+    let Some(DexValue::String(method)) = call.arg(1) else {
+        return Ok(None);
+    };
+    call.write_field(
+        connection,
+        &connection_request_method_field(),
+        DexValue::String(method.clone()),
+    );
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn get_response_code(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(result) = ensure_response(call)? else {
+        return Ok(None);
+    };
+    match result {
+        Ok(_) => {
+            let code = call
+                .arg(0)
+                .and_then(|conn| call.read_field(conn, &connection_response_code_field()))
+                .and_then(|value| match value {
+                    DexValue::Int(code) => Some(code),
+                    _ => None,
+                })
+                .unwrap_or(200);
+            Ok(Some(DexExecutionResult::Int(code)))
+        }
+        Err(exception) => Ok(Some(DexExecutionResult::Throw(exception))),
+    }
+}
+
+fn get_error_stream(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(connection) = call.arg(0) else {
+        return Ok(None);
+    };
+    let code = match call.read_field(connection, &connection_response_code_field()) {
+        Some(DexValue::Int(code)) => code,
+        _ => 200,
+    };
+    if code >= 400 {
+        if let Some(stream) = call.read_field(connection, &connection_response_stream_field()) {
+            return Ok(Some(DexExecutionResult::Value(stream)));
+        }
+    }
+    Ok(Some(DexExecutionResult::Value(DexValue::Null)))
+}
+
 fn connect(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    let Some(result) = ensure_response(call) else {
+    let Some(result) = ensure_response(call)? else {
         return Ok(None);
     };
     Ok(Some(match result {
@@ -295,7 +453,7 @@ fn connect(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
 }
 
 fn get_input_stream(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    let Some(result) = ensure_response(call) else {
+    let Some(result) = ensure_response(call)? else {
         return Ok(None);
     };
     Ok(Some(match result {
@@ -304,16 +462,24 @@ fn get_input_stream(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionR
     }))
 }
 
-fn ensure_response(call: &FrameworkCall<'_>) -> Option<std::result::Result<DexValue, DexValue>> {
-    let connection = call.arg(0)?;
+fn ensure_response(
+    call: &FrameworkCall<'_>,
+) -> Result<Option<std::result::Result<DexValue, DexValue>>> {
+    let Some(connection) = call.arg(0) else {
+        return Ok(None);
+    };
     if !call.value_is_object_like(connection) {
-        return None;
+        return Ok(None);
     }
     if let Some(stream) = call.read_field(connection, &connection_response_stream_field()) {
-        return Some(Ok(stream));
+        return Ok(Some(Ok(stream)));
     }
-    let DexValue::String(url) = call.read_field(connection, &connection_url_field())? else {
-        return None;
+    let Some(DexValue::String(url)) = call.read_field(connection, &connection_url_field()) else {
+        return Ok(None);
+    };
+    let method = match call.read_field(connection, &connection_request_method_field()) {
+        Some(DexValue::String(m)) if !m.is_empty() => m.to_string(),
+        _ => "GET".to_owned(),
     };
     let connect_timeout_millis =
         match call.read_field(connection, &connection_connect_timeout_field()) {
@@ -335,13 +501,46 @@ fn ensure_response(call: &FrameworkCall<'_>) -> Option<std::result::Result<DexVa
                 .collect::<Vec<_>>(),
             _ => Vec::new(),
         };
-    match host_http_get(
-        &url,
-        connect_timeout_millis,
-        read_timeout_millis,
-        &request_properties,
-    ) {
-        Ok(bytes) => {
+
+    let response = if let Some((host, port, path)) = parse_loopback_http_url(&url) {
+        let has_local_server = call
+            .io_net()
+            .server_sockets
+            .values()
+            .any(|listener| listener.local_addr().is_ok_and(|addr| addr.port() == port));
+        if has_local_server {
+            loopback_http_request(
+                call,
+                &host,
+                port,
+                &method,
+                &path,
+                &request_properties,
+                read_timeout_millis,
+            )?
+        } else {
+            direct_http_request(
+                &host,
+                port,
+                &method,
+                &path,
+                &request_properties,
+                connect_timeout_millis,
+                read_timeout_millis,
+            )
+        }
+    } else {
+        host_http_get(
+            &url,
+            connect_timeout_millis,
+            read_timeout_millis,
+            &request_properties,
+        )
+        .map(|bytes| (200, bytes))
+    };
+
+    match response {
+        Ok((status_code, bytes)) => {
             let id = call.vm().alloc_object_id();
             let stream = DexValue::Reference(Rc::from(format!("Ljava/io/InputStream;:http/{id}")));
             let key = call.value_identity_key(&stream);
@@ -350,10 +549,15 @@ fn ensure_response(call: &FrameworkCall<'_>) -> Option<std::result::Result<DexVa
                 .insert(key, InputStreamState { bytes, position: 0 });
             call.write_field(
                 connection,
+                &connection_response_code_field(),
+                DexValue::Int(status_code),
+            );
+            call.write_field(
+                connection,
                 &connection_response_stream_field(),
                 stream.clone(),
             );
-            Some(Ok(stream))
+            Ok(Some(Ok(stream)))
         }
         Err(message) => {
             let exception = call.alloc_object("Ljava/io/IOException;");
@@ -362,9 +566,393 @@ fn ensure_response(call: &FrameworkCall<'_>) -> Option<std::result::Result<DexVa
                 &net_throwable_detail_message_field(),
                 DexValue::String(Rc::from(message)),
             );
-            Some(Err(exception))
+            Ok(Some(Err(exception)))
         }
     }
+}
+
+fn parse_loopback_http_url(url: &str) -> Option<(String, u16, String)> {
+    let rest = url.strip_prefix("http://")?;
+    let (authority, path) = match rest.find('/') {
+        Some(idx) => (&rest[..idx], &rest[idx..]),
+        None => (rest, "/"),
+    };
+    let (host, port_str) = authority.split_once(':')?;
+    if host != "127.0.0.1" && !host.eq_ignore_ascii_case("localhost") {
+        return None;
+    }
+    let port = port_str.parse::<u16>().ok()?;
+    Some((host.to_owned(), port, path.to_owned()))
+}
+
+fn loopback_http_request(
+    call: &FrameworkCall<'_>,
+    host: &str,
+    port: u16,
+    method: &str,
+    path: &str,
+    headers: &[(String, String)],
+    read_timeout_millis: Option<i32>,
+) -> Result<std::result::Result<(i32, Vec<u8>), String>> {
+    let host_owned = host.to_owned();
+    let method_owned = method.to_owned();
+    let path_owned = path.to_owned();
+    let headers_owned = headers.to_vec();
+    let handle = std::thread::spawn(move || {
+        direct_http_request(
+            &host_owned,
+            port,
+            &method_owned,
+            &path_owned,
+            &headers_owned,
+            Some(3000),
+            read_timeout_millis,
+        )
+    });
+    let deadline = std::time::Instant::now()
+        + Duration::from_millis(read_timeout_millis.unwrap_or(5000).max(500) as u64);
+    while !handle.is_finished() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+        let _ = call.vm().pump_pending_threads(call.depth())?;
+    }
+    match handle.join() {
+        Ok(res) => Ok(res),
+        Err(_) => Ok(Err("loopback HTTP client thread panicked".to_owned())),
+    }
+}
+
+fn direct_http_request(
+    host: &str,
+    port: u16,
+    method: &str,
+    path: &str,
+    headers: &[(String, String)],
+    connect_timeout_millis: Option<i32>,
+    read_timeout_millis: Option<i32>,
+) -> std::result::Result<(i32, Vec<u8>), String> {
+    let addr = format!("{host}:{port}");
+    let mut stream = TcpStream::connect(&addr).map_err(|e| format!("connect {addr}: {e}"))?;
+    let timeout = Duration::from_millis(
+        read_timeout_millis
+            .or(connect_timeout_millis)
+            .unwrap_or(5000)
+            .max(100) as u64,
+    );
+    let _ = stream.set_read_timeout(Some(timeout));
+    let _ = stream.set_write_timeout(Some(timeout));
+    let mut req =
+        format!("{method} {path} HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\n");
+    for (name, value) in headers {
+        req.push_str(&format!("{name}: {value}\r\n"));
+    }
+    req.push_str("\r\n");
+    stream
+        .write_all(req.as_bytes())
+        .map_err(|e| format!("write request: {e}"))?;
+    let _ = stream.flush();
+    let mut raw = Vec::new();
+    stream
+        .read_to_end(&mut raw)
+        .map_err(|e| format!("read response: {e}"))?;
+    let split = raw
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .map(|pos| (pos, 4usize))
+        .or_else(|| {
+            raw.windows(2)
+                .position(|w| w == b"\n\n")
+                .map(|pos| (pos, 2usize))
+        });
+    let (head_bytes, body_bytes) = match split {
+        Some((pos, sep_len)) => (&raw[..pos], raw[pos + sep_len..].to_vec()),
+        None => (&raw[..], Vec::new()),
+    };
+    let head = String::from_utf8_lossy(head_bytes);
+    let status_code = head
+        .lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|code| code.parse::<i32>().ok())
+        .unwrap_or(200);
+    Ok((status_code, body_bytes))
+}
+
+fn inet_address_get_by_name(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let host = match call.arg(0) {
+        Some(DexValue::String(s)) => s.to_string(),
+        Some(DexValue::Null) | None => "127.0.0.1".to_owned(),
+        _ => return Ok(None),
+    };
+    let resolved = if host.eq_ignore_ascii_case("localhost") {
+        "127.0.0.1".to_owned()
+    } else {
+        host
+    };
+    let addr = call.alloc_object("Ljava/net/InetAddress;");
+    call.write_field(
+        &addr,
+        &inet_address_host_field(),
+        DexValue::String(Rc::from(resolved)),
+    );
+    Ok(Some(DexExecutionResult::Value(addr)))
+}
+
+fn inet_address_get_host_address(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let host = match call.read_field(receiver, &inet_address_host_field()) {
+        Some(DexValue::String(s)) => s,
+        _ => Rc::from("127.0.0.1"),
+    };
+    Ok(Some(DexExecutionResult::Value(DexValue::String(host))))
+}
+
+fn server_socket_init_port(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let Some(DexValue::Int(port)) = call.arg(1) else {
+        return Ok(None);
+    };
+    server_socket_bind(call, receiver, "0.0.0.0", *port)
+}
+
+fn server_socket_init_port_backlog_addr(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let Some(DexValue::Int(port)) = call.arg(1) else {
+        return Ok(None);
+    };
+    let host = match call.arg(3) {
+        Some(addr) if call.value_is_object_like(addr) => {
+            match call.read_field(addr, &inet_address_host_field()) {
+                Some(DexValue::String(s)) => s.to_string(),
+                _ => "127.0.0.1".to_owned(),
+            }
+        }
+        _ => "0.0.0.0".to_owned(),
+    };
+    server_socket_bind(call, receiver, &host, *port)
+}
+
+fn server_socket_bind(
+    call: &mut FrameworkCall<'_>,
+    receiver: &DexValue,
+    host: &str,
+    port: i32,
+) -> Result<Option<DexExecutionResult>> {
+    let Ok(port_u16) = u16::try_from(port) else {
+        return Ok(None);
+    };
+    match TcpListener::bind((host, port_u16)) {
+        Ok(listener) => {
+            let bound_port = listener
+                .local_addr()
+                .map(|a| i32::from(a.port()))
+                .unwrap_or(port);
+            let key = call.value_identity_key(receiver);
+            call.io_net_mut().server_sockets.insert(key, listener);
+            call.write_field(
+                receiver,
+                &server_socket_port_field(),
+                DexValue::Int(bound_port),
+            );
+            Ok(Some(DexExecutionResult::Void))
+        }
+        Err(error) => {
+            let exception = call.alloc_object("Ljava/io/IOException;");
+            call.write_field(
+                &exception,
+                &net_throwable_detail_message_field(),
+                DexValue::String(Rc::from(error.to_string())),
+            );
+            Ok(Some(DexExecutionResult::Throw(exception)))
+        }
+    }
+}
+
+fn server_socket_set_so_timeout(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let Some(DexValue::Int(timeout_ms)) = call.arg(1) else {
+        return Ok(None);
+    };
+    call.write_field(
+        receiver,
+        &server_socket_timeout_field(),
+        DexValue::Int(*timeout_ms),
+    );
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn server_socket_get_local_port(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let port = match call.read_field(receiver, &server_socket_port_field()) {
+        Some(DexValue::Int(p)) => p,
+        _ => -1,
+    };
+    Ok(Some(DexExecutionResult::Int(port)))
+}
+
+fn server_socket_accept(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let key = call.value_identity_key(receiver);
+    let timeout_ms = match call.read_field(receiver, &server_socket_timeout_field()) {
+        Some(DexValue::Int(ms)) if ms > 0 => ms as u64,
+        _ => 5000,
+    };
+    let deadline = std::time::Instant::now() + Duration::from_millis(timeout_ms);
+    let accept_res = loop {
+        let step = {
+            let io_net = call.io_net();
+            let Some(listener) = io_net.server_sockets.get(&key) else {
+                return Ok(None);
+            };
+            let _ = listener.set_nonblocking(true);
+            listener.accept()
+        };
+        match step {
+            Ok((stream, addr)) => {
+                let _ = stream.set_nonblocking(false);
+                break Ok((stream, addr));
+            }
+            Err(ref error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                if std::time::Instant::now() >= deadline {
+                    break Err(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        "Accept timed out",
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            Err(error) => break Err(error),
+        }
+    };
+    match accept_res {
+        Ok((stream, _addr)) => {
+            let socket = call.alloc_object("Ljava/net/Socket;");
+            let socket_key = call.value_identity_key(&socket);
+            call.io_net_mut()
+                .sockets
+                .insert(socket_key, Arc::new(Mutex::new(stream)));
+            Ok(Some(DexExecutionResult::Value(socket)))
+        }
+        Err(error) => {
+            let exception = call.alloc_object("Ljava/io/IOException;");
+            call.write_field(
+                &exception,
+                &net_throwable_detail_message_field(),
+                DexValue::String(Rc::from(error.to_string())),
+            );
+            Ok(Some(DexExecutionResult::Throw(exception)))
+        }
+    }
+}
+
+fn server_socket_close(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let key = call.value_identity_key(receiver);
+    call.io_net_mut().server_sockets.remove(&key);
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn socket_set_so_timeout(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let Some(DexValue::Int(timeout_ms)) = call.arg(1) else {
+        return Ok(None);
+    };
+    let key = call.value_identity_key(receiver);
+    if let Some(stream) = call.io_net().sockets.get(&key).cloned() {
+        if let Ok(guard) = stream.lock() {
+            let dur = (*timeout_ms > 0).then(|| Duration::from_millis(*timeout_ms as u64));
+            let _ = guard.set_read_timeout(dur);
+        }
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn socket_get_input_stream(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let key = call.value_identity_key(receiver);
+    let Some(stream) = call.io_net().sockets.get(&key).cloned() else {
+        return Ok(None);
+    };
+    let mut bytes = Vec::new();
+    if let Ok(mut guard) = stream.lock() {
+        let _ = guard.set_read_timeout(Some(Duration::from_millis(500)));
+        let mut buf = [0u8; 1024];
+        loop {
+            match guard.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    bytes.extend_from_slice(&buf[..n]);
+                    if bytes.windows(4).any(|w| w == b"\r\n\r\n") {
+                        break;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+    }
+    let id = call.vm().alloc_object_id();
+    let input_stream = DexValue::Reference(Rc::from(format!("Ljava/io/InputStream;:socket/{id}")));
+    let stream_key = call.value_identity_key(&input_stream);
+    call.io_net_mut()
+        .input_stream_values
+        .insert(stream_key, InputStreamState { bytes, position: 0 });
+    Ok(Some(DexExecutionResult::Value(input_stream)))
+}
+
+fn socket_get_output_stream(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let key = call.value_identity_key(receiver);
+    let Some(stream) = call.io_net().sockets.get(&key).cloned() else {
+        return Ok(None);
+    };
+    let id = call.vm().alloc_object_id();
+    let output_stream =
+        DexValue::Reference(Rc::from(format!("Ljava/io/OutputStream;:socket/{id}")));
+    let stream_key = call.value_identity_key(&output_stream);
+    call.io_net_mut()
+        .socket_output_streams
+        .insert(stream_key, stream);
+    Ok(Some(DexExecutionResult::Value(output_stream)))
+}
+
+fn socket_close(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let key = call.value_identity_key(receiver);
+    if let Some(stream) = call.io_net_mut().sockets.remove(&key) {
+        if let Ok(guard) = stream.lock() {
+            let _ = guard.shutdown(std::net::Shutdown::Both);
+        }
+    }
+    Ok(Some(DexExecutionResult::Void))
 }
 
 fn url_encoder_encode(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
@@ -484,6 +1072,46 @@ fn connection_response_stream_field() -> DexFieldId {
         class_descriptor: "Ljava/net/URLConnection;".to_owned(),
         type_descriptor: "Ljava/io/InputStream;".to_owned(),
         name: "responseStream".to_owned(),
+    }
+}
+
+fn connection_request_method_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Ljava/net/HttpURLConnection;".to_owned(),
+        type_descriptor: "Ljava/lang/String;".to_owned(),
+        name: "method".to_owned(),
+    }
+}
+
+fn connection_response_code_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Ljava/net/HttpURLConnection;".to_owned(),
+        type_descriptor: "I".to_owned(),
+        name: "responseCode".to_owned(),
+    }
+}
+
+fn inet_address_host_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Ljava/net/InetAddress;".to_owned(),
+        type_descriptor: "Ljava/lang/String;".to_owned(),
+        name: "hostAddress".to_owned(),
+    }
+}
+
+fn server_socket_port_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Ljava/net/ServerSocket;".to_owned(),
+        type_descriptor: "I".to_owned(),
+        name: "localPort".to_owned(),
+    }
+}
+
+fn server_socket_timeout_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Ljava/net/ServerSocket;".to_owned(),
+        type_descriptor: "I".to_owned(),
+        name: "soTimeout".to_owned(),
     }
 }
 

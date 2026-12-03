@@ -284,7 +284,14 @@ impl DexRunInvocationHandler<'_> {
             }
         }
 
-        if let Some(resolved) = self.program.resolve_exact_method(method)? {
+        let resolved_direct_or_static = if invocation.kind == DexInvokeKind::Static {
+            // cite: art class.cc#FindClassMethod
+            self.program
+                .resolve_exact_method_in_class_hierarchy(&method.class_descriptor, method)?
+        } else {
+            self.program.resolve_exact_method(method)?
+        };
+        if let Some(resolved) = resolved_direct_or_static {
             if direct_kind && resolved.encoded_method.code_offset != 0 {
                 let null_assert = self
                     .program
@@ -309,10 +316,18 @@ impl DexRunInvocationHandler<'_> {
 
         if invocation.kind == DexInvokeKind::Super {
             // cite: art class.cc#FindClassMethodWithSignature
-            if let Some(resolved) = self
+            // cite: art interpreter_common.h#FindMethodToCall
+            let resolved = match self
                 .program
                 .resolve_exact_method_in_class_hierarchy(&method.class_descriptor, method)?
             {
+                Some(resolved) => Some(resolved),
+                None => self.program.resolve_interface_method_in_class_hierarchy(
+                    &method.class_descriptor,
+                    method,
+                )?,
+            };
+            if let Some(resolved) = resolved {
                 if resolved.encoded_method.code_offset != 0 {
                     self.program
                         .caches

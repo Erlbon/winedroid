@@ -19,6 +19,11 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         methods: &[
             MethodSpec {
                 name: "createBitmap",
+                proto: "(IILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;",
+                handler: create_bitmap_simple,
+            },
+            MethodSpec {
+                name: "createBitmap",
                 proto: "(Landroid/util/DisplayMetrics;IILandroid/graphics/Bitmap$Config;ZLandroid/graphics/ColorSpace;)Landroid/graphics/Bitmap;",
                 handler: create_bitmap,
             },
@@ -63,6 +68,39 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         methods: &[],
     },
 ];
+
+// cite: frameworks-base Bitmap.java#createBitmap
+fn create_bitmap_simple(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    let [DexValue::Int(width), DexValue::Int(height), config] = args else {
+        return Ok(None);
+    };
+    if *width <= 0 || *height <= 0 || !call.value_is_object_like(config) {
+        return Ok(None);
+    }
+
+    let width = *width;
+    let height = *height;
+    let config = config.clone();
+    let bitmap = call.alloc_object("Landroid/graphics/Bitmap;");
+    for (field, value) in [
+        (bitmap_int_field("width"), DexValue::Int(width)),
+        (bitmap_int_field("height"), DexValue::Int(height)),
+        (
+            bitmap_object_field("config", "Landroid/graphics/Bitmap$Config;"),
+            config,
+        ),
+        (bitmap_bool_field("mutable"), DexValue::Int(1)),
+    ] {
+        if !call.write_field(&bitmap, &field, value) {
+            return Ok(None);
+        }
+    }
+
+    Ok(Some(DexExecutionResult::Value(bitmap)))
+}
 
 fn create_bitmap(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(args) = call.args() else {

@@ -112,6 +112,35 @@ pub(crate) fn collect_text_elements_cached(
         });
     }
 
+    // cite: frameworks-base ScrollView.java#measureChild
+    if node.name.ends_with("ScrollView") && !node.name.ends_with("HorizontalScrollView") {
+        let content_frame = LayoutFrame {
+            x: frame.x,
+            y: frame.y,
+            width: frame.width,
+            height: frame.height.max(4096),
+        };
+        let mut scroll_elements = Vec::new();
+        for (child, child_frame) in measure_child_frames(node, content_frame) {
+            collect_text_elements_cached(
+                child,
+                depth + 1,
+                child_frame,
+                resources,
+                theme,
+                cache,
+                &mut scroll_elements,
+            )?;
+        }
+        for element in &mut scroll_elements {
+            if element.clip.is_none() {
+                element.clip = Some(frame);
+            }
+        }
+        elements.extend(scroll_elements);
+        return Ok(());
+    }
+
     for (child, child_frame) in measure_child_frames(node, frame) {
         collect_text_elements_cached(
             child,
@@ -146,6 +175,19 @@ pub(crate) fn collect_adapter_view_frames(
     adapter_ids: &BTreeSet<u32>,
     frames: &mut BTreeMap<u32, LayoutFrame>,
 ) {
+    let mut clips = BTreeMap::new();
+    collect_adapter_view_frames_with_clip(node, frame, None, adapter_ids, frames, &mut clips);
+}
+
+// cite: frameworks-base ScrollView.java#measureChild
+pub(crate) fn collect_adapter_view_frames_with_clip(
+    node: &ViewNode,
+    frame: LayoutFrame,
+    scroll_clip: Option<LayoutFrame>,
+    adapter_ids: &BTreeSet<u32>,
+    frames: &mut BTreeMap<u32, LayoutFrame>,
+    clips: &mut BTreeMap<u32, LayoutFrame>,
+) {
     if !is_node_visible(node) {
         return;
     }
@@ -153,11 +195,36 @@ pub(crate) fn collect_adapter_view_frames(
     if let Some(id) = node_id(node) {
         if adapter_ids.contains(&id) {
             frames.insert(id, frame);
+            if let Some(clip) = scroll_clip {
+                clips.insert(id, clip);
+            }
         }
     }
 
-    for (child, child_frame) in measure_child_frames(node, frame) {
-        collect_adapter_view_frames(child, child_frame, adapter_ids, frames);
+    let (measure_frame, child_clip) =
+        if node.name.ends_with("ScrollView") && !node.name.ends_with("HorizontalScrollView") {
+            (
+                LayoutFrame {
+                    x: frame.x,
+                    y: frame.y,
+                    width: frame.width,
+                    height: frame.height.max(4096),
+                },
+                Some(scroll_clip.unwrap_or(frame)),
+            )
+        } else {
+            (frame, scroll_clip)
+        };
+
+    for (child, child_frame) in measure_child_frames(node, measure_frame) {
+        collect_adapter_view_frames_with_clip(
+            child,
+            child_frame,
+            child_clip,
+            adapter_ids,
+            frames,
+            clips,
+        );
     }
 }
 
@@ -284,6 +351,7 @@ pub(crate) fn collect_adapter_rows_elements_cached(
 pub(crate) fn collect_dynamic_children_elements_cached(
     container: &crate::dex_run::DexDynamicViewGroup,
     list_frame: LayoutFrame,
+    scroll_clip: Option<LayoutFrame>,
     window_height: u32,
     resources: Option<&[u8]>,
     theme: Option<&LayoutTheme>,
@@ -323,7 +391,7 @@ pub(crate) fn collect_dynamic_children_elements_cached(
         x: list_frame.x,
         y: list_frame.y,
         width: list_frame.width,
-        height: window_height.saturating_sub(list_frame.y),
+        height: window_height.max(4096),
     };
 
     // cite: frameworks-base View.java#setOnClickListener, performClick
@@ -332,9 +400,21 @@ pub(crate) fn collect_dynamic_children_elements_cached(
         .zip(measure_child_frames(&wrapper, content_frame))
     {
         if let Some(click_id) = row.click_id {
-            elements.push(row_click_target(click_id as u32, row_frame));
+            let mut target = row_click_target(click_id as u32, row_frame);
+            if target.clip.is_none() {
+                target.clip = scroll_clip;
+            }
+            elements.push(target);
         }
+        let start = elements.len();
         collect_text_elements_cached(row_node, 0, row_frame, resources, theme, cache, elements)?;
+        if let Some(clip) = scroll_clip {
+            for element in &mut elements[start..] {
+                if element.clip.is_none() {
+                    element.clip = Some(clip);
+                }
+            }
+        }
     }
 
     Ok(())
