@@ -1,0 +1,6 @@
+0    waittext "XML Kitchen Sink" 8000
+200  tap text "System"
+0    waittext "SharedPreferences" 5000
+0    assert text "Persisted counter = 1"
+0    assert text "Rows: 1"
+0    assert text "Winedroid file payload #1"

@@ -1,0 +1,25 @@
+0    waittext "Compose Kitchen Sink" 10000
+0    waittext "Live Snapshot State" 5000
+200  tap text "Count +1"
+0    waittext "Count=1" 4000
+200  tap text "Dialog"
+0    waittext "Compose Dialog" 4000
+200  tap text "Accept"
+0    waittext "Dialog=Accepted" 4000
+200  tap text "Feed"
+0    waittext "Compose Card #1" 5000
+200  tap text "+Add"
+0    waittext "Compose Card #41" 4000
+200  tap text "Draw"
+0    waittext "Interactive Sketchpad" 5000
+200  swipe 80:520 320:600 200 10
+0    waittext "Strokes: 1" 4000
+200  tap text "Async"
+0    waittext "Save +1" 5000
+200  tap text "Save +1"
+0    waittext "Saved count = 1" 4000
+200  tap text "Run Parallel Coroutines"
+0    waittext "Done in" 6000
+200  tap text "Loopback Test"
+0    waittext "HTTP 200" 6000
+0    waitidle 2000

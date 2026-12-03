@@ -9,11 +9,9 @@ fi
 cd "$(dirname "$0")/.."
 ROOT_DIR="$(pwd)"
 
-WEATHER_APK="${WINEDROID_WEATHER_APK:-$HOME/apks/app.weatheroverview_1.apk}"
-OPENCALC_APK="${WINEDROID_OPENCALC_APK:-$HOME/apks/com.darkempire78.opencalculator_53.apk}"
-CANDLE_APK="${WINEDROID_CANDLE_APK:-$HOME/apks/com.elasticrock.candle_14.apk}"
-MEDTIMER_APK="${WINEDROID_MEDTIMER_APK:-$HOME/apks/com.exner.tools.meditationtimer_11.apk}"
-CURRENCY_APK="${WINEDROID_CURRENCY_APK:-$HOME/apks/org.billthefarmer.currency_158.apk}"
+XML_KITCHENSINK_APK="${WINEDROID_XML_KITCHENSINK_APK:-$ROOT_DIR/test-apps/apks/xml-kitchensink-release.apk}"
+COMPOSE_KITCHENSINK_APK="${WINEDROID_COMPOSE_KITCHENSINK_APK:-$ROOT_DIR/test-apps/apks/compose-kitchensink-release.apk}"
+CANVAS_ARCADE_APK="${WINEDROID_CANVAS_ARCADE_APK:-$ROOT_DIR/test-apps/apks/canvas-arcade-release.apk}"
 SMOKE_DEADLINE_SECONDS=120
 RUN_CGDIFF="${WINEDROID_VALIDATE_CGDIFF:-1}"
 
@@ -58,8 +56,15 @@ PYTHONDONTWRITEBYTECODE=1 python3 scripts/test_comment_citations.py >/dev/null |
 echo "validate: comment citation policy"
 PYTHONDONTWRITEBYTECODE=1 python3 scripts/check_comment_citations.py --repository || fail "comment citation policy check failed"
 
-for apk in "$WEATHER_APK" "$OPENCALC_APK" "$CANDLE_APK" "$MEDTIMER_APK" "$CURRENCY_APK"; do
-  [ -f "$apk" ] || fail "benchmark APK not found: $apk (override with WINEDROID_WEATHER_APK / WINEDROID_OPENCALC_APK / WINEDROID_CANDLE_APK / WINEDROID_MEDTIMER_APK / WINEDROID_CURRENCY_APK)"
+if [ "${WINEDROID_AUTO_BUILD_TEST_APPS:-0}" = "1" ]; then
+  if [ ! -f "$XML_KITCHENSINK_APK" ] || [ ! -f "$COMPOSE_KITCHENSINK_APK" ] || [ ! -f "$CANVAS_ARCADE_APK" ]; then
+    echo "validate: building missing test-apps APKs"
+    scripts/build_test_apps.sh || fail "scripts/build_test_apps.sh failed"
+  fi
+fi
+
+for apk in "$XML_KITCHENSINK_APK" "$COMPOSE_KITCHENSINK_APK" "$CANVAS_ARCADE_APK"; do
+  [ -f "$apk" ] || fail "test-app APK not found: $apk (run scripts/build_test_apps.sh first, or set WINEDROID_AUTO_BUILD_TEST_APPS=1)"
 done
 
 echo "validate: cargo fmt --check"
@@ -142,65 +147,62 @@ run_journey_impl() {
   fi
 }
 
-verify_candle_pngs() {
-  local before_png="$1"
-  local after_png="$2"
-  python3 - "$before_png" "$after_png" <<'PY' || fail "Candle color did not change after adjusting sliders"
+verify_non_uniform_png() {
+  local png_path="$1"
+  python3 - "$png_path" <<'PY' || fail "rendered screenshot appears blank or invalid: $png_path"
 import struct, sys, zlib
 
-def read_rgb(path, x, y):
-    data = open(path, "rb").read()
-    assert data[:8] == b"\x89PNG\r\n\x1a\n", f"not a PNG: {path}"
-    pos = 8
-    idat = bytearray()
-    w = h = bpp = 0
-    while pos < len(data):
-        length, ctype = struct.unpack(">I4s", data[pos:pos + 8])
-        chunk = data[pos + 8:pos + 8 + length]
-        pos += 12 + length
-        if ctype == b"IHDR":
-            w, h, bit_depth, color_type = struct.unpack(">IIBB", chunk[:10])
-            assert bit_depth == 8 and color_type in (2, 6)
-            bpp = 4 if color_type == 6 else 3
-        elif ctype == b"IDAT":
-            idat.extend(chunk)
-        elif ctype == b"IEND":
-            break
-    raw = zlib.decompress(bytes(idat))
-    stride = w * bpp
-    prev = bytearray(stride)
-    for row in range(y + 1):
-        base = row * (stride + 1)
-        filt = raw[base]
-        cur = bytearray(raw[base + 1:base + 1 + stride])
-        if filt == 1:
-            for i in range(bpp, stride):
-                cur[i] = (cur[i] + cur[i - bpp]) & 0xFF
-        elif filt == 2:
-            for i in range(stride):
-                cur[i] = (cur[i] + prev[i]) & 0xFF
-        elif filt == 3:
-            for i in range(stride):
-                a = cur[i - bpp] if i >= bpp else 0
-                cur[i] = (cur[i] + ((a + prev[i]) >> 1)) & 0xFF
-        elif filt == 4:
-            for i in range(stride):
-                a = cur[i - bpp] if i >= bpp else 0
-                b = prev[i]
-                c = prev[i - bpp] if i >= bpp else 0
-                p = a + b - c
-                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
-                pr = a if pa <= pb and pa <= pc else (b if pb <= pc else c)
-                cur[i] = (cur[i] + pr) & 0xFF
-        prev = cur
-    return tuple(prev[x * bpp:x * bpp + 3])
-
-before = read_rgb(sys.argv[1], 210, 150)
-after = read_rgb(sys.argv[2], 210, 150)
-if min(before) < 245:
-    raise SystemExit(f"expected initial Candle background to be white, got {before}")
-if max(after) - min(after) < 50:
-    raise SystemExit(f"expected Candle background to change to a chromatic color, got before={before} after={after}")
+data = open(sys.argv[1], "rb").read()
+assert data[:8] == b"\x89PNG\r\n\x1a\n", f"not a PNG: {sys.argv[1]}"
+pos = 8
+idat = bytearray()
+w = h = bpp = 0
+while pos < len(data):
+    length, ctype = struct.unpack(">I4s", data[pos:pos + 8])
+    chunk = data[pos + 8:pos + 8 + length]
+    pos += 12 + length
+    if ctype == b"IHDR":
+        w, h, bit_depth, color_type = struct.unpack(">IIBB", chunk[:10])
+        assert bit_depth == 8 and color_type in (2, 6)
+        bpp = 4 if color_type == 6 else 3
+    elif ctype == b"IDAT":
+        idat.extend(chunk)
+    elif ctype == b"IEND":
+        break
+assert w > 0 and h > 0
+raw = zlib.decompress(bytes(idat))
+stride = w * bpp
+prev = bytearray(stride)
+colors = set()
+for row in range(h):
+    base = row * (stride + 1)
+    filt = raw[base]
+    cur = bytearray(raw[base + 1:base + 1 + stride])
+    if filt == 1:
+        for i in range(bpp, stride):
+            cur[i] = (cur[i] + cur[i - bpp]) & 0xFF
+    elif filt == 2:
+        for i in range(stride):
+            cur[i] = (cur[i] + prev[i]) & 0xFF
+    elif filt == 3:
+        for i in range(stride):
+            a = cur[i - bpp] if i >= bpp else 0
+            cur[i] = (cur[i] + ((a + prev[i]) >> 1)) & 0xFF
+    elif filt == 4:
+        for i in range(stride):
+            a = cur[i - bpp] if i >= bpp else 0
+            b = prev[i]
+            c = prev[i - bpp] if i >= bpp else 0
+            p = a + b - c
+            pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+            pr = a if pa <= pb and pa <= pc else (b if pb <= pc else c)
+            cur[i] = (cur[i] + pr) & 0xFF
+    prev = cur
+    if row % 12 == 0:
+        for x in range(0, w, 12):
+            colors.add(tuple(cur[x * bpp:x * bpp + 3]))
+if len(colors) < 6:
+    raise SystemExit(f"expected rendered graphics, found only {len(colors)} distinct sampled colors")
 PY
 }
 
@@ -208,53 +210,26 @@ run_suite() {
   local mode="$1"
   local tag="$2"
 
-  echo "validate [$tag]: Weather Overview journey (switch to Fahrenheit and persist across restart)"
-  local weather_prefix="$WORK_DIR/prefix-weather-$tag"
-  run_journey_impl best-effort "$mode" "weather-set-$tag" "$WEATHER_APK" \
-    "tests/journeys/app.weatheroverview/fahrenheit-set.auto" "$weather_prefix"
-  run_journey_impl best-effort "$mode" "weather-reopen-$tag" "$WEATHER_APK" \
-    "tests/journeys/app.weatheroverview/fahrenheit-reopen.auto" "$weather_prefix"
+  echo "validate [$tag]: XML Kitchen Sink journey (layouts, inputs, RecyclerView, storage, loopback HTTP + relaunch)"
+  local xml_prefix="$WORK_DIR/prefix-xml-$tag"
+  run_journey_impl strict "$mode" "xml-smoke-$tag" "$XML_KITCHENSINK_APK" \
+    "tests/journeys/dev.winedroid.xmlkitchensink/smoke.auto" "$xml_prefix"
+  run_journey_impl strict "$mode" "xml-relaunch-$tag" "$XML_KITCHENSINK_APK" \
+    "tests/journeys/dev.winedroid.xmlkitchensink/relaunch.auto" "$xml_prefix"
 
-  echo "validate [$tag]: Meditation Timer journey (start/stop timer + create and relaunch)"
-  local med_prefix="$WORK_DIR/prefix-med-$tag"
-  run_journey_impl best-effort "$mode" "med-timer-$tag" "$MEDTIMER_APK" \
-    "tests/journeys/com.exner.tools.meditationtimer/timer-start-stop.auto" "$med_prefix"
-  run_journey_impl best-effort "$mode" "med-create-$tag" "$MEDTIMER_APK" \
-    "tests/journeys/com.exner.tools.meditationtimer/create-step1.auto" "$med_prefix"
-  run_journey_impl best-effort "$mode" "med-relaunch-$tag" "$MEDTIMER_APK" \
-    "tests/journeys/com.exner.tools.meditationtimer/create-relaunch.auto" "$med_prefix"
+  echo "validate [$tag]: Compose Kitchen Sink journey (controls, LazyColumn, Canvas sketch, Coroutines, loopback HTTP + relaunch)"
+  local compose_prefix="$WORK_DIR/prefix-compose-$tag"
+  run_journey_impl strict "$mode" "compose-smoke-$tag" "$COMPOSE_KITCHENSINK_APK" \
+    "tests/journeys/dev.winedroid.composekitchensink/smoke.auto" "$compose_prefix"
+  run_journey_impl strict "$mode" "compose-relaunch-$tag" "$COMPOSE_KITCHENSINK_APK" \
+    "tests/journeys/dev.winedroid.composekitchensink/relaunch.auto" "$compose_prefix"
 
-  echo "validate [$tag]: Candle journey (color sliders + relaunch)"
-  local candle_prefix="$WORK_DIR/prefix-candle-$tag"
-  run_journey_impl best-effort "$mode" "candle-sliders-$tag" "$CANDLE_APK" \
-    "tests/journeys/com.elasticrock.candle/color-sliders.auto" "$candle_prefix"
-  verify_candle_pngs \
-    "$WORK_DIR/run-candle-sliders-$tag/candle-before.png" \
-    "$WORK_DIR/run-candle-sliders-$tag/candle-after.png"
-  run_journey_impl best-effort "$mode" "candle-relaunch-$tag" "$CANDLE_APK" \
-    "tests/journeys/com.elasticrock.candle/relaunch.auto" "$candle_prefix"
-
-  echo "validate [$tag]: Open Calculator journeys (math, menu, About, Settings, relaunch)"
-  local calc_prefix="$WORK_DIR/prefix-calc-$tag"
-  run_journey_impl strict "$mode" "calc-math-$tag" "$OPENCALC_APK" \
-    "tests/journeys/com.darkempire78.opencalculator/smoke-math-about.auto" "$calc_prefix"
-  run_journey_impl strict "$mode" "calc-settings-$tag" "$OPENCALC_APK" \
-    "tests/journeys/com.darkempire78.opencalculator/smoke-settings.auto" "$calc_prefix"
-  run_journey_impl strict "$mode" "calc-relaunch-$tag" "$OPENCALC_APK" \
-    "tests/journeys/com.darkempire78.opencalculator/relaunch-math.auto" "$calc_prefix"
-
-  echo "validate [$tag]: Currency journey (Help -> back -> add/select BRL -> relaunch persists BRL)"
-  local currency_prefix="$WORK_DIR/prefix-currency-$tag"
-  run_journey_impl strict "$mode" "currency-brl-$tag" "$CURRENCY_APK" \
-    "tests/journeys/org.billthefarmer.currency/help-and-brl.auto" "$currency_prefix"
-  grep -q 'text="BRL" resource-id="org.billthefarmer.currency:id/name"' \
-    "$WORK_DIR/run-currency-brl-$tag/currency-final.xml" \
-    || fail "Currency [$tag] did not switch active base currency to BRL"
-  run_journey_impl strict "$mode" "currency-relaunch-$tag" "$CURRENCY_APK" \
-    "tests/journeys/org.billthefarmer.currency/relaunch-brl.auto" "$currency_prefix"
-  grep -q 'text="BRL" resource-id="org.billthefarmer.currency:id/name"' \
-    "$WORK_DIR/run-currency-relaunch-$tag/currency-relaunch.xml" \
-    || fail "Currency [$tag] did not persist active base currency BRL across relaunch"
+  echo "validate [$tag]: Canvas Arcade journey (Play mode, Stress 200/600 sprites, audio toggle, rendered PNG check)"
+  local arcade_prefix="$WORK_DIR/prefix-arcade-$tag"
+  run_journey_impl strict "$mode" "arcade-smoke-$tag" "$CANVAS_ARCADE_APK" \
+    "tests/journeys/dev.winedroid.canvasarcade/smoke.auto" "$arcade_prefix"
+  verify_non_uniform_png "$WORK_DIR/run-arcade-smoke-$tag/arcade-play.png"
+  verify_non_uniform_png "$WORK_DIR/run-arcade-smoke-$tag/arcade-stress.png"
 }
 
 run_suite default jit

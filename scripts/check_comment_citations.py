@@ -24,6 +24,8 @@ ALLOWED_REPOSITORIES = (
 
 C_LIKE_LANGUAGES = {
     ".java": "java",
+    ".kt": "kotlin",
+    ".kts": "kotlin",
     ".rs": "rust",
 }
 
@@ -179,6 +181,13 @@ def java_text_block_end(source: str, index: int) -> int:
     return len(source)
 
 
+def kotlin_raw_string_end(source: str, index: int) -> int:
+    closing = source.find('"""', index + 3)
+    if closing == -1:
+        return len(source)
+    return closing + 3
+
+
 def character_literal_end(source: str, index: int) -> int | None:
     cursor = index + 1
     if cursor >= len(source) or source[cursor] in "\r\n'":
@@ -316,6 +325,10 @@ def scan_c_like(path: Path, language: str) -> tuple[list[Violation], list[Citati
             cursor = java_text_block_end(lexed_source, cursor)
             continue
 
+        if language == "kotlin" and lexed_source.startswith('"""', cursor):
+            cursor = kotlin_raw_string_end(lexed_source, cursor)
+            continue
+
         character = lexed_source[cursor]
         if character == '"':
             cursor = quoted_string_end(lexed_source, cursor, '"')
@@ -357,7 +370,7 @@ def scan_c_like(path: Path, language: str) -> tuple[list[Violation], list[Citati
                     source_line(source, starts, line),
                 )
             )
-            cursor = block_comment_end(lexed_source, cursor, language == "rust")
+            cursor = block_comment_end(lexed_source, cursor, language in {"rust", "kotlin"})
             continue
 
         cursor += 1
@@ -611,11 +624,18 @@ def scan_css(path: Path) -> list[Violation]:
 def scan_automation(path: Path) -> list[Violation]:
     violations = []
     for line_number, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
-        column = line.find("#")
-        if column != -1:
-            violations.append(
-                Violation(path, line_number, column + 1, "automation comments are not allowed", line)
-            )
+        cursor = 0
+        while cursor < len(line):
+            character = line[cursor]
+            if character == '"':
+                cursor = quoted_string_end(line, cursor, '"')
+                continue
+            if character == "#":
+                violations.append(
+                    Violation(path, line_number, cursor + 1, "automation comments are not allowed", line)
+                )
+                break
+            cursor += 1
     return violations
 
 
@@ -859,6 +879,17 @@ def scan_gitignore(path: Path) -> list[Violation]:
     return violations
 
 
+def scan_properties(path: Path) -> list[Violation]:
+    violations = []
+    for line_number, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+        stripped = line.lstrip()
+        if stripped.startswith("#") or stripped.startswith("!"):
+            violations.append(
+                Violation(path, line_number, 1, "properties comments are not allowed", line)
+            )
+    return violations
+
+
 def scan_files(files: list[Path], reference_root: Path) -> tuple[list[Violation], list[Citation]]:
     violations = []
     citations = []
@@ -885,6 +916,8 @@ def scan_files(files: list[Path], reference_root: Path) -> tuple[list[Violation]
             violations.extend(scan_automation(path))
         elif suffix in {".html", ".md", ".xml"}:
             violations.extend(scan_markup(path))
+        elif suffix == ".properties":
+            violations.extend(scan_properties(path))
         elif path.name == ".gitignore":
             violations.extend(scan_gitignore(path))
         elif suffix not in BINARY_SUFFIXES | DATA_SUFFIXES:

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">XML Kitchen Sink</string>
+    <string name="detail_title">Detail Activity</string>
+    <string name="tab_layouts">Layouts</string>
+    <string name="tab_inputs">Inputs</string>
+    <string name="tab_list">List</string>
+    <string name="tab_system">System</string>
+    <string name="menu_about">About</string>
+    <string name="menu_reset">Reset Data</string>
+    <string name="about_message">Classic Android XML Views showcase covering layouts, inputs, RecyclerView, Fragments, SQLite, SharedPreferences, files, and HTTP.</string>
+</resources>

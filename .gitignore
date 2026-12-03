@@ -4,3 +4,9 @@ __pycache__/
 **/*.rs.bk
 benchmarks/results.json
 todo.txt
+/test-apps/apks/
+/test-apps/.gradle/
+/test-apps/.gradle-dist/
+/test-apps/.keystore/
+/test-apps/local.properties
+/test-apps/*/build/

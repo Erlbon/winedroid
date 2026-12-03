@@ -1,0 +1,13 @@
+0    waittext "Mode: Play" 8000
+0    assert text "Score:"
+0    screenshot arcade-play.png
+200  tap text "Mode: Play"
+0    waittext "Mode: Stress" 4000
+0    waittext "Sprites: 200" 4000
+200  tap text "Load: 200"
+0    waittext "Load: 600" 4000
+0    waittext "Sprites: 600" 4000
+200  tap text "Sound: ON"
+0    waittext "Sound: OFF" 4000
+0    waitidle 2000
+0    screenshot arcade-stress.png

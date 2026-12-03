@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="primary">#1D4ED8</color>
+    <color name="primary_dark">#1E3A8A</color>
+    <color name="accent">#0D9488</color>
+    <color name="surface">#FFFFFF</color>
+    <color name="background">#F1F5F9</color>
+    <color name="border">#CBD5E1</color>
+    <color name="text_primary">#0F172A</color>
+    <color name="text_secondary">#475569</color>
+    <color name="tile_blue">#DBEAFE</color>
+    <color name="tile_teal">#CCFBF1</color>
+    <color name="tile_amber">#FEF3C7</color>
+    <color name="tile_rose">#FFE4E6</color>
+    <color name="badge_bg">#E2E8F0</color>
+    <color name="white">#FFFFFF</color>
+</resources>

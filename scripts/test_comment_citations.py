@@ -51,7 +51,7 @@ fn valid<'a>(value: &'a str) {
         work / "src" / "Valid.java",
         '// cite: frameworks-base Framework.java#method\nclass Valid { String value = "// not a comment"; String escaped = "\\u002f\\u002f"; String text = """/* hidden */"""; }\n',
     )
-    write(work / "tests" / "clean.auto", '0 tap text "7"\n')
+    write(work / "tests" / "clean.auto", '0 tap text "Task #1"\n')
     write(work / "tests" / "clean.xml", '<root><![CDATA[<!-- text -->]]></root>\n')
     write(work / "tests" / "NOTES.md", '# Heading\n')
     violations, citations = checker.scan_paths([work / "src", work / "tests"], reference)
@@ -302,8 +302,14 @@ def test_repository_file_selection_and_data_exemptions(work: Path, reference: Pa
     violations, _ = checker.scan_repository(repository, reference)
     require(not violations, f"repository data exemptions failed: {reasons(violations)}")
 
-    write(repository / "unknown.kt", "val value = 1\n")
-    git(repository, "add", "unknown.kt")
+    write(repository / "valid.kt", 'val text = """/* not a comment */"""\n')
+    write(repository / "gradle.properties", "android.useAndroidX=true\n")
+    git(repository, "add", "valid.kt", "gradle.properties")
+    violations, _ = checker.scan_repository(repository, reference)
+    require(not violations, f"valid kotlin/properties failed: {reasons(violations)}")
+
+    write(repository / "unknown.swift", "let value = 1\n")
+    git(repository, "add", "unknown.swift")
     violations, _ = checker.scan_repository(repository, reference)
     require(
         "comment policy checker does not support this source/test file type" in reasons(violations),
@@ -312,7 +318,7 @@ def test_repository_file_selection_and_data_exemptions(work: Path, reference: Pa
 
 
 def test_unknown_file_type(work: Path, reference: Path) -> None:
-    write(work / "src" / "unchecked.kt", "// hidden\n")
+    write(work / "src" / "unchecked.swift", "// hidden\n")
     violations, _ = checker.scan_paths([work / "src"], reference)
     require(
         "comment policy checker does not support this source/test file type" in reasons(violations),

@@ -1,0 +1,33 @@
+0    waittext "XML Kitchen Sink" 8000
+0    waittext "LinearLayout (1:2:1 weights)" 5000
+0    assert text "Layouts"
+0    assert text "Inputs"
+0    assert text "List"
+0    assert text "System"
+200  tap text "Cycle Visibility"
+0    waittext "State: INVISIBLE" 3000
+200  tap text "+ Child"
+0    waittext "Dynamic Row #1" 3000
+200  tap text "Inputs"
+0    waittext "Enable Feature Flag" 5000
+200  tap text "Tap / Long-Press"
+0    waittext "Taps: 1" 3000
+200  tap text "Show Dialog"
+0    waittext "Confirm Action" 4000
+200  tap text "Approve"
+0    waittext "Dialog: Approved" 4000
+200  tap text "List"
+0    waittext "Task #1" 5000
+200  tap text "+ Add"
+0    waittext "Task #25" 4000
+200  tap text "System"
+0    waittext "SharedPreferences" 5000
+200  tap text "Increment & Save"
+0    waittext "Persisted counter = 1" 4000
+200  tap text "Insert Row"
+0    waittext "Rows: 1" 4000
+200  tap text "Write File"
+0    waittext "Winedroid file payload #1" 4000
+200  tap text "Loopback Test"
+0    waittext "HTTP 200" 6000
+0    waitidle 2000
