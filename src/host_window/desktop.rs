@@ -87,6 +87,12 @@ struct DesktopApp {
     context: Context<OwnedDisplayHandle>,
     window: Option<Arc<Window>>,
     surface: Option<Surface<OwnedDisplayHandle, Arc<Window>>>,
+    #[cfg(all(feature = "gpu", not(target_family = "wasm")))]
+    wgpu_presenter: Option<crate::gles2::wgpu_presenter::WgpuWindowPresenter>,
+    #[cfg(all(feature = "gpu", not(target_family = "wasm")))]
+    wgpu_present_scratch: Vec<u32>,
+    #[cfg(all(feature = "gpu", not(target_family = "wasm")))]
+    cached_nav_strip: Option<(crate::ui::GuiNavBarState, Option<u32>, u32, u32, Vec<u32>)>,
     last_surface_size: Option<(NonZeroU32, NonZeroU32)>,
     title: String,
     logical_size: (u32, u32),
@@ -112,6 +118,12 @@ impl DesktopApp {
             context,
             window: None,
             surface: None,
+            #[cfg(all(feature = "gpu", not(target_family = "wasm")))]
+            wgpu_presenter: None,
+            #[cfg(all(feature = "gpu", not(target_family = "wasm")))]
+            wgpu_present_scratch: Vec::new(),
+            #[cfg(all(feature = "gpu", not(target_family = "wasm")))]
+            cached_nav_strip: None,
             last_surface_size: None,
             title: request.title.clone(),
             logical_size: (request.width, request.height),
@@ -243,6 +255,102 @@ impl DesktopApp {
         Ok(Some(next_size))
     }
 
+    #[cfg(all(feature = "gpu", not(target_family = "wasm")))]
+    fn try_present_direct_gpu(
+        &mut self,
+        app_width: u32,
+        app_height: u32,
+        pixel_w: u32,
+        pixel_h: u32,
+        scale: f32,
+    ) -> Result<bool> {
+        let direct_layout =
+            with_scrolled_active_render_surface(app_width, app_height, |render_state| {
+                if !render_state.text_elements.is_empty()
+                    || !render_state.overlays.is_empty()
+                    || !render_state.dialogs.is_empty()
+                    || !render_state.window_layers.is_empty()
+                    || render_state.action_bar.is_some()
+                    || render_state.floating_panel.is_some()
+                    || render_state.runtime_canvas_frames.len() != 1
+                {
+                    return None;
+                }
+                let frame = &render_state.runtime_canvas_frames[0];
+                if frame.ops.len() != 1 {
+                    return None;
+                }
+                match &frame.ops[0] {
+                    crate::ui::ActivityRuntimeCanvasOp::DirectGpuTexture {
+                        left,
+                        top,
+                        right,
+                        bottom,
+                        ..
+                    } => {
+                        let x = (frame.x as f32 + *left) * scale;
+                        let y = (frame.y as f32 + *top) * scale;
+                        let w = (*right - *left) * scale;
+                        let h = (*bottom - *top) * scale;
+                        Some(([x, y, w, h], render_state.window_background))
+                    }
+                    _ => None,
+                }
+            })
+            .flatten();
+
+        let Some((dst_vp, window_bg)) = direct_layout else {
+            return Ok(false);
+        };
+        let Some(gpu_frame) = crate::gles2::wgpu_presenter::latest_direct_frame() else {
+            return Ok(false);
+        };
+        if self.wgpu_presenter.is_none() {
+            let Some(window) = self.window.as_ref().map(Arc::clone) else {
+                return Ok(false);
+            };
+            self.surface = None;
+            self.last_surface_size = None;
+            self.wgpu_presenter = crate::gles2::wgpu_presenter::WgpuWindowPresenter::try_new(
+                window, pixel_w, pixel_h,
+            );
+        }
+        let nav_bar = self.nav_bar_render_state();
+        if let Some(nav_state) = nav_bar {
+            let need_nav = self
+                .cached_nav_strip
+                .as_ref()
+                .map(|(st, bg, _, _, _)| *st != nav_state || *bg != window_bg)
+                .unwrap_or(true);
+            if need_nav {
+                let (pixels, nw, nh) = skia_renderer::render_gui_nav_bar_pixels_scaled(
+                    app_width, nav_state, window_bg, scale,
+                )?;
+                self.cached_nav_strip = Some((nav_state, window_bg, nw, nh, pixels));
+            }
+        }
+        let Some(presenter) = self.wgpu_presenter.as_mut() else {
+            return Ok(false);
+        };
+        presenter.resize(pixel_w, pixel_h);
+        let nav_strip = nav_bar.and_then(|_| {
+            self.cached_nav_strip.as_ref().map(|(_, _, nw, nh, px)| {
+                let app_px_h = (app_height as f32 * scale).round();
+                let vp = [
+                    0.0,
+                    app_px_h,
+                    pixel_w as f32,
+                    (pixel_h as f32 - app_px_h).max(1.0),
+                ];
+                (px.as_slice(), *nw, *nh, vp)
+            })
+        });
+        presenter
+            .present_direct_frame(&gpu_frame, dst_vp, nav_strip)
+            .map_err(WinedroidError::new)?;
+        Ok(true)
+    }
+
     fn present(&mut self) -> Result<()> {
         let include_png = std::env::var_os("WINEDROID_RENDER_DUMP_PNG").is_some();
         if self.screenshot_flash.is_none() {
@@ -261,10 +369,42 @@ impl DesktopApp {
             let scale = window.scale_factor() as f32;
             let (pixel_w, pixel_h) =
                 skia_renderer::scaled_surface_size(win_width, win_height, scale);
-            if self.ensure_surface_size(pixel_w, pixel_h)?.is_none() {
+            #[cfg(all(feature = "gpu", not(target_family = "wasm")))]
+            if !include_png
+                && self.try_present_direct_gpu(app_width, app_height, pixel_w, pixel_h, scale)?
+            {
                 return Ok(());
             }
             let nav_bar = self.nav_bar_render_state();
+            #[cfg(all(feature = "gpu", not(target_family = "wasm")))]
+            if self.wgpu_presenter.is_some() {
+                let total = (pixel_w as usize).saturating_mul(pixel_h as usize);
+                self.wgpu_present_scratch.resize(total, 0);
+                let scratch = &mut self.wgpu_present_scratch;
+                let rendered =
+                    with_scrolled_active_render_surface(app_width, app_height, |render_state| {
+                        skia_renderer::render_surface_state_pixels_with_nav_bar_into_scaled(
+                            app_width,
+                            app_height,
+                            render_state,
+                            scale,
+                            nav_bar,
+                            scratch,
+                        )
+                    });
+                if let Some(result) = rendered {
+                    result?;
+                    if let Some(presenter) = self.wgpu_presenter.as_mut() {
+                        presenter
+                            .present_xrgb8888(pixel_w, pixel_h, &self.wgpu_present_scratch)
+                            .map_err(WinedroidError::new)?;
+                    }
+                }
+                return Ok(());
+            }
+            if self.ensure_surface_size(pixel_w, pixel_h)?.is_none() {
+                return Ok(());
+            }
             let Some(surface) = self.surface.as_mut() else {
                 return Ok(());
             };
@@ -298,6 +438,16 @@ impl DesktopApp {
         let Some(image) = self.render_present_image()? else {
             return Ok(());
         };
+        #[cfg(all(feature = "gpu", not(target_family = "wasm")))]
+        if let Some(presenter) = self.wgpu_presenter.as_mut() {
+            presenter
+                .present_xrgb8888(image.width, image.height, &image.pixels)
+                .map_err(WinedroidError::new)?;
+            if !image.png.is_empty() {
+                crate::host_window::session::dump_renderer_png_if_requested(&image)?;
+            }
+            return Ok(());
+        }
         if self
             .ensure_surface_size(image.width, image.height)?
             .is_none()
@@ -946,6 +1096,8 @@ pub fn open_activity_window(
     let interactive_input = !automation_active || automation_interactive_input()?;
     let _click_handler_guard = ActiveClickHandlerGuard::install(click_handler);
     let _render_surface_guard = ActiveRenderSurfaceGuard::install(initial_render_scroll_y()?);
+    #[cfg(all(feature = "gpu", not(target_family = "wasm")))]
+    let _direct_present_guard = crate::gles2::wgpu_presenter::DirectPresentGuard::enable();
     crate::host_window::session::set_screenshot_dir(request.screenshots_dir.clone());
     install_render_surface_state(request)?;
     let session = Rc::new(DesktopSession::new(request, interactive_input)?);
@@ -983,7 +1135,11 @@ pub fn open_activity_window(
         if should_autoclose(started_at, autoclose) {
             break;
         }
-        let this_wake_seconds = if wants_frames || session.screenshot_flash_pending() {
+        let this_wake_seconds = if wants_frames {
+            let now_nanos = started_at.elapsed().as_nanos() as i64;
+            (frame_clock.nanos_until_next_frame(now_nanos) as f64 / NANOS_PER_SECOND_F64)
+                .min(wake_seconds)
+        } else if session.screenshot_flash_pending() {
             wake_seconds
         } else {
             idle_wake_seconds(wake_seconds)

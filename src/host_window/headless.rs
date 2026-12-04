@@ -115,8 +115,16 @@ pub(in crate::host_window) fn run_headless_activity_session(
     let mut wants_frames = true;
 
     while !session::should_autoclose(started_at, autoclose_after) {
-        let this_wake_seconds = session::idle_wake_seconds(wake_seconds);
-        thread::sleep(Duration::from_secs_f64(this_wake_seconds));
+        let this_wake_seconds = if wants_frames {
+            let now_nanos = started_at.elapsed().as_nanos() as i64;
+            (frame_clock.nanos_until_next_frame(now_nanos) as f64 / NANOS_PER_SECOND_F64)
+                .min(wake_seconds)
+        } else {
+            session::idle_wake_seconds(wake_seconds)
+        };
+        if this_wake_seconds > 0.0 {
+            thread::sleep(Duration::from_secs_f64(this_wake_seconds));
+        }
 
         if session::refresh_idle_render_surface() {
             wants_frames = true;

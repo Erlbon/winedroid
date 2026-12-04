@@ -1,13 +1,12 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use super::backend::{DrawIndexSource, DrawRequest, GlesBackend, GlesBackendKind};
 use super::gles1::Gles1State;
-use super::glsl::{
-    detect_fast_frag, parse_glsl, EvalEnv, FastFragProgram, GlslType, GlslVal, ShaderAst,
-};
+use super::glsl::{detect_fast_frag, parse_glsl, FastFragProgram, GlslType, GlslVal, ShaderAst};
 use super::raster::{
-    rasterize_triangle, Framebuffer, RasterState, ShadedVertex, Texture2D, GL_ALWAYS, GL_BACK,
-    GL_CCW, GL_CW, GL_FRONT, GL_FRONT_AND_BACK, GL_LESS, GL_ONE, GL_ZERO,
+    RasterState, GL_ALWAYS, GL_BACK, GL_CCW, GL_CW, GL_FRONT, GL_FRONT_AND_BACK, GL_LESS, GL_ONE,
+    GL_ZERO,
 };
 
 pub(crate) const GL_VERTEX_SHADER: u32 = 0x8B31;
@@ -143,7 +142,7 @@ impl Default for VertexAttribState {
 }
 
 pub(crate) struct Gles2Context {
-    pub(crate) framebuffer: Framebuffer,
+    pub(crate) backend: GlesBackend,
     pub(crate) raster_state: RasterState,
     pub(crate) clear_color: [f32; 4],
     pub(crate) clear_depth: f32,
@@ -151,7 +150,6 @@ pub(crate) struct Gles2Context {
     pub(crate) shaders: HashMap<u32, ShaderObject>,
     pub(crate) programs: HashMap<u32, ProgramObject>,
     pub(crate) buffers: HashMap<u32, Vec<u8>>,
-    pub(crate) textures: HashMap<u32, Texture2D>,
     pub(crate) active_program: u32,
     pub(crate) bound_array_buffer: u32,
     pub(crate) bound_element_buffer: u32,
@@ -165,8 +163,12 @@ pub(crate) struct Gles2Context {
 
 impl Gles2Context {
     pub(crate) fn new(width: u32, height: u32) -> Self {
+        Self::new_with_backend(width, height, GlesBackendKind::from_env())
+    }
+
+    pub(crate) fn new_with_backend(width: u32, height: u32, kind: GlesBackendKind) -> Self {
         Self {
-            framebuffer: Framebuffer::new(width, height),
+            backend: GlesBackend::new(width, height, kind),
             raster_state: RasterState {
                 viewport: [0, 0, width as i32, height as i32],
                 scissor_enabled: false,
@@ -194,7 +196,6 @@ impl Gles2Context {
             shaders: HashMap::new(),
             programs: HashMap::new(),
             buffers: HashMap::new(),
-            textures: HashMap::new(),
             active_program: 0,
             bound_array_buffer: 0,
             bound_element_buffer: 0,
@@ -211,23 +212,28 @@ impl Gles2Context {
         if width == 0 || height == 0 {
             return;
         }
-        let changed = self.framebuffer.width != width || self.framebuffer.height != height;
-        self.framebuffer.resize(width, height);
+        let changed = self.backend.width() != width || self.backend.height() != height;
+        self.backend.resize(width, height);
         if changed && self.raster_state.viewport == [0, 0, 0, 0] {
             self.raster_state.viewport = [0, 0, width as i32, height as i32];
         }
     }
 
-    pub(crate) fn snapshot_top_down_rgba(&self) -> Arc<[u8]> {
-        self.framebuffer.snapshot_top_down_rgba()
+    pub(crate) fn snapshot_top_down_rgba(&mut self) -> Arc<[u8]> {
+        self.backend.snapshot_top_down_rgba()
+    }
+
+    #[cfg(all(feature = "gpu", not(target_family = "wasm")))]
+    pub(crate) fn flush_and_publish_direct_gpu_frame(&mut self) -> Option<(u64, u32, u32)> {
+        self.backend.flush_and_publish_direct_frame()
     }
 
     pub(crate) fn framebuffer_width(&self) -> u32 {
-        self.framebuffer.width
+        self.backend.width()
     }
 
     pub(crate) fn framebuffer_height(&self) -> u32 {
-        self.framebuffer.height
+        self.backend.height()
     }
 
     fn alloc_id(&mut self) -> u32 {
@@ -249,13 +255,13 @@ impl Gles2Context {
     }
 
     pub(crate) fn clear(&mut self, mask: u32) {
-        if mask & GL_COLOR_BUFFER_BIT != 0 {
-            let [r, g, b, a] = self.clear_color;
-            self.framebuffer.clear_color(r, g, b, a);
-        }
-        if mask & GL_DEPTH_BUFFER_BIT != 0 {
-            self.framebuffer.clear_depth(self.clear_depth);
-        }
+        let scissor = if self.raster_state.scissor_enabled {
+            Some(self.raster_state.scissor)
+        } else {
+            None
+        };
+        self.backend
+            .clear(mask, self.clear_color, self.clear_depth, scissor);
     }
 
     pub(crate) fn set_capability(&mut self, cap: u32, enabled: bool) {
@@ -475,10 +481,14 @@ impl Gles2Context {
         prog.active_uniforms = active_uniforms;
         prog.link_status = true;
         prog.info_log.clear();
+        if let Some(linked) = self.programs.get(&program) {
+            self.backend.on_program_linked(program, linked);
+        }
     }
 
     pub(crate) fn delete_program(&mut self, program: u32) {
         self.programs.remove(&program);
+        self.backend.on_program_deleted(program);
         if self.active_program == program {
             self.active_program = 0;
         }
@@ -546,6 +556,7 @@ impl Gles2Context {
     pub(crate) fn delete_buffers(&mut self, ids: &[u32]) {
         for &id in ids {
             self.buffers.remove(&id);
+            self.backend.on_delete_buffer(id);
             if self.bound_array_buffer == id {
                 self.bound_array_buffer = 0;
             }
@@ -574,6 +585,7 @@ impl Gles2Context {
         }
         let mut bytes = data.unwrap_or_default();
         bytes.resize(size, 0);
+        self.backend.on_buffer_data(id, &bytes);
         self.buffers.insert(id, bytes);
     }
 
@@ -586,7 +598,9 @@ impl Gles2Context {
         if let Some(buf) = self.buffers.get_mut(&id) {
             let end = offset.saturating_add(data.len()).min(buf.len());
             if offset < end {
-                buf[offset..end].copy_from_slice(&data[..end - offset]);
+                let slice = &data[..end - offset];
+                buf[offset..end].copy_from_slice(slice);
+                self.backend.on_buffer_sub_data(id, offset, slice);
             }
         }
     }
@@ -595,7 +609,7 @@ impl Gles2Context {
         let mut ids = Vec::with_capacity(count);
         for _ in 0..count {
             let id = self.alloc_id();
-            self.textures.insert(id, Texture2D::new());
+            self.backend.create_texture(id);
             ids.push(id);
         }
         ids
@@ -603,7 +617,7 @@ impl Gles2Context {
 
     pub(crate) fn delete_textures(&mut self, ids: &[u32]) {
         for &id in ids {
-            self.textures.remove(&id);
+            self.backend.delete_texture(id);
             for slot in &mut self.bound_textures {
                 if *slot == id {
                     *slot = 0;
@@ -623,7 +637,7 @@ impl Gles2Context {
         if target == GL_TEXTURE_2D {
             self.bound_textures[self.active_texture_unit] = texture;
             if texture != 0 {
-                self.textures.entry(texture).or_insert_with(Texture2D::new);
+                self.backend.create_texture(texture);
             }
         }
     }
@@ -633,15 +647,7 @@ impl Gles2Context {
             return;
         }
         let id = self.bound_textures[self.active_texture_unit];
-        if let Some(tex) = self.textures.get_mut(&id) {
-            match pname {
-                GL_TEXTURE_MIN_FILTER => tex.min_filter = param,
-                GL_TEXTURE_MAG_FILTER => tex.mag_filter = param,
-                GL_TEXTURE_WRAP_S => tex.wrap_s = param,
-                GL_TEXTURE_WRAP_T => tex.wrap_t = param,
-                _ => {}
-            }
-        }
+        self.backend.tex_parameter(id, pname, param);
     }
 
     pub(crate) fn tex_image_2d(
@@ -660,10 +666,8 @@ impl Gles2Context {
         let rgba = pixels.map(|p| {
             convert_pixels_to_rgba(p, width, height, format, pixel_type, self.unpack_alignment)
         });
-        self.textures
-            .entry(id)
-            .or_insert_with(Texture2D::new)
-            .alloc(width, height, rgba);
+        self.backend
+            .tex_image_2d(id, width, height, rgba.as_deref());
     }
 
     pub(crate) fn tex_sub_image_2d(
@@ -689,9 +693,8 @@ impl Gles2Context {
             pixel_type,
             self.unpack_alignment,
         );
-        if let Some(tex) = self.textures.get_mut(&id) {
-            tex.sub_image(xoffset, yoffset, width, height, &rgba);
-        }
+        self.backend
+            .tex_sub_image_2d(id, xoffset, yoffset, width, height, &rgba);
     }
 
     pub(crate) fn tex_sub_image_2d_rgba(
@@ -707,9 +710,8 @@ impl Gles2Context {
             return;
         }
         let id = self.bound_textures[self.active_texture_unit];
-        if let Some(tex) = self.textures.get_mut(&id) {
-            tex.sub_image(xoffset, yoffset, width, height, rgba);
-        }
+        self.backend
+            .tex_sub_image_2d(id, xoffset, yoffset, width, height, rgba);
     }
 
     pub(crate) fn enable_vertex_attrib_array(&mut self, index: u32, enabled: bool) {
@@ -761,276 +763,40 @@ impl Gles2Context {
         if count == 0 {
             return;
         }
-        let indices: Vec<usize> = (first..first + count).collect();
-        self.draw_indexed(mode, &indices);
+        self.dispatch_draw(mode, DrawIndexSource::Arrays { first, count });
     }
 
     pub(crate) fn draw_elements(&mut self, mode: u32, index_type: u32, raw_indices: &[u8]) {
-        let indices: Vec<usize> = match index_type {
-            GL_UNSIGNED_BYTE => raw_indices.iter().map(|&b| usize::from(b)).collect(),
-            GL_UNSIGNED_SHORT => raw_indices
-                .chunks_exact(2)
-                .map(|c| usize::from(u16::from_le_bytes([c[0], c[1]])))
-                .collect(),
-            _ => return,
-        };
-        self.draw_indexed(mode, &indices);
+        if raw_indices.is_empty() {
+            return;
+        }
+        self.dispatch_draw(
+            mode,
+            DrawIndexSource::Elements {
+                index_type,
+                raw_indices,
+            },
+        );
     }
 
-    fn read_attrib_vec4(&self, index: usize, vertex_idx: usize) -> [f32; 4] {
-        let Some(slot) = self.vertex_attribs.get(index) else {
-            return [0.0, 0.0, 0.0, 1.0];
-        };
-        if !slot.enabled {
-            return [0.0, 0.0, 0.0, 1.0];
-        }
-        let (bytes, base_offset): (&[u8], usize) = match &slot.source {
-            VertexAttribSource::VboOffset { buffer_id, offset } => {
-                match self.buffers.get(buffer_id) {
-                    Some(buf) => (buf.as_slice(), *offset),
-                    None => return [0.0, 0.0, 0.0, 1.0],
-                }
-            }
-            VertexAttribSource::ClientBytes { data } => (data.as_slice(), 0),
-            VertexAttribSource::None => return [0.0, 0.0, 0.0, 1.0],
-        };
-        let comp_bytes = match slot.data_type {
-            GL_BYTE | GL_UNSIGNED_BYTE => 1,
-            GL_SHORT | GL_UNSIGNED_SHORT => 2,
-            _ => 4,
-        };
-        let stride = if slot.stride == 0 {
-            slot.size * comp_bytes
-        } else {
-            slot.stride
-        };
-        let start = base_offset.saturating_add(vertex_idx.saturating_mul(stride));
-        let mut out = [0.0f32, 0.0, 0.0, 1.0];
-        for c in 0..slot.size.min(4) {
-            let off = start + c * comp_bytes;
-            let val = match slot.data_type {
-                GL_FLOAT => bytes
-                    .get(off..off + 4)
-                    .map(|s| f32::from_le_bytes([s[0], s[1], s[2], s[3]]))
-                    .unwrap_or(0.0),
-                GL_FIXED => bytes
-                    .get(off..off + 4)
-                    .map(|s| i32::from_le_bytes([s[0], s[1], s[2], s[3]]) as f32 / 65536.0)
-                    .unwrap_or(0.0),
-                GL_UNSIGNED_BYTE => {
-                    let b = *bytes.get(off).unwrap_or(&0);
-                    if slot.normalized {
-                        f32::from(b) / 255.0
-                    } else {
-                        f32::from(b)
-                    }
-                }
-                GL_BYTE => {
-                    let b = *bytes.get(off).unwrap_or(&0) as i8;
-                    if slot.normalized {
-                        (f32::from(b) / 127.0).max(-1.0)
-                    } else {
-                        f32::from(b)
-                    }
-                }
-                GL_UNSIGNED_SHORT => {
-                    let v = bytes
-                        .get(off..off + 2)
-                        .map(|s| u16::from_le_bytes([s[0], s[1]]))
-                        .unwrap_or(0);
-                    if slot.normalized {
-                        f32::from(v) / 65535.0
-                    } else {
-                        f32::from(v)
-                    }
-                }
-                GL_SHORT => {
-                    let v = bytes
-                        .get(off..off + 2)
-                        .map(|s| i16::from_le_bytes([s[0], s[1]]))
-                        .unwrap_or(0);
-                    if slot.normalized {
-                        (f32::from(v) / 32767.0).max(-1.0)
-                    } else {
-                        f32::from(v)
-                    }
-                }
-                _ => 0.0,
-            };
-            out[c] = val;
-        }
-        out
-    }
-
-    fn draw_indexed(&mut self, mode: u32, indices: &[usize]) {
-        let Some(prog) = self.programs.get(&self.active_program).cloned() else {
+    fn dispatch_draw(&mut self, mode: u32, indices: DrawIndexSource<'_>) {
+        let Some(program) = self.programs.get(&self.active_program) else {
             return;
         };
-        if !prog.link_status {
+        if !program.link_status {
             return;
         }
-        let (Some(vs_ast), Some(fs_ast)) = (&prog.vertex_ast, &prog.fragment_ast) else {
-            return;
+        let req = DrawRequest {
+            program_id: self.active_program,
+            program,
+            mode,
+            indices,
+            raster_state: &self.raster_state,
+            vertex_attribs: &self.vertex_attribs,
+            buffers: &self.buffers,
+            bound_textures: &self.bound_textures,
         };
-
-        let mut uniform_map: HashMap<String, GlslVal> = HashMap::new();
-        for u in &prog.active_uniforms {
-            let val = prog
-                .uniform_values
-                .get(&u.location)
-                .copied()
-                .unwrap_or_else(|| u.ty.default_val());
-            uniform_map.insert(u.name.clone(), val);
-        }
-
-        let bound_tex_refs: Vec<Option<&Texture2D>> = self
-            .bound_textures
-            .iter()
-            .map(|id| {
-                if *id == 0 {
-                    None
-                } else {
-                    self.textures.get(id)
-                }
-            })
-            .collect();
-
-        let mut shaded = Vec::with_capacity(indices.len());
-        for &v_idx in indices {
-            let mut env = EvalEnv {
-                vars: uniform_map.clone(),
-                textures: &bound_tex_refs,
-                functions: &vs_ast.functions,
-                discarded: false,
-            };
-            for attr in &prog.active_attribs {
-                let raw = self.read_attrib_vec4(attr.location as usize, v_idx);
-                let val = match attr.ty {
-                    GlslType::Float => GlslVal::Float(raw[0]),
-                    GlslType::Vec2 => GlslVal::Vec2([raw[0], raw[1]]),
-                    GlslType::Vec3 => GlslVal::Vec3([raw[0], raw[1], raw[2]]),
-                    _ => GlslVal::Vec4(raw),
-                };
-                env.vars.insert(attr.name.clone(), val);
-            }
-            env.exec_main();
-            let clip_pos = env
-                .vars
-                .get("gl_Position")
-                .copied()
-                .map(GlslVal::as_vec4)
-                .unwrap_or([0.0, 0.0, 0.0, 1.0]);
-            let mut varyings = Vec::with_capacity(vs_ast.varyings.len());
-            for v in &vs_ast.varyings {
-                let dims = match v.ty {
-                    GlslType::Float => 1,
-                    GlslType::Vec2 => 2,
-                    GlslType::Vec3 => 3,
-                    _ => 4,
-                };
-                let val = env
-                    .vars
-                    .get(&v.name)
-                    .copied()
-                    .map(GlslVal::as_vec4)
-                    .unwrap_or([0.0; 4]);
-                varyings.push((v.name.clone(), val, dims));
-            }
-            shaded.push(ShadedVertex { clip_pos, varyings });
-        }
-
-        let raster_state = self.raster_state;
-        let fast_frag = prog.fast_frag.as_ref();
-        let textures_snapshot: Vec<Option<Texture2D>> = self
-            .bound_textures
-            .iter()
-            .map(|id| {
-                if *id == 0 {
-                    None
-                } else {
-                    self.textures.get(id).cloned()
-                }
-            })
-            .collect();
-        let tex_refs: Vec<Option<&Texture2D>> =
-            textures_snapshot.iter().map(|t| t.as_ref()).collect();
-
-        match mode {
-            GL_TRIANGLES => {
-                for tri in shaded.chunks_exact(3) {
-                    rasterize_triangle(
-                        &mut self.framebuffer,
-                        &tri[0],
-                        &tri[1],
-                        &tri[2],
-                        &raster_state,
-                        fs_ast,
-                        fast_frag,
-                        &uniform_map,
-                        &tex_refs,
-                    );
-                }
-            }
-            GL_TRIANGLE_STRIP => {
-                for i in 0..shaded.len().saturating_sub(2) {
-                    let (a, b, c) = if i & 1 == 0 {
-                        (&shaded[i], &shaded[i + 1], &shaded[i + 2])
-                    } else {
-                        (&shaded[i + 1], &shaded[i], &shaded[i + 2])
-                    };
-                    rasterize_triangle(
-                        &mut self.framebuffer,
-                        a,
-                        b,
-                        c,
-                        &raster_state,
-                        fs_ast,
-                        fast_frag,
-                        &uniform_map,
-                        &tex_refs,
-                    );
-                }
-            }
-            GL_TRIANGLE_FAN => {
-                for i in 1..shaded.len().saturating_sub(1) {
-                    rasterize_triangle(
-                        &mut self.framebuffer,
-                        &shaded[0],
-                        &shaded[i],
-                        &shaded[i + 1],
-                        &raster_state,
-                        fs_ast,
-                        fast_frag,
-                        &uniform_map,
-                        &tex_refs,
-                    );
-                }
-            }
-            GL_POINTS | GL_LINES | GL_LINE_STRIP | GL_LINE_LOOP => {
-                for v in &shaded {
-                    if v.clip_pos[3].abs() < 1e-6 {
-                        continue;
-                    }
-                    let inv_w = 1.0 / v.clip_pos[3];
-                    let sx = (raster_state.viewport[0] as f32
-                        + (v.clip_pos[0] * inv_w * 0.5 + 0.5) * raster_state.viewport[2] as f32)
-                        as i32;
-                    let sy = (raster_state.viewport[1] as f32
-                        + (v.clip_pos[1] * inv_w * 0.5 + 0.5) * raster_state.viewport[3] as f32)
-                        as i32;
-                    if sx >= 0
-                        && sy >= 0
-                        && (sx as u32) < self.framebuffer.width
-                        && (sy as u32) < self.framebuffer.height
-                    {
-                        let p_idx =
-                            ((sy as usize) * (self.framebuffer.width as usize) + (sx as usize)) * 4;
-                        self.framebuffer.color[p_idx..p_idx + 4].copy_from_slice(&[255; 4]);
-                    }
-                }
-            }
-            _ => {}
-        }
+        self.backend.draw(&req);
     }
 }
 

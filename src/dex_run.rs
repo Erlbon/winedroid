@@ -4162,10 +4162,27 @@ impl DexProgram {
     fn snapshot_gl_surface_framebuffer(&self, key: &str) {
         let mut gles = self.runtime.framework.gles.borrow_mut();
         if let Some(surface) = gles.gl_surface_views.get_mut(key) {
+            #[cfg(all(feature = "gpu", not(target_family = "wasm")))]
+            if crate::gles2::wgpu_presenter::direct_present_enabled()
+                && std::env::var_os("WINEDROID_RENDER_DUMP_PNG").is_none()
+            {
+                if let Some((generation, w, h)) =
+                    surface.context.flush_and_publish_direct_gpu_frame()
+                {
+                    surface.framebuffer_width = w;
+                    surface.framebuffer_height = h;
+                    surface.framebuffer_rgba = None;
+                    surface.direct_gpu_generation = Some(generation);
+                    surface.in_flight_draw = false;
+                    surface.dirty = false;
+                    return;
+                }
+            }
             let rgba = surface.context.snapshot_top_down_rgba();
             surface.framebuffer_width = surface.context.framebuffer_width();
             surface.framebuffer_height = surface.context.framebuffer_height();
             surface.framebuffer_rgba = Some(rgba);
+            surface.direct_gpu_generation = None;
             surface.in_flight_draw = false;
             surface.dirty = false;
         }

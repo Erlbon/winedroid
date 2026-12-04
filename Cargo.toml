@@ -21,6 +21,7 @@ cranelift-jit = { version = "0.125", optional = true }
 cranelift-module = { version = "0.125", optional = true }
 cranelift-native = { version = "0.125", optional = true }
 softbuffer = "0.4"
+wgpu = { version = "24", optional = true }
 winit = "0.30"
 
 [profile.dev]
@@ -30,7 +31,8 @@ opt-level = 1
 opt-level = 3
 
 [features]
-default = ["jit"]
+default = ["jit", "gpu"]
+gpu = ["dep:wgpu"]
 jit = [
     "dep:cranelift-jit",
     "dep:cranelift-module",

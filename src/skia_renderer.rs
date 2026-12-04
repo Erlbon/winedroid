@@ -177,6 +177,53 @@ pub fn render_surface_state_pixels_into_scaled(
     )
 }
 
+pub fn render_gui_nav_bar_pixels_scaled(
+    width: u32,
+    nav_bar: crate::ui::GuiNavBarState,
+    window_background: Option<u32>,
+    pixel_scale: f32,
+) -> Result<(Vec<u32>, u32, u32)> {
+    let nav_height = crate::ui::GUI_NAV_BAR_HEIGHT;
+    let (pixel_w, pixel_h) = scaled_surface_size(width, nav_height, pixel_scale);
+    let mut surface = skia_safe::surfaces::raster_n32_premul((pixel_w as i32, pixel_h as i32))
+        .ok_or_else(|| WinedroidError::new("failed to allocate Skia nav bar surface"))?;
+    {
+        let canvas = surface.canvas();
+        let scale_x = pixel_w as f32 / width.max(1) as f32;
+        let scale_y = pixel_h as f32 / nav_height.max(1) as f32;
+        canvas.scale((scale_x, scale_y));
+        draw_gui_nav_bar(
+            canvas,
+            width,
+            0,
+            nav_bar,
+            SurfaceThemeColors::default(),
+            window_background,
+        );
+    }
+    let image = surface.image_snapshot();
+    let info = ImageInfo::new(
+        (pixel_w as i32, pixel_h as i32),
+        ColorType::RGBA8888,
+        AlphaType::Premul,
+        None,
+    );
+    let row_bytes = (pixel_w as usize) * 4;
+    let mut pixel_bytes = vec![0u8; row_bytes * (pixel_h as usize)];
+    if !image.read_pixels(
+        &info,
+        &mut pixel_bytes,
+        row_bytes,
+        (0, 0),
+        skia_safe::image::CachingHint::Disallow,
+    ) {
+        return Err(WinedroidError::new("failed to read Skia nav bar pixels"));
+    }
+    let mut out = vec![0u32; (pixel_w as usize) * (pixel_h as usize)];
+    write_opaque_softbuffer_pixels(&pixel_bytes, BACKGROUND, &mut out);
+    Ok((out, pixel_w, pixel_h))
+}
+
 pub fn render_surface_state_pixels_with_nav_bar_into_scaled(
     width: u32,
     height: u32,
@@ -1979,29 +2026,70 @@ fn draw_runtime_canvas_op(canvas: &skia_safe::Canvas, op: &ActivityRuntimeCanvas
             height,
             rgba,
         } => {
-            let dst_w = right - left;
-            let dst_h = bottom - top;
-            if *width == 0 || *height == 0 || dst_w <= 0.0 || dst_h <= 0.0 {
-                return;
+            draw_rgba_image_op(canvas, *left, *top, *right, *bottom, *width, *height, rgba);
+        }
+        ActivityRuntimeCanvasOp::DirectGpuTexture {
+            left,
+            top,
+            right,
+            bottom,
+            width,
+            height,
+            ..
+        } => {
+            #[cfg(all(feature = "gpu", not(target_family = "wasm")))]
+            if let Some(frame) = crate::gles2::wgpu_presenter::latest_direct_frame() {
+                let rgba = crate::gles2::wgpu_presenter::readback_direct_frame_rgba(&frame);
+                draw_rgba_image_op(
+                    canvas,
+                    *left,
+                    *top,
+                    *right,
+                    *bottom,
+                    frame.width.min(*width).max(frame.width),
+                    frame.height.min(*height).max(frame.height),
+                    &rgba,
+                );
             }
-            let row_bytes = (*width as usize).saturating_mul(4);
-            if rgba.len() < row_bytes.saturating_mul(*height as usize) {
-                return;
-            }
-            let info = ImageInfo::new(
-                (*width as i32, *height as i32),
-                ColorType::RGBA8888,
-                AlphaType::Unpremul,
-                None,
-            );
-            if let Some(image) =
-                skia_safe::images::raster_from_data(&info, Data::new_copy(rgba), row_bytes)
+            #[cfg(not(all(feature = "gpu", not(target_family = "wasm"))))]
             {
-                let dst = Rect::new(*left, *top, *right, *bottom);
-                let paint = Paint::default();
-                canvas.draw_image_rect(image, None, dst, &paint);
+                let _ = (left, top, right, bottom, width, height);
             }
         }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_rgba_image_op(
+    canvas: &skia_safe::Canvas,
+    left: f32,
+    top: f32,
+    right: f32,
+    bottom: f32,
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+) {
+    let dst_w = right - left;
+    let dst_h = bottom - top;
+    if width == 0 || height == 0 || dst_w <= 0.0 || dst_h <= 0.0 {
+        return;
+    }
+    let row_bytes = (width as usize).saturating_mul(4);
+    if rgba.len() < row_bytes.saturating_mul(height as usize) {
+        return;
+    }
+    let info = ImageInfo::new(
+        (width as i32, height as i32),
+        ColorType::RGBA8888,
+        AlphaType::Unpremul,
+        None,
+    );
+    if let Some(image) = skia_safe::images::raster_from_data(&info, Data::new_copy(rgba), row_bytes)
+    {
+        let dst = Rect::new(left, top, right, bottom);
+        let paint = Paint::default();
+        canvas.draw_image_rect(image, None, dst, &paint);
     }
 }
 

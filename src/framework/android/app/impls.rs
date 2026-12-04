@@ -3314,9 +3314,6 @@ fn runtime_canvas_frame_snapshot(runtime: &dyn FrameworkVm) -> Vec<DexRuntimeCan
             let Some(surface) = gles.gl_surface_views.get(key) else {
                 continue;
             };
-            let Some(rgba) = surface.framebuffer_rgba.clone() else {
-                continue;
-            };
             if surface.framebuffer_width == 0 || surface.framebuffer_height == 0 {
                 continue;
             }
@@ -3334,6 +3331,29 @@ fn runtime_canvas_frame_snapshot(runtime: &dyn FrameworkVm) -> Vec<DexRuntimeCan
             } else {
                 (0, 0, surface.framebuffer_width, surface.framebuffer_height)
             };
+            let op = if let Some(generation) = surface.direct_gpu_generation {
+                DexRuntimeCanvasOp::DirectGpuTexture {
+                    left: 0.0,
+                    top: 0.0,
+                    right: frame_w as f32,
+                    bottom: frame_h as f32,
+                    width: surface.framebuffer_width,
+                    height: surface.framebuffer_height,
+                    generation,
+                }
+            } else if let Some(rgba) = surface.framebuffer_rgba.clone() {
+                DexRuntimeCanvasOp::RgbaImage {
+                    left: 0.0,
+                    top: 0.0,
+                    right: frame_w as f32,
+                    bottom: frame_h as f32,
+                    width: surface.framebuffer_width,
+                    height: surface.framebuffer_height,
+                    rgba,
+                }
+            } else {
+                continue;
+            };
             let class_descriptor = value_class_descriptor(&surface.view)
                 .unwrap_or("Landroid/opengl/GLSurfaceView;")
                 .to_owned();
@@ -3344,15 +3364,7 @@ fn runtime_canvas_frame_snapshot(runtime: &dyn FrameworkVm) -> Vec<DexRuntimeCan
                 y,
                 width: frame_w,
                 height: frame_h,
-                ops: vec![DexRuntimeCanvasOp::RgbaImage {
-                    left: 0.0,
-                    top: 0.0,
-                    right: frame_w as f32,
-                    bottom: frame_h as f32,
-                    width: surface.framebuffer_width,
-                    height: surface.framebuffer_height,
-                    rgba,
-                }],
+                ops: vec![op],
             });
         }
     }

@@ -25,6 +25,7 @@ pub(crate) struct GlSurfaceViewState {
     pub(crate) queued_events: Vec<DexValue>,
     pub(crate) context: Gles2Context,
     pub(crate) framebuffer_rgba: Option<Arc<[u8]>>,
+    pub(crate) direct_gpu_generation: Option<u64>,
     pub(crate) framebuffer_width: u32,
     pub(crate) framebuffer_height: u32,
 }
@@ -49,6 +50,7 @@ impl GlSurfaceViewState {
             queued_events: Vec::new(),
             context: Gles2Context::new(0, 0),
             framebuffer_rgba: None,
+            direct_gpu_generation: None,
             framebuffer_width: 0,
             framebuffer_height: 0,
         }

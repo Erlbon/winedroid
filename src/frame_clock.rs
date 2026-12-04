@@ -52,6 +52,14 @@ impl FrameClock {
         Some(FramePace { elapsed_intervals })
     }
 
+    pub(crate) fn nanos_until_next_frame(&self, host_now_nanos: i64) -> i64 {
+        let Some(last) = self.last_frame_nanos else {
+            return 0;
+        };
+        let next = last.saturating_add(self.interval_nanos);
+        next.saturating_sub(host_now_nanos).max(0)
+    }
+
     pub(crate) fn reset(&mut self) {
         self.last_frame_nanos = None;
     }
@@ -134,5 +142,19 @@ mod tests {
             .poll(interval * 1000)
             .expect("first poll after reset dispatches");
         assert_eq!(pace.elapsed_intervals, 1);
+    }
+
+    #[test]
+    fn nanos_until_next_frame_returns_remaining_budget_on_grid() {
+        // cite: frameworks-base Choreographer.java#doFrame
+        let interval = frame_interval_nanos_for_fps(60);
+        let mut clock = FrameClock::new(interval);
+        assert_eq!(clock.nanos_until_next_frame(0), 0);
+        clock.poll(1_000_000).expect("first poll dispatches");
+        assert_eq!(
+            clock.nanos_until_next_frame(5_000_000),
+            interval - 4_000_000
+        );
+        assert_eq!(clock.nanos_until_next_frame(1_000_000 + interval + 500), 0);
     }
 }

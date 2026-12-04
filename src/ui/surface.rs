@@ -296,6 +296,15 @@ pub enum ActivityRuntimeCanvasOp {
         height: u32,
         rgba: std::sync::Arc<[u8]>,
     },
+    DirectGpuTexture {
+        left: f32,
+        top: f32,
+        right: f32,
+        bottom: f32,
+        width: u32,
+        height: u32,
+        generation: u64,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
