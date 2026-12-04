@@ -12,6 +12,11 @@ pub(crate) const GL_NORMAL_ARRAY: u32 = 0x8075;
 pub(crate) const GL_COLOR_ARRAY: u32 = 0x8076;
 pub(crate) const GL_TEXTURE_COORD_ARRAY: u32 = 0x8078;
 
+pub(crate) const GL_TEXTURE_ENV: u32 = 0x2300;
+pub(crate) const GL_TEXTURE_ENV_MODE: u32 = 0x2200;
+pub(crate) const GL_MODULATE: u32 = 0x2100;
+pub(crate) const GL_REPLACE: u32 = 0x1E01;
+
 const MAX_MATRIX_STACK_DEPTH: usize = 64;
 
 pub(crate) const MAT4_IDENTITY: [f32; 16] = [
@@ -24,6 +29,7 @@ struct Gles1Programs {
     vertex_color: u32,
     tex_uniform_color: u32,
     tex_vertex_color: u32,
+    tex_replace: u32,
 }
 
 #[derive(Debug, Clone)]
@@ -33,6 +39,7 @@ pub(crate) struct Gles1State {
     pub(crate) projection_stack: Vec<[f32; 16]>,
     pub(crate) texture_stack: Vec<[f32; 16]>,
     pub(crate) current_color: [f32; 4],
+    pub(crate) tex_env_mode: u32,
     pub(crate) texture_2d_enabled: bool,
     pub(crate) vertex_array_enabled: bool,
     pub(crate) color_array_enabled: bool,
@@ -53,6 +60,7 @@ impl Default for Gles1State {
             projection_stack: vec![MAT4_IDENTITY],
             texture_stack: vec![MAT4_IDENTITY],
             current_color: [1.0, 1.0, 1.0, 1.0],
+            tex_env_mode: GL_MODULATE,
             texture_2d_enabled: false,
             vertex_array_enabled: false,
             color_array_enabled: false,
@@ -98,6 +106,19 @@ impl Gles1State {
             .last()
             .copied()
             .unwrap_or(MAT4_IDENTITY)
+    }
+
+    pub(crate) fn texture_matrix(&self) -> [f32; 16] {
+        self.texture_stack.last().copied().unwrap_or(MAT4_IDENTITY)
+    }
+
+    pub(crate) fn tex_env(&mut self, target: u32, pname: u32, param: u32) {
+        if target == GL_TEXTURE_ENV
+            && pname == GL_TEXTURE_ENV_MODE
+            && matches!(param, GL_MODULATE | GL_REPLACE)
+        {
+            self.tex_env_mode = param;
+        }
     }
 
     pub(crate) fn matrix_mode(&mut self, mode: u32) {
@@ -454,18 +475,23 @@ impl Gles2Context {
             "precision mediump float;\nvarying vec4 v_color;\nvoid main() {\n  gl_FragColor = v_color;\n}",
         );
         let tex_uniform_color = self.compile_internal_gles1_program(
-            "uniform mat4 u_mvp;\nuniform vec4 u_color;\nattribute vec4 a_pos;\nattribute vec2 a_uv;\nvarying vec4 v_color;\nvarying vec2 v_uv;\nvoid main() {\n  v_color = u_color;\n  v_uv = a_uv;\n  gl_Position = u_mvp * a_pos;\n}",
+            "uniform mat4 u_mvp;\nuniform mat4 u_tex_matrix;\nuniform vec4 u_color;\nattribute vec4 a_pos;\nattribute vec2 a_uv;\nvarying vec4 v_color;\nvarying vec2 v_uv;\nvoid main() {\n  v_color = u_color;\n  vec4 tc = u_tex_matrix * vec4(a_uv.x, a_uv.y, 0.0, 1.0);\n  v_uv = tc.xy;\n  gl_Position = u_mvp * a_pos;\n}",
             "precision mediump float;\nuniform sampler2D u_tex;\nvarying vec4 v_color;\nvarying vec2 v_uv;\nvoid main() {\n  gl_FragColor = v_color * texture2D(u_tex, v_uv);\n}",
         );
         let tex_vertex_color = self.compile_internal_gles1_program(
-            "uniform mat4 u_mvp;\nattribute vec4 a_pos;\nattribute vec4 a_color;\nattribute vec2 a_uv;\nvarying vec4 v_color;\nvarying vec2 v_uv;\nvoid main() {\n  v_color = a_color;\n  v_uv = a_uv;\n  gl_Position = u_mvp * a_pos;\n}",
+            "uniform mat4 u_mvp;\nuniform mat4 u_tex_matrix;\nattribute vec4 a_pos;\nattribute vec4 a_color;\nattribute vec2 a_uv;\nvarying vec4 v_color;\nvarying vec2 v_uv;\nvoid main() {\n  v_color = a_color;\n  vec4 tc = u_tex_matrix * vec4(a_uv.x, a_uv.y, 0.0, 1.0);\n  v_uv = tc.xy;\n  gl_Position = u_mvp * a_pos;\n}",
             "precision mediump float;\nuniform sampler2D u_tex;\nvarying vec4 v_color;\nvarying vec2 v_uv;\nvoid main() {\n  gl_FragColor = v_color * texture2D(u_tex, v_uv);\n}",
+        );
+        let tex_replace = self.compile_internal_gles1_program(
+            "uniform mat4 u_mvp;\nuniform mat4 u_tex_matrix;\nattribute vec4 a_pos;\nattribute vec2 a_uv;\nvarying vec2 v_uv;\nvoid main() {\n  vec4 tc = u_tex_matrix * vec4(a_uv.x, a_uv.y, 0.0, 1.0);\n  v_uv = tc.xy;\n  gl_Position = u_mvp * a_pos;\n}",
+            "precision mediump float;\nuniform sampler2D u_tex;\nvarying vec2 v_uv;\nvoid main() {\n  gl_FragColor = texture2D(u_tex, v_uv);\n}",
         );
         let progs = Gles1Programs {
             solid,
             vertex_color,
             tex_uniform_color,
             tex_vertex_color,
+            tex_replace,
         };
         self.gles1.programs = Some(progs);
         progs
@@ -533,11 +559,15 @@ impl Gles2Context {
         let progs = self.ensure_gles1_programs();
         let use_tex = self.gles1.texture_2d_enabled && self.gles1.tex_coord_array_enabled;
         let use_color = self.gles1.color_array_enabled;
-        let prog = match (use_tex, use_color) {
-            (false, false) => progs.solid,
-            (false, true) => progs.vertex_color,
-            (true, false) => progs.tex_uniform_color,
-            (true, true) => progs.tex_vertex_color,
+        let prog = if use_tex && self.gles1.tex_env_mode == GL_REPLACE {
+            progs.tex_replace
+        } else {
+            match (use_tex, use_color) {
+                (false, false) => progs.solid,
+                (false, true) => progs.vertex_color,
+                (true, false) => progs.tex_uniform_color,
+                (true, true) => progs.tex_vertex_color,
+            }
         };
 
         let saved_program = self.active_program;
@@ -550,6 +580,10 @@ impl Gles2Context {
         let u_mvp = self.get_uniform_location(prog, "u_mvp");
         if u_mvp >= 0 {
             self.set_uniform(u_mvp, GlslVal::Mat4(mvp));
+        }
+        let u_tex_matrix = self.get_uniform_location(prog, "u_tex_matrix");
+        if u_tex_matrix >= 0 {
+            self.set_uniform(u_tex_matrix, GlslVal::Mat4(self.gles1.texture_matrix()));
         }
         let u_color = self.get_uniform_location(prog, "u_color");
         if u_color >= 0 {

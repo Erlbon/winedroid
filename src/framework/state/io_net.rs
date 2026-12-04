@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 
 pub(crate) struct IoNetState {
     pub(crate) input_stream_values: HashMap<String, InputStreamState>,
+    pub(crate) byte_array_output_streams: HashMap<String, Vec<u8>>,
     pub(crate) sax_attributes: HashMap<String, Vec<(String, String)>>,
     pub(crate) server_sockets: HashMap<String, TcpListener>,
     pub(crate) sockets: HashMap<String, Arc<Mutex<TcpStream>>>,
@@ -14,6 +15,7 @@ impl IoNetState {
     pub(crate) fn new() -> Self {
         Self {
             input_stream_values: HashMap::new(),
+            byte_array_output_streams: HashMap::new(),
             sax_attributes: HashMap::new(),
             server_sockets: HashMap::new(),
             sockets: HashMap::new(),

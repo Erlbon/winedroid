@@ -190,6 +190,11 @@ impl dyn FrameworkVm + '_ {
             return None;
         }
 
+        if let Some(guest_path) = file_path_from_value(self, &invocation.arguments[0]) {
+            if self.read_virtual_guest_file(&guest_path).is_some() {
+                return Some(1);
+            }
+        }
         let path = self.resolved_guest_file(&invocation.arguments[0], ExternalStorageAccess::Read);
         Some(i32::from(
             path.and_then(|path| path.metadata().ok())
@@ -229,6 +234,43 @@ impl dyn FrameworkVm + '_ {
         .then_some(DexExecutionResult::Void)
     }
 
+    fn read_virtual_guest_file(&self, guest_path: &str) -> Option<Vec<u8>> {
+        if let Some(fs) = self.guest_filesystem() {
+            return fs.read_virtual_file(guest_path);
+        }
+        crate::guest_filesystem::read_virtual_proc_file(guest_path, &self.bootstrap_process_name())
+    }
+
+    fn read_guest_file_bytes(&self, guest_path: &str) -> std::result::Result<Vec<u8>, DexValue> {
+        if let Some(bytes) = self.read_virtual_guest_file(guest_path) {
+            return Ok(bytes);
+        }
+        let path = self
+            .resolved_guest_path_result(guest_path, ExternalStorageAccess::Read)
+            .map_err(|detail| self.file_not_found_exception_for_path(guest_path, &detail))?;
+
+        // cite: libcore FileInputStream.java#FileInputStream
+        // cite: libcore IoBridge.java#open
+        match path.open_read() {
+            Ok(mut file) => match file.metadata() {
+                Ok(metadata) if !metadata.is_dir() => {
+                    let mut buf = Vec::new();
+                    std::io::Read::read_to_end(&mut file, &mut buf).map_err(|error| {
+                        self.file_not_found_exception_for_path(guest_path, &error.to_string())
+                    })?;
+                    Ok(buf)
+                }
+                Ok(_) => Err(self.file_not_found_exception_for_path(guest_path, "Is a directory")),
+                Err(error) => {
+                    Err(self.file_not_found_exception_for_path(guest_path, &error.to_string()))
+                }
+            },
+            Err(error) => {
+                Err(self.file_not_found_exception_for_path(guest_path, &error.to_string()))
+            }
+        }
+    }
+
     pub(crate) fn initialize_file_input_stream_from_file(
         &self,
         invocation: &DexInvocation,
@@ -237,44 +279,12 @@ impl dyn FrameworkVm + '_ {
             return None;
         }
 
-        let guest_path = file_path_from_value(self, &invocation.arguments[1])?;
-        let path = match self.resolved_guest_path_result(&guest_path, ExternalStorageAccess::Read) {
-            Ok(path) => path,
-            Err(detail) => {
-                let exception = self.file_not_found_exception_for_path(&guest_path, &detail);
-                return Some(DexExecutionResult::Throw(exception));
-            }
-        };
-
-        // cite: libcore FileInputStream.java#FileInputStream
-        // cite: libcore IoBridge.java#open
-        let bytes = match path.open_read() {
-            Ok(mut file) => match file.metadata() {
-                Ok(metadata) if !metadata.is_dir() => {
-                    let mut buf = Vec::new();
-                    if let Err(error) = std::io::Read::read_to_end(&mut file, &mut buf) {
-                        let exception =
-                            self.file_not_found_exception_for_path(&guest_path, &error.to_string());
-                        return Some(DexExecutionResult::Throw(exception));
-                    }
-                    buf
-                }
-                Ok(_) => {
-                    let exception =
-                        self.file_not_found_exception_for_path(&guest_path, "Is a directory");
-                    return Some(DexExecutionResult::Throw(exception));
-                }
-                Err(error) => {
-                    let exception =
-                        self.file_not_found_exception_for_path(&guest_path, &error.to_string());
-                    return Some(DexExecutionResult::Throw(exception));
-                }
-            },
-            Err(error) => {
-                let exception =
-                    self.file_not_found_exception_for_path(&guest_path, &error.to_string());
-                return Some(DexExecutionResult::Throw(exception));
-            }
+        let guest_path = self
+            .string_text(&invocation.arguments[1])
+            .or_else(|| file_path_from_value(self, &invocation.arguments[1]))?;
+        let bytes = match self.read_guest_file_bytes(&guest_path) {
+            Ok(bytes) => bytes,
+            Err(exception) => return Some(DexExecutionResult::Throw(exception)),
         };
 
         self.framework()
@@ -367,11 +377,47 @@ impl dyn FrameworkVm + '_ {
             });
         }
 
+        if let Some(out) =
+            self.read_stored_instance_field(receiver, &filter_output_stream_out_field())
+        {
+            if dex_value_is_object_like(&out) {
+                return self.output_stream_write_slice(&out, bytes);
+            }
+        }
+
+        // cite: libcore ByteArrayOutputStream.java#write
+        let is_byte_array_out = matches!(
+            receiver,
+            DexValue::Object(object) if object.class_descriptor.as_ref() == "Ljava/io/ByteArrayOutputStream;"
+        ) || self
+            .framework()
+            .io_net
+            .borrow()
+            .byte_array_output_streams
+            .contains_key(&key);
+        if is_byte_array_out {
+            self.framework()
+                .io_net
+                .borrow_mut()
+                .byte_array_output_streams
+                .entry(key)
+                .or_default()
+                .extend_from_slice(bytes);
+            return Some(DexExecutionResult::Void);
+        }
+
         Some(DexExecutionResult::Void)
     }
 
     // cite: libcore OutputStream.java#flush
     pub(crate) fn output_stream_flush(&self, receiver: &DexValue) -> Option<DexExecutionResult> {
+        if let Some(out) =
+            self.read_stored_instance_field(receiver, &filter_output_stream_out_field())
+        {
+            if dex_value_is_object_like(&out) {
+                return self.output_stream_flush(&out);
+            }
+        }
         let key = map_identity_key(receiver);
         let socket_stream = self
             .framework()
@@ -625,34 +671,9 @@ impl dyn FrameworkVm + '_ {
         receiver: &DexValue,
         guest_path: &str,
     ) -> DexExecutionResult {
-        if guest_path == "/proc/self/cmdline" || guest_path == "/proc/1000/cmdline" {
-            let mut bytes = self.bootstrap_process_name().into_bytes();
-            bytes.push(0);
-            self.framework()
-                .io_net
-                .borrow_mut()
-                .input_stream_values
-                .insert(
-                    map_identity_key(receiver),
-                    InputStreamState::from_bytes(bytes),
-                );
-            return DexExecutionResult::Void;
-        }
-
-        let path = match self.resolved_guest_path_result(guest_path, ExternalStorageAccess::Read) {
-            Ok(path) => path,
-            Err(detail) => {
-                let exception = self.file_not_found_exception_for_path(guest_path, &detail);
-                return DexExecutionResult::Throw(exception);
-            }
-        };
-        let bytes = match path.read() {
+        let bytes = match self.read_guest_file_bytes(guest_path) {
             Ok(bytes) => bytes,
-            Err(error) => {
-                let exception =
-                    self.file_not_found_exception_for_path(guest_path, &error.to_string());
-                return DexExecutionResult::Throw(exception);
-            }
+            Err(exception) => return DexExecutionResult::Throw(exception),
         };
 
         self.framework()
@@ -1018,6 +1039,14 @@ fn file_output_stream_path_field() -> DexFieldId {
     }
 }
 
+pub(crate) fn filter_output_stream_out_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Ljava/io/FilterOutputStream;".to_owned(),
+        type_descriptor: "Ljava/io/OutputStream;".to_owned(),
+        name: "out".to_owned(),
+    }
+}
+
 fn reader_delegate_field() -> DexFieldId {
     DexFieldId {
         class_descriptor: "Ljava/io/Reader;".to_owned(),
@@ -1053,8 +1082,13 @@ fn throwable_detail_message_field() -> DexFieldId {
 impl dyn FrameworkVm + '_ {
     // cite: libcore File.java#length
     pub(crate) fn file_length(&self, invocation: &DexInvocation) -> Option<i64> {
-        let path =
-            self.resolved_guest_file(invocation.arguments.first()?, ExternalStorageAccess::Read);
+        let arg = invocation.arguments.first()?;
+        if let Some(guest_path) = file_path_from_value(self, arg) {
+            if let Some(bytes) = self.read_virtual_guest_file(&guest_path) {
+                return Some(bytes.len() as i64);
+            }
+        }
+        let path = self.resolved_guest_file(arg, ExternalStorageAccess::Read);
         let value = path
             .and_then(|path| path.metadata().ok())
             .filter(|metadata| metadata.kind != MetadataKind::Symlink)
@@ -1078,8 +1112,13 @@ impl dyn FrameworkVm + '_ {
 
     // cite: libcore File.java#isFile
     pub(crate) fn file_is_file(&self, invocation: &DexInvocation) -> Option<i32> {
-        let path =
-            self.resolved_guest_file(invocation.arguments.first()?, ExternalStorageAccess::Read);
+        let arg = invocation.arguments.first()?;
+        if let Some(guest_path) = file_path_from_value(self, arg) {
+            if self.read_virtual_guest_file(&guest_path).is_some() {
+                return Some(1);
+            }
+        }
+        let path = self.resolved_guest_file(arg, ExternalStorageAccess::Read);
         Some(i32::from(
             path.and_then(|path| path.metadata().ok())
                 .is_some_and(|metadata| metadata.kind == MetadataKind::File),

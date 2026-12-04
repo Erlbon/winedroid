@@ -249,6 +249,11 @@ impl GuestFilesystem {
         format!("{root}/{child}")
     }
 
+    // cite: frameworks-base Process.java#myPid
+    pub fn read_virtual_file(&self, guest_path: &str) -> Option<Vec<u8>> {
+        read_virtual_proc_file(guest_path, &self.package_name)
+    }
+
     pub fn resolve(
         &self,
         guest_path: &str,
@@ -642,11 +647,52 @@ fn require_exact_child_name_capability(parent: &Directory, expected: &str) -> Re
     )))
 }
 
+// cite: frameworks-base Process.java#myPid
+pub fn read_virtual_proc_file(guest_path: &str, process_name: &str) -> Option<Vec<u8>> {
+    let normalized = canonical_guest_path(&absolute_guest_path(guest_path)).ok()?;
+    let is_self_cmdline = normalized == "/proc/self/cmdline"
+        || normalized
+            .strip_prefix("/proc/")
+            .and_then(|rest| rest.strip_suffix("/cmdline"))
+            .is_some_and(|pid| !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()));
+    if is_self_cmdline {
+        let mut bytes = process_name.as_bytes().to_vec();
+        bytes.push(0);
+        return Some(bytes);
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     use super::*;
+
+    #[test]
+    fn virtual_proc_cmdline_returns_nul_terminated_package_name() {
+        // cite: frameworks-base Process.java#myPid
+        assert_eq!(
+            read_virtual_proc_file("/proc/self/cmdline", "com.example.app"),
+            Some(b"com.example.app\0".to_vec())
+        );
+        assert_eq!(
+            read_virtual_proc_file("/proc/1000/cmdline", "com.example.app"),
+            Some(b"com.example.app\0".to_vec())
+        );
+        assert_eq!(
+            read_virtual_proc_file("/proc/self/../self/cmdline", "com.example.app"),
+            Some(b"com.example.app\0".to_vec())
+        );
+        assert_eq!(
+            read_virtual_proc_file("/proc/notapid/cmdline", "com.example.app"),
+            None
+        );
+        assert_eq!(
+            read_virtual_proc_file("/etc/passwd", "com.example.app"),
+            None
+        );
+    }
 
     #[test]
     fn context_impl_private_path_maps_only_the_current_package() {

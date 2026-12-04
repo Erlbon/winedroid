@@ -83,6 +83,13 @@ fn time_unit_nanos(unit: &str) -> Option<i64> {
     }
 }
 
+pub(crate) fn duration_to_nanos(amount: i64, unit: &DexValue) -> i64 {
+    let scale = time_unit_reference_name(unit)
+        .and_then(time_unit_nanos)
+        .unwrap_or(1_000_000);
+    saturating_i128_to_i64(i128::from(amount) * i128::from(scale))
+}
+
 fn saturating_i128_to_i64(value: i128) -> i64 {
     if value > i128::from(i64::MAX) {
         return i64::MAX;

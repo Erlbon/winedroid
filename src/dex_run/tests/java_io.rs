@@ -1055,12 +1055,18 @@ fn builtin_output_stream_constructors_return_void() {
         },
     };
 
+    let baos = program.allocate_object("Ljava/io/ByteArrayOutputStream;".to_owned());
+    let dos = program.allocate_object("Ljava/io/DataOutputStream;".to_owned());
     assert_eq!(
-        program.invoke_builtin_method(&byte_array_output_stream, None),
+        program.invoke_builtin_method(
+            &byte_array_output_stream,
+            Some(&test_invocation(vec![baos.clone()])),
+        ),
         Some(DexExecutionResult::Void)
     );
     assert_eq!(
-        program.invoke_builtin_method(&data_output_stream, None),
+        program
+            .invoke_builtin_method(&data_output_stream, Some(&test_invocation(vec![dos, baos])),),
         Some(DexExecutionResult::Void)
     );
 }
@@ -1454,9 +1460,10 @@ fn builtin_data_output_stream_int_writes_return_void() {
         program.invoke_builtin_method(&flush, Some(&stream_invocation)),
         Some(DexExecutionResult::Void)
     );
+    // cite: libcore DataOutputStream.java#size
     assert_eq!(
         program.invoke_builtin_method(&size, Some(&stream_invocation)),
-        Some(DexExecutionResult::Int(0))
+        Some(DexExecutionResult::Int(22))
     );
 }
 

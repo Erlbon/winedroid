@@ -1,6 +1,7 @@
-use crate::dex::{DexMethodId, DexProto};
-use crate::dex_interpreter::DexExecutionResult;
+use crate::dex::{DexFieldId, DexMethodId, DexProto};
+use crate::dex_interpreter::{DexExecutionResult, DexValue};
 use crate::error::Result;
+use crate::framework::java::io::impls::filter_output_stream_out_field;
 use crate::framework::java::text::impls as java_text;
 use crate::framework::{
     FrameworkCall, FrameworkClassSpec, FrameworkRegistry, MethodSpec, ACC_ABSTRACT, ACC_INTERFACE,
@@ -71,6 +72,18 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
     },
     FrameworkClassSpec {
         descriptor: "Ljava/io/FileNotFoundException;",
+        superclass: Some("Ljava/io/IOException;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[],
+    },
+    // cite: libcore UTFDataFormatException.java#UTFDataFormatException
+    FrameworkClassSpec {
+        descriptor: "Ljava/io/UTFDataFormatException;",
         superclass: Some("Ljava/io/IOException;"),
         interfaces: &[],
         modifiers: ACC_PUBLIC,
@@ -233,11 +246,19 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         enum_constants: &[],
         static_fields: &[],
         instance_fields: &[],
-        methods: &[MethodSpec {
-            name: "<init>",
-            proto: "(Ljava/io/File;)V",
-            handler: file_input_stream_init,
-        }],
+        methods: &[
+            // cite: libcore FileInputStream.java#FileInputStream
+            MethodSpec {
+                name: "<init>",
+                proto: "(Ljava/io/File;)V",
+                handler: file_input_stream_init,
+            },
+            MethodSpec {
+                name: "<init>",
+                proto: "(Ljava/lang/String;)V",
+                handler: file_input_stream_init,
+            },
+        ],
     },
     FrameworkClassSpec {
         descriptor: "Ljava/io/OutputStream;",
@@ -286,7 +307,39 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         enum_constants: &[],
         static_fields: &[],
         instance_fields: &[],
-        methods: &[],
+        methods: &[
+            // cite: libcore FilterOutputStream.java#FilterOutputStream, write, flush, close
+            MethodSpec {
+                name: "<init>",
+                proto: "(Ljava/io/OutputStream;)V",
+                handler: filter_output_stream_init,
+            },
+            MethodSpec {
+                name: "write",
+                proto: "(I)V",
+                handler: output_stream_write_byte,
+            },
+            MethodSpec {
+                name: "write",
+                proto: "([B)V",
+                handler: output_stream_write_bytes,
+            },
+            MethodSpec {
+                name: "write",
+                proto: "([BII)V",
+                handler: output_stream_write_bytes_range,
+            },
+            MethodSpec {
+                name: "flush",
+                proto: "()V",
+                handler: output_stream_flush,
+            },
+            MethodSpec {
+                name: "close",
+                proto: "()V",
+                handler: output_stream_close,
+            },
+        ],
     },
     FrameworkClassSpec {
         descriptor: "Ljava/io/FileOutputStream;",
@@ -346,16 +399,56 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         static_fields: &[],
         instance_fields: &[],
         methods: &[
-            // cite: libcore ByteArrayOutputStream.java#ByteArrayOutputStream, toByteArray
+            // cite: libcore ByteArrayOutputStream.java#ByteArrayOutputStream, write, reset, toByteArray, size, toString
             MethodSpec {
                 name: "<init>",
                 proto: "()V",
-                handler: noop_void,
+                handler: byte_array_output_stream_init,
+            },
+            MethodSpec {
+                name: "<init>",
+                proto: "(I)V",
+                handler: byte_array_output_stream_init,
+            },
+            MethodSpec {
+                name: "write",
+                proto: "(I)V",
+                handler: output_stream_write_byte,
+            },
+            MethodSpec {
+                name: "write",
+                proto: "([B)V",
+                handler: output_stream_write_bytes,
+            },
+            MethodSpec {
+                name: "write",
+                proto: "([BII)V",
+                handler: output_stream_write_bytes_range,
+            },
+            MethodSpec {
+                name: "reset",
+                proto: "()V",
+                handler: byte_array_output_stream_reset,
+            },
+            MethodSpec {
+                name: "size",
+                proto: "()I",
+                handler: byte_array_output_stream_size,
             },
             MethodSpec {
                 name: "toByteArray",
                 proto: "()[B",
                 handler: byte_array_output_stream_to_byte_array,
+            },
+            MethodSpec {
+                name: "toString",
+                proto: "()Ljava/lang/String;",
+                handler: byte_array_output_stream_to_string,
+            },
+            MethodSpec {
+                name: "toString",
+                proto: "(Ljava/lang/String;)Ljava/lang/String;",
+                handler: byte_array_output_stream_to_string,
             },
         ],
     },
@@ -369,51 +462,96 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         static_fields: &[],
         instance_fields: &[],
         methods: &[
+            // cite: libcore DataOutputStream.java#DataOutputStream, write, writeBoolean, writeByte, writeShort, writeChar, writeInt, writeLong, writeFloat, writeDouble, writeBytes, writeChars, writeUTF, flush, size
             MethodSpec {
                 name: "<init>",
                 proto: "(Ljava/io/OutputStream;)V",
-                handler: noop_void,
+                handler: data_output_stream_init,
             },
             MethodSpec {
-                name: "writeShort",
+                name: "write",
                 proto: "(I)V",
-                handler: noop_void,
-            },
-            // cite: libcore DataOutputStream.java#writeInt, writeLong
-            MethodSpec {
-                name: "writeInt",
-                proto: "(I)V",
-                handler: noop_void,
+                handler: data_output_stream_write_byte,
             },
             MethodSpec {
-                name: "writeLong",
-                proto: "(J)V",
-                handler: noop_void,
+                name: "write",
+                proto: "([B)V",
+                handler: data_output_stream_write_bytes_array,
             },
             MethodSpec {
-                name: "writeByte",
-                proto: "(I)V",
-                handler: noop_void,
+                name: "write",
+                proto: "([BII)V",
+                handler: data_output_stream_write_bytes_range,
             },
             MethodSpec {
                 name: "writeBoolean",
                 proto: "(Z)V",
-                handler: noop_void,
+                handler: data_output_stream_write_boolean,
+            },
+            MethodSpec {
+                name: "writeByte",
+                proto: "(I)V",
+                handler: data_output_stream_write_byte,
+            },
+            MethodSpec {
+                name: "writeShort",
+                proto: "(I)V",
+                handler: data_output_stream_write_short,
+            },
+            MethodSpec {
+                name: "writeChar",
+                proto: "(I)V",
+                handler: data_output_stream_write_short,
+            },
+            MethodSpec {
+                name: "writeInt",
+                proto: "(I)V",
+                handler: data_output_stream_write_int,
+            },
+            MethodSpec {
+                name: "writeLong",
+                proto: "(J)V",
+                handler: data_output_stream_write_long,
+            },
+            MethodSpec {
+                name: "writeFloat",
+                proto: "(F)V",
+                handler: data_output_stream_write_float,
+            },
+            MethodSpec {
+                name: "writeDouble",
+                proto: "(D)V",
+                handler: data_output_stream_write_double,
+            },
+            MethodSpec {
+                name: "writeBytes",
+                proto: "(Ljava/lang/String;)V",
+                handler: data_output_stream_write_bytes_string,
+            },
+            MethodSpec {
+                name: "writeChars",
+                proto: "(Ljava/lang/String;)V",
+                handler: data_output_stream_write_chars_string,
             },
             MethodSpec {
                 name: "writeUTF",
                 proto: "(Ljava/lang/String;)V",
-                handler: noop_void,
+                handler: data_output_stream_write_utf,
             },
             MethodSpec {
                 name: "flush",
                 proto: "()V",
-                handler: noop_void,
+                handler: output_stream_flush,
+            },
+            MethodSpec {
+                name: "close",
+                proto: "()V",
+                handler: output_stream_close,
             },
             MethodSpec {
                 name: "size",
                 proto: "()I",
-                handler: return_zero,
+                handler: data_output_stream_size,
             },
         ],
     },
@@ -525,10 +663,6 @@ fn closeable_close(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRe
         cursor = registry.class(desc).and_then(|spec| spec.superclass);
     }
     Ok(Some(DexExecutionResult::Void))
-}
-
-fn return_zero(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    Ok(Some(DexExecutionResult::Int(0)))
 }
 
 fn input_stream_read_byte(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
@@ -910,10 +1044,363 @@ fn file_output_stream_get_channel(
         .map(DexExecutionResult::Value))
 }
 
+fn byte_array_output_stream_init(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let key = call.value_identity_key(receiver);
+    call.io_net_mut()
+        .byte_array_output_streams
+        .insert(key, Vec::new());
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn byte_array_output_stream_reset(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let key = call.value_identity_key(receiver);
+    if let Some(buf) = call.io_net_mut().byte_array_output_streams.get_mut(&key) {
+        buf.clear();
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn byte_array_output_stream_size(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let key = call.value_identity_key(receiver);
+    let len = call
+        .io_net()
+        .byte_array_output_streams
+        .get(&key)
+        .map_or(0, Vec::len) as i32;
+    Ok(Some(DexExecutionResult::Int(len)))
+}
+
 fn byte_array_output_stream_to_byte_array(
     call: &mut FrameworkCall<'_>,
 ) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let key = call.value_identity_key(receiver);
+    let values: Vec<DexValue> = call
+        .io_net()
+        .byte_array_output_streams
+        .get(&key)
+        .map(|bytes| {
+            bytes
+                .iter()
+                .map(|&b| DexValue::Int((b as i8) as i32))
+                .collect()
+        })
+        .unwrap_or_default();
     Ok(Some(DexExecutionResult::Value(
-        call.alloc_filled_array("[B", Vec::new()),
+        call.alloc_filled_array("[B", values),
     )))
+}
+
+fn byte_array_output_stream_to_string(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let key = call.value_identity_key(receiver);
+    let text = call
+        .io_net()
+        .byte_array_output_streams
+        .get(&key)
+        .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+        .unwrap_or_default();
+    Ok(Some(DexExecutionResult::Value(DexValue::String(
+        std::rc::Rc::from(text),
+    ))))
+}
+
+fn data_output_stream_written_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Ljava/io/DataOutputStream;".to_owned(),
+        name: "written".to_owned(),
+        type_descriptor: "I".to_owned(),
+    }
+}
+
+fn filter_output_stream_init(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, out]) = call.args() else {
+        return Ok(None);
+    };
+    call.write_field(receiver, &filter_output_stream_out_field(), out.clone());
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn data_output_stream_init(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, out]) = call.args() else {
+        return Ok(None);
+    };
+    call.write_field(receiver, &filter_output_stream_out_field(), out.clone());
+    call.write_field(
+        receiver,
+        &data_output_stream_written_field(),
+        DexValue::Int(0),
+    );
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: libcore DataOutputStream.java#incCount
+fn data_output_stream_write_and_count(
+    call: &mut FrameworkCall<'_>,
+    receiver: &DexValue,
+    bytes: &[u8],
+) -> Option<DexExecutionResult> {
+    let result = call.vm().output_stream_write_slice(receiver, bytes)?;
+    if matches!(result, DexExecutionResult::Void) {
+        let prev = match call.read_field(receiver, &data_output_stream_written_field()) {
+            Some(DexValue::Int(v)) => v,
+            _ => 0,
+        };
+        let next = prev.saturating_add(i32::try_from(bytes.len()).unwrap_or(i32::MAX));
+        call.write_field(
+            receiver,
+            &data_output_stream_written_field(),
+            DexValue::Int(next),
+        );
+    }
+    Some(result)
+}
+
+fn data_output_stream_write_boolean(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, DexValue::Int(v)]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let byte = u8::from(*v != 0);
+    Ok(data_output_stream_write_and_count(call, &receiver, &[byte]))
+}
+
+fn data_output_stream_write_byte(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, DexValue::Int(v)]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let byte = (*v & 0xFF) as u8;
+    Ok(data_output_stream_write_and_count(call, &receiver, &[byte]))
+}
+
+fn data_output_stream_write_bytes_array(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, array]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let Some(bytes) = read_guest_byte_array(call.vm(), array, 0, None) else {
+        return Ok(None);
+    };
+    Ok(data_output_stream_write_and_count(call, &receiver, &bytes))
+}
+
+fn data_output_stream_write_bytes_range(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, array, DexValue::Int(offset), DexValue::Int(length)]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let (Ok(start), Ok(len)) = (usize::try_from(*offset), usize::try_from(*length)) else {
+        return Ok(None);
+    };
+    let Some(bytes) = read_guest_byte_array(call.vm(), array, start, Some(len)) else {
+        return Ok(None);
+    };
+    Ok(data_output_stream_write_and_count(call, &receiver, &bytes))
+}
+
+fn data_output_stream_write_short(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, DexValue::Int(v)]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let bytes = (*v as u16).to_be_bytes();
+    Ok(data_output_stream_write_and_count(call, &receiver, &bytes))
+}
+
+fn data_output_stream_write_int(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, DexValue::Int(v)]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let bytes = v.to_be_bytes();
+    Ok(data_output_stream_write_and_count(call, &receiver, &bytes))
+}
+
+fn data_output_stream_write_long(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    let (receiver, v) = match args {
+        [receiver, DexValue::Long(v)] => (receiver.clone(), *v),
+        [receiver, DexValue::Long(lo), DexValue::Long(hi)] if lo == hi => (receiver.clone(), *lo),
+        _ => return Ok(None),
+    };
+    let bytes = v.to_be_bytes();
+    Ok(data_output_stream_write_and_count(call, &receiver, &bytes))
+}
+
+fn data_output_stream_write_float(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, val]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let bits = match val {
+        DexValue::Float(f) => f.to_bits(),
+        DexValue::Int(i) => *i as u32,
+        _ => return Ok(None),
+    };
+    let bytes = bits.to_be_bytes();
+    Ok(data_output_stream_write_and_count(call, &receiver, &bytes))
+}
+
+fn data_output_stream_write_double(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    let (receiver, bits) = match args {
+        [receiver, DexValue::Long(v)] => (receiver.clone(), *v as u64),
+        [receiver, DexValue::Long(lo), DexValue::Long(hi)] if lo == hi => {
+            (receiver.clone(), *lo as u64)
+        }
+        _ => return Ok(None),
+    };
+    let bytes = bits.to_be_bytes();
+    Ok(data_output_stream_write_and_count(call, &receiver, &bytes))
+}
+
+fn data_output_stream_write_bytes_string(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, text_arg]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let Some(text) = call.vm().string_text(text_arg) else {
+        return Ok(None);
+    };
+    let bytes: Vec<u8> = text.encode_utf16().map(|cu| (cu & 0xFF) as u8).collect();
+    Ok(data_output_stream_write_and_count(call, &receiver, &bytes))
+}
+
+fn data_output_stream_write_chars_string(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, text_arg]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let Some(text) = call.vm().string_text(text_arg) else {
+        return Ok(None);
+    };
+    let mut bytes = Vec::with_capacity(text.len() * 2);
+    for cu in text.encode_utf16() {
+        bytes.extend_from_slice(&cu.to_be_bytes());
+    }
+    Ok(data_output_stream_write_and_count(call, &receiver, &bytes))
+}
+
+// cite: libcore DataOutputStream.java#writeUTF
+pub(crate) fn encode_data_output_utf(text: &str) -> Option<Vec<u8>> {
+    let mut utf_len = 0usize;
+    for cu in text.encode_utf16() {
+        if (0x0001..=0x007F).contains(&cu) {
+            utf_len += 1;
+        } else if cu > 0x07FF {
+            utf_len += 3;
+        } else {
+            utf_len += 2;
+        }
+    }
+    if utf_len > 65535 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(2 + utf_len);
+    out.extend_from_slice(&(utf_len as u16).to_be_bytes());
+    for cu in text.encode_utf16() {
+        if (0x0001..=0x007F).contains(&cu) {
+            out.push(cu as u8);
+        } else if cu > 0x07FF {
+            out.push(0xE0 | ((cu >> 12) & 0x0F) as u8);
+            out.push(0x80 | ((cu >> 6) & 0x3F) as u8);
+            out.push(0x80 | (cu & 0x3F) as u8);
+        } else {
+            out.push(0xC0 | ((cu >> 6) & 0x1F) as u8);
+            out.push(0x80 | (cu & 0x3F) as u8);
+        }
+    }
+    Some(out)
+}
+
+fn data_output_stream_write_utf(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, text_arg]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let Some(text) = call.vm().string_text(text_arg) else {
+        return Ok(None);
+    };
+    let Some(bytes) = encode_data_output_utf(&text) else {
+        let ex = call.alloc_object("Ljava/io/UTFDataFormatException;");
+        return Ok(Some(DexExecutionResult::Throw(ex)));
+    };
+    Ok(data_output_stream_write_and_count(call, &receiver, &bytes))
+}
+
+fn data_output_stream_size(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver]) = call.args() else {
+        return Ok(None);
+    };
+    let written = match call.read_field(receiver, &data_output_stream_written_field()) {
+        Some(DexValue::Int(v)) => v,
+        _ => 0,
+    };
+    Ok(Some(DexExecutionResult::Int(written)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::encode_data_output_utf;
+
+    #[test]
+    fn data_output_utf_encodes_ascii_nul_and_bmp_per_libcore() {
+        // cite: libcore DataOutputStream.java#writeUTF
+        assert_eq!(encode_data_output_utf("hi"), Some(vec![0, 2, b'h', b'i']));
+        assert_eq!(encode_data_output_utf("\0"), Some(vec![0, 2, 0xC0, 0x80]));
+        assert_eq!(
+            encode_data_output_utf("\u{20AC}"),
+            Some(vec![0, 3, 0xE2, 0x82, 0xAC])
+        );
+    }
 }

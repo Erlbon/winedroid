@@ -189,6 +189,9 @@ pub(crate) struct RasterState {
     pub(crate) cull_enabled: bool,
     pub(crate) cull_mode: u32,
     pub(crate) front_face_ccw: bool,
+    pub(crate) alpha_test: bool,
+    pub(crate) alpha_func: u32,
+    pub(crate) alpha_ref: f32,
 }
 
 pub(crate) struct Framebuffer {
@@ -248,9 +251,12 @@ impl Framebuffer {
 
     #[inline]
     fn write_pixel(&mut self, x: u32, y: u32, z: f32, src: [f32; 4], state: &RasterState) {
+        if state.alpha_test && !compare_passes(src[3], state.alpha_ref, state.alpha_func) {
+            return;
+        }
         let p_idx = (y as usize) * (self.width as usize) + (x as usize);
         if state.depth_test {
-            if !depth_passes(z, self.depth[p_idx], state.depth_func) {
+            if !compare_passes(z, self.depth[p_idx], state.depth_func) {
                 return;
             }
             if state.depth_mask {
@@ -321,17 +327,17 @@ fn tri_covers(w0: f32, w1: f32, w2: f32, tl0: bool, tl1: bool, tl2: bool) -> boo
 }
 
 #[inline]
-fn depth_passes(incoming: f32, stored: f32, func: u32) -> bool {
+fn compare_passes(incoming: f32, reference: f32, func: u32) -> bool {
     match func {
         GL_NEVER => false,
-        GL_LESS => incoming < stored,
-        GL_EQUAL => incoming == stored,
-        GL_LEQUAL => incoming <= stored,
-        GL_GREATER => incoming > stored,
-        GL_NOTEQUAL => incoming != stored,
-        GL_GEQUAL => incoming >= stored,
+        GL_LESS => incoming < reference,
+        GL_EQUAL => incoming == reference,
+        GL_LEQUAL => incoming <= reference,
+        GL_GREATER => incoming > reference,
+        GL_NOTEQUAL => incoming != reference,
+        GL_GEQUAL => incoming >= reference,
         GL_ALWAYS => true,
-        _ => incoming < stored,
+        _ => incoming < reference,
     }
 }
 

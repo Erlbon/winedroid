@@ -6,8 +6,8 @@ use super::glsl::{
     detect_fast_frag, parse_glsl, EvalEnv, FastFragProgram, GlslType, GlslVal, ShaderAst,
 };
 use super::raster::{
-    rasterize_triangle, Framebuffer, RasterState, ShadedVertex, Texture2D, GL_BACK, GL_CCW, GL_CW,
-    GL_FRONT, GL_FRONT_AND_BACK, GL_LESS, GL_ONE, GL_ZERO,
+    rasterize_triangle, Framebuffer, RasterState, ShadedVertex, Texture2D, GL_ALWAYS, GL_BACK,
+    GL_CCW, GL_CW, GL_FRONT, GL_FRONT_AND_BACK, GL_LESS, GL_ONE, GL_ZERO,
 };
 
 pub(crate) const GL_VERTEX_SHADER: u32 = 0x8B31;
@@ -51,6 +51,7 @@ pub(crate) const GL_TRIANGLES: u32 = 0x0004;
 pub(crate) const GL_TRIANGLE_STRIP: u32 = 0x0005;
 pub(crate) const GL_TRIANGLE_FAN: u32 = 0x0006;
 
+pub(crate) const GL_ALPHA_TEST: u32 = 0x0BC0;
 pub(crate) const GL_BLEND: u32 = 0x0BE2;
 pub(crate) const GL_CULL_FACE: u32 = 0x0B44;
 pub(crate) const GL_DEPTH_TEST: u32 = 0x0B71;
@@ -183,6 +184,9 @@ impl Gles2Context {
                 cull_enabled: false,
                 cull_mode: GL_BACK,
                 front_face_ccw: true,
+                alpha_test: false,
+                alpha_func: GL_ALWAYS,
+                alpha_ref: 0.0,
             },
             clear_color: [0.0, 0.0, 0.0, 0.0],
             clear_depth: 1.0,
@@ -256,12 +260,18 @@ impl Gles2Context {
 
     pub(crate) fn set_capability(&mut self, cap: u32, enabled: bool) {
         match cap {
+            GL_ALPHA_TEST => self.raster_state.alpha_test = enabled,
             GL_BLEND => self.raster_state.blend_enabled = enabled,
             GL_DEPTH_TEST => self.raster_state.depth_test = enabled,
             GL_SCISSOR_TEST => self.raster_state.scissor_enabled = enabled,
             GL_CULL_FACE => self.raster_state.cull_enabled = enabled,
             _ => {}
         }
+    }
+
+    pub(crate) fn alpha_func(&mut self, func: u32, ref_val: f32) {
+        self.raster_state.alpha_func = func;
+        self.raster_state.alpha_ref = ref_val.clamp(0.0, 1.0);
     }
 
     pub(crate) fn blend_func(&mut self, sfactor: u32, dfactor: u32) {

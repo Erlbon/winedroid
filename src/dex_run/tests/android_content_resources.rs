@@ -3327,7 +3327,9 @@ fn builtin_resources_get_system_returns_bootstrap_resources() {
 }
 
 #[test]
-fn builtin_context_get_application_info_returns_bootstrap_info() {
+fn builtin_context_get_application_info_returns_populated_application_info() {
+    // cite: frameworks-base ContextImpl.java#getApplicationInfo
+    // cite: frameworks-base ApplicationInfo.java#sourceDir, dataDir
     let program = DexProgram::new(Vec::new());
     let method = DexMethodId {
         class_descriptor: "Landroid/content/Context;".to_owned(),
@@ -3339,11 +3341,32 @@ fn builtin_context_get_application_info_returns_bootstrap_info() {
         },
     };
 
+    let Some(DexExecutionResult::Value(info)) = program.invoke_builtin_method(&method, None) else {
+        panic!("Context.getApplicationInfo should return an ApplicationInfo object");
+    };
     assert_eq!(
-        program.invoke_builtin_method(&method, None),
-        Some(DexExecutionResult::Value(DexValue::Reference(
-            std::rc::Rc::from("Landroid/content/pm/ApplicationInfo;.bootstrap")
+        value_class_descriptor(&info),
+        Some("Landroid/content/pm/ApplicationInfo;")
+    );
+    let source_dir_field = DexFieldId {
+        class_descriptor: "Landroid/content/pm/ApplicationInfo;".to_owned(),
+        name: "sourceDir".to_owned(),
+        type_descriptor: "Ljava/lang/String;".to_owned(),
+    };
+    let data_dir_field = DexFieldId {
+        class_descriptor: "Landroid/content/pm/ApplicationInfo;".to_owned(),
+        name: "dataDir".to_owned(),
+        type_descriptor: "Ljava/lang/String;".to_owned(),
+    };
+    assert_eq!(
+        program.read_stored_instance_field(&info, &source_dir_field),
+        Some(DexValue::String(std::rc::Rc::from(
+            "/data/app/app/base.apk"
         )))
+    );
+    assert_eq!(
+        program.read_stored_instance_field(&info, &data_dir_field),
+        Some(DexValue::String(std::rc::Rc::from("/data/user/0/app")))
     );
 }
 

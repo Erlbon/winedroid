@@ -1,5 +1,7 @@
+use crate::dex::DexFieldId;
 use crate::dex_interpreter::{DexExecutionResult, DexParkedExecution, DexValue};
 use crate::error::Result;
+use crate::framework::java::util::concurrent::time_unit::duration_to_nanos;
 use crate::framework::{
     FrameworkCall, FrameworkClassSpec, MethodSpec, ACC_ABSTRACT, ACC_INTERFACE, ACC_PUBLIC,
 };
@@ -316,7 +318,7 @@ fn new_condition(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResu
     Ok(Some(DexExecutionResult::Value(condition)))
 }
 
-// cite: libcore ReentrantReadWriteLock.java#readLock
+// cite: libcore ReentrantReadWriteLock.java#readLock, readerLock
 fn rw_read_lock(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some([receiver]) = call.args() else {
         return Ok(None);
@@ -324,11 +326,23 @@ fn rw_read_lock(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResul
     if !call.value_is_object_like(receiver) {
         return Ok(None);
     }
+    let receiver = receiver.clone();
+    let field = DexFieldId {
+        class_descriptor: "Ljava/util/concurrent/locks/ReentrantReadWriteLock;".to_owned(),
+        name: "readerLock".to_owned(),
+        type_descriptor: "Ljava/util/concurrent/locks/ReentrantReadWriteLock$ReadLock;".to_owned(),
+    };
+    if let Some(existing) = call.read_field(&receiver, &field) {
+        if call.value_is_object_like(&existing) {
+            return Ok(Some(DexExecutionResult::Value(existing)));
+        }
+    }
     let lock = call.alloc_object("Ljava/util/concurrent/locks/ReentrantReadWriteLock$ReadLock;");
+    call.write_field(&receiver, &field, lock.clone());
     Ok(Some(DexExecutionResult::Value(lock)))
 }
 
-// cite: libcore ReentrantReadWriteLock.java#writeLock
+// cite: libcore ReentrantReadWriteLock.java#writeLock, writerLock
 fn rw_write_lock(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some([receiver]) = call.args() else {
         return Ok(None);
@@ -336,7 +350,19 @@ fn rw_write_lock(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResu
     if !call.value_is_object_like(receiver) {
         return Ok(None);
     }
+    let receiver = receiver.clone();
+    let field = DexFieldId {
+        class_descriptor: "Ljava/util/concurrent/locks/ReentrantReadWriteLock;".to_owned(),
+        name: "writerLock".to_owned(),
+        type_descriptor: "Ljava/util/concurrent/locks/ReentrantReadWriteLock$WriteLock;".to_owned(),
+    };
+    if let Some(existing) = call.read_field(&receiver, &field) {
+        if call.value_is_object_like(&existing) {
+            return Ok(Some(DexExecutionResult::Value(existing)));
+        }
+    }
     let lock = call.alloc_object("Ljava/util/concurrent/locks/ReentrantReadWriteLock$WriteLock;");
+    call.write_field(&receiver, &field, lock.clone());
     Ok(Some(DexExecutionResult::Value(lock)))
 }
 
@@ -401,9 +427,11 @@ fn condition_await_time_unit(call: &mut FrameworkCall<'_>) -> Result<Option<DexE
     let Some(args) = call.args() else {
         return Ok(None);
     };
-    let (receiver, amount) = match args {
-        [receiver, DexValue::Long(amount), _unit] => (receiver, *amount),
-        [receiver, DexValue::Long(lo), DexValue::Long(hi), _unit] if lo == hi => (receiver, *lo),
+    let (receiver, amount, unit) = match args {
+        [receiver, DexValue::Long(amount), unit] => (receiver, *amount, unit),
+        [receiver, DexValue::Long(lo), DexValue::Long(hi), unit] if lo == hi => {
+            (receiver, *lo, unit)
+        }
         _ => return Ok(None),
     };
     if !call.value_is_object_like(receiver) {
@@ -418,15 +446,15 @@ fn condition_await_time_unit(call: &mut FrameworkCall<'_>) -> Result<Option<DexE
         return Ok(Some(DexExecutionResult::Int(1)));
     }
     let cond_key = call.value_identity_key(receiver);
+    let timeout_nanos = duration_to_nanos(amount, unit);
     let mut collections = call.collections_mut();
     let waiters = collections.condition_waiters.entry(cond_key).or_default();
     if !waiters.contains(&current) {
         waiters.push(current);
     }
-    let timeout_nanos = amount.saturating_mul(1_000_000);
-    Ok(Some(DexExecutionResult::Parked(
-        DexParkedExecution::with_park_timeout(timeout_nanos),
-    )))
+    let mut parked = DexParkedExecution::with_park_timeout(timeout_nanos);
+    parked.replace_void_result_after_current_steps(DexValue::Int(1));
+    Ok(Some(DexExecutionResult::Parked(parked)))
 }
 
 // cite: libcore AbstractQueuedSynchronizer.java#signal

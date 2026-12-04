@@ -842,3 +842,299 @@ fn sound_pool_load_assigns_monotonic_sound_ids() {
     assert_eq!(id1, Some(DexExecutionResult::Int(1)));
     assert_eq!(id2, Some(DexExecutionResult::Int(2)));
 }
+
+#[test]
+fn data_output_stream_serializes_big_endian_bytes_into_byte_array_output_stream() {
+    // cite: libcore DataOutputStream.java#writeBoolean, writeByte, writeShort, writeInt, writeLong, writeUTF, size
+    // cite: libcore ByteArrayOutputStream.java#toByteArray, size
+    let program = DexProgram::new(Vec::new());
+    let baos = program.allocate_object("Ljava/io/ByteArrayOutputStream;".to_owned());
+    program.invoke_builtin_method(
+        &contract_method("Ljava/io/ByteArrayOutputStream;", "<init>", "V", &[]),
+        Some(&test_invocation(vec![baos.clone()])),
+    );
+    let dos = program.allocate_object("Ljava/io/DataOutputStream;".to_owned());
+    program.invoke_builtin_method(
+        &contract_method(
+            "Ljava/io/DataOutputStream;",
+            "<init>",
+            "V",
+            &["Ljava/io/OutputStream;"],
+        ),
+        Some(&test_invocation(vec![dos.clone(), baos.clone()])),
+    );
+
+    program.invoke_builtin_method(
+        &contract_method("Ljava/io/DataOutputStream;", "writeBoolean", "V", &["Z"]),
+        Some(&test_invocation(vec![dos.clone(), DexValue::Int(1)])),
+    );
+    program.invoke_builtin_method(
+        &contract_method("Ljava/io/DataOutputStream;", "writeShort", "V", &["I"]),
+        Some(&test_invocation(vec![dos.clone(), DexValue::Int(0x1234)])),
+    );
+    program.invoke_builtin_method(
+        &contract_method("Ljava/io/DataOutputStream;", "writeInt", "V", &["I"]),
+        Some(&test_invocation(vec![
+            dos.clone(),
+            DexValue::Int(0x0A0B_0C0D),
+        ])),
+    );
+    program.invoke_builtin_method(
+        &contract_method("Ljava/io/DataOutputStream;", "writeLong", "V", &["J"]),
+        Some(&test_invocation(vec![
+            dos.clone(),
+            DexValue::Long(0x0102_0304_0506_0708),
+        ])),
+    );
+    program.invoke_builtin_method(
+        &contract_method(
+            "Ljava/io/DataOutputStream;",
+            "writeUTF",
+            "V",
+            &["Ljava/lang/String;"],
+        ),
+        Some(&test_invocation(vec![
+            dos.clone(),
+            DexValue::String(Rc::from("ok")),
+        ])),
+    );
+
+    assert_eq!(
+        program.invoke_builtin_method(
+            &contract_method("Ljava/io/DataOutputStream;", "size", "I", &[]),
+            Some(&test_invocation(vec![dos])),
+        ),
+        Some(DexExecutionResult::Int(19))
+    );
+    let Some(DexExecutionResult::Value(out_arr)) = program.invoke_builtin_method(
+        &contract_method("Ljava/io/ByteArrayOutputStream;", "toByteArray", "[B", &[]),
+        Some(&test_invocation(vec![baos])),
+    ) else {
+        panic!("ByteArrayOutputStream.toByteArray should return byte[]");
+    };
+    let expected: [u8; 19] = [
+        1, 0x12, 0x34, 0x0A, 0x0B, 0x0C, 0x0D, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0,
+        2, b'o', b'k',
+    ];
+    assert_eq!(program.fw().array_len(&out_arr), Some(expected.len()));
+    for (idx, byte) in expected.iter().enumerate() {
+        assert_eq!(
+            program.fw().array_get(&out_arr, idx),
+            Some(DexValue::Int((*byte as i8) as i32))
+        );
+    }
+}
+
+#[test]
+fn synchronizers_and_rwlock_honor_counts_parking_and_identity() {
+    // cite: libcore CountDownLatch.java#CountDownLatch, countDown, await, getCount
+    // cite: libcore Semaphore.java#Semaphore, tryAcquire, release, availablePermits
+    // cite: libcore ReentrantReadWriteLock.java#readLock, writeLock
+    let program = DexProgram::new(Vec::new());
+
+    let latch = program.allocate_object("Ljava/util/concurrent/CountDownLatch;".to_owned());
+    program.invoke_builtin_method(
+        &contract_method(
+            "Ljava/util/concurrent/CountDownLatch;",
+            "<init>",
+            "V",
+            &["I"],
+        ),
+        Some(&test_invocation(vec![latch.clone(), DexValue::Int(2)])),
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &contract_method(
+                "Ljava/util/concurrent/CountDownLatch;",
+                "getCount",
+                "J",
+                &[]
+            ),
+            Some(&test_invocation(vec![latch.clone()])),
+        ),
+        Some(DexExecutionResult::Value(DexValue::Long(2)))
+    );
+
+    let bg_thread = program.allocate_object("Ljava/lang/Thread;".to_owned());
+    program.runtime.vm.borrow_mut().current_guest_thread = bg_thread.clone();
+    let await_result = program.invoke_builtin_method(
+        &contract_method("Ljava/util/concurrent/CountDownLatch;", "await", "V", &[]),
+        Some(&test_invocation(vec![latch.clone()])),
+    );
+    assert!(matches!(await_result, Some(DexExecutionResult::Parked(_))));
+    program.runtime.vm.borrow_mut().current_guest_thread =
+        DexValue::Reference(Rc::from("Ljava/lang/Thread;:main"));
+
+    program.invoke_builtin_method(
+        &contract_method(
+            "Ljava/util/concurrent/CountDownLatch;",
+            "countDown",
+            "V",
+            &[],
+        ),
+        Some(&test_invocation(vec![latch.clone()])),
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &contract_method(
+                "Ljava/util/concurrent/CountDownLatch;",
+                "getCount",
+                "J",
+                &[]
+            ),
+            Some(&test_invocation(vec![latch.clone()])),
+        ),
+        Some(DexExecutionResult::Value(DexValue::Long(1)))
+    );
+    program.invoke_builtin_method(
+        &contract_method(
+            "Ljava/util/concurrent/CountDownLatch;",
+            "countDown",
+            "V",
+            &[],
+        ),
+        Some(&test_invocation(vec![latch.clone()])),
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &contract_method("Ljava/util/concurrent/CountDownLatch;", "await", "V", &[]),
+            Some(&test_invocation(vec![latch])),
+        ),
+        Some(DexExecutionResult::Void)
+    );
+
+    let sem = program.allocate_object("Ljava/util/concurrent/Semaphore;".to_owned());
+    program.invoke_builtin_method(
+        &contract_method("Ljava/util/concurrent/Semaphore;", "<init>", "V", &["I"]),
+        Some(&test_invocation(vec![sem.clone(), DexValue::Int(1)])),
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &contract_method("Ljava/util/concurrent/Semaphore;", "tryAcquire", "Z", &[]),
+            Some(&test_invocation(vec![sem.clone()])),
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &contract_method("Ljava/util/concurrent/Semaphore;", "tryAcquire", "Z", &[]),
+            Some(&test_invocation(vec![sem.clone()])),
+        ),
+        Some(DexExecutionResult::Int(0))
+    );
+    program.invoke_builtin_method(
+        &contract_method("Ljava/util/concurrent/Semaphore;", "release", "V", &[]),
+        Some(&test_invocation(vec![sem.clone()])),
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &contract_method(
+                "Ljava/util/concurrent/Semaphore;",
+                "availablePermits",
+                "I",
+                &[]
+            ),
+            Some(&test_invocation(vec![sem])),
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+
+    let rwl =
+        program.allocate_object("Ljava/util/concurrent/locks/ReentrantReadWriteLock;".to_owned());
+    let r1 = program.invoke_builtin_method(
+        &contract_method(
+            "Ljava/util/concurrent/locks/ReentrantReadWriteLock;",
+            "readLock",
+            "Ljava/util/concurrent/locks/Lock;",
+            &[],
+        ),
+        Some(&test_invocation(vec![rwl.clone()])),
+    );
+    let r2 = program.invoke_builtin_method(
+        &contract_method(
+            "Ljava/util/concurrent/locks/ReentrantReadWriteLock;",
+            "readLock",
+            "Ljava/util/concurrent/locks/Lock;",
+            &[],
+        ),
+        Some(&test_invocation(vec![rwl.clone()])),
+    );
+    assert_eq!(r1, r2);
+    let w1 = program.invoke_builtin_method(
+        &contract_method(
+            "Ljava/util/concurrent/locks/ReentrantReadWriteLock;",
+            "writeLock",
+            "Ljava/util/concurrent/locks/Lock;",
+            &[],
+        ),
+        Some(&test_invocation(vec![rwl.clone()])),
+    );
+    let w2 = program.invoke_builtin_method(
+        &contract_method(
+            "Ljava/util/concurrent/locks/ReentrantReadWriteLock;",
+            "writeLock",
+            "Ljava/util/concurrent/locks/Lock;",
+            &[],
+        ),
+        Some(&test_invocation(vec![rwl])),
+    );
+    assert_eq!(w1, w2);
+}
+
+#[test]
+fn virtual_proc_cmdline_is_consistent_across_file_input_stream_and_file_reader() {
+    // cite: libcore FileInputStream.java#FileInputStream
+    // cite: libcore FileReader.java#FileReader
+    let program = DexProgram::new(Vec::new());
+    let fis = program.allocate_object("Ljava/io/FileInputStream;".to_owned());
+    assert_eq!(
+        program.invoke_builtin_method(
+            &contract_method(
+                "Ljava/io/FileInputStream;",
+                "<init>",
+                "V",
+                &["Ljava/lang/String;"],
+            ),
+            Some(&test_invocation(vec![
+                fis.clone(),
+                DexValue::String(Rc::from("/proc/self/cmdline")),
+            ])),
+        ),
+        Some(DexExecutionResult::Void)
+    );
+    let first_byte = program.invoke_builtin_method(
+        &contract_method("Ljava/io/InputStream;", "read", "I", &[]),
+        Some(&test_invocation(vec![fis])),
+    );
+    assert!(matches!(first_byte, Some(DexExecutionResult::Int(b)) if b > 0));
+
+    let fr = program.allocate_object("Ljava/io/FileReader;".to_owned());
+    assert_eq!(
+        program.invoke_builtin_method(
+            &contract_method(
+                "Ljava/io/FileReader;",
+                "<init>",
+                "V",
+                &["Ljava/lang/String;"],
+            ),
+            Some(&test_invocation(vec![
+                fr.clone(),
+                DexValue::String(Rc::from("/proc/self/cmdline")),
+            ])),
+        ),
+        Some(DexExecutionResult::Void)
+    );
+    let line = program.invoke_builtin_method(
+        &contract_method(
+            "Ljava/io/BufferedReader;",
+            "readLine",
+            "Ljava/lang/String;",
+            &[],
+        ),
+        Some(&test_invocation(vec![fr])),
+    );
+    assert!(matches!(
+        line,
+        Some(DexExecutionResult::Value(DexValue::String(_)))
+    ));
+}

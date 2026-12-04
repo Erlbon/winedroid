@@ -313,4 +313,144 @@ mod tests {
         let center = (4 * 8 + 4) * 4;
         assert_eq!(&rgba[center..center + 4], &[255, 128, 0, 255]);
     }
+
+    #[test]
+    fn gles1_texture_matrix_transforms_uv_coordinates() {
+        // cite: frameworks-base com_google_android_gles_jni_GLImpl.cpp#glMatrixMode, glTranslatef, glScalef
+        use super::gles1::{GL_TEXTURE, GL_TEXTURE_COORD_ARRAY, GL_VERTEX_ARRAY};
+
+        let mut ctx = Gles2Context::new(8, 8);
+        ctx.viewport(0, 0, 8, 8);
+        ctx.set_clear_color(0.0, 0.0, 0.0, 1.0);
+        ctx.clear(GL_COLOR_BUFFER_BIT);
+
+        let tex = ctx.gen_textures(1)[0];
+        ctx.bind_texture(GL_TEXTURE_2D, tex);
+        ctx.tex_parameter(GL_TEXTURE_2D, 0x2801, 0x2600);
+        ctx.tex_parameter(GL_TEXTURE_2D, 0x2800, 0x2600);
+        let pixels = [255u8, 0, 0, 255, 0, 255, 0, 255];
+        ctx.tex_image_2d(
+            GL_TEXTURE_2D,
+            2,
+            1,
+            GL_RGBA,
+            GL_UNSIGNED_BYTE,
+            Some(&pixels),
+        );
+
+        ctx.gles1.texture_2d_enabled = true;
+        ctx.gles1.current_color = [1.0, 1.0, 1.0, 1.0];
+        ctx.gles1.set_client_state(GL_VERTEX_ARRAY, true);
+        ctx.gles1.set_client_state(GL_TEXTURE_COORD_ARRAY, true);
+
+        let to_bytes = |v: &[f32]| -> Vec<u8> {
+            let mut out = Vec::with_capacity(v.len() * 4);
+            for f in v {
+                out.extend_from_slice(&f.to_le_bytes());
+            }
+            out
+        };
+        let verts: [f32; 12] = [
+            -1.0, -1.0, 1.0, -1.0, 1.0, 1.0, -1.0, -1.0, 1.0, 1.0, -1.0, 1.0,
+        ];
+        let uvs: [f32; 12] = [
+            0.25, 0.5, 0.25, 0.5, 0.25, 0.5, 0.25, 0.5, 0.25, 0.5, 0.25, 0.5,
+        ];
+        ctx.gles1_set_pointer_buffer(GL_VERTEX_ARRAY, 2, GL_FLOAT, 8, to_bytes(&verts));
+        ctx.gles1_set_pointer_buffer(GL_TEXTURE_COORD_ARRAY, 2, GL_FLOAT, 8, to_bytes(&uvs));
+
+        ctx.gles1_draw_arrays(GL_TRIANGLES, 0, 6);
+        let center = (4 * 8 + 4) * 4;
+        assert_eq!(
+            &ctx.snapshot_top_down_rgba()[center..center + 4],
+            &[255, 0, 0, 255]
+        );
+
+        ctx.gles1.matrix_mode(GL_TEXTURE);
+        ctx.gles1.load_identity();
+        ctx.gles1.translatef(0.5, 0.0, 0.0);
+        ctx.gles1_draw_arrays(GL_TRIANGLES, 0, 6);
+        assert_eq!(
+            &ctx.snapshot_top_down_rgba()[center..center + 4],
+            &[0, 255, 0, 255]
+        );
+    }
+
+    #[test]
+    fn gles1_tex_env_replace_and_alpha_test_respect_spec() {
+        // cite: frameworks-base com_google_android_gles_jni_GLImpl.cpp#glAlphaFunc, glTexEnvf
+        use super::context::GL_ALPHA_TEST;
+        use super::gles1::{
+            GL_MODULATE, GL_REPLACE, GL_TEXTURE_COORD_ARRAY, GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE,
+            GL_VERTEX_ARRAY,
+        };
+        use super::raster::{GL_GREATER, GL_LESS};
+
+        let mut ctx = Gles2Context::new(8, 8);
+        ctx.viewport(0, 0, 8, 8);
+        ctx.set_clear_color(0.0, 0.0, 0.0, 1.0);
+        ctx.clear_depthf(1.0);
+        ctx.clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        ctx.set_capability(GL_DEPTH_TEST, true);
+        ctx.depth_func(GL_LESS);
+
+        let tex = ctx.gen_textures(1)[0];
+        ctx.bind_texture(GL_TEXTURE_2D, tex);
+        ctx.tex_parameter(GL_TEXTURE_2D, 0x2801, 0x2600);
+        ctx.tex_parameter(GL_TEXTURE_2D, 0x2800, 0x2600);
+        let texel = [200u8, 100, 50, 255];
+        ctx.tex_image_2d(GL_TEXTURE_2D, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, Some(&texel));
+
+        let to_bytes = |v: &[f32]| -> Vec<u8> {
+            let mut out = Vec::with_capacity(v.len() * 4);
+            for f in v {
+                out.extend_from_slice(&f.to_le_bytes());
+            }
+            out
+        };
+        let uvs: [f32; 12] = [0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5];
+        let back_quad: [f32; 18] = [
+            -1.0, -1.0, 0.5, 1.0, -1.0, 0.5, 1.0, 1.0, 0.5, -1.0, -1.0, 0.5, 1.0, 1.0, 0.5, -1.0,
+            1.0, 0.5,
+        ];
+        let front_quad: [f32; 18] = [
+            -1.0, -1.0, -0.5, 1.0, -1.0, -0.5, 1.0, 1.0, -0.5, -1.0, -1.0, -0.5, 1.0, 1.0, -0.5,
+            -1.0, 1.0, -0.5,
+        ];
+
+        ctx.gles1.texture_2d_enabled = true;
+        ctx.gles1.set_client_state(GL_VERTEX_ARRAY, true);
+        ctx.gles1.set_client_state(GL_TEXTURE_COORD_ARRAY, true);
+        ctx.gles1_set_pointer_buffer(GL_TEXTURE_COORD_ARRAY, 2, GL_FLOAT, 8, to_bytes(&uvs));
+
+        ctx.gles1.current_color = [0.0, 0.0, 0.0, 1.0];
+        ctx.gles1
+            .tex_env(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE);
+        ctx.gles1_set_pointer_buffer(GL_VERTEX_ARRAY, 3, GL_FLOAT, 12, to_bytes(&back_quad));
+        ctx.gles1_draw_arrays(GL_TRIANGLES, 0, 6);
+        let center = (4 * 8 + 4) * 4;
+        assert_eq!(
+            &ctx.snapshot_top_down_rgba()[center..center + 4],
+            &[200, 100, 50, 255]
+        );
+
+        ctx.clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        ctx.gles1
+            .tex_env(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+        ctx.gles1.texture_2d_enabled = false;
+        ctx.set_capability(GL_ALPHA_TEST, true);
+        ctx.alpha_func(GL_GREATER, 0.5);
+
+        ctx.gles1.current_color = [1.0, 0.0, 0.0, 0.2];
+        ctx.gles1_set_pointer_buffer(GL_VERTEX_ARRAY, 3, GL_FLOAT, 12, to_bytes(&front_quad));
+        ctx.gles1_draw_arrays(GL_TRIANGLES, 0, 6);
+
+        ctx.gles1.current_color = [0.0, 1.0, 0.0, 1.0];
+        ctx.gles1_set_pointer_buffer(GL_VERTEX_ARRAY, 3, GL_FLOAT, 12, to_bytes(&back_quad));
+        ctx.gles1_draw_arrays(GL_TRIANGLES, 0, 6);
+        assert_eq!(
+            &ctx.snapshot_top_down_rgba()[center..center + 4],
+            &[0, 255, 0, 255]
+        );
+    }
 }

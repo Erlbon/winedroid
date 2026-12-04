@@ -37,6 +37,7 @@ pub(crate) const ALL_CLASS_GROUPS: &[&'static [FrameworkClassSpec]] = &[
     content::context::CLASSES,
     content::intent::CLASSES,
     content::pm::CLASSES,
+    content::pm::info::CLASSES,
     content::res::asset_manager::CLASSES,
     content::res::color_state_list::CLASSES,
     content::res::configuration::CLASSES,

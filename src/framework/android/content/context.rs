@@ -730,10 +730,10 @@ fn get_content_resolver(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecu
     ))))
 }
 
-fn get_application_info(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    Ok(Some(DexExecutionResult::Value(DexValue::Reference(
-        Rc::from("Landroid/content/pm/ApplicationInfo;.bootstrap"),
-    ))))
+// cite: frameworks-base ContextImpl.java#getApplicationInfo
+fn get_application_info(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let info = crate::framework::android::content::pm::build_application_info(call.vm(), true);
+    Ok(Some(DexExecutionResult::Value(info)))
 }
 
 fn get_system_service(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
