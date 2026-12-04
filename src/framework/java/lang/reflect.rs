@@ -244,11 +244,19 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         enum_constants: &[],
         static_fields: &[],
         instance_fields: &[],
-        methods: &[MethodSpec {
-            name: "newInstance",
-            proto: "(Ljava/lang/Class;I)Ljava/lang/Object;",
-            handler: array_new_instance,
-        }],
+        methods: &[
+            MethodSpec {
+                name: "newInstance",
+                proto: "(Ljava/lang/Class;I)Ljava/lang/Object;",
+                handler: array_new_instance,
+            },
+            // cite: libcore Array.java#newInstance
+            MethodSpec {
+                name: "newInstance",
+                proto: "(Ljava/lang/Class;[I)Ljava/lang/Object;",
+                handler: array_new_instance_dims,
+            },
+        ],
     },
     FrameworkClassSpec {
         descriptor: "Ljava/lang/reflect/Modifier;",
@@ -443,6 +451,58 @@ fn array_new_instance(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutio
         .vm()
         .reflect_array_new_instance(invocation)
         .map(DexExecutionResult::Value))
+}
+
+fn alloc_multidim_array(
+    call: &mut FrameworkCall<'_>,
+    component: &str,
+    dims: &[usize],
+) -> Option<DexValue> {
+    if dims.is_empty() {
+        return None;
+    }
+    let mut desc = String::with_capacity(dims.len() + component.len());
+    for _ in 0..dims.len() {
+        desc.push('[');
+    }
+    desc.push_str(component);
+    if dims.len() == 1 {
+        return call.vm().allocate_array(desc, dims[0] as i32);
+    }
+    let mut rows = Vec::with_capacity(dims[0]);
+    for _ in 0..dims[0] {
+        rows.push(alloc_multidim_array(call, component, &dims[1..])?);
+    }
+    Some(call.vm().allocate_filled_array(desc, rows))
+}
+
+// cite: libcore Array.java#newInstance
+fn array_new_instance_dims(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([cls_arg, dims_arr]) = call.args() else {
+        return Ok(None);
+    };
+    let Some(component) =
+        crate::framework::java::lang::reflect_impl::class_reference_descriptor_from_value(cls_arg)
+            .map(str::to_owned)
+    else {
+        return Ok(None);
+    };
+    let Some(raw_dims) = call.vm().array_to_vec(dims_arr) else {
+        return Ok(None);
+    };
+    let mut dims = Vec::with_capacity(raw_dims.len());
+    for d in raw_dims {
+        let DexValue::Int(n) = d else {
+            return Ok(None);
+        };
+        let Ok(n) = usize::try_from(n) else {
+            return Ok(Some(DexExecutionResult::Throw(
+                call.alloc_object("Ljava/lang/NegativeArraySizeException;"),
+            )));
+        };
+        dims.push(n);
+    }
+    Ok(alloc_multidim_array(call, &component, &dims).map(DexExecutionResult::Value))
 }
 
 fn modifier_flag(call: &FrameworkCall<'_>, flag: u32) -> Option<DexExecutionResult> {

@@ -1,4 +1,5 @@
 pub(crate) mod context;
+pub(crate) mod gles1;
 pub(crate) mod glsl;
 pub(crate) mod raster;
 
@@ -156,5 +157,160 @@ mod tests {
         assert!((rgba[bottom_row] as i32 - 128).abs() <= 2);
         assert_eq!(rgba[bottom_row + 1], 0);
         assert!((rgba[bottom_row + 2] as i32 - 128).abs() <= 2);
+    }
+
+    #[test]
+    fn gles2_near_plane_clipping_preserves_visible_portion_without_wrapping() {
+        // cite: frameworks-base android_opengl_GLES20.cpp#glDrawArrays
+        use super::gles1::{GL_MODELVIEW, GL_PROJECTION, GL_VERTEX_ARRAY};
+
+        let mut ctx = Gles2Context::new(16, 16);
+        ctx.viewport(0, 0, 16, 16);
+        ctx.set_clear_color(0.0, 0.0, 0.0, 1.0);
+        ctx.clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        ctx.gles1.matrix_mode(GL_PROJECTION);
+        ctx.gles1.load_identity();
+        ctx.gles1.perspective(90.0, 1.0, 1.0, 20.0);
+        ctx.gles1.matrix_mode(GL_MODELVIEW);
+        ctx.gles1.load_identity();
+
+        ctx.gles1.current_color = [0.0, 1.0, 0.0, 1.0];
+        ctx.gles1.set_client_state(GL_VERTEX_ARRAY, true);
+        let verts: [f32; 9] = [-2.0, -2.0, -3.0, 2.0, -2.0, -3.0, 0.0, 2.0, 1.0];
+        let mut bytes = Vec::with_capacity(verts.len() * 4);
+        for v in verts {
+            bytes.extend_from_slice(&v.to_le_bytes());
+        }
+        ctx.gles1_set_pointer_buffer(GL_VERTEX_ARRAY, 3, GL_FLOAT, 12, bytes);
+        ctx.gles1_draw_arrays(GL_TRIANGLES, 0, 3);
+
+        let rgba = ctx.snapshot_top_down_rgba();
+        let center = (8 * 16 + 8) * 4;
+        assert_eq!(&rgba[center..center + 4], &[0, 255, 0, 255]);
+    }
+
+    #[test]
+    fn gles2_depth_test_and_cull_face_respect_front_face_winding() {
+        // cite: frameworks-base android_opengl_GLES20.cpp#glEnable, glFrontFace, glCullFace, glDepthFunc
+        use super::gles1::{GL_MODELVIEW, GL_PROJECTION, GL_VERTEX_ARRAY};
+        use super::raster::{GL_BACK, GL_CCW, GL_CW, GL_LESS};
+
+        let mut ctx = Gles2Context::new(8, 8);
+        ctx.viewport(0, 0, 8, 8);
+        ctx.set_clear_color(0.0, 0.0, 0.0, 1.0);
+        ctx.clear_depthf(1.0);
+        ctx.clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        ctx.set_capability(GL_DEPTH_TEST, true);
+        ctx.depth_func(GL_LESS);
+        ctx.set_capability(GL_CULL_FACE, true);
+        ctx.front_face(GL_CCW);
+        ctx.cull_face(GL_BACK);
+
+        ctx.gles1.matrix_mode(GL_PROJECTION);
+        ctx.gles1.load_identity();
+        ctx.gles1.matrix_mode(GL_MODELVIEW);
+        ctx.gles1.load_identity();
+        ctx.gles1.set_client_state(GL_VERTEX_ARRAY, true);
+
+        let to_bytes = |v: &[f32]| -> Vec<u8> {
+            let mut out = Vec::with_capacity(v.len() * 4);
+            for f in v {
+                out.extend_from_slice(&f.to_le_bytes());
+            }
+            out
+        };
+
+        let near_ccw: [f32; 9] = [-1.0, -1.0, -0.5, 1.0, -1.0, -0.5, 0.0, 1.0, -0.5];
+        ctx.gles1.current_color = [1.0, 0.0, 0.0, 1.0];
+        ctx.gles1_set_pointer_buffer(GL_VERTEX_ARRAY, 3, GL_FLOAT, 12, to_bytes(&near_ccw));
+        ctx.gles1_draw_arrays(GL_TRIANGLES, 0, 3);
+
+        let far_ccw: [f32; 9] = [-1.0, -1.0, 0.5, 1.0, -1.0, 0.5, 0.0, 1.0, 0.5];
+        ctx.gles1.current_color = [0.0, 0.0, 1.0, 1.0];
+        ctx.gles1_set_pointer_buffer(GL_VERTEX_ARRAY, 3, GL_FLOAT, 12, to_bytes(&far_ccw));
+        ctx.gles1_draw_arrays(GL_TRIANGLES, 0, 3);
+
+        let cw_closer: [f32; 9] = [-1.0, -1.0, -0.8, 0.0, 1.0, -0.8, 1.0, -1.0, -0.8];
+        ctx.gles1.current_color = [0.0, 1.0, 0.0, 1.0];
+        ctx.gles1_set_pointer_buffer(GL_VERTEX_ARRAY, 3, GL_FLOAT, 12, to_bytes(&cw_closer));
+        ctx.gles1_draw_arrays(GL_TRIANGLES, 0, 3);
+
+        let rgba = ctx.snapshot_top_down_rgba();
+        let center = (4 * 8 + 4) * 4;
+        assert_eq!(&rgba[center..center + 4], &[255, 0, 0, 255]);
+
+        ctx.front_face(GL_CW);
+        ctx.gles1_draw_arrays(GL_TRIANGLES, 0, 3);
+        let rgba2 = ctx.snapshot_top_down_rgba();
+        assert_eq!(&rgba2[center..center + 4], &[0, 255, 0, 255]);
+    }
+
+    #[test]
+    fn gles1_matrix_stack_glu_perspective_look_at_and_textured_quad_render() {
+        // cite: frameworks-base com_google_android_gles_jni_GLImpl.cpp#glMatrixMode, glPushMatrix, glPopMatrix, glTranslatef, glRotatef, glDrawElements
+        use super::gles1::{
+            GL_MODELVIEW, GL_PROJECTION, GL_TEXTURE_COORD_ARRAY, GL_VERTEX_ARRAY, MAT4_IDENTITY,
+        };
+
+        let mut ctx = Gles2Context::new(8, 8);
+        ctx.viewport(0, 0, 8, 8);
+        ctx.set_clear_color(0.0, 0.0, 0.0, 1.0);
+        ctx.clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+        ctx.gles1.matrix_mode(GL_PROJECTION);
+        ctx.gles1.load_identity();
+        ctx.gles1.perspective(60.0, 1.0, 0.5, 50.0);
+
+        ctx.gles1.matrix_mode(GL_MODELVIEW);
+        ctx.gles1.load_identity();
+        ctx.gles1.push_matrix();
+        ctx.gles1.translatef(2.0, 3.0, 4.0);
+        assert_ne!(ctx.gles1.current_matrix(), MAT4_IDENTITY);
+        ctx.gles1.pop_matrix();
+        assert_eq!(ctx.gles1.current_matrix(), MAT4_IDENTITY);
+
+        ctx.gles1
+            .look_at(0.0, 0.0, 3.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0);
+
+        let tex = ctx.gen_textures(1)[0];
+        ctx.bind_texture(GL_TEXTURE_2D, tex);
+        ctx.tex_parameter(GL_TEXTURE_2D, 0x2801, 0x2600);
+        ctx.tex_parameter(GL_TEXTURE_2D, 0x2800, 0x2600);
+        let texel = [255u8, 128, 0, 255];
+        ctx.tex_image_2d(GL_TEXTURE_2D, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, Some(&texel));
+
+        ctx.gles1.texture_2d_enabled = true;
+        ctx.gles1.current_color = [1.0, 1.0, 1.0, 1.0];
+        ctx.gles1.set_client_state(GL_VERTEX_ARRAY, true);
+        ctx.gles1.set_client_state(GL_TEXTURE_COORD_ARRAY, true);
+
+        let quad: [f32; 20] = [
+            -2.0, -2.0, 0.0, 0.0, 0.0, 2.0, -2.0, 0.0, 1.0, 0.0, 2.0, 2.0, 0.0, 1.0, 1.0, -2.0,
+            2.0, 0.0, 0.0, 1.0,
+        ];
+        let mut vbytes = Vec::with_capacity(quad.len() * 4);
+        for f in quad {
+            vbytes.extend_from_slice(&f.to_le_bytes());
+        }
+        let vbo = ctx.gen_buffers(1)[0];
+        ctx.bind_buffer(GL_ARRAY_BUFFER, vbo);
+        ctx.buffer_data(GL_ARRAY_BUFFER, vbytes.len(), Some(vbytes));
+        ctx.gles1_set_pointer_vbo(GL_VERTEX_ARRAY, 3, GL_FLOAT, 20, 0);
+        ctx.gles1_set_pointer_vbo(GL_TEXTURE_COORD_ARRAY, 2, GL_FLOAT, 20, 12);
+
+        let indices: [u16; 6] = [0, 1, 2, 0, 2, 3];
+        let mut ibytes = Vec::with_capacity(12);
+        for i in indices {
+            ibytes.extend_from_slice(&i.to_le_bytes());
+        }
+        let ibo = ctx.gen_buffers(1)[0];
+        ctx.bind_buffer(GL_ELEMENT_ARRAY_BUFFER, ibo);
+        ctx.buffer_data(GL_ELEMENT_ARRAY_BUFFER, ibytes.len(), Some(ibytes));
+
+        ctx.gles1_draw_elements(GL_TRIANGLES, 6, GL_UNSIGNED_SHORT, 0, None);
+
+        let rgba = ctx.snapshot_top_down_rgba();
+        let center = (4 * 8 + 4) * 4;
+        assert_eq!(&rgba[center..center + 4], &[255, 128, 0, 255]);
     }
 }

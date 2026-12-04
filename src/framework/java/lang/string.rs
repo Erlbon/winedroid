@@ -237,6 +237,18 @@ const STRING_METHODS: &[MethodSpec] = &[
         proto: "(Ljava/lang/String;)[Ljava/lang/String;",
         handler: string_split,
     },
+    // cite: libcore String.java#replace
+    MethodSpec {
+        name: "replace",
+        proto: "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Ljava/lang/String;",
+        handler: string_replace_char_sequence,
+    },
+    // cite: libcore String.java#matches
+    MethodSpec {
+        name: "matches",
+        proto: "(Ljava/lang/String;)Z",
+        handler: string_matches,
+    },
     MethodSpec {
         name: "split",
         proto: "(Ljava/lang/String;I)[Ljava/lang/String;",
@@ -385,6 +397,95 @@ const STRING_BUILDER_METHODS: &[MethodSpec] = &[
         proto: "()I",
         handler: sb_length,
     },
+    // cite: libcore AbstractStringBuilder.java#setLength
+    MethodSpec {
+        name: "setLength",
+        proto: "(I)V",
+        handler: sb_set_length,
+    },
+];
+
+const STRING_BUFFER_METHODS: &[MethodSpec] = &[
+    MethodSpec {
+        name: "<init>",
+        proto: "(Ljava/lang/String;)V",
+        handler: sb_init,
+    },
+    MethodSpec {
+        name: "<init>",
+        proto: "(Ljava/lang/CharSequence;)V",
+        handler: sb_init,
+    },
+    MethodSpec {
+        name: "<init>",
+        proto: "()V",
+        handler: sb_init,
+    },
+    MethodSpec {
+        name: "<init>",
+        proto: "(I)V",
+        handler: sb_init_capacity,
+    },
+    MethodSpec {
+        name: "append",
+        proto: "(Ljava/lang/String;)Ljava/lang/StringBuffer;",
+        handler: sb_append,
+    },
+    MethodSpec {
+        name: "append",
+        proto: "(Ljava/lang/Object;)Ljava/lang/StringBuffer;",
+        handler: sb_append,
+    },
+    MethodSpec {
+        name: "append",
+        proto: "(I)Ljava/lang/StringBuffer;",
+        handler: sb_append,
+    },
+    MethodSpec {
+        name: "append",
+        proto: "(Ljava/lang/CharSequence;)Ljava/lang/StringBuffer;",
+        handler: sb_append_char_sequence,
+    },
+    MethodSpec {
+        name: "append",
+        proto: "(F)Ljava/lang/StringBuffer;",
+        handler: sb_append_float,
+    },
+    MethodSpec {
+        name: "append",
+        proto: "(J)Ljava/lang/StringBuffer;",
+        handler: sb_append_long,
+    },
+    MethodSpec {
+        name: "append",
+        proto: "(C)Ljava/lang/StringBuffer;",
+        handler: sb_append_char,
+    },
+    MethodSpec {
+        name: "append",
+        proto: "(Z)Ljava/lang/StringBuffer;",
+        handler: sb_append_boolean,
+    },
+    MethodSpec {
+        name: "reverse",
+        proto: "()Ljava/lang/StringBuffer;",
+        handler: sb_reverse,
+    },
+    MethodSpec {
+        name: "toString",
+        proto: "()Ljava/lang/String;",
+        handler: sb_to_string,
+    },
+    MethodSpec {
+        name: "length",
+        proto: "()I",
+        handler: sb_length,
+    },
+    MethodSpec {
+        name: "setLength",
+        proto: "(I)V",
+        handler: sb_set_length,
+    },
 ];
 
 // cite: libcore AbstractStringBuilder.java#AbstractStringBuilder
@@ -446,7 +547,7 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         enum_constants: &[],
         static_fields: &[],
         instance_fields: &[],
-        methods: &[],
+        methods: STRING_BUFFER_METHODS,
     },
 ];
 
@@ -616,7 +717,10 @@ fn string_init_from_bytes(
 
 // cite: libcore String.java#trim
 fn string_trim(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    let Some(DexValue::String(text)) = call.arg(0) else {
+    let Some(arg) = call.arg(0) else {
+        return Ok(None);
+    };
+    let Some(text) = call.vm().string_text(arg) else {
         return Ok(None);
     };
     let units: Vec<u16> = text.encode_utf16().collect();
@@ -632,6 +736,64 @@ fn string_trim(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult
     Ok(Some(DexExecutionResult::Value(DexValue::String(
         std::rc::Rc::from(trimmed),
     ))))
+}
+
+// cite: libcore String.java#matches
+fn string_matches(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, pattern_arg]) = call.args() else {
+        return Ok(None);
+    };
+    let (Some(text), Some(pattern)) = (
+        call.vm().string_text(receiver),
+        call.vm().string_text(pattern_arg),
+    ) else {
+        return Ok(None);
+    };
+    let anchored = format!("^(?:{pattern})$");
+    let matched = regex::Regex::new(&anchored)
+        .map(|re| re.is_match(&text))
+        .unwrap_or(false);
+    Ok(Some(DexExecutionResult::Int(i32::from(matched))))
+}
+
+// cite: libcore String.java#replace
+fn string_replace_char_sequence(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, target_arg, repl_arg]) = call.args() else {
+        return Ok(None);
+    };
+    let (Some(text), Some(target), Some(repl)) = (
+        call.vm().string_text(receiver),
+        call.char_sequence_text(target_arg),
+        call.char_sequence_text(repl_arg),
+    ) else {
+        return Ok(None);
+    };
+    let replaced = text.replace(&target, &repl);
+    Ok(Some(DexExecutionResult::Value(DexValue::String(
+        std::rc::Rc::from(replaced),
+    ))))
+}
+
+// cite: libcore AbstractStringBuilder.java#setLength
+fn sb_set_length(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, DexValue::Int(new_len)]) = call.args() else {
+        return Ok(None);
+    };
+    if *new_len < 0 {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/IndexOutOfBoundsException;"),
+        )));
+    }
+    let key = call.value_identity_key(receiver);
+    let target = *new_len as usize;
+    let mut text = call.text_mut();
+    let buf = text.string_builder_values.entry(key).or_default();
+    let mut units: Vec<u16> = buf.encode_utf16().collect();
+    units.resize(target, 0);
+    *buf = String::from_utf16_lossy(&units);
+    Ok(Some(DexExecutionResult::Void))
 }
 
 // cite: libcore String.java#join

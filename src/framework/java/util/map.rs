@@ -156,6 +156,11 @@ const HASH_MAP_METHODS: &[MethodSpec] = &[
     },
     MethodSpec {
         name: "<init>",
+        proto: "(IFI)V",
+        handler: void_noop,
+    },
+    MethodSpec {
+        name: "<init>",
         proto: "(IFZ)V",
         handler: void_noop,
     },
@@ -230,6 +235,16 @@ const SIMPLE_MAP_IMPL_METHODS: &[MethodSpec] = &[
     MethodSpec {
         name: "<init>",
         proto: "(I)V",
+        handler: void_noop,
+    },
+    MethodSpec {
+        name: "<init>",
+        proto: "(IF)V",
+        handler: void_noop,
+    },
+    MethodSpec {
+        name: "<init>",
+        proto: "(IFI)V",
         handler: void_noop,
     },
     MethodSpec {

@@ -1,0 +1,494 @@
+use std::rc::Rc;
+
+use crate::dex::DexFieldId;
+use crate::dex_interpreter::{DexExecutionResult, DexValue};
+use crate::error::Result;
+use crate::framework::java::lang::throwable::THROWABLE_INIT_METHODS;
+use crate::framework::{FrameworkCall, FrameworkClassSpec, MethodSpec, ACC_ABSTRACT, ACC_PUBLIC};
+
+// cite: libcore MessageDigest.java#MessageDigest, getInstance, update, digest, reset, getDigestLength, getAlgorithm
+// cite: libcore NoSuchAlgorithmException.java#NoSuchAlgorithmException
+pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
+    FrameworkClassSpec {
+        descriptor: "Ljava/security/NoSuchAlgorithmException;",
+        superclass: Some("Ljava/security/GeneralSecurityException;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: THROWABLE_INIT_METHODS,
+    },
+    FrameworkClassSpec {
+        descriptor: "Ljava/security/GeneralSecurityException;",
+        superclass: Some("Ljava/lang/Exception;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: THROWABLE_INIT_METHODS,
+    },
+    FrameworkClassSpec {
+        descriptor: "Ljava/security/MessageDigest;",
+        superclass: Some("Ljava/lang/Object;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC | ACC_ABSTRACT,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[
+            MethodSpec {
+                name: "getInstance",
+                proto: "(Ljava/lang/String;)Ljava/security/MessageDigest;",
+                handler: md_get_instance,
+            },
+            MethodSpec {
+                name: "update",
+                proto: "(B)V",
+                handler: md_update_byte,
+            },
+            MethodSpec {
+                name: "update",
+                proto: "([B)V",
+                handler: md_update_bytes,
+            },
+            MethodSpec {
+                name: "update",
+                proto: "([BII)V",
+                handler: md_update_slice,
+            },
+            MethodSpec {
+                name: "digest",
+                proto: "()[B",
+                handler: md_digest,
+            },
+            MethodSpec {
+                name: "digest",
+                proto: "([B)[B",
+                handler: md_digest_bytes,
+            },
+            MethodSpec {
+                name: "reset",
+                proto: "()V",
+                handler: md_reset,
+            },
+            MethodSpec {
+                name: "getDigestLength",
+                proto: "()I",
+                handler: md_get_digest_length,
+            },
+            MethodSpec {
+                name: "getAlgorithm",
+                proto: "()Ljava/lang/String;",
+                handler: md_get_algorithm,
+            },
+        ],
+    },
+];
+
+fn alg_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Ljava/security/MessageDigest;".to_owned(),
+        name: "mAlgorithm".to_owned(),
+        type_descriptor: "Ljava/lang/String;".to_owned(),
+    }
+}
+
+fn buf_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Ljava/security/MessageDigest;".to_owned(),
+        name: "mBuffer".to_owned(),
+        type_descriptor: "[B".to_owned(),
+    }
+}
+
+fn normalize_algorithm(name: &str) -> Option<&'static str> {
+    match name.to_ascii_uppercase().as_str() {
+        "MD5" => Some("MD5"),
+        "SHA" | "SHA1" | "SHA-1" => Some("SHA-1"),
+        "SHA256" | "SHA-256" => Some("SHA-256"),
+        _ => None,
+    }
+}
+
+fn read_bytes(call: &FrameworkCall<'_>, arr: &DexValue) -> Vec<u8> {
+    call.vm()
+        .array_to_vec(arr)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|v| match v {
+            DexValue::Int(b) => b as u8,
+            _ => 0,
+        })
+        .collect()
+}
+
+fn make_byte_array(call: &FrameworkCall<'_>, bytes: &[u8]) -> DexValue {
+    let vals = bytes
+        .iter()
+        .map(|&b| DexValue::Int(i32::from(b as i8)))
+        .collect();
+    call.vm().allocate_filled_array("[B".to_owned(), vals)
+}
+
+fn md_get_instance(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(arg) = call.arg(0) else {
+        return Ok(None);
+    };
+    let Some(name) = call.vm().string_text(arg) else {
+        return Ok(None);
+    };
+    let Some(alg) = normalize_algorithm(&name) else {
+        let ex = call.alloc_object("Ljava/security/NoSuchAlgorithmException;");
+        return Ok(Some(DexExecutionResult::Throw(ex)));
+    };
+    let md = call.alloc_object("Ljava/security/MessageDigest;");
+    call.write_field(&md, &alg_field(), DexValue::String(Rc::from(alg)));
+    let empty = make_byte_array(call, &[]);
+    call.write_field(&md, &buf_field(), empty);
+    Ok(Some(DexExecutionResult::Value(md)))
+}
+
+fn append_bytes(call: &mut FrameworkCall<'_>, receiver: &DexValue, extra: &[u8]) {
+    let mut data = call
+        .read_field(receiver, &buf_field())
+        .map(|v| read_bytes(call, &v))
+        .unwrap_or_default();
+    data.extend_from_slice(extra);
+    let updated = make_byte_array(call, &data);
+    call.write_field(receiver, &buf_field(), updated);
+}
+
+fn md_update_byte(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, DexValue::Int(b)]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let b = *b as u8;
+    append_bytes(call, &receiver, &[b]);
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn md_update_bytes(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, input]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let extra = read_bytes(call, input);
+    append_bytes(call, &receiver, &extra);
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn md_update_slice(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, input, DexValue::Int(offset), DexValue::Int(len)]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let all = read_bytes(call, input);
+    let (Ok(start), Ok(count)) = (usize::try_from(*offset), usize::try_from(*len)) else {
+        return Ok(Some(DexExecutionResult::Void));
+    };
+    if let Some(slice) = start.checked_add(count).and_then(|end| all.get(start..end)) {
+        append_bytes(call, &receiver, slice);
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn compute_digest(alg: &str, data: &[u8]) -> Vec<u8> {
+    match alg {
+        "MD5" => md5(data).to_vec(),
+        "SHA-1" => sha1(data).to_vec(),
+        "SHA-256" => sha256(data).to_vec(),
+        _ => sha256(data).to_vec(),
+    }
+}
+
+fn md_digest(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0).cloned() else {
+        return Ok(None);
+    };
+    let alg = call
+        .read_field(&receiver, &alg_field())
+        .and_then(|v| call.vm().string_text(&v))
+        .unwrap_or_else(|| "SHA-256".to_owned());
+    let data = call
+        .read_field(&receiver, &buf_field())
+        .map(|v| read_bytes(call, &v))
+        .unwrap_or_default();
+    let out = compute_digest(&alg, &data);
+    let empty = make_byte_array(call, &[]);
+    call.write_field(&receiver, &buf_field(), empty);
+    Ok(Some(DexExecutionResult::Value(make_byte_array(call, &out))))
+}
+
+fn md_digest_bytes(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, input]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let extra = read_bytes(call, input);
+    append_bytes(call, &receiver, &extra);
+    md_digest(call)
+}
+
+fn md_reset(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0).cloned() else {
+        return Ok(None);
+    };
+    let empty = make_byte_array(call, &[]);
+    call.write_field(&receiver, &buf_field(), empty);
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn md_get_digest_length(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let alg = call
+        .read_field(receiver, &alg_field())
+        .and_then(|v| call.vm().string_text(&v))
+        .unwrap_or_default();
+    let len = match alg.as_str() {
+        "MD5" => 16,
+        "SHA-1" => 20,
+        "SHA-256" => 32,
+        _ => 0,
+    };
+    Ok(Some(DexExecutionResult::Int(len)))
+}
+
+fn md_get_algorithm(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let alg = call
+        .read_field(receiver, &alg_field())
+        .unwrap_or(DexValue::Null);
+    Ok(Some(DexExecutionResult::Value(alg)))
+}
+
+pub(crate) fn sha1(data: &[u8]) -> [u8; 20] {
+    let mut h: [u32; 5] = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0];
+    let bit_len = (data.len() as u64) * 8;
+    let mut msg = data.to_vec();
+    msg.push(0x80);
+    while msg.len() % 64 != 56 {
+        msg.push(0);
+    }
+    msg.extend_from_slice(&bit_len.to_be_bytes());
+    for chunk in msg.chunks_exact(64) {
+        let mut w = [0u32; 80];
+        for i in 0..16 {
+            w[i] = u32::from_be_bytes([
+                chunk[i * 4],
+                chunk[i * 4 + 1],
+                chunk[i * 4 + 2],
+                chunk[i * 4 + 3],
+            ]);
+        }
+        for i in 16..80 {
+            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
+        }
+        let (mut a, mut b, mut c, mut d, mut e) = (h[0], h[1], h[2], h[3], h[4]);
+        for (i, &wi) in w.iter().enumerate() {
+            let (f, k) = match i {
+                0..=19 => ((b & c) | ((!b) & d), 0x5A827999u32),
+                20..=39 => (b ^ c ^ d, 0x6ED9EBA1u32),
+                40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1BBCDCu32),
+                _ => (b ^ c ^ d, 0xCA62C1D6u32),
+            };
+            let temp = a
+                .rotate_left(5)
+                .wrapping_add(f)
+                .wrapping_add(e)
+                .wrapping_add(k)
+                .wrapping_add(wi);
+            e = d;
+            d = c;
+            c = b.rotate_left(30);
+            b = a;
+            a = temp;
+        }
+        h[0] = h[0].wrapping_add(a);
+        h[1] = h[1].wrapping_add(b);
+        h[2] = h[2].wrapping_add(c);
+        h[3] = h[3].wrapping_add(d);
+        h[4] = h[4].wrapping_add(e);
+    }
+    let mut out = [0u8; 20];
+    for (i, word) in h.iter().enumerate() {
+        out[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());
+    }
+    out
+}
+
+pub(crate) fn sha256(data: &[u8]) -> [u8; 32] {
+    const K: [u32; 64] = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
+        0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
+        0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
+        0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
+        0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
+        0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
+        0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
+        0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
+        0xc67178f2,
+    ];
+    let mut h: [u32; 8] = [
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+        0x5be0cd19,
+    ];
+    let bit_len = (data.len() as u64) * 8;
+    let mut msg = data.to_vec();
+    msg.push(0x80);
+    while msg.len() % 64 != 56 {
+        msg.push(0);
+    }
+    msg.extend_from_slice(&bit_len.to_be_bytes());
+    for chunk in msg.chunks_exact(64) {
+        let mut w = [0u32; 64];
+        for i in 0..16 {
+            w[i] = u32::from_be_bytes([
+                chunk[i * 4],
+                chunk[i * 4 + 1],
+                chunk[i * 4 + 2],
+                chunk[i * 4 + 3],
+            ]);
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[i - 7])
+                .wrapping_add(s1);
+        }
+        let (mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh) =
+            (h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]);
+        for i in 0..64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ ((!e) & g);
+            let t1 = hh
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(K[i])
+                .wrapping_add(w[i]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let t2 = s0.wrapping_add(maj);
+            hh = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(t1);
+            d = c;
+            c = b;
+            b = a;
+            a = t1.wrapping_add(t2);
+        }
+        h[0] = h[0].wrapping_add(a);
+        h[1] = h[1].wrapping_add(b);
+        h[2] = h[2].wrapping_add(c);
+        h[3] = h[3].wrapping_add(d);
+        h[4] = h[4].wrapping_add(e);
+        h[5] = h[5].wrapping_add(f);
+        h[6] = h[6].wrapping_add(g);
+        h[7] = h[7].wrapping_add(hh);
+    }
+    let mut out = [0u8; 32];
+    for (i, word) in h.iter().enumerate() {
+        out[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());
+    }
+    out
+}
+
+pub(crate) fn md5(data: &[u8]) -> [u8; 16] {
+    const S: [u32; 64] = [
+        7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5,
+        9, 14, 20, 5, 9, 14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10,
+        15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+    ];
+    const K: [u32; 64] = [
+        0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee, 0xf57c0faf, 0x4787c62a, 0xa8304613,
+        0xfd469501, 0x698098d8, 0x8b44f7af, 0xffff5bb1, 0x895cd7be, 0x6b901122, 0xfd987193,
+        0xa679438e, 0x49b40821, 0xf61e2562, 0xc040b340, 0x265e5a51, 0xe9b6c7aa, 0xd62f105d,
+        0x02441453, 0xd8a1e681, 0xe7d3fbc8, 0x21e1cde6, 0xc33707d6, 0xf4d50d87, 0x455a14ed,
+        0xa9e3e905, 0xfcefa3f8, 0x676f02d9, 0x8d2a4c8a, 0xfffa3942, 0x8771f681, 0x6d9d6122,
+        0xfde5380c, 0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70, 0x289b7ec6, 0xeaa127fa,
+        0xd4ef3085, 0x04881d05, 0xd9d4d039, 0xe6db99e5, 0x1fa27cf8, 0xc4ac5665, 0xf4292244,
+        0x432aff97, 0xab9423a7, 0xfc93a039, 0x655b59c3, 0x8f0ccc92, 0xffeff47d, 0x85845dd1,
+        0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1, 0xf7537e82, 0xbd3af235, 0x2ad7d2bb,
+        0xeb86d391,
+    ];
+    let mut a0: u32 = 0x67452301;
+    let mut b0: u32 = 0xefcdab89;
+    let mut c0: u32 = 0x98badcfe;
+    let mut d0: u32 = 0x10325476;
+    let bit_len = (data.len() as u64) * 8;
+    let mut msg = data.to_vec();
+    msg.push(0x80);
+    while msg.len() % 64 != 56 {
+        msg.push(0);
+    }
+    msg.extend_from_slice(&bit_len.to_le_bytes());
+    for chunk in msg.chunks_exact(64) {
+        let mut m = [0u32; 16];
+        for i in 0..16 {
+            m[i] = u32::from_le_bytes([
+                chunk[i * 4],
+                chunk[i * 4 + 1],
+                chunk[i * 4 + 2],
+                chunk[i * 4 + 3],
+            ]);
+        }
+        let (mut a, mut b, mut c, mut d) = (a0, b0, c0, d0);
+        for i in 0..64 {
+            let (f, g) = match i {
+                0..=15 => ((b & c) | ((!b) & d), i),
+                16..=31 => ((d & b) | ((!d) & c), (5 * i + 1) % 16),
+                32..=47 => (b ^ c ^ d, (3 * i + 5) % 16),
+                _ => (c ^ (b | (!d)), (7 * i) % 16),
+            };
+            let f = f.wrapping_add(a).wrapping_add(K[i]).wrapping_add(m[g]);
+            a = d;
+            d = c;
+            c = b;
+            b = b.wrapping_add(f.rotate_left(S[i]));
+        }
+        a0 = a0.wrapping_add(a);
+        b0 = b0.wrapping_add(b);
+        c0 = c0.wrapping_add(c);
+        d0 = d0.wrapping_add(d);
+    }
+    let mut out = [0u8; 16];
+    out[0..4].copy_from_slice(&a0.to_le_bytes());
+    out[4..8].copy_from_slice(&b0.to_le_bytes());
+    out[8..12].copy_from_slice(&c0.to_le_bytes());
+    out[12..16].copy_from_slice(&d0.to_le_bytes());
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{md5, sha1, sha256};
+
+    #[test]
+    fn message_digest_algorithms_match_standard_vectors() {
+        // cite: libcore MessageDigest.java#digest
+        let to_hex =
+            |bytes: &[u8]| -> String { bytes.iter().map(|b| format!("{b:02x}")).collect() };
+        assert_eq!(to_hex(&md5(b"abc")), "900150983cd24fb0d6963f7d28e17f72");
+        assert_eq!(
+            to_hex(&sha1(b"abc")),
+            "a9993e364706816aba3e25717850c26c9cd0d89d"
+        );
+        assert_eq!(
+            to_hex(&sha256(b"abc")),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+}

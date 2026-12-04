@@ -1,3 +1,4 @@
+use crate::dex::DexFieldId;
 use crate::dex_interpreter::{DexExecutionResult, DexInvocation, DexValue};
 use crate::error::Result;
 use crate::framework::{
@@ -66,11 +67,27 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(Landroid/text/method/MovementMethod;)V",
                 handler: noop_void,
             },
-            // cite: frameworks-base TextView.java#getTransformationMethod
+            // cite: frameworks-base TextView.java#getTransformationMethod, setTransformationMethod
             MethodSpec {
                 name: "getTransformationMethod",
                 proto: "()Landroid/text/method/TransformationMethod;",
-                handler: return_null,
+                handler: get_transformation_method,
+            },
+            MethodSpec {
+                name: "setTransformationMethod",
+                proto: "(Landroid/text/method/TransformationMethod;)V",
+                handler: set_transformation_method,
+            },
+            // cite: frameworks-base TextView.java#getFilters, setFilters
+            MethodSpec {
+                name: "getFilters",
+                proto: "()[Landroid/text/InputFilter;",
+                handler: get_filters,
+            },
+            MethodSpec {
+                name: "setFilters",
+                proto: "([Landroid/text/InputFilter;)V",
+                handler: set_filters,
             },
             // cite: frameworks-base TextView.java#getText
             MethodSpec {
@@ -239,8 +256,83 @@ fn get_gravity(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult
     Ok(Some(DexExecutionResult::Int(gravity)))
 }
 
-fn return_null(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    Ok(Some(DexExecutionResult::Value(DexValue::Null)))
+fn get_transformation_method(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver]) = call.args() else {
+        return Ok(None);
+    };
+    let value = call
+        .read_field(
+            receiver,
+            &DexFieldId {
+                class_descriptor: "Landroid/widget/TextView;".to_owned(),
+                name: "mTransformation".to_owned(),
+                type_descriptor: "Landroid/text/method/TransformationMethod;".to_owned(),
+            },
+        )
+        .unwrap_or(DexValue::Null);
+    Ok(Some(DexExecutionResult::Value(value)))
+}
+
+fn set_transformation_method(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, method]) = call.args() else {
+        return Ok(None);
+    };
+    let stored = match method {
+        DexValue::Int(0) => DexValue::Null,
+        other => other.clone(),
+    };
+    call.write_field(
+        receiver,
+        &DexFieldId {
+            class_descriptor: "Landroid/widget/TextView;".to_owned(),
+            name: "mTransformation".to_owned(),
+            type_descriptor: "Landroid/text/method/TransformationMethod;".to_owned(),
+        },
+        stored,
+    );
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn get_filters(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver]) = call.args() else {
+        return Ok(None);
+    };
+    let field = DexFieldId {
+        class_descriptor: "Landroid/widget/TextView;".to_owned(),
+        name: "mFilters".to_owned(),
+        type_descriptor: "[Landroid/text/InputFilter;".to_owned(),
+    };
+    let value = match call.read_field(receiver, &field) {
+        Some(existing) if !matches!(existing, DexValue::Null | DexValue::Int(0)) => existing,
+        _ => match call
+            .vm()
+            .allocate_array("[Landroid/text/InputFilter;".to_owned(), 0)
+        {
+            Some(array) => array,
+            None => return Ok(None),
+        },
+    };
+    Ok(Some(DexExecutionResult::Value(value)))
+}
+
+fn set_filters(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, filters]) = call.args() else {
+        return Ok(None);
+    };
+    let stored = match filters {
+        DexValue::Int(0) => DexValue::Null,
+        other => other.clone(),
+    };
+    call.write_field(
+        receiver,
+        &DexFieldId {
+            class_descriptor: "Landroid/widget/TextView;".to_owned(),
+            name: "mFilters".to_owned(),
+            type_descriptor: "[Landroid/text/InputFilter;".to_owned(),
+        },
+        stored,
+    );
+    Ok(Some(DexExecutionResult::Void))
 }
 
 fn set_text_char_sequence(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

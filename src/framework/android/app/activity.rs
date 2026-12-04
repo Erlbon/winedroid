@@ -125,6 +125,12 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[FrameworkClassSpec {
             proto: "()Landroid/view/Window;",
             handler: get_window,
         },
+        // cite: frameworks-base Activity.java#getWindowManager
+        MethodSpec {
+            name: "getWindowManager",
+            proto: "()Landroid/view/WindowManager;",
+            handler: get_window_manager,
+        },
         // cite: frameworks-base Activity.java#runOnUiThread
         MethodSpec {
             name: "runOnUiThread",
@@ -176,6 +182,18 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[FrameworkClassSpec {
             name: "getComponentName",
             proto: "()Landroid/content/ComponentName;",
             handler: get_component_name,
+        },
+        // cite: frameworks-base Activity.java#getLocalClassName
+        MethodSpec {
+            name: "getLocalClassName",
+            proto: "()Ljava/lang/String;",
+            handler: get_local_class_name,
+        },
+        // cite: frameworks-base Activity.java#getPreferences
+        MethodSpec {
+            name: "getPreferences",
+            proto: "(I)Landroid/content/SharedPreferences;",
+            handler: get_preferences,
         },
         // cite: frameworks-base Activity.java#getOnBackInvokedDispatcher
         MethodSpec {
@@ -382,6 +400,13 @@ fn get_window(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>
         .map(DexExecutionResult::Value))
 }
 
+// cite: frameworks-base Activity.java#getWindowManager
+fn get_window_manager(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Value(DexValue::Reference(
+        Rc::from("Landroid/view/WindowManagerImpl;:window"),
+    ))))
+}
+
 fn run_on_ui_thread(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(invocation) = call.invocation() else {
         return Ok(None);
@@ -442,6 +467,45 @@ fn get_component_name(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecuti
     Ok(Some(DexExecutionResult::Value(DexValue::Reference(
         Rc::from("Landroid/content/ComponentName;.bootstrap"),
     ))))
+}
+
+fn activity_local_class_name(call: &FrameworkCall<'_>, receiver: &DexValue) -> String {
+    let class_name = call
+        .value_class_descriptor(receiver)
+        .and_then(|d| d.strip_prefix('L'))
+        .and_then(|d| d.strip_suffix(';'))
+        .map(|d| d.replace('/', "."))
+        .unwrap_or_else(|| "Activity".to_owned());
+    if let Some(pkg) = call.vm().package_name() {
+        let prefix = format!("{pkg}.");
+        if let Some(local) = class_name.strip_prefix(&prefix) {
+            return local.to_owned();
+        }
+    }
+    class_name
+}
+
+// cite: frameworks-base Activity.java#getLocalClassName
+fn get_local_class_name(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let name = activity_local_class_name(call, receiver);
+    Ok(Some(DexExecutionResult::Value(DexValue::String(Rc::from(
+        name,
+    )))))
+}
+
+// cite: frameworks-base Activity.java#getPreferences
+fn get_preferences(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, _mode]) = call.args() else {
+        return Ok(None);
+    };
+    let name = activity_local_class_name(call, receiver);
+    Ok(call
+        .vm()
+        .shared_preferences_reference_for_context(receiver, &name)
+        .map(DexExecutionResult::Value))
 }
 
 fn get_on_back_invoked_dispatcher(

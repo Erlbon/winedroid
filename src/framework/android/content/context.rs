@@ -319,6 +319,12 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "()Ljava/lang/String;",
                 handler: get_package_name,
             },
+            // cite: frameworks-base Context.java#getPackageCodePath
+            MethodSpec {
+                name: "getPackageCodePath",
+                proto: "()Ljava/lang/String;",
+                handler: get_package_code_path,
+            },
             // cite: frameworks-base ContextImpl.java#checkPermission, checkSelfPermission
             MethodSpec {
                 name: "checkPermission",
@@ -355,6 +361,12 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         static_fields: &[],
         instance_fields: &[],
         methods: &[
+            // cite: frameworks-base ContextWrapper.java#ContextWrapper
+            MethodSpec {
+                name: "<init>",
+                proto: "(Landroid/content/Context;)V",
+                handler: context_wrapper_init,
+            },
             // cite: frameworks-base ContextWrapper.java#getBaseContext
             MethodSpec {
                 name: "getBaseContext",
@@ -812,6 +824,33 @@ fn get_package_name(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionR
     Ok(Some(DexExecutionResult::Value(DexValue::String(Rc::from(
         call.vm().bootstrap_process_name(),
     )))))
+}
+
+// cite: frameworks-base ContextImpl.java#getPackageCodePath
+fn get_package_code_path(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let pkg = call.vm().bootstrap_process_name();
+    Ok(Some(DexExecutionResult::Value(DexValue::String(Rc::from(
+        format!("/data/app/{pkg}/base.apk"),
+    )))))
+}
+
+// cite: frameworks-base ContextWrapper.java#ContextWrapper
+fn context_wrapper_init(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, base]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let base = base.clone();
+    call.write_field(
+        &receiver,
+        &crate::dex::DexFieldId {
+            class_descriptor: "Landroid/content/ContextWrapper;".to_owned(),
+            name: "mBase".to_owned(),
+            type_descriptor: "Landroid/content/Context;".to_owned(),
+        },
+        base,
+    );
+    Ok(Some(DexExecutionResult::Void))
 }
 
 fn check_permission(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

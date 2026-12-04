@@ -3217,25 +3217,26 @@ impl dyn FrameworkVm + '_ {
         }
 
         let bundle_key = map_identity_key(&invocation.arguments[0]);
-        let DexValue::String(entry_key) = &invocation.arguments[1] else {
-            return None;
-        };
         let default_value = match invocation.arguments.get(2) {
-            Some(DexValue::String(value)) => DexValue::String(value.clone()),
-            Some(DexValue::Null) => DexValue::Null,
-            Some(_) => return None,
-            None => DexValue::Null,
+            Some(DexValue::Null | DexValue::Int(0)) | None => DexValue::Null,
+            Some(value) => DexValue::String(std::rc::Rc::from(self.string_text(value)?)),
         };
+        if matches!(invocation.arguments[1], DexValue::Null | DexValue::Int(0)) {
+            return Some(default_value);
+        }
+        let entry_key = self.string_text(&invocation.arguments[1])?;
 
-        Some(
-            self.framework()
-                .collections
-                .borrow()
-                .bundle_entries
-                .get(&(bundle_key, entry_key.clone().to_string()))
-                .cloned()
-                .unwrap_or(default_value),
-        )
+        let stored = self
+            .framework()
+            .collections
+            .borrow()
+            .bundle_entries
+            .get(&(bundle_key, entry_key))
+            .cloned();
+        match stored {
+            Some(value) if self.string_text(&value).is_some() => Some(value),
+            _ => Some(default_value),
+        }
     }
 
     pub(crate) fn write_bundle_scalar(

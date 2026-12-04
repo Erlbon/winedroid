@@ -1152,17 +1152,35 @@ impl dyn FrameworkVm + '_ {
     }
 
     pub(crate) fn executor_execute(&self, invocation: &DexInvocation) -> Option<()> {
-        let DexValue::Reference(executor) = invocation.arguments.first()? else {
-            return None;
-        };
-
         // cite: frameworks-base HandlerExecutor.java#execute
         // cite: libcore ThreadPoolExecutor.java#execute
-        let known_executor = executor.as_ref() == "Ljava/util/concurrent/Executor;.main"
-            || executor.as_ref() == "Ljava/util/concurrent/ExecutorService;.single"
-            || executor.as_ref() == "Ljava/util/concurrent/ExecutorService;.cached"
-            || executor.as_ref() == "Ljava/util/concurrent/ScheduledExecutorService;.single"
-            || executor.starts_with("Ljava/util/concurrent/ExecutorService;.fixed/");
+        let known_executor = match invocation.arguments.first()? {
+            DexValue::Reference(executor) => {
+                executor.as_ref() == "Ljava/util/concurrent/Executor;.main"
+                    || executor.as_ref() == "Ljava/util/concurrent/ExecutorService;.single"
+                    || executor.as_ref() == "Ljava/util/concurrent/ExecutorService;.cached"
+                    || executor.as_ref() == "Ljava/util/concurrent/ScheduledExecutorService;.single"
+                    || executor.starts_with("Ljava/util/concurrent/ExecutorService;.fixed/")
+            }
+            DexValue::Object(object) => {
+                let mut current = Some(object.class_descriptor.as_ref().to_owned());
+                let mut matched = false;
+                while let Some(desc) = current {
+                    if matches!(
+                        desc.as_str(),
+                        "Ljava/util/concurrent/ThreadPoolExecutor;"
+                            | "Ljava/util/concurrent/ScheduledThreadPoolExecutor;"
+                            | "Ljava/util/concurrent/AbstractExecutorService;"
+                    ) {
+                        matched = true;
+                        break;
+                    }
+                    current = self.superclass_descriptor(&desc);
+                }
+                matched
+            }
+            _ => false,
+        };
         if !known_executor {
             return None;
         }

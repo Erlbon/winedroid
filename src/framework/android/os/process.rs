@@ -2,7 +2,9 @@ use std::rc::Rc;
 
 use crate::dex_interpreter::{DexExecutionResult, DexValue};
 use crate::error::Result;
-use crate::framework::{FrameworkCall, FrameworkClassSpec, MethodSpec, ACC_FINAL, ACC_PUBLIC};
+use crate::framework::{
+    FrameworkCall, FrameworkClassSpec, MethodSpec, ACC_FINAL, ACC_PUBLIC, ACC_STATIC,
+};
 
 // cite: frameworks-base Process.java#Process
 // cite: frameworks-base StrictMode.java#StrictMode
@@ -29,6 +31,17 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 name: "myUid",
                 proto: "()I",
                 handler: my_uid,
+            },
+            // cite: frameworks-base Process.java#myTid, getThreadPriority
+            MethodSpec {
+                name: "myTid",
+                proto: "()I",
+                handler: my_pid,
+            },
+            MethodSpec {
+                name: "getThreadPriority",
+                proto: "(I)I",
+                handler: return_zero,
             },
             // cite: frameworks-base Process.java#setThreadPriority
             MethodSpec {
@@ -65,7 +78,95 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(Landroid/os/StrictMode$VmPolicy;)V",
                 handler: noop_void,
             },
+            // cite: frameworks-base StrictMode.java#getThreadPolicy
+            MethodSpec {
+                name: "getThreadPolicy",
+                proto: "()Landroid/os/StrictMode$ThreadPolicy;",
+                handler: get_thread_policy,
+            },
+            // cite: frameworks-base StrictMode.java#setThreadPolicy
+            MethodSpec {
+                name: "setThreadPolicy",
+                proto: "(Landroid/os/StrictMode$ThreadPolicy;)V",
+                handler: noop_void,
+            },
+            // cite: frameworks-base StrictMode.java#allowThreadDiskReads
+            MethodSpec {
+                name: "allowThreadDiskReads",
+                proto: "()Landroid/os/StrictMode$ThreadPolicy;",
+                handler: get_thread_policy,
+            },
+            // cite: frameworks-base StrictMode.java#allowThreadDiskWrites
+            MethodSpec {
+                name: "allowThreadDiskWrites",
+                proto: "()Landroid/os/StrictMode$ThreadPolicy;",
+                handler: get_thread_policy,
+            },
         ],
+    },
+    FrameworkClassSpec {
+        descriptor: "Landroid/os/StrictMode$ThreadPolicy;",
+        superclass: Some("Ljava/lang/Object;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC | ACC_FINAL | ACC_STATIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[],
+    },
+    FrameworkClassSpec {
+        descriptor: "Landroid/os/StrictMode$ThreadPolicy$Builder;",
+        superclass: Some("Ljava/lang/Object;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC | ACC_FINAL | ACC_STATIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[
+            MethodSpec {
+                name: "<init>",
+                proto: "()V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "<init>",
+                proto: "(Landroid/os/StrictMode$ThreadPolicy;)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "permitDiskReads",
+                proto: "()Landroid/os/StrictMode$ThreadPolicy$Builder;",
+                handler: return_self,
+            },
+            MethodSpec {
+                name: "permitDiskWrites",
+                proto: "()Landroid/os/StrictMode$ThreadPolicy$Builder;",
+                handler: return_self,
+            },
+            MethodSpec {
+                name: "permitAll",
+                proto: "()Landroid/os/StrictMode$ThreadPolicy$Builder;",
+                handler: return_self,
+            },
+            MethodSpec {
+                name: "build",
+                proto: "()Landroid/os/StrictMode$ThreadPolicy;",
+                handler: get_thread_policy,
+            },
+        ],
+    },
+    FrameworkClassSpec {
+        descriptor: "Landroid/os/StrictMode$VmPolicy;",
+        superclass: Some("Ljava/lang/Object;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC | ACC_FINAL | ACC_STATIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[],
     },
     FrameworkClassSpec {
         descriptor: "Landroid/os/Trace;",
@@ -103,7 +204,27 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
             },
         ],
     },
+    // cite: frameworks-base UserManager.java#UserManager, isUserUnlocked
+    FrameworkClassSpec {
+        descriptor: "Landroid/os/UserManager;",
+        superclass: Some("Ljava/lang/Object;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[MethodSpec {
+            name: "isUserUnlocked",
+            proto: "()Z",
+            handler: return_one,
+        }],
+    },
 ];
+
+fn return_one(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Int(1)))
+}
 
 fn noop_void(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     Ok(Some(DexExecutionResult::Void))
@@ -125,4 +246,14 @@ fn get_vm_policy(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRes
     Ok(Some(DexExecutionResult::Value(DexValue::Reference(
         Rc::from("Landroid/os/StrictMode$VmPolicy;:default"),
     ))))
+}
+
+fn get_thread_policy(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Value(DexValue::Reference(
+        Rc::from("Landroid/os/StrictMode$ThreadPolicy;:default"),
+    ))))
+}
+
+fn return_self(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(call.arg(0).cloned().map(DexExecutionResult::Value))
 }

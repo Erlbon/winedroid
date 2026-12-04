@@ -40,10 +40,46 @@ const CONDITION_METHODS: &[MethodSpec] = &[
     },
 ];
 
+const LOCK_METHODS: &[MethodSpec] = &[
+    // cite: libcore Lock.java#lock, lockInterruptibly, unlock, tryLock, newCondition
+    MethodSpec {
+        name: "lock",
+        proto: "()V",
+        handler: noop_void,
+    },
+    MethodSpec {
+        name: "lockInterruptibly",
+        proto: "()V",
+        handler: noop_void,
+    },
+    MethodSpec {
+        name: "unlock",
+        proto: "()V",
+        handler: noop_void,
+    },
+    MethodSpec {
+        name: "tryLock",
+        proto: "()Z",
+        handler: return_one,
+    },
+    MethodSpec {
+        name: "tryLock",
+        proto: "(JLjava/util/concurrent/TimeUnit;)Z",
+        handler: return_one,
+    },
+    MethodSpec {
+        name: "newCondition",
+        proto: "()Ljava/util/concurrent/locks/Condition;",
+        handler: new_condition,
+    },
+];
+
 // cite: libcore Lock.java#Lock, newCondition
+// cite: libcore ReadWriteLock.java#ReadWriteLock, readLock, writeLock
 // cite: libcore Condition.java#Condition
 // cite: libcore AbstractQueuedSynchronizer.java#ConditionObject
 // cite: libcore ReentrantLock.java#ReentrantLock, newCondition
+// cite: libcore ReentrantReadWriteLock.java#ReentrantReadWriteLock, ReadLock, WriteLock
 // cite: libcore LockSupport.java#LockSupport
 pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
     FrameworkClassSpec {
@@ -80,27 +116,102 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         enum_constants: &[],
         static_fields: &[],
         instance_fields: &[],
+        methods: LOCK_METHODS,
+    },
+    FrameworkClassSpec {
+        descriptor: "Ljava/util/concurrent/locks/ReadWriteLock;",
+        superclass: None,
+        interfaces: &[],
+        modifiers: ACC_PUBLIC | ACC_INTERFACE | ACC_ABSTRACT,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
         methods: &[
-            // cite: libcore Lock.java#lock, unlock, tryLock, newCondition
+            // cite: libcore ReadWriteLock.java#readLock, writeLock
             MethodSpec {
-                name: "lock",
+                name: "readLock",
+                proto: "()Ljava/util/concurrent/locks/Lock;",
+                handler: rw_read_lock,
+            },
+            MethodSpec {
+                name: "writeLock",
+                proto: "()Ljava/util/concurrent/locks/Lock;",
+                handler: rw_write_lock,
+            },
+        ],
+    },
+    FrameworkClassSpec {
+        descriptor: "Ljava/util/concurrent/locks/ReentrantReadWriteLock$ReadLock;",
+        superclass: Some("Ljava/lang/Object;"),
+        interfaces: &[
+            "Ljava/util/concurrent/locks/Lock;",
+            "Ljava/io/Serializable;",
+        ],
+        modifiers: ACC_PUBLIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: LOCK_METHODS,
+    },
+    FrameworkClassSpec {
+        descriptor: "Ljava/util/concurrent/locks/ReentrantReadWriteLock$WriteLock;",
+        superclass: Some("Ljava/lang/Object;"),
+        interfaces: &[
+            "Ljava/util/concurrent/locks/Lock;",
+            "Ljava/io/Serializable;",
+        ],
+        modifiers: ACC_PUBLIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: LOCK_METHODS,
+    },
+    FrameworkClassSpec {
+        descriptor: "Ljava/util/concurrent/locks/ReentrantReadWriteLock;",
+        superclass: Some("Ljava/lang/Object;"),
+        interfaces: &[
+            "Ljava/util/concurrent/locks/ReadWriteLock;",
+            "Ljava/io/Serializable;",
+        ],
+        modifiers: ACC_PUBLIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[
+            // cite: libcore ReentrantReadWriteLock.java#ReentrantReadWriteLock, readLock, writeLock
+            MethodSpec {
+                name: "<init>",
                 proto: "()V",
                 handler: noop_void,
             },
             MethodSpec {
-                name: "unlock",
-                proto: "()V",
+                name: "<init>",
+                proto: "(Z)V",
                 handler: noop_void,
             },
             MethodSpec {
-                name: "tryLock",
-                proto: "()Z",
-                handler: return_one,
+                name: "readLock",
+                proto: "()Ljava/util/concurrent/locks/Lock;",
+                handler: rw_read_lock,
             },
             MethodSpec {
-                name: "newCondition",
-                proto: "()Ljava/util/concurrent/locks/Condition;",
-                handler: new_condition,
+                name: "readLock",
+                proto: "()Ljava/util/concurrent/locks/ReentrantReadWriteLock$ReadLock;",
+                handler: rw_read_lock,
+            },
+            MethodSpec {
+                name: "writeLock",
+                proto: "()Ljava/util/concurrent/locks/Lock;",
+                handler: rw_write_lock,
+            },
+            MethodSpec {
+                name: "writeLock",
+                proto: "()Ljava/util/concurrent/locks/ReentrantReadWriteLock$WriteLock;",
+                handler: rw_write_lock,
             },
         ],
     },
@@ -203,6 +314,30 @@ fn new_condition(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResu
     let condition = call
         .alloc_object("Ljava/util/concurrent/locks/AbstractQueuedSynchronizer$ConditionObject;");
     Ok(Some(DexExecutionResult::Value(condition)))
+}
+
+// cite: libcore ReentrantReadWriteLock.java#readLock
+fn rw_read_lock(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    let lock = call.alloc_object("Ljava/util/concurrent/locks/ReentrantReadWriteLock$ReadLock;");
+    Ok(Some(DexExecutionResult::Value(lock)))
+}
+
+// cite: libcore ReentrantReadWriteLock.java#writeLock
+fn rw_write_lock(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    let lock = call.alloc_object("Ljava/util/concurrent/locks/ReentrantReadWriteLock$WriteLock;");
+    Ok(Some(DexExecutionResult::Value(lock)))
 }
 
 // cite: libcore AbstractQueuedSynchronizer.java#await

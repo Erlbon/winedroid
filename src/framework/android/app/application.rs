@@ -33,6 +33,17 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[FrameworkClassSpec {
             proto: "()Ljava/lang/String;",
             handler: get_process_name,
         },
+        // cite: frameworks-base Application.java#registerActivityLifecycleCallbacks, unregisterActivityLifecycleCallbacks
+        MethodSpec {
+            name: "registerActivityLifecycleCallbacks",
+            proto: "(Landroid/app/Application$ActivityLifecycleCallbacks;)V",
+            handler: noop_void,
+        },
+        MethodSpec {
+            name: "unregisterActivityLifecycleCallbacks",
+            proto: "(Landroid/app/Application$ActivityLifecycleCallbacks;)V",
+            handler: noop_void,
+        },
     ],
 }];
 

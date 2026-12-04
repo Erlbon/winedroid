@@ -120,6 +120,11 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 handler: file_reader_init,
             },
             MethodSpec {
+                name: "<init>",
+                proto: "(Ljava/lang/String;)V",
+                handler: file_reader_init_string,
+            },
+            MethodSpec {
                 name: "readLine",
                 proto: "()Ljava/lang/String;",
                 handler: reader_read_line,
@@ -445,6 +450,13 @@ fn file_reader_init(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionR
         return Ok(None);
     };
     Ok(call.vm().initialize_file_reader_from_file(invocation))
+}
+
+fn file_reader_init_string(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call.vm().initialize_file_reader_from_path(invocation))
 }
 
 fn reader_read_line(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

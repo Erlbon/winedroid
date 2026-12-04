@@ -13,6 +13,7 @@ XML_KITCHENSINK_APK="${WINEDROID_XML_KITCHENSINK_APK:-$ROOT_DIR/test-apps/apks/x
 COMPOSE_KITCHENSINK_APK="${WINEDROID_COMPOSE_KITCHENSINK_APK:-$ROOT_DIR/test-apps/apks/compose-kitchensink-release.apk}"
 CANVAS_ARCADE_APK="${WINEDROID_CANVAS_ARCADE_APK:-$ROOT_DIR/test-apps/apks/canvas-arcade-release.apk}"
 GLES2_QUAD_APK="${WINEDROID_GLES2_QUAD_APK:-$ROOT_DIR/test-apps/apks/gles2-quad-release.apk}"
+GLES1_CUBE_APK="${WINEDROID_GLES1_CUBE_APK:-$ROOT_DIR/test-apps/apks/gles1-cube-release.apk}"
 SMOKE_DEADLINE_SECONDS=120
 RUN_CGDIFF="${WINEDROID_VALIDATE_CGDIFF:-1}"
 
@@ -58,13 +59,13 @@ echo "validate: comment citation policy"
 PYTHONDONTWRITEBYTECODE=1 python3 scripts/check_comment_citations.py --repository || fail "comment citation policy check failed"
 
 if [ "${WINEDROID_AUTO_BUILD_TEST_APPS:-0}" = "1" ]; then
-  if [ ! -f "$XML_KITCHENSINK_APK" ] || [ ! -f "$COMPOSE_KITCHENSINK_APK" ] || [ ! -f "$CANVAS_ARCADE_APK" ] || [ ! -f "$GLES2_QUAD_APK" ]; then
+  if [ ! -f "$XML_KITCHENSINK_APK" ] || [ ! -f "$COMPOSE_KITCHENSINK_APK" ] || [ ! -f "$CANVAS_ARCADE_APK" ] || [ ! -f "$GLES2_QUAD_APK" ] || [ ! -f "$GLES1_CUBE_APK" ]; then
     echo "validate: building missing test-apps APKs"
     scripts/build_test_apps.sh || fail "scripts/build_test_apps.sh failed"
   fi
 fi
 
-for apk in "$XML_KITCHENSINK_APK" "$COMPOSE_KITCHENSINK_APK" "$CANVAS_ARCADE_APK" "$GLES2_QUAD_APK"; do
+for apk in "$XML_KITCHENSINK_APK" "$COMPOSE_KITCHENSINK_APK" "$CANVAS_ARCADE_APK" "$GLES2_QUAD_APK" "$GLES1_CUBE_APK"; do
   [ -f "$apk" ] || fail "test-app APK not found: $apk (run scripts/build_test_apps.sh first, or set WINEDROID_AUTO_BUILD_TEST_APPS=1)"
 done
 
@@ -238,6 +239,13 @@ run_suite() {
     "tests/journeys/dev.winedroid.gles2quad/smoke.auto" "$gles2_prefix"
   verify_non_uniform_png "$WORK_DIR/run-gles2-smoke-$tag/gles2-initial.png"
   verify_non_uniform_png "$WORK_DIR/run-gles2-smoke-$tag/gles2-tapped.png"
+
+  echo "validate [$tag]: GLES1 Cube journey (GL10/GL11 VBO, GLU perspective/lookAt, depth/cull, touch + rendered PNG check)"
+  local gles1_prefix="$WORK_DIR/prefix-gles1-$tag"
+  run_journey_impl strict "$mode" "gles1-smoke-$tag" "$GLES1_CUBE_APK" \
+    "tests/journeys/dev.winedroid.gles1cube/smoke.auto" "$gles1_prefix"
+  verify_non_uniform_png "$WORK_DIR/run-gles1-smoke-$tag/gles1-initial.png"
+  verify_non_uniform_png "$WORK_DIR/run-gles1-smoke-$tag/gles1-tapped.png"
 }
 
 run_suite default jit

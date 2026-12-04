@@ -1,4 +1,4 @@
-use crate::dex_interpreter::DexExecutionResult;
+use crate::dex_interpreter::{DexExecutionResult, DexValue};
 use crate::error::Result;
 use crate::framework::{
     FrameworkCall, FrameworkClassSpec, FrameworkNewInstanceKind, MethodSpec, ACC_ABSTRACT,
@@ -182,6 +182,11 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 name: "drawText",
                 proto: "(Ljava/lang/String;FFLandroid/graphics/Paint;)V",
                 handler: draw_text,
+            },
+            MethodSpec {
+                name: "drawText",
+                proto: "(Ljava/lang/String;IIFFLandroid/graphics/Paint;)V",
+                handler: draw_text_range,
             },
             // cite: frameworks-base Canvas.java#drawPath
             MethodSpec {
@@ -484,6 +489,43 @@ fn draw_text(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>>
     Ok(call
         .vm()
         .canvas_draw_text(invocation)
+        .map(|()| DexExecutionResult::Void))
+}
+
+// cite: frameworks-base Canvas.java#drawText
+fn draw_text_range(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([canvas, text_arg, DexValue::Int(start), DexValue::Int(end), x, y, paint]) =
+        call.args()
+    else {
+        return Ok(None);
+    };
+    let Some(full) = call.vm().string_text(text_arg) else {
+        return Ok(Some(DexExecutionResult::Void));
+    };
+    let units: Vec<u16> = full.encode_utf16().collect();
+    let s = (*start).max(0) as usize;
+    let e = (*end).max(0) as usize;
+    let slice = if s <= e && e <= units.len() {
+        String::from_utf16_lossy(&units[s..e])
+    } else {
+        String::new()
+    };
+    let delegated = crate::dex_interpreter::DexInvocation {
+        kind: crate::dex_interpreter::DexInvokeKind::Virtual,
+        range: false,
+        method_index: 0,
+        argument_registers: smallvec::SmallVec::new(),
+        arguments: smallvec::smallvec![
+            canvas.clone(),
+            DexValue::String(std::rc::Rc::from(slice)),
+            x.clone(),
+            y.clone(),
+            paint.clone(),
+        ],
+    };
+    Ok(call
+        .vm()
+        .canvas_draw_text(&delegated)
         .map(|()| DexExecutionResult::Void))
 }
 

@@ -21,7 +21,7 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[FrameworkClassSpec {
     static_fields: &[],
     instance_fields: &[],
     methods: &[
-        // cite: libcore TimeUnit.java#toMillis, toNanos, convert
+        // cite: libcore TimeUnit.java#toMillis, toNanos, toSeconds, convert
         MethodSpec {
             name: "toMillis",
             proto: "(J)J",
@@ -31,6 +31,11 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[FrameworkClassSpec {
             name: "toNanos",
             proto: "(J)J",
             handler: to_nanos,
+        },
+        MethodSpec {
+            name: "toSeconds",
+            proto: "(J)J",
+            handler: to_seconds,
         },
         MethodSpec {
             name: "convert",
@@ -100,6 +105,23 @@ fn to_millis(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>>
         "MINUTES" => value.saturating_mul(60_000),
         "HOURS" => value.saturating_mul(3_600_000),
         "DAYS" => value.saturating_mul(86_400_000),
+        _ => return Ok(None),
+    };
+    Ok(Some(DexExecutionResult::Value(DexValue::Long(converted))))
+}
+
+fn to_seconds(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some((unit, value)) = time_unit_argument(call) else {
+        return Ok(None);
+    };
+    let converted = match unit {
+        "NANOSECONDS" => value / 1_000_000_000,
+        "MICROSECONDS" => value / 1_000_000,
+        "MILLISECONDS" => value / 1_000,
+        "SECONDS" => value,
+        "MINUTES" => value.saturating_mul(60),
+        "HOURS" => value.saturating_mul(3_600),
+        "DAYS" => value.saturating_mul(86_400),
         _ => return Ok(None),
     };
     Ok(Some(DexExecutionResult::Value(DexValue::Long(converted))))

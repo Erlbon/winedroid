@@ -42,6 +42,19 @@ pub(crate) fn launch_apk_with_display_size(
     };
     if let Some(display_size) = display_size {
         config = config.override_display_size(display_size);
+    } else if report
+        .manifest()
+        .launchable_activities()
+        .first()
+        .and_then(|name| report.manifest().activity(name))
+        .is_some_and(crate::manifest::Activity::requests_landscape)
+    {
+        let current = config.display_size();
+        if current.width() < current.height() {
+            if let Ok(landscape) = DisplaySize::new(current.height(), current.width()) {
+                config = config.override_display_size(landscape);
+            }
+        }
     }
     let installed_app = {
         let _span = trace::span("install", "install APK");
@@ -1215,6 +1228,7 @@ mod tests {
             has_launcher_category: true,
             label: None,
             theme: None,
+            screen_orientation: None,
         }
     }
 

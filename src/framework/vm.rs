@@ -286,6 +286,9 @@ pub(crate) trait FrameworkVm {
     fn resources(&self) -> Option<&[u8]>;
     fn resource_table(&self) -> Option<&std::sync::Arc<crate::resource_table::ResourceTable>>;
     fn dex_files(&self) -> &[DexFile];
+    fn manifest_providers(&self) -> &[crate::manifest::Provider];
+    fn manifest_services(&self) -> &[crate::manifest::Service];
+    fn manifest_application_meta_data(&self) -> &[crate::manifest::MetaDataEntry];
     fn application_theme(&self) -> Option<u32>;
     fn application_label(&self) -> Option<u32>;
     fn activity_theme(&self, class_descriptor: &str) -> Option<u32>;

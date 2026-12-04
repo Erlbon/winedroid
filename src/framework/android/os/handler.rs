@@ -29,6 +29,16 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(Landroid/os/Looper;)V",
                 handler: init,
             },
+            MethodSpec {
+                name: "<init>",
+                proto: "(Landroid/os/Looper;Landroid/os/Handler$Callback;)V",
+                handler: init_with_callback,
+            },
+            MethodSpec {
+                name: "<init>",
+                proto: "(Landroid/os/Handler$Callback;)V",
+                handler: init_with_callback,
+            },
             // cite: frameworks-base Handler.java#createAsync
             MethodSpec {
                 name: "createAsync",
@@ -157,7 +167,117 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
             handler: return_zero,
         }],
     },
+    // cite: frameworks-base HandlerThread.java#HandlerThread, getLooper, quit, quitSafely
+    FrameworkClassSpec {
+        descriptor: "Landroid/os/HandlerThread;",
+        superclass: Some("Ljava/lang/Thread;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[
+            MethodSpec {
+                name: "<init>",
+                proto: "(Ljava/lang/String;)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "<init>",
+                proto: "(Ljava/lang/String;I)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "start",
+                proto: "()V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "getLooper",
+                proto: "()Landroid/os/Looper;",
+                handler: main_looper,
+            },
+            MethodSpec {
+                name: "quit",
+                proto: "()Z",
+                handler: return_one,
+            },
+            MethodSpec {
+                name: "quitSafely",
+                proto: "()Z",
+                handler: return_one,
+            },
+        ],
+    },
+    // cite: frameworks-base ConditionVariable.java#ConditionVariable, open, close, block
+    FrameworkClassSpec {
+        descriptor: "Landroid/os/ConditionVariable;",
+        superclass: Some("Ljava/lang/Object;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[
+            MethodSpec {
+                name: "<init>",
+                proto: "()V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "<init>",
+                proto: "(Z)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "open",
+                proto: "()V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "close",
+                proto: "()V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "block",
+                proto: "()V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "block",
+                proto: "(J)Z",
+                handler: return_one,
+            },
+        ],
+    },
+    // cite: frameworks-base Messenger.java#Messenger
+    FrameworkClassSpec {
+        descriptor: "Landroid/os/Messenger;",
+        superclass: Some("Ljava/lang/Object;"),
+        interfaces: &["Landroid/os/Parcelable;"],
+        modifiers: ACC_PUBLIC | ACC_FINAL,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[MethodSpec {
+            name: "<init>",
+            proto: "(Landroid/os/Handler;)V",
+            handler: noop_void,
+        }],
+    },
 ];
+
+fn noop_void(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn return_one(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Int(1)))
+}
 
 fn return_zero(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     Ok(Some(DexExecutionResult::Int(0)))
@@ -171,6 +291,23 @@ fn init(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
         .vm()
         .initialize_handler(invocation)
         .map(|()| DexExecutionResult::Void))
+}
+
+fn init_with_callback(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    let Some(receiver) = args.first() else {
+        return Ok(None);
+    };
+    let looper = if args.len() == 3 {
+        args[1].clone()
+    } else {
+        DexValue::Reference(Rc::from("Landroid/os/Looper;:main"))
+    };
+    let key = call.value_identity_key(receiver);
+    call.vm().set_handler_looper(key, looper);
+    Ok(Some(DexExecutionResult::Void))
 }
 
 fn create_async(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

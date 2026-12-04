@@ -13,15 +13,15 @@ impl dyn FrameworkVm + '_ {
 
         let parent = match &invocation.arguments[1] {
             DexValue::Null | DexValue::Int(0) => None,
-            value => Some(file_path_from_value(self, value)?),
+            value => self
+                .string_text(value)
+                .or_else(|| file_path_from_value(self, value)),
         };
-        let DexValue::String(child) = &invocation.arguments[2] else {
-            return None;
-        };
+        let child = self.string_text(&invocation.arguments[2])?;
 
         // cite: libcore File.java#File
         // cite: libcore UnixFileSystem.java#normalize, resolve, getDefaultParent
-        let path = resolve_file_parent_and_child(parent.as_deref(), child);
+        let path = resolve_file_parent_and_child(parent.as_deref(), &child);
 
         self.write_stored_instance_field(
             &invocation.arguments[0],
@@ -36,13 +36,11 @@ impl dyn FrameworkVm + '_ {
             return None;
         }
 
-        let DexValue::String(pathname) = &invocation.arguments[1] else {
-            return None;
-        };
+        let pathname = self.string_text(&invocation.arguments[1])?;
 
         // cite: libcore File.java#File
         // cite: libcore UnixFileSystem.java#normalize
-        let path = resolve_file_parent_and_child(None, pathname);
+        let path = resolve_file_parent_and_child(None, &pathname);
 
         self.write_stored_instance_field(
             &invocation.arguments[0],
@@ -606,19 +604,54 @@ impl dyn FrameworkVm + '_ {
         }
 
         let guest_path = file_path_from_value(self, &invocation.arguments[1])?;
-        let path = match self.resolved_guest_path_result(&guest_path, ExternalStorageAccess::Read) {
+        Some(self.initialize_file_reader_for_guest_path(&invocation.arguments[0], &guest_path))
+    }
+
+    // cite: libcore FileReader.java#FileReader
+    pub(crate) fn initialize_file_reader_from_path(
+        &self,
+        invocation: &DexInvocation,
+    ) -> Option<DexExecutionResult> {
+        if invocation.arguments.len() != 2 || !dex_value_is_object_like(&invocation.arguments[0]) {
+            return None;
+        }
+
+        let guest_path = self.string_text(&invocation.arguments[1])?;
+        Some(self.initialize_file_reader_for_guest_path(&invocation.arguments[0], &guest_path))
+    }
+
+    fn initialize_file_reader_for_guest_path(
+        &self,
+        receiver: &DexValue,
+        guest_path: &str,
+    ) -> DexExecutionResult {
+        if guest_path == "/proc/self/cmdline" || guest_path == "/proc/1000/cmdline" {
+            let mut bytes = self.bootstrap_process_name().into_bytes();
+            bytes.push(0);
+            self.framework()
+                .io_net
+                .borrow_mut()
+                .input_stream_values
+                .insert(
+                    map_identity_key(receiver),
+                    InputStreamState::from_bytes(bytes),
+                );
+            return DexExecutionResult::Void;
+        }
+
+        let path = match self.resolved_guest_path_result(guest_path, ExternalStorageAccess::Read) {
             Ok(path) => path,
             Err(detail) => {
-                let exception = self.file_not_found_exception_for_path(&guest_path, &detail);
-                return Some(DexExecutionResult::Throw(exception));
+                let exception = self.file_not_found_exception_for_path(guest_path, &detail);
+                return DexExecutionResult::Throw(exception);
             }
         };
         let bytes = match path.read() {
             Ok(bytes) => bytes,
             Err(error) => {
                 let exception =
-                    self.file_not_found_exception_for_path(&guest_path, &error.to_string());
-                return Some(DexExecutionResult::Throw(exception));
+                    self.file_not_found_exception_for_path(guest_path, &error.to_string());
+                return DexExecutionResult::Throw(exception);
             }
         };
 
@@ -627,11 +660,11 @@ impl dyn FrameworkVm + '_ {
             .borrow_mut()
             .input_stream_values
             .insert(
-                map_identity_key(&invocation.arguments[0]),
+                map_identity_key(receiver),
                 InputStreamState::from_bytes(bytes),
             );
 
-        Some(DexExecutionResult::Void)
+        DexExecutionResult::Void
     }
 
     pub(crate) fn write_reader_delegate(&self, invocation: &DexInvocation) -> Option<()> {

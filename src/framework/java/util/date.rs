@@ -99,7 +99,7 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(J)V",
                 handler: random_init,
             },
-            // cite: libcore Random.java#nextInt, next
+            // cite: libcore Random.java#nextInt, nextFloat, nextDouble, nextBoolean, next
             MethodSpec {
                 name: "nextInt",
                 proto: "()I",
@@ -109,6 +109,21 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 name: "nextInt",
                 proto: "(I)I",
                 handler: random_next_int,
+            },
+            MethodSpec {
+                name: "nextFloat",
+                proto: "()F",
+                handler: random_next_float,
+            },
+            MethodSpec {
+                name: "nextDouble",
+                proto: "()D",
+                handler: random_next_double,
+            },
+            MethodSpec {
+                name: "nextBoolean",
+                proto: "()Z",
+                handler: random_next_boolean,
             },
         ],
     },
@@ -215,6 +230,50 @@ fn random_next_int(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRe
         .vm()
         .random_next_int(invocation)?
         .map(DexExecutionResult::Int))
+}
+
+fn random_next_u24(call: &mut FrameworkCall<'_>, receiver: &DexValue) -> u32 {
+    let key = call.value_identity_key(receiver);
+    let mut collections = call.collections_mut();
+    let seed = collections
+        .random_seeds
+        .entry(key)
+        .or_insert(0x5DEECE66Du64 as i64);
+    let next = ((*seed as u64).wrapping_mul(0x5DEECE66D).wrapping_add(0xB)) & ((1u64 << 48) - 1);
+    *seed = next as i64;
+    (next >> 24) as u32
+}
+
+// cite: libcore Random.java#nextFloat
+fn random_next_float(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0).cloned() else {
+        return Ok(None);
+    };
+    let bits = random_next_u24(call, &receiver);
+    let val = (bits as f32) / ((1u32 << 24) as f32);
+    Ok(Some(DexExecutionResult::Value(DexValue::Float(val))))
+}
+
+// cite: libcore Random.java#nextDouble
+fn random_next_double(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0).cloned() else {
+        return Ok(None);
+    };
+    let hi = u64::from(random_next_u24(call, &receiver));
+    let lo = u64::from(random_next_u24(call, &receiver));
+    let val = (((hi << 24) | lo) as f64) / ((1u64 << 48) as f64);
+    Ok(Some(DexExecutionResult::Value(DexValue::Long(
+        val.to_bits() as i64,
+    ))))
+}
+
+// cite: libcore Random.java#nextBoolean
+fn random_next_boolean(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0).cloned() else {
+        return Ok(None);
+    };
+    let bit = (random_next_u24(call, &receiver) & 1) as i32;
+    Ok(Some(DexExecutionResult::Int(bit)))
 }
 
 fn thread_local_random_current(

@@ -1,11 +1,13 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use super::gles1::Gles1State;
 use super::glsl::{
     detect_fast_frag, parse_glsl, EvalEnv, FastFragProgram, GlslType, GlslVal, ShaderAst,
 };
 use super::raster::{
-    rasterize_triangle, Framebuffer, RasterState, ShadedVertex, Texture2D, GL_ONE, GL_ZERO,
+    rasterize_triangle, Framebuffer, RasterState, ShadedVertex, Texture2D, GL_BACK, GL_CCW, GL_CW,
+    GL_FRONT, GL_FRONT_AND_BACK, GL_LESS, GL_ONE, GL_ZERO,
 };
 
 pub(crate) const GL_VERTEX_SHADER: u32 = 0x8B31;
@@ -36,6 +38,7 @@ pub(crate) const GL_UNSIGNED_BYTE: u32 = 0x1401;
 pub(crate) const GL_SHORT: u32 = 0x1402;
 pub(crate) const GL_UNSIGNED_SHORT: u32 = 0x1403;
 pub(crate) const GL_FLOAT: u32 = 0x1406;
+pub(crate) const GL_FIXED: u32 = 0x140C;
 pub(crate) const GL_UNSIGNED_SHORT_4_4_4_4: u32 = 0x8033;
 pub(crate) const GL_UNSIGNED_SHORT_5_5_5_1: u32 = 0x8034;
 pub(crate) const GL_UNSIGNED_SHORT_5_6_5: u32 = 0x8363;
@@ -156,6 +159,7 @@ pub(crate) struct Gles2Context {
     pub(crate) vertex_attribs: [VertexAttribState; MAX_VERTEX_ATTRIBS],
     pub(crate) unpack_alignment: u32,
     pub(crate) last_error: u32,
+    pub(crate) gles1: Gles1State,
 }
 
 impl Gles2Context {
@@ -168,13 +172,17 @@ impl Gles2Context {
                 scissor: [0, 0, width as i32, height as i32],
                 depth_test: false,
                 depth_mask: true,
+                depth_func: GL_LESS,
+                depth_near: 0.0,
+                depth_far: 1.0,
                 blend_enabled: false,
                 blend_src_rgb: GL_ONE,
                 blend_dst_rgb: GL_ZERO,
                 blend_src_alpha: GL_ONE,
                 blend_dst_alpha: GL_ZERO,
                 cull_enabled: false,
-                cull_back: true,
+                cull_mode: GL_BACK,
+                front_face_ccw: true,
             },
             clear_color: [0.0, 0.0, 0.0, 0.0],
             clear_depth: 1.0,
@@ -191,6 +199,7 @@ impl Gles2Context {
             vertex_attribs: std::array::from_fn(|_| VertexAttribState::default()),
             unpack_alignment: 4,
             last_error: 0,
+            gles1: Gles1State::default(),
         }
     }
 
@@ -267,6 +276,37 @@ impl Gles2Context {
         self.raster_state.blend_dst_rgb = dr;
         self.raster_state.blend_src_alpha = sa;
         self.raster_state.blend_dst_alpha = da;
+    }
+
+    pub(crate) fn front_face(&mut self, mode: u32) {
+        match mode {
+            GL_CCW => self.raster_state.front_face_ccw = true,
+            GL_CW => self.raster_state.front_face_ccw = false,
+            _ => {}
+        }
+    }
+
+    pub(crate) fn cull_face(&mut self, mode: u32) {
+        if matches!(mode, GL_FRONT | GL_BACK | GL_FRONT_AND_BACK) {
+            self.raster_state.cull_mode = mode;
+        }
+    }
+
+    pub(crate) fn depth_func(&mut self, func: u32) {
+        self.raster_state.depth_func = func;
+    }
+
+    pub(crate) fn depth_mask(&mut self, flag: bool) {
+        self.raster_state.depth_mask = flag;
+    }
+
+    pub(crate) fn clear_depthf(&mut self, depth: f32) {
+        self.clear_depth = depth.clamp(0.0, 1.0);
+    }
+
+    pub(crate) fn depth_rangef(&mut self, near: f32, far: f32) {
+        self.raster_state.depth_near = near.clamp(0.0, 1.0);
+        self.raster_state.depth_far = far.clamp(0.0, 1.0);
     }
 
     pub(crate) fn create_shader(&mut self, shader_type: u32) -> u32 {
@@ -762,6 +802,10 @@ impl Gles2Context {
                 GL_FLOAT => bytes
                     .get(off..off + 4)
                     .map(|s| f32::from_le_bytes([s[0], s[1], s[2], s[3]]))
+                    .unwrap_or(0.0),
+                GL_FIXED => bytes
+                    .get(off..off + 4)
+                    .map(|s| i32::from_le_bytes([s[0], s[1], s[2], s[3]]) as f32 / 65536.0)
                     .unwrap_or(0.0),
                 GL_UNSIGNED_BYTE => {
                     let b = *bytes.get(off).unwrap_or(&0);

@@ -1,4 +1,4 @@
-use crate::dex_interpreter::{DexExecutionResult, DexValue};
+use crate::dex_interpreter::{DexExecutionResult, DexParkedExecution, DexValue};
 use crate::error::Result;
 use crate::framework::java::lang::{
     core_impl as java_core, primitives_impl as java_primitives, reflect_impl as reflection,
@@ -47,6 +47,29 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "()Ljava/lang/Object;",
                 handler: object_clone,
             },
+            // cite: libcore Object.java#wait
+            MethodSpec {
+                name: "wait",
+                proto: "()V",
+                handler: object_wait,
+            },
+            MethodSpec {
+                name: "wait",
+                proto: "(J)V",
+                handler: object_wait_timeout,
+            },
+            MethodSpec {
+                name: "wait",
+                proto: "(JI)V",
+                handler: object_wait_timeout_nanos,
+            },
+            // cite: libcore Object.java#notify
+            MethodSpec {
+                name: "notify",
+                proto: "()V",
+                handler: object_notify,
+            },
+            // cite: libcore Object.java#notifyAll
             MethodSpec {
                 name: "notifyAll",
                 proto: "()V",
@@ -232,12 +255,155 @@ fn object_clone(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResul
         .map(DexExecutionResult::Value))
 }
 
+fn is_main_guest_thread(thread: &DexValue) -> bool {
+    matches!(
+        thread,
+        DexValue::Reference(reference) if reference.as_ref() == "Ljava/lang/Thread;:main"
+    )
+}
+
+fn monitor_wait_key(call: &FrameworkCall<'_>, receiver: &DexValue) -> String {
+    format!("monitor:{}", call.value_identity_key(receiver))
+}
+
+// cite: libcore Object.java#wait
+fn object_wait(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    let current = call.vm().current_guest_thread();
+    if is_main_guest_thread(&current) {
+        let _ = call.vm().pump_pending_threads(call.depth())?;
+        return Ok(Some(DexExecutionResult::Void));
+    }
+    let key = monitor_wait_key(call, receiver);
+    let mut collections = call.collections_mut();
+    let waiters = collections.condition_waiters.entry(key).or_default();
+    if !waiters.contains(&current) {
+        waiters.push(current);
+    }
+    Ok(Some(
+        DexExecutionResult::Parked(DexParkedExecution::empty()),
+    ))
+}
+
+// cite: libcore Object.java#wait
+fn object_wait_timeout(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    let (receiver, millis) = match args {
+        [receiver, DexValue::Long(ms)] => (receiver, *ms),
+        [receiver, DexValue::Long(lo), DexValue::Long(hi)] if lo == hi => (receiver, *lo),
+        _ => return Ok(None),
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    let current = call.vm().current_guest_thread();
+    if is_main_guest_thread(&current) {
+        let _ = call.vm().pump_pending_threads(call.depth())?;
+        return Ok(Some(DexExecutionResult::Void));
+    }
+    let key = monitor_wait_key(call, receiver);
+    let mut collections = call.collections_mut();
+    let waiters = collections.condition_waiters.entry(key).or_default();
+    if !waiters.contains(&current) {
+        waiters.push(current);
+    }
+    let parked = if millis > 0 {
+        DexParkedExecution::with_park_timeout(millis.saturating_mul(1_000_000))
+    } else {
+        DexParkedExecution::empty()
+    };
+    Ok(Some(DexExecutionResult::Parked(parked)))
+}
+
+// cite: libcore Object.java#wait
+fn object_wait_timeout_nanos(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    let (receiver, millis, nanos) = match args {
+        [receiver, DexValue::Long(ms), DexValue::Int(ns)] => (receiver, *ms, *ns),
+        [receiver, DexValue::Long(lo), DexValue::Long(hi), DexValue::Int(ns)] if lo == hi => {
+            (receiver, *lo, *ns)
+        }
+        _ => return Ok(None),
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    let current = call.vm().current_guest_thread();
+    if is_main_guest_thread(&current) {
+        let _ = call.vm().pump_pending_threads(call.depth())?;
+        return Ok(Some(DexExecutionResult::Void));
+    }
+    let key = monitor_wait_key(call, receiver);
+    let mut collections = call.collections_mut();
+    let waiters = collections.condition_waiters.entry(key).or_default();
+    if !waiters.contains(&current) {
+        waiters.push(current);
+    }
+    let total_nanos = millis
+        .saturating_mul(1_000_000)
+        .saturating_add(i64::from(nanos.max(0)));
+    let parked = if total_nanos > 0 {
+        DexParkedExecution::with_park_timeout(total_nanos)
+    } else {
+        DexParkedExecution::empty()
+    };
+    Ok(Some(DexExecutionResult::Parked(parked)))
+}
+
+// cite: libcore Object.java#notify
+fn object_notify(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    let key = monitor_wait_key(call, receiver);
+    let waiter = {
+        let mut collections = call.collections_mut();
+        collections
+            .condition_waiters
+            .get_mut(&key)
+            .and_then(|list| {
+                if list.is_empty() {
+                    None
+                } else {
+                    Some(list.remove(0))
+                }
+            })
+    };
+    if let Some(thread) = waiter {
+        let _ = call.vm().unpark_thread(&thread);
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
 fn object_notify_all(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
     if java_core::object_notify_all(invocation).is_none() {
         return Ok(None);
+    }
+    if let Some(receiver) = invocation.arguments.first() {
+        let key = monitor_wait_key(call, receiver);
+        let waiters = call
+            .collections_mut()
+            .condition_waiters
+            .remove(&key)
+            .unwrap_or_default();
+        for thread in waiters {
+            let _ = call.vm().unpark_thread(&thread);
+        }
     }
     Ok(Some(DexExecutionResult::Void))
 }

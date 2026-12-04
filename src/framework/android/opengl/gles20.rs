@@ -17,7 +17,7 @@ const GL_MAX_VERTEX_UNIFORM_VECTORS: i32 = 0x8DFB;
 const GL_MAX_VARYING_VECTORS: i32 = 0x8DFC;
 const GL_MAX_FRAGMENT_UNIFORM_VECTORS: i32 = 0x8DFD;
 
-// cite: frameworks-base android_opengl_GLES20.cpp#glGetString, glGetIntegerv, glGetError, glViewport, glScissor, glClearColor, glClearDepthf, glClear, glEnable, glDisable, glBlendFunc, glBlendFuncSeparate, glDepthMask, glCreateShader, glShaderSource, glCompileShader, glDeleteShader, glGetShaderiv, glGetShaderInfoLog, glCreateProgram, glAttachShader, glBindAttribLocation, glLinkProgram, glDeleteProgram, glUseProgram, glGetProgramiv, glGetProgramInfoLog, glGetActiveAttrib, glGetActiveUniform, glGetAttribLocation, glGetUniformLocation, glUniform1i, glUniform1f, glUniform2f, glUniform3f, glUniform4f, glUniformMatrix4fv, glGenBuffers, glDeleteBuffers, glBindBuffer, glBufferData, glBufferSubData, glEnableVertexAttribArray, glDisableVertexAttribArray, glVertexAttribPointer, glGenTextures, glDeleteTextures, glActiveTexture, glBindTexture, glTexParameterf, glTexParameteri, glPixelStorei, glTexImage2D, glTexSubImage2D, glDrawArrays, glDrawElements, glFlush, glFinish
+// cite: frameworks-base android_opengl_GLES20.cpp#glGetString, glGetIntegerv, glGetError, glViewport, glScissor, glClearColor, glClearDepthf, glClear, glEnable, glDisable, glBlendFunc, glBlendFuncSeparate, glFrontFace, glCullFace, glDepthFunc, glDepthMask, glDepthRangef, glCreateShader, glShaderSource, glCompileShader, glDeleteShader, glGetShaderiv, glGetShaderInfoLog, glCreateProgram, glAttachShader, glBindAttribLocation, glLinkProgram, glDeleteProgram, glUseProgram, glGetProgramiv, glGetProgramInfoLog, glGetActiveAttrib, glGetActiveUniform, glGetAttribLocation, glGetUniformLocation, glUniform1i, glUniform1f, glUniform2f, glUniform3f, glUniform4f, glUniformMatrix4fv, glGenBuffers, glDeleteBuffers, glBindBuffer, glBufferData, glBufferSubData, glEnableVertexAttribArray, glDisableVertexAttribArray, glVertexAttribPointer, glGenTextures, glDeleteTextures, glActiveTexture, glBindTexture, glTexParameterf, glTexParameteri, glPixelStorei, glTexImage2D, glTexSubImage2D, glDrawArrays, glDrawElements, glFlush, glFinish
 pub(crate) const CLASSES: &[FrameworkClassSpec] = &[FrameworkClassSpec {
     descriptor: "Landroid/opengl/GLES20;",
     superclass: Some("Ljava/lang/Object;"),
@@ -92,6 +92,26 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[FrameworkClassSpec {
             name: "glDepthMask",
             proto: "(Z)V",
             handler: gl_depth_mask,
+        },
+        MethodSpec {
+            name: "glFrontFace",
+            proto: "(I)V",
+            handler: gl_front_face,
+        },
+        MethodSpec {
+            name: "glCullFace",
+            proto: "(I)V",
+            handler: gl_cull_face,
+        },
+        MethodSpec {
+            name: "glDepthFunc",
+            proto: "(I)V",
+            handler: gl_depth_func,
+        },
+        MethodSpec {
+            name: "glDepthRangef",
+            proto: "(FF)V",
+            handler: gl_depth_rangef,
         },
         MethodSpec {
             name: "glLineWidth",
@@ -345,7 +365,7 @@ fn noop_void(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>
     Ok(Some(DexExecutionResult::Void))
 }
 
-fn arg_f32(v: &DexValue) -> Option<f32> {
+pub(crate) fn arg_f32(v: &DexValue) -> Option<f32> {
     match v {
         DexValue::Float(f) => Some(*f),
         DexValue::Int(bits) => Some(f32::from_bits(*bits as u32)),
@@ -353,7 +373,7 @@ fn arg_f32(v: &DexValue) -> Option<f32> {
     }
 }
 
-fn read_nio_bytes(
+pub(crate) fn read_nio_bytes(
     call: &FrameworkCall<'_>,
     buffer: &DexValue,
     max_len: Option<usize>,
@@ -459,7 +479,7 @@ fn gl_clear_depthf(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRe
     let Some(d) = arg_f32(dv) else {
         return Ok(None);
     };
-    call.gles_mut().active_context_mut().clear_depth = d;
+    call.gles_mut().active_context_mut().clear_depthf(d);
     Ok(Some(DexExecutionResult::Void))
 }
 
@@ -517,7 +537,45 @@ fn gl_depth_mask(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResu
     let Some([DexValue::Int(flag)]) = call.args() else {
         return Ok(None);
     };
-    call.gles_mut().active_context_mut().raster_state.depth_mask = *flag != 0;
+    call.gles_mut().active_context_mut().depth_mask(*flag != 0);
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn gl_front_face(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([DexValue::Int(mode)]) = call.args() else {
+        return Ok(None);
+    };
+    call.gles_mut()
+        .active_context_mut()
+        .front_face(*mode as u32);
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn gl_cull_face(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([DexValue::Int(mode)]) = call.args() else {
+        return Ok(None);
+    };
+    call.gles_mut().active_context_mut().cull_face(*mode as u32);
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn gl_depth_func(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([DexValue::Int(func)]) = call.args() else {
+        return Ok(None);
+    };
+    call.gles_mut()
+        .active_context_mut()
+        .depth_func(*func as u32);
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn gl_depth_rangef(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([DexValue::Float(near), DexValue::Float(far)]) = call.args() else {
+        return Ok(None);
+    };
+    call.gles_mut()
+        .active_context_mut()
+        .depth_rangef(*near, *far);
     Ok(Some(DexExecutionResult::Void))
 }
 

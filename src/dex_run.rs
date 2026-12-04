@@ -403,6 +403,9 @@ struct DexProgram {
     application_theme: Option<u32>,
     activity_labels: HashMap<String, u32>,
     application_label: Option<u32>,
+    manifest_providers: Vec<crate::manifest::Provider>,
+    manifest_services: Vec<crate::manifest::Service>,
+    manifest_application_meta_data: Vec<crate::manifest::MetaDataEntry>,
     apk: Option<std::sync::Arc<CachedApk>>,
     #[cfg(test)]
     _test_app_data_dir: Option<PathBuf>,
@@ -661,6 +664,9 @@ impl DexProgram {
             application_theme: None,
             activity_labels: HashMap::new(),
             application_label: None,
+            manifest_providers: Vec::new(),
+            manifest_services: Vec::new(),
+            manifest_application_meta_data: Vec::new(),
             apk,
             #[cfg(test)]
             _test_app_data_dir: app_data_dir,
@@ -1794,6 +1800,9 @@ impl DexProgram {
         self.application_theme = context.application_theme;
         self.activity_labels = context.activity_labels;
         self.application_label = context.application_label;
+        self.manifest_providers = context.providers;
+        self.manifest_services = context.services;
+        self.manifest_application_meta_data = context.application_meta_data;
         self.target_sdk_version = context.target_sdk_version;
         self.default_private_storage = context.default_private_storage;
         self.external_storage_policy = ExternalStoragePolicy::for_fresh_install(
@@ -2993,20 +3002,134 @@ impl DexProgram {
             return Ok(());
         }
 
-        let Some(class_descriptor) = self.application_class_descriptor.clone() else {
+        let has_custom_application = self.application_class_descriptor.is_some();
+        let has_enabled_providers = self
+            .manifest_providers
+            .iter()
+            .any(crate::manifest::Provider::is_enabled);
+        if !has_custom_application && !has_enabled_providers {
             return Ok(());
-        };
+        }
+
+        let class_descriptor = self
+            .application_class_descriptor
+            .clone()
+            .unwrap_or_else(|| "Landroid/app/Application;".to_owned());
 
         let application = self.allocate_object(class_descriptor.clone());
         self.runtime.framework.app.borrow_mut().application_instance = Some(application.clone());
 
-        self.execute_optional_void_method(
-            &class_descriptor,
-            "<init>",
-            &[application.clone()],
-            depth + 1,
-        )?;
-        self.execute_optional_void_method(&class_descriptor, "onCreate", &[application], depth + 1)
+        if has_custom_application {
+            self.execute_optional_void_method(
+                &class_descriptor,
+                "<init>",
+                &[application.clone()],
+                depth + 1,
+            )?;
+        }
+
+        // cite: frameworks-base ActivityThread.java#handleBindApplication, installContentProviders
+        self.install_content_providers(&application, depth + 1)?;
+
+        if has_custom_application {
+            self.execute_optional_void_method(
+                &class_descriptor,
+                "onCreate",
+                &[application],
+                depth + 1,
+            )?;
+        }
+
+        Ok(())
+    }
+
+    // cite: frameworks-base ActivityThread.java#installContentProviders, installProvider
+    fn install_content_providers(&self, context: &DexValue, depth: usize) -> Result<()> {
+        let providers = self.manifest_providers.clone();
+        for provider in &providers {
+            if !provider.is_enabled() {
+                continue;
+            }
+            let class_descriptor = normalize_class_name(&provider.name);
+            let init_method = DexMethodId {
+                class_descriptor: class_descriptor.clone(),
+                name: "<init>".to_owned(),
+                proto: crate::dex::DexProto {
+                    shorty: "V".to_owned(),
+                    return_type: "V".to_owned(),
+                    parameters: Vec::new(),
+                },
+            };
+            if self.resolve_exact_method(&init_method)?.is_none() {
+                continue;
+            }
+            let instance = self.allocate_object(class_descriptor.clone());
+            self.execute_optional_void_method(
+                &class_descriptor,
+                "<init>",
+                &[instance.clone()],
+                depth + 1,
+            )?;
+
+            let info =
+                crate::framework::android::content::pm::build_provider_info(self.fw(), provider);
+            let attach_info = DexMethodId {
+                class_descriptor: class_descriptor.clone(),
+                name: "attachInfo".to_owned(),
+                proto: crate::dex::DexProto {
+                    shorty: "VLL".to_owned(),
+                    return_type: "V".to_owned(),
+                    parameters: vec![
+                        "Landroid/content/Context;".to_owned(),
+                        "Landroid/content/pm/ProviderInfo;".to_owned(),
+                    ],
+                },
+            };
+            if let Some(resolved) =
+                self.resolve_exact_method_in_class_hierarchy(&class_descriptor, &attach_info)?
+            {
+                let args = [instance, context.clone(), info];
+                match self.execute_method(None, &resolved, Some(&args), depth + 1)? {
+                    DexExecutionResult::Parked(execution) => {
+                        self.discard_parked_execution(&execution);
+                    }
+                    DexExecutionResult::Void
+                    | DexExecutionResult::Int(_)
+                    | DexExecutionResult::Value(_)
+                    | DexExecutionResult::Throw(_) => {}
+                }
+            } else {
+                let context_field = DexFieldId {
+                    class_descriptor: "Landroid/content/ContentProvider;".to_owned(),
+                    name: "mContext".to_owned(),
+                    type_descriptor: "Landroid/content/Context;".to_owned(),
+                };
+                self.write_stored_instance_field(&instance, &context_field, context.clone());
+                let on_create = DexMethodId {
+                    class_descriptor: class_descriptor.clone(),
+                    name: "onCreate".to_owned(),
+                    proto: crate::dex::DexProto {
+                        shorty: "Z".to_owned(),
+                        return_type: "Z".to_owned(),
+                        parameters: Vec::new(),
+                    },
+                };
+                if let Some(resolved) =
+                    self.resolve_exact_method_in_class_hierarchy(&class_descriptor, &on_create)?
+                {
+                    match self.execute_method(None, &resolved, Some(&[instance]), depth + 1)? {
+                        DexExecutionResult::Parked(execution) => {
+                            self.discard_parked_execution(&execution);
+                        }
+                        DexExecutionResult::Void
+                        | DexExecutionResult::Int(_)
+                        | DexExecutionResult::Value(_)
+                        | DexExecutionResult::Throw(_) => {}
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     fn execute_optional_void_method(
@@ -3757,8 +3880,7 @@ impl DexProgram {
         let gl10 = match existing_gl10 {
             Some(gl) => gl,
             None => {
-                let gl =
-                    self.allocate_object("Ljavax/microedition/khronos/opengles/GL10;".to_owned());
+                let gl = self.allocate_object("Lcom/google/android/gles_jni/GLImpl;".to_owned());
                 if let Some(surface) = self
                     .runtime
                     .framework
@@ -4331,6 +4453,40 @@ impl DexProgram {
         let Some(resolved) =
             self.resolve_exact_method_in_class_hierarchy(class_descriptor, &method)?
         else {
+            if method_name == "run"
+                && method.proto.parameters.is_empty()
+                && self
+                    .descriptor_matches_type(class_descriptor, "Ljava/util/concurrent/FutureTask;")
+            {
+                let get_inv = DexInvocation {
+                    kind: DexInvokeKind::Virtual,
+                    range: false,
+                    method_index: 0,
+                    argument_registers: smallvec::SmallVec::new(),
+                    arguments: smallvec::smallvec![receiver.clone()],
+                };
+                let _ = self.fw().future_task_get(&get_inv, depth + 1)?;
+                let done_method = DexMethodId {
+                    class_descriptor: class_descriptor.to_owned(),
+                    name: "done".to_owned(),
+                    proto: crate::dex::DexProto {
+                        shorty: "V".to_owned(),
+                        return_type: "V".to_owned(),
+                        parameters: Vec::new(),
+                    },
+                };
+                if let Some(done_resolved) =
+                    self.resolve_exact_method_in_class_hierarchy(class_descriptor, &done_method)?
+                {
+                    let _ = self.execute_method(
+                        None,
+                        &done_resolved,
+                        Some(&[receiver.clone()]),
+                        depth + 1,
+                    )?;
+                }
+                return Ok(());
+            }
             return Err(WinedroidError::new(format!(
                 "{context} callback method was not found\ncallback class: {class_descriptor}\nmethod: {method_name}{}\nnext missing primitive: Android UI thread callback dispatch",
                 method.proto.descriptor()
@@ -6700,6 +6856,9 @@ struct ApkManifestContext {
     application_theme: Option<u32>,
     activity_labels: HashMap<String, u32>,
     application_label: Option<u32>,
+    providers: Vec<crate::manifest::Provider>,
+    services: Vec<crate::manifest::Service>,
+    application_meta_data: Vec<crate::manifest::MetaDataEntry>,
 }
 
 impl ApkManifestContext {
@@ -6748,6 +6907,9 @@ impl ApkManifestContext {
             application_theme: manifest.application_theme,
             activity_labels,
             application_label: manifest.application_label,
+            providers: manifest.providers,
+            services: manifest.services,
+            application_meta_data: manifest.application_meta_data,
         })
     }
 }

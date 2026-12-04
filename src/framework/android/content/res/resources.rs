@@ -138,6 +138,12 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(I)Ljava/lang/String;",
                 handler: get_resource_name,
             },
+            // cite: frameworks-base Resources.java#getResourcePackageName
+            MethodSpec {
+                name: "getResourcePackageName",
+                proto: "(I)Ljava/lang/String;",
+                handler: get_resource_package_name,
+            },
             // cite: frameworks-base Resources.java#getValue
             MethodSpec {
                 name: "getValue",
@@ -524,6 +530,21 @@ fn get_configuration(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutio
     Ok(Some(DexExecutionResult::Value(DexValue::Reference(
         Rc::from("Landroid/content/res/Configuration;.bootstrap"),
     ))))
+}
+
+// cite: frameworks-base Resources.java#getResourcePackageName
+fn get_resource_package_name(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(DexValue::Int(res_id)) = call.arg(1) else {
+        return Ok(None);
+    };
+    let pkg = if ((*res_id as u32) >> 24) == 0x01 {
+        "android".to_owned()
+    } else {
+        call.vm().bootstrap_process_name()
+    };
+    Ok(Some(DexExecutionResult::Value(DexValue::String(Rc::from(
+        pkg,
+    )))))
 }
 
 fn theme_resolve_attribute(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

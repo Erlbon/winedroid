@@ -2654,8 +2654,8 @@ pub(crate) fn context_system_service_by_class(invocation: &DexInvocation) -> Opt
     ))))
 }
 
-// cite: frameworks-base SystemServiceRegistry.java#ACCESSIBILITY_SERVICE, AccessibilityManager, AUTOFILL_MANAGER_SERVICE, AutofillManager, CLIPBOARD_SERVICE, ClipboardManager, INPUT_METHOD_SERVICE, InputMethodManager, LAYOUT_INFLATER_SERVICE, LayoutInflater, VIBRATOR_MANAGER_SERVICE, VibratorManager, SystemVibratorManager, WINDOW_SERVICE, WindowManager, WindowManagerImpl
-// cite: frameworks-base Context.java#getSystemService, CONNECTIVITY_SERVICE
+// cite: frameworks-base SystemServiceRegistry.java#ACCESSIBILITY_SERVICE, AccessibilityManager, AUTOFILL_MANAGER_SERVICE, AutofillManager, CLIPBOARD_SERVICE, ClipboardManager, INPUT_METHOD_SERVICE, InputMethodManager, LAYOUT_INFLATER_SERVICE, LayoutInflater, SENSOR_SERVICE, SensorManager, VIBRATOR_MANAGER_SERVICE, VibratorManager, SystemVibratorManager, WINDOW_SERVICE, WindowManager, WindowManagerImpl
+// cite: frameworks-base Context.java#getSystemService, CONNECTIVITY_SERVICE, SENSOR_SERVICE, TELEPHONY_SERVICE
 fn system_service_runtime_descriptor(service_name: &str) -> Option<&'static str> {
     match service_name {
         "accessibility" => Some("Landroid/view/accessibility/AccessibilityManager;"),
@@ -2664,7 +2664,10 @@ fn system_service_runtime_descriptor(service_name: &str) -> Option<&'static str>
         "connectivity" => Some("Landroid/net/ConnectivityManager;"),
         "input_method" => Some("Landroid/view/inputmethod/InputMethodManager;"),
         "layout_inflater" => Some("Landroid/view/LayoutInflater;"),
+        "phone" => Some("Landroid/telephony/TelephonyManager;"),
         "power" => Some("Landroid/os/PowerManager;"),
+        "sensor" => Some("Landroid/hardware/SensorManager;"),
+        "user" => Some("Landroid/os/UserManager;"),
         "vibrator_manager" => Some("Landroid/os/SystemVibratorManager;"),
         "window" => Some("Landroid/view/WindowManagerImpl;"),
         _ => None,
@@ -2672,7 +2675,7 @@ fn system_service_runtime_descriptor(service_name: &str) -> Option<&'static str>
 }
 
 // cite: frameworks-base SystemServiceRegistry.java#registerService
-// cite: frameworks-base Context.java#CLIPBOARD_SERVICE, CONNECTIVITY_SERVICE, VIBRATOR_SERVICE, VIBRATOR_MANAGER_SERVICE
+// cite: frameworks-base Context.java#CLIPBOARD_SERVICE, CONNECTIVITY_SERVICE, SENSOR_SERVICE, TELEPHONY_SERVICE, VIBRATOR_SERVICE, VIBRATOR_MANAGER_SERVICE
 fn system_service_name_for_class(class_descriptor: &str) -> Option<&'static str> {
     match class_descriptor {
         "Landroid/content/ClipboardManager;" | "Landroid/text/ClipboardManager;" => {
@@ -2682,7 +2685,10 @@ fn system_service_name_for_class(class_descriptor: &str) -> Option<&'static str>
         "Landroid/view/autofill/AutofillManager;" => Some("autofill"),
         "Landroid/view/inputmethod/InputMethodManager;" => Some("input_method"),
         "Landroid/view/LayoutInflater;" => Some("layout_inflater"),
+        "Landroid/telephony/TelephonyManager;" => Some("phone"),
         "Landroid/os/PowerManager;" => Some("power"),
+        "Landroid/hardware/SensorManager;" => Some("sensor"),
+        "Landroid/os/UserManager;" => Some("user"),
         "Landroid/os/Vibrator;" => Some("vibrator"),
         "Landroid/os/VibratorManager;" => Some("vibrator_manager"),
         "Landroid/view/WindowManager;" => Some("window"),

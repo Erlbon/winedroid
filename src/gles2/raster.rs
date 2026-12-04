@@ -20,6 +20,22 @@ pub(crate) const GL_ONE_MINUS_DST_ALPHA: u32 = 0x0305;
 pub(crate) const GL_DST_COLOR: u32 = 0x0306;
 pub(crate) const GL_ONE_MINUS_DST_COLOR: u32 = 0x0307;
 
+pub(crate) const GL_CW: u32 = 0x0900;
+pub(crate) const GL_CCW: u32 = 0x0901;
+
+pub(crate) const GL_FRONT: u32 = 0x0404;
+pub(crate) const GL_BACK: u32 = 0x0405;
+pub(crate) const GL_FRONT_AND_BACK: u32 = 0x0408;
+
+pub(crate) const GL_NEVER: u32 = 0x0200;
+pub(crate) const GL_LESS: u32 = 0x0201;
+pub(crate) const GL_EQUAL: u32 = 0x0202;
+pub(crate) const GL_LEQUAL: u32 = 0x0203;
+pub(crate) const GL_GREATER: u32 = 0x0204;
+pub(crate) const GL_NOTEQUAL: u32 = 0x0205;
+pub(crate) const GL_GEQUAL: u32 = 0x0206;
+pub(crate) const GL_ALWAYS: u32 = 0x0207;
+
 #[derive(Debug, Clone)]
 pub(crate) struct Texture2D {
     pub(crate) width: u32,
@@ -162,13 +178,17 @@ pub(crate) struct RasterState {
     pub(crate) scissor: [i32; 4],
     pub(crate) depth_test: bool,
     pub(crate) depth_mask: bool,
+    pub(crate) depth_func: u32,
+    pub(crate) depth_near: f32,
+    pub(crate) depth_far: f32,
     pub(crate) blend_enabled: bool,
     pub(crate) blend_src_rgb: u32,
     pub(crate) blend_dst_rgb: u32,
     pub(crate) blend_src_alpha: u32,
     pub(crate) blend_dst_alpha: u32,
     pub(crate) cull_enabled: bool,
-    pub(crate) cull_back: bool,
+    pub(crate) cull_mode: u32,
+    pub(crate) front_face_ccw: bool,
 }
 
 pub(crate) struct Framebuffer {
@@ -230,7 +250,7 @@ impl Framebuffer {
     fn write_pixel(&mut self, x: u32, y: u32, z: f32, src: [f32; 4], state: &RasterState) {
         let p_idx = (y as usize) * (self.width as usize) + (x as usize);
         if state.depth_test {
-            if z > self.depth[p_idx] {
+            if !depth_passes(z, self.depth[p_idx], state.depth_func) {
                 return;
             }
             if state.depth_mask {
@@ -300,6 +320,86 @@ fn tri_covers(w0: f32, w1: f32, w2: f32, tl0: bool, tl1: bool, tl2: bool) -> boo
         && (w2 > 0.0 || (w2 == 0.0 && tl2))
 }
 
+#[inline]
+fn depth_passes(incoming: f32, stored: f32, func: u32) -> bool {
+    match func {
+        GL_NEVER => false,
+        GL_LESS => incoming < stored,
+        GL_EQUAL => incoming == stored,
+        GL_LEQUAL => incoming <= stored,
+        GL_GREATER => incoming > stored,
+        GL_NOTEQUAL => incoming != stored,
+        GL_GEQUAL => incoming >= stored,
+        GL_ALWAYS => true,
+        _ => incoming < stored,
+    }
+}
+
+fn lerp_vertex(a: &ShadedVertex, b: &ShadedVertex, t: f32) -> ShadedVertex {
+    let clip_pos = [
+        a.clip_pos[0] + (b.clip_pos[0] - a.clip_pos[0]) * t,
+        a.clip_pos[1] + (b.clip_pos[1] - a.clip_pos[1]) * t,
+        a.clip_pos[2] + (b.clip_pos[2] - a.clip_pos[2]) * t,
+        a.clip_pos[3] + (b.clip_pos[3] - a.clip_pos[3]) * t,
+    ];
+    let varyings = a
+        .varyings
+        .iter()
+        .zip(b.varyings.iter())
+        .map(|((name, va, dims), (_, vb, _))| {
+            let v = [
+                va[0] + (vb[0] - va[0]) * t,
+                va[1] + (vb[1] - va[1]) * t,
+                va[2] + (vb[2] - va[2]) * t,
+                va[3] + (vb[3] - va[3]) * t,
+            ];
+            (name.clone(), v, *dims)
+        })
+        .collect();
+    ShadedVertex { clip_pos, varyings }
+}
+
+fn clip_polygon_plane(
+    poly: &[ShadedVertex],
+    dist_fn: impl Fn(&ShadedVertex) -> f32,
+) -> Vec<ShadedVertex> {
+    if poly.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::with_capacity(poly.len() + 1);
+    let mut prev = &poly[poly.len() - 1];
+    let mut d_prev = dist_fn(prev);
+    let mut in_prev = d_prev >= 0.0;
+    for curr in poly {
+        let d_curr = dist_fn(curr);
+        let in_curr = d_curr >= 0.0;
+        if in_curr {
+            if !in_prev {
+                let denom = d_prev - d_curr;
+                let t = if denom.abs() > 1e-12 {
+                    (d_prev / denom).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                out.push(lerp_vertex(prev, curr, t));
+            }
+            out.push(curr.clone());
+        } else if in_prev {
+            let denom = d_prev - d_curr;
+            let t = if denom.abs() > 1e-12 {
+                (d_prev / denom).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            out.push(lerp_vertex(prev, curr, t));
+        }
+        prev = curr;
+        d_prev = d_curr;
+        in_prev = in_curr;
+    }
+    out
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn rasterize_triangle(
     fb: &mut Framebuffer,
@@ -315,7 +415,61 @@ pub(crate) fn rasterize_triangle(
     if fb.width == 0 || fb.height == 0 {
         return;
     }
-    if v0.clip_pos[3].abs() < 1e-6 || v1.clip_pos[3].abs() < 1e-6 || v2.clip_pos[3].abs() < 1e-6 {
+    let near0 = v0.clip_pos[2] + v0.clip_pos[3];
+    let near1 = v1.clip_pos[2] + v1.clip_pos[3];
+    let near2 = v2.clip_pos[2] + v2.clip_pos[3];
+    if near0 < 0.0 && near1 < 0.0 && near2 < 0.0 {
+        return;
+    }
+    let far0 = v0.clip_pos[3] - v0.clip_pos[2];
+    let far1 = v1.clip_pos[3] - v1.clip_pos[2];
+    let far2 = v2.clip_pos[3] - v2.clip_pos[2];
+    if far0 < 0.0 && far1 < 0.0 && far2 < 0.0 {
+        return;
+    }
+    if near0 >= 0.0 && near1 >= 0.0 && near2 >= 0.0 && far0 >= 0.0 && far1 >= 0.0 && far2 >= 0.0 {
+        rasterize_clipped_triangle(
+            fb, v0, v1, v2, state, frag_ast, fast_frag, uniforms, textures,
+        );
+        return;
+    }
+    let poly = vec![v0.clone(), v1.clone(), v2.clone()];
+    let poly = clip_polygon_plane(&poly, |v| v.clip_pos[2] + v.clip_pos[3]);
+    if poly.len() < 3 {
+        return;
+    }
+    let poly = clip_polygon_plane(&poly, |v| v.clip_pos[3] - v.clip_pos[2]);
+    if poly.len() < 3 {
+        return;
+    }
+    for idx in 1..(poly.len() - 1) {
+        rasterize_clipped_triangle(
+            fb,
+            &poly[0],
+            &poly[idx],
+            &poly[idx + 1],
+            state,
+            frag_ast,
+            fast_frag,
+            uniforms,
+            textures,
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn rasterize_clipped_triangle(
+    fb: &mut Framebuffer,
+    v0: &ShadedVertex,
+    v1: &ShadedVertex,
+    v2: &ShadedVertex,
+    state: &RasterState,
+    frag_ast: &ShaderAst,
+    fast_frag: Option<&FastFragProgram>,
+    uniforms: &HashMap<String, GlslVal>,
+    textures: &[Option<&Texture2D>],
+) {
+    if v0.clip_pos[3] <= 1e-6 || v1.clip_pos[3] <= 1e-6 || v2.clip_pos[3] <= 1e-6 {
         return;
     }
     let inv_w0 = 1.0 / v0.clip_pos[3];
@@ -326,26 +480,37 @@ pub(crate) fn rasterize_triangle(
     let vp_y = state.viewport[1] as f32;
     let vp_w = state.viewport[2] as f32;
     let vp_h = state.viewport[3] as f32;
+    let depth_scale = state.depth_far - state.depth_near;
 
     let sx0 = vp_x + (v0.clip_pos[0] * inv_w0 * 0.5 + 0.5) * vp_w;
     let sy0 = vp_y + (v0.clip_pos[1] * inv_w0 * 0.5 + 0.5) * vp_h;
-    let sz0 = v0.clip_pos[2] * inv_w0 * 0.5 + 0.5;
+    let sz0 = state.depth_near + (v0.clip_pos[2] * inv_w0 * 0.5 + 0.5) * depth_scale;
 
     let sx1 = vp_x + (v1.clip_pos[0] * inv_w1 * 0.5 + 0.5) * vp_w;
     let sy1 = vp_y + (v1.clip_pos[1] * inv_w1 * 0.5 + 0.5) * vp_h;
-    let sz1 = v1.clip_pos[2] * inv_w1 * 0.5 + 0.5;
+    let sz1 = state.depth_near + (v1.clip_pos[2] * inv_w1 * 0.5 + 0.5) * depth_scale;
 
     let sx2 = vp_x + (v2.clip_pos[0] * inv_w2 * 0.5 + 0.5) * vp_w;
     let sy2 = vp_y + (v2.clip_pos[1] * inv_w2 * 0.5 + 0.5) * vp_h;
-    let sz2 = v2.clip_pos[2] * inv_w2 * 0.5 + 0.5;
+    let sz2 = state.depth_near + (v2.clip_pos[2] * inv_w2 * 0.5 + 0.5) * depth_scale;
 
     let area = edge_fn(sx0, sy0, sx1, sy1, sx2, sy2);
     if area.abs() < 1e-6 {
         return;
     }
     if state.cull_enabled {
-        let is_back = area > 0.0;
-        if is_back == state.cull_back {
+        let is_front = if state.front_face_ccw {
+            area < 0.0
+        } else {
+            area > 0.0
+        };
+        let culled = match state.cull_mode {
+            GL_FRONT => is_front,
+            GL_BACK => !is_front,
+            GL_FRONT_AND_BACK => true,
+            _ => !is_front,
+        };
+        if culled {
             return;
         }
     }
@@ -504,11 +669,18 @@ pub(crate) fn rasterize_triangle(
                             if !tri_covers(w0, w1, w2, tl0, tl1, tl2) {
                                 continue;
                             }
+                            let pw0 = w0 * inv_w0;
+                            let pw1 = w1 * inv_w1;
+                            let pw2 = w2 * inv_w2;
+                            let inv_sum = 1.0 / (pw0 + pw1 + pw2);
+                            let b0 = pw0 * inv_sum;
+                            let b1 = pw1 * inv_sum;
+                            let b2 = pw2 * inv_sum;
                             let col = [
-                                c0[0] * w0 + c1[0] * w1 + c2[0] * w2,
-                                c0[1] * w0 + c1[1] * w1 + c2[1] * w2,
-                                c0[2] * w0 + c1[2] * w1 + c2[2] * w2,
-                                c0[3] * w0 + c1[3] * w1 + c2[3] * w2,
+                                c0[0] * b0 + c1[0] * b1 + c2[0] * b2,
+                                c0[1] * b0 + c1[1] * b1 + c2[1] * b2,
+                                c0[2] * b0 + c1[2] * b1 + c2[2] * b2,
+                                c0[3] * b0 + c1[3] * b1 + c2[3] * b2,
                             ];
                             let z = sz0 * w0 + sz1 * w1 + sz2 * w2;
                             fb.write_pixel(px as u32, py as u32, z, col, state);

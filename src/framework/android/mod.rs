@@ -4,6 +4,7 @@ pub(crate) mod content;
 pub(crate) mod database;
 pub(crate) mod gesture;
 pub(crate) mod graphics;
+pub(crate) mod hardware;
 pub(crate) mod location;
 pub(crate) mod media;
 pub(crate) mod net;
@@ -11,6 +12,7 @@ pub(crate) mod opengl;
 pub(crate) mod os;
 pub(crate) mod preference;
 pub(crate) mod provider;
+pub(crate) mod telephony;
 pub(crate) mod text;
 pub(crate) mod util;
 pub(crate) mod view;
@@ -29,6 +31,7 @@ pub(crate) const ALL_CLASS_GROUPS: &[&'static [FrameworkClassSpec]] = &[
     app::fragment::CLASSES,
     app::system_services::CLASSES,
     content::clipboard::CLASSES,
+    content::content_provider::CLASSES,
     content::content_resolver::CLASSES,
     content::content_values::CLASSES,
     content::context::CLASSES,
@@ -67,6 +70,7 @@ pub(crate) const ALL_CLASS_GROUPS: &[&'static [FrameworkClassSpec]] = &[
     graphics::render_node::CLASSES,
     graphics::shader::CLASSES,
     graphics::typeface::CLASSES,
+    hardware::CLASSES,
     location::CLASSES,
     media::CLASSES,
     net::connectivity_manager::CLASSES,
@@ -74,6 +78,7 @@ pub(crate) const ALL_CLASS_GROUPS: &[&'static [FrameworkClassSpec]] = &[
     opengl::gl_surface_view::CLASSES,
     opengl::gl_utils::CLASSES,
     opengl::gles20::CLASSES,
+    opengl::glu::CLASSES,
     opengl::matrix::CLASSES,
     os::build::CLASSES,
     os::bundle::CLASSES,
@@ -85,6 +90,7 @@ pub(crate) const ALL_CLASS_GROUPS: &[&'static [FrameworkClassSpec]] = &[
     os::vibrator::CLASSES,
     preference::CLASSES,
     provider::CLASSES,
+    telephony::CLASSES,
     text::spanned::CLASSES,
     text::spannable_string::CLASSES,
     text::text_paint::CLASSES,
@@ -98,6 +104,7 @@ pub(crate) const ALL_CLASS_GROUPS: &[&'static [FrameworkClassSpec]] = &[
     text::boring_layout::CLASSES,
     text::static_layout::CLASSES,
     util::android_exception::CLASSES,
+    util::base64::CLASSES,
     util::display_metrics::CLASSES,
     util::float_math::CLASSES,
     util::log::CLASSES,

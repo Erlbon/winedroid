@@ -27,6 +27,17 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(Landroid/util/DisplayMetrics;IILandroid/graphics/Bitmap$Config;ZLandroid/graphics/ColorSpace;)Landroid/graphics/Bitmap;",
                 handler: create_bitmap,
             },
+            // cite: frameworks-base Bitmap.java#createScaledBitmap, eraseColor
+            MethodSpec {
+                name: "createScaledBitmap",
+                proto: "(Landroid/graphics/Bitmap;IIZ)Landroid/graphics/Bitmap;",
+                handler: create_scaled_bitmap,
+            },
+            MethodSpec {
+                name: "eraseColor",
+                proto: "(I)V",
+                handler: erase_color,
+            },
             MethodSpec {
                 name: "prepareToDraw",
                 proto: "()V",
@@ -209,6 +220,97 @@ fn prepare_to_draw(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRe
         return Ok(None);
     }
     Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base Bitmap.java#eraseColor
+fn erase_color(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([bitmap, DexValue::Int(color)]) = call.args() else {
+        return Ok(None);
+    };
+    let bitmap = bitmap.clone();
+    let argb_val = *color as u32;
+    let Some((width, height, mut pixels)) = ensure_bitmap_pixels(call, &bitmap) else {
+        return Ok(Some(DexExecutionResult::Void));
+    };
+    pixels.fill(argb_val);
+    let key = call.value_identity_key(&bitmap);
+    call.graphics_mut().bitmap_pixels.insert(
+        key,
+        crate::framework::state::DecodedBitmapPixels {
+            width,
+            height,
+            argb: pixels,
+        },
+    );
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base Bitmap.java#createScaledBitmap
+fn create_scaled_bitmap(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([src, DexValue::Int(dst_w), DexValue::Int(dst_h), DexValue::Int(_filter)]) =
+        call.args()
+    else {
+        return Ok(None);
+    };
+    if *dst_w <= 0 || *dst_h <= 0 {
+        return Ok(None);
+    }
+    let src = src.clone();
+    let dst_w = *dst_w as u32;
+    let dst_h = *dst_h as u32;
+    let config = call
+        .read_field(
+            &src,
+            &bitmap_object_field("config", "Landroid/graphics/Bitmap$Config;"),
+        )
+        .unwrap_or_else(|| {
+            DexValue::Reference(Rc::from("Landroid/graphics/Bitmap$Config;.ARGB_8888"))
+        });
+
+    let scaled = if let Some((src_w, src_h, src_pixels)) = ensure_bitmap_pixels(call, &src) {
+        let mut out = vec![0u32; (dst_w as usize).saturating_mul(dst_h as usize)];
+        for y in 0..dst_h {
+            let sy =
+                ((y as u64) * (src_h as u64) / (dst_h as u64)).min((src_h - 1) as u64) as usize;
+            for x in 0..dst_w {
+                let sx =
+                    ((x as u64) * (src_w as u64) / (dst_w as u64)).min((src_w - 1) as u64) as usize;
+                out[(y as usize) * (dst_w as usize) + (x as usize)] =
+                    src_pixels[sy * (src_w as usize) + sx];
+            }
+        }
+        out
+    } else {
+        vec![0u32; (dst_w as usize).saturating_mul(dst_h as usize)]
+    };
+
+    let dst = call.alloc_object("Landroid/graphics/Bitmap;");
+    call.write_field(
+        &dst,
+        &bitmap_int_field("width"),
+        DexValue::Int(dst_w as i32),
+    );
+    call.write_field(
+        &dst,
+        &bitmap_int_field("height"),
+        DexValue::Int(dst_h as i32),
+    );
+    call.write_field(
+        &dst,
+        &bitmap_object_field("config", "Landroid/graphics/Bitmap$Config;"),
+        config,
+    );
+    call.write_field(&dst, &bitmap_bool_field("hasAlpha"), DexValue::Int(1));
+    let key = call.value_identity_key(&dst);
+    call.graphics_mut().bitmap_pixels.insert(
+        key,
+        crate::framework::state::DecodedBitmapPixels {
+            width: dst_w,
+            height: dst_h,
+            argb: scaled,
+        },
+    );
+    Ok(Some(DexExecutionResult::Value(dst)))
 }
 
 fn get_dimension(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

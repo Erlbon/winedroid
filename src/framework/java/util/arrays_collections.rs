@@ -94,6 +94,18 @@ const ARRAYS_METHODS: &[MethodSpec] = &[
         proto: "([JI)[J",
         handler: arrays_copy_of_long,
     },
+    // cite: libcore Arrays.java#toString
+    MethodSpec {
+        name: "toString",
+        proto: "([Ljava/lang/Object;)Ljava/lang/String;",
+        handler: arrays_to_string_object,
+    },
+    // cite: libcore Arrays.java#hashCode
+    MethodSpec {
+        name: "hashCode",
+        proto: "([Ljava/lang/Object;)I",
+        handler: arrays_hash_code_object,
+    },
 ];
 
 const COLLECTIONS_METHODS: &[MethodSpec] = &[
@@ -126,6 +138,27 @@ const COLLECTIONS_METHODS: &[MethodSpec] = &[
         name: "unmodifiableList",
         proto: "(Ljava/util/List;)Ljava/util/List;",
         handler: collections_identity,
+    },
+    // cite: libcore Collections.java#unmodifiableSet, unmodifiableCollection, emptySet, addAll
+    MethodSpec {
+        name: "unmodifiableSet",
+        proto: "(Ljava/util/Set;)Ljava/util/Set;",
+        handler: collections_identity,
+    },
+    MethodSpec {
+        name: "unmodifiableCollection",
+        proto: "(Ljava/util/Collection;)Ljava/util/Collection;",
+        handler: collections_identity,
+    },
+    MethodSpec {
+        name: "emptySet",
+        proto: "()Ljava/util/Set;",
+        handler: collections_empty_set,
+    },
+    MethodSpec {
+        name: "addAll",
+        proto: "(Ljava/util/Collection;[Ljava/lang/Object;)Z",
+        handler: collections_add_all,
     },
     MethodSpec {
         name: "binarySearch",
@@ -169,6 +202,17 @@ const UUID_METHODS: &[MethodSpec] = &[
         name: "toString",
         proto: "()Ljava/lang/String;",
         handler: uuid_to_string,
+    },
+    // cite: libcore UUID.java#getMostSignificantBits, getLeastSignificantBits
+    MethodSpec {
+        name: "getMostSignificantBits",
+        proto: "()J",
+        handler: uuid_most_sig_bits,
+    },
+    MethodSpec {
+        name: "getLeastSignificantBits",
+        proto: "()J",
+        handler: uuid_least_sig_bits,
     },
 ];
 
@@ -441,6 +485,148 @@ fn collections_empty_map(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExec
     Ok(Some(DexExecutionResult::Value(DexValue::Reference(
         std::rc::Rc::from("Ljava/util/Map;:collections:emptyMap"),
     ))))
+}
+
+// cite: libcore Collections.java#emptySet
+fn collections_empty_set(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let set = call.alloc_object("Ljava/util/HashSet;");
+    let key = call.value_identity_key(&set);
+    call.collections_mut().list_entries.insert(key, Vec::new());
+    Ok(Some(DexExecutionResult::Value(set)))
+}
+
+// cite: libcore Collections.java#addAll
+fn collections_add_all(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([collection, elements]) = call.args() else {
+        return Ok(None);
+    };
+    let collection = collection.clone();
+    let Some(values) = call.vm().array_to_vec(elements) else {
+        return Ok(Some(DexExecutionResult::Int(0)));
+    };
+    let mut changed = false;
+    let is_set = call
+        .value_class_descriptor(&collection)
+        .is_some_and(|d| d.contains("Set"));
+    let col_key = call.value_identity_key(&collection);
+    let mut collections = call.collections_mut();
+    let entries = collections.list_entries.entry(col_key).or_default();
+    for val in values {
+        if is_set && entries.contains(&val) {
+            continue;
+        }
+        entries.push(val);
+        changed = true;
+    }
+    Ok(Some(DexExecutionResult::Int(i32::from(changed))))
+}
+
+// cite: libcore Arrays.java#toString
+fn arrays_to_string_object(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(arg) = call.arg(0) else {
+        return Ok(None);
+    };
+    if matches!(arg, DexValue::Null) {
+        return Ok(Some(DexExecutionResult::Value(DexValue::String(
+            std::rc::Rc::from("null"),
+        ))));
+    }
+    let Some(values) = call.vm().array_to_vec(arg) else {
+        return Ok(None);
+    };
+    let mut out = String::from("[");
+    for (idx, val) in values.iter().enumerate() {
+        if idx > 0 {
+            out.push_str(", ");
+        }
+        match val {
+            DexValue::Null => out.push_str("null"),
+            DexValue::String(s) => out.push_str(s),
+            other => {
+                if let Some(s) = call.vm().string_text(other) {
+                    out.push_str(&s);
+                } else {
+                    out.push_str(&other.to_string());
+                }
+            }
+        }
+    }
+    out.push(']');
+    Ok(Some(DexExecutionResult::Value(DexValue::String(
+        std::rc::Rc::from(out),
+    ))))
+}
+
+// cite: libcore Arrays.java#hashCode
+fn arrays_hash_code_object(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(arg) = call.arg(0) else {
+        return Ok(None);
+    };
+    if matches!(arg, DexValue::Null) {
+        return Ok(Some(DexExecutionResult::Int(0)));
+    }
+    let Some(values) = call.vm().array_to_vec(arg) else {
+        return Ok(Some(DexExecutionResult::Int(0)));
+    };
+    let mut hash: i32 = 1;
+    for val in values {
+        let elem = match val {
+            DexValue::Null => 0,
+            DexValue::Int(v) => v,
+            DexValue::Long(v) => (v ^ (v >> 32)) as i32,
+            DexValue::Float(v) => v.to_bits() as i32,
+            DexValue::String(s) => {
+                let mut h = 0i32;
+                for u in s.encode_utf16() {
+                    h = h.wrapping_mul(31).wrapping_add(i32::from(u));
+                }
+                h
+            }
+            DexValue::Object(o) => o.id as i32,
+            DexValue::Reference(r) => {
+                let mut h = 0i32;
+                for b in r.as_bytes() {
+                    h = h.wrapping_mul(31).wrapping_add(i32::from(*b));
+                }
+                h
+            }
+            DexValue::Uninitialized => 0,
+        };
+        hash = hash.wrapping_mul(31).wrapping_add(elem);
+    }
+    Ok(Some(DexExecutionResult::Int(hash)))
+}
+
+fn parse_uuid_halves(value: &DexValue) -> Option<(i64, i64)> {
+    let DexValue::Reference(reference) = value else {
+        return None;
+    };
+    let text = reference.strip_prefix("Ljava/util/UUID;:")?;
+    let hex: String = text.chars().filter(|&c| c != '-').collect();
+    if hex.len() != 32 {
+        return None;
+    }
+    let msb = u64::from_str_radix(&hex[0..16], 16).ok()? as i64;
+    let lsb = u64::from_str_radix(&hex[16..32], 16).ok()? as i64;
+    Some((msb, lsb))
+}
+
+// cite: libcore UUID.java#getMostSignificantBits
+fn uuid_most_sig_bits(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let (msb, _) = parse_uuid_halves(receiver).unwrap_or((0, 0));
+    Ok(Some(DexExecutionResult::Value(DexValue::Long(msb))))
+}
+
+// cite: libcore UUID.java#getLeastSignificantBits
+fn uuid_least_sig_bits(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let (_, lsb) = parse_uuid_halves(receiver).unwrap_or((0, 0));
+    Ok(Some(DexExecutionResult::Value(DexValue::Long(lsb))))
 }
 
 fn collections_synchronized_map(

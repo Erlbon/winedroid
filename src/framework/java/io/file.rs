@@ -23,6 +23,11 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[FrameworkClassSpec {
         },
         MethodSpec {
             name: "<init>",
+            proto: "(Ljava/lang/String;Ljava/lang/String;)V",
+            handler: init_parent_child,
+        },
+        MethodSpec {
+            name: "<init>",
             proto: "(Ljava/lang/String;)V",
             handler: init_path,
         },

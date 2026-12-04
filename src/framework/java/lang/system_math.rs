@@ -260,6 +260,12 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "()Ljava/lang/Runtime;",
                 handler: runtime_get_runtime,
             },
+            // cite: libcore Runtime.java#addShutdownHook
+            MethodSpec {
+                name: "addShutdownHook",
+                proto: "(Ljava/lang/Thread;)V",
+                handler: system_gc,
+            },
             MethodSpec {
                 name: "availableProcessors",
                 proto: "()I",

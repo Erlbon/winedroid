@@ -153,6 +153,17 @@ const LIST_METHODS: &[MethodSpec] = &[
         proto: "()Z",
         handler: list_is_empty,
     },
+    // cite: libcore List.java#toArray
+    MethodSpec {
+        name: "toArray",
+        proto: "()[Ljava/lang/Object;",
+        handler: list_to_object_array,
+    },
+    MethodSpec {
+        name: "toArray",
+        proto: "([Ljava/lang/Object;)[Ljava/lang/Object;",
+        handler: collection_to_array,
+    },
     MethodSpec {
         name: "get",
         proto: "(I)Ljava/lang/Object;",
@@ -669,6 +680,17 @@ const ARRAY_DEQUE_METHODS: &[MethodSpec] = &[
         name: "isEmpty",
         proto: "()Z",
         handler: list_is_empty,
+    },
+    // cite: libcore List.java#toArray
+    MethodSpec {
+        name: "toArray",
+        proto: "()[Ljava/lang/Object;",
+        handler: list_to_object_array,
+    },
+    MethodSpec {
+        name: "toArray",
+        proto: "([Ljava/lang/Object;)[Ljava/lang/Object;",
+        handler: collection_to_array,
     },
     MethodSpec {
         name: "clear",
@@ -1362,7 +1384,44 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         enum_constants: &[],
         static_fields: &[],
         instance_fields: &[],
-        methods: &[],
+        methods: &[
+            // cite: libcore Queue.java#add, offer, poll, peek
+            MethodSpec {
+                name: "add",
+                proto: "(Ljava/lang/Object;)Z",
+                handler: list_add,
+            },
+            MethodSpec {
+                name: "offer",
+                proto: "(Ljava/lang/Object;)Z",
+                handler: list_add,
+            },
+            MethodSpec {
+                name: "poll",
+                proto: "()Ljava/lang/Object;",
+                handler: deque_poll_first,
+            },
+            MethodSpec {
+                name: "peek",
+                proto: "()Ljava/lang/Object;",
+                handler: deque_peek_first,
+            },
+            MethodSpec {
+                name: "isEmpty",
+                proto: "()Z",
+                handler: list_is_empty,
+            },
+            MethodSpec {
+                name: "size",
+                proto: "()I",
+                handler: list_size,
+            },
+            MethodSpec {
+                name: "iterator",
+                proto: "()Ljava/util/Iterator;",
+                handler: list_iterator,
+            },
+        ],
     },
     FrameworkClassSpec {
         descriptor: "Ljava/util/AbstractQueue;",

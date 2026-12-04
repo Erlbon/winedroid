@@ -48,7 +48,7 @@ impl dyn FrameworkVm + '_ {
         self.shared_preferences_reference_for_context(context, name)
     }
 
-    fn shared_preferences_reference_for_context(
+    pub(crate) fn shared_preferences_reference_for_context(
         &self,
         context: &DexValue,
         name: &str,

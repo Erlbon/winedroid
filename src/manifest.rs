@@ -21,6 +21,9 @@ pub struct AndroidManifest {
     pub uses_sdk_declared: bool,
     pub permissions: Vec<UsesPermission>,
     pub activities: Vec<Activity>,
+    pub providers: Vec<Provider>,
+    pub services: Vec<Service>,
+    pub application_meta_data: Vec<MetaDataEntry>,
     pub application_label: Option<u32>,
     pub request_legacy_external_storage: Option<bool>,
     pub default_to_device_protected_storage: Option<bool>,
@@ -156,6 +159,7 @@ pub struct Activity {
     pub has_launcher_category: bool,
     pub label: Option<u32>,
     pub theme: Option<u32>,
+    pub screen_orientation: Option<i32>,
 }
 
 impl Activity {
@@ -163,6 +167,54 @@ impl Activity {
         // cite: frameworks-base PackageParser.java#enabledRes
         self.enabled.unwrap_or(true)
     }
+
+    pub fn requests_landscape(&self) -> bool {
+        // cite: frameworks-base ActivityInfo.java#SCREEN_ORIENTATION_LANDSCAPE, SCREEN_ORIENTATION_SENSOR_LANDSCAPE, SCREEN_ORIENTATION_REVERSE_LANDSCAPE, SCREEN_ORIENTATION_USER_LANDSCAPE
+        matches!(self.screen_orientation, Some(0 | 6 | 8 | 11))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum MetaDataValue {
+    String(String),
+    Integer(i32),
+    Boolean(bool),
+    Float(f32),
+    Reference(u32),
+    ResourceId(u32),
+}
+
+impl Eq for MetaDataValue {}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MetaDataEntry {
+    pub name: String,
+    pub value: MetaDataValue,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Provider {
+    pub name: String,
+    pub authorities: Option<String>,
+    pub init_order: i32,
+    pub exported: Option<bool>,
+    pub enabled: Option<bool>,
+    pub meta_data: Vec<MetaDataEntry>,
+}
+
+impl Provider {
+    pub fn is_enabled(&self) -> bool {
+        // cite: frameworks-base ComponentInfo.java#enabled
+        self.enabled.unwrap_or(true)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Service {
+    pub name: String,
+    pub exported: Option<bool>,
+    pub enabled: Option<bool>,
+    pub meta_data: Vec<MetaDataEntry>,
 }
 
 #[derive(Debug, Clone)]
@@ -176,6 +228,7 @@ struct ActivityBuilder {
     has_launcher_category: bool,
     label: Option<u32>,
     theme: Option<u32>,
+    screen_orientation: Option<i32>,
 }
 
 impl ActivityBuilder {
@@ -190,6 +243,7 @@ impl ActivityBuilder {
             has_launcher_category: self.has_launcher_category,
             label: self.label,
             theme: self.theme,
+            screen_orientation: self.screen_orientation,
         }
     }
 }
@@ -203,6 +257,8 @@ fn parse_events(events: &[XmlEvent]) -> Result<AndroidManifest> {
     let mut manifest = AndroidManifest::default();
     let mut element_stack = Vec::new();
     let mut current_activity = None;
+    let mut current_provider: Option<Provider> = None;
+    let mut current_service: Option<Service> = None;
     let mut in_intent_filter = false;
     let mut application_seen = false;
     let mut application_is_primary = false;
@@ -213,6 +269,8 @@ fn parse_events(events: &[XmlEvent]) -> Result<AndroidManifest> {
                 handle_start_element(
                     &mut manifest,
                     &mut current_activity,
+                    &mut current_provider,
+                    &mut current_service,
                     &mut in_intent_filter,
                     &mut application_seen,
                     &mut application_is_primary,
@@ -239,6 +297,22 @@ fn parse_events(events: &[XmlEvent]) -> Result<AndroidManifest> {
                     }
                 }
 
+                if element.name == "provider"
+                    && path_is(&element_stack, &["manifest", "application", "provider"])
+                {
+                    if let Some(provider) = current_provider.take() {
+                        manifest.providers.push(provider);
+                    }
+                }
+
+                if element.name == "service"
+                    && path_is(&element_stack, &["manifest", "application", "service"])
+                {
+                    if let Some(service) = current_service.take() {
+                        manifest.services.push(service);
+                    }
+                }
+
                 if element.name == "application"
                     && path_is(&element_stack, &["manifest", "application"])
                 {
@@ -259,21 +333,28 @@ fn parse_events(events: &[XmlEvent]) -> Result<AndroidManifest> {
     manifest
         .activities
         .sort_by(|left, right| left.name.cmp(&right.name));
+    // cite: frameworks-base ProviderInfo.java#initOrder
+    manifest
+        .providers
+        .sort_by(|left, right| right.init_order.cmp(&left.init_order));
     manifest.effective_target_sdk_version()?;
 
     Ok(manifest)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn handle_start_element(
     manifest: &mut AndroidManifest,
     current_activity: &mut Option<ActivityBuilder>,
+    current_provider: &mut Option<Provider>,
+    current_service: &mut Option<Service>,
     in_intent_filter: &mut bool,
     application_seen: &mut bool,
     application_is_primary: &mut bool,
     element_stack: &[(String, Option<String>)],
     element: &XmlStartElement,
 ) -> Result<()> {
-    // cite: frameworks-base PackageParser.java#parseBaseApkCommon, parseBaseApplication, parseUsesPermission
+    // cite: frameworks-base PackageParser.java#parseBaseApkCommon, parseBaseApplication, parseUsesPermission, parseProvider, parseService
     match element.name.as_str() {
         "manifest" if element_stack.is_empty() => read_manifest_attributes(manifest, element),
         "application" if path_is(element_stack, &["manifest"]) => {
@@ -297,6 +378,31 @@ fn handle_start_element(
             if *application_is_primary && path_is(element_stack, &["manifest", "application"]) =>
         {
             *current_activity = read_activity(manifest, element);
+        }
+        "provider"
+            if *application_is_primary && path_is(element_stack, &["manifest", "application"]) =>
+        {
+            *current_provider = read_provider(manifest, element);
+        }
+        "service"
+            if *application_is_primary && path_is(element_stack, &["manifest", "application"]) =>
+        {
+            *current_service = read_service(manifest, element);
+        }
+        "meta-data" if *application_is_primary => {
+            if let Some(entry) = read_meta_data(element) {
+                if path_is(element_stack, &["manifest", "application"]) {
+                    manifest.application_meta_data.push(entry);
+                } else if path_is(element_stack, &["manifest", "application", "service"]) {
+                    if let Some(service) = current_service {
+                        service.meta_data.push(entry);
+                    }
+                } else if path_is(element_stack, &["manifest", "application", "provider"]) {
+                    if let Some(provider) = current_provider {
+                        provider.meta_data.push(entry);
+                    }
+                }
+            }
         }
         "intent-filter"
             if current_activity.is_some()
@@ -418,6 +524,13 @@ fn read_activity(manifest: &AndroidManifest, element: &XmlStartElement) -> Optio
         None
     };
 
+    let screen_orientation = match android_attribute(element, "screenOrientation").map(|a| &a.value)
+    {
+        Some(XmlValue::Integer(value)) => Some(*value),
+        Some(XmlValue::Hex(value)) => Some(*value as i32),
+        _ => None,
+    };
+
     Some(ActivityBuilder {
         name: resolved_name,
         exported: bool_attribute(element, "exported"),
@@ -428,7 +541,61 @@ fn read_activity(manifest: &AndroidManifest, element: &XmlStartElement) -> Optio
         has_launcher_category: false,
         label: reference_attribute(element, "label"),
         theme: reference_attribute(element, "theme"),
+        screen_orientation,
     })
+}
+
+fn read_provider(manifest: &AndroidManifest, element: &XmlStartElement) -> Option<Provider> {
+    // cite: frameworks-base PackageParser.java#parseProvider
+    let name = text_attribute(element, "name")?;
+    let resolved_name = resolve_component_name(manifest.package_name.as_deref(), &name);
+    let init_order = match android_attribute(element, "initOrder").map(|attr| &attr.value) {
+        Some(XmlValue::Integer(value)) => *value,
+        Some(XmlValue::Hex(value)) => *value as i32,
+        Some(XmlValue::String(value)) => value.parse::<i32>().unwrap_or(0),
+        _ => 0,
+    };
+    Some(Provider {
+        name: resolved_name,
+        authorities: text_attribute(element, "authorities"),
+        init_order,
+        exported: bool_attribute(element, "exported"),
+        enabled: bool_attribute(element, "enabled"),
+        meta_data: Vec::new(),
+    })
+}
+
+fn read_service(manifest: &AndroidManifest, element: &XmlStartElement) -> Option<Service> {
+    // cite: frameworks-base PackageParser.java#parseService
+    let name = text_attribute(element, "name")?;
+    let resolved_name = resolve_component_name(manifest.package_name.as_deref(), &name);
+    Some(Service {
+        name: resolved_name,
+        exported: bool_attribute(element, "exported"),
+        enabled: bool_attribute(element, "enabled"),
+        meta_data: Vec::new(),
+    })
+}
+
+fn read_meta_data(element: &XmlStartElement) -> Option<MetaDataEntry> {
+    // cite: frameworks-base PackageParser.java#parseMetaData
+    let name = text_attribute(element, "name")?;
+    let value = if let Some(attr) = android_attribute(element, "value") {
+        match &attr.value {
+            XmlValue::String(s) => MetaDataValue::String(s.clone()),
+            XmlValue::Integer(i) => MetaDataValue::Integer(*i),
+            XmlValue::Hex(h) | XmlValue::Color(h) => MetaDataValue::Integer(*h as i32),
+            XmlValue::Boolean(b) => MetaDataValue::Boolean(*b),
+            XmlValue::Float(f) => MetaDataValue::Float(f32::from_bits(*f)),
+            XmlValue::Reference(r) => MetaDataValue::Reference(*r),
+            other => MetaDataValue::String(other.as_text()),
+        }
+    } else if let Some(res_id) = reference_attribute(element, "resource") {
+        MetaDataValue::ResourceId(res_id)
+    } else {
+        MetaDataValue::String(String::new())
+    };
+    Some(MetaDataEntry { name, value })
 }
 
 fn reference_attribute(element: &XmlStartElement, name: &str) -> Option<u32> {
@@ -1238,5 +1405,88 @@ mod tests {
             namespace: Some(ANDROID_NAMESPACE.to_owned()),
             value: XmlValue::Reference(value),
         }
+    }
+
+    #[test]
+    fn manifest_parses_providers_sorted_by_init_order_and_typed_meta_data() {
+        // cite: frameworks-base ProviderInfo.java#initOrder
+        // cite: frameworks-base PackageParser.java#parseProvider, parseService, parseMetaData
+        let events = vec![
+            start(
+                "manifest",
+                vec![manifest_attr("package", "com.example.game")],
+            ),
+            start("application", vec![]),
+            start(
+                "meta-data",
+                vec![
+                    text_attr("name", "com.google.android.gms.version"),
+                    integer_attr("value", 12451000),
+                ],
+            ),
+            end("meta-data"),
+            start(
+                "provider",
+                vec![
+                    text_attr("name", ".LowPriorityProvider"),
+                    text_attr("authorities", "com.example.game.low"),
+                    integer_attr("initOrder", 10),
+                ],
+            ),
+            end("provider"),
+            start(
+                "provider",
+                vec![
+                    text_attr("name", "com.google.firebase.provider.FirebaseInitProvider"),
+                    text_attr("authorities", "com.example.game.firebaseinitprovider"),
+                    integer_attr("initOrder", 100),
+                ],
+            ),
+            end("provider"),
+            start("service", vec![text_attr("name", ".DiscoveryService")]),
+            start(
+                "meta-data",
+                vec![
+                    text_attr("name", "registrar.key"),
+                    text_attr("value", "com.google.firebase.components.ComponentRegistrar"),
+                ],
+            ),
+            end("meta-data"),
+            end("service"),
+            start(
+                "activity",
+                vec![
+                    text_attr("name", ".GameActivity"),
+                    integer_attr("screenOrientation", 0),
+                ],
+            ),
+            end("activity"),
+            end("application"),
+            end("manifest"),
+        ];
+
+        let parsed = parse_events(&events).expect("manifest should parse");
+        assert_eq!(parsed.providers.len(), 2);
+        assert_eq!(
+            parsed.providers[0].name,
+            "com.google.firebase.provider.FirebaseInitProvider"
+        );
+        assert_eq!(parsed.providers[0].init_order, 100);
+        assert_eq!(
+            parsed.providers[1].name,
+            "com.example.game.LowPriorityProvider"
+        );
+        assert_eq!(parsed.providers[1].init_order, 10);
+        assert_eq!(
+            parsed.application_meta_data,
+            vec![MetaDataEntry {
+                name: "com.google.android.gms.version".to_owned(),
+                value: MetaDataValue::Integer(12451000),
+            }]
+        );
+        assert_eq!(parsed.services.len(), 1);
+        assert_eq!(parsed.services[0].name, "com.example.game.DiscoveryService");
+        assert_eq!(parsed.services[0].meta_data.len(), 1);
+        assert!(parsed.activities[0].requests_landscape());
     }
 }

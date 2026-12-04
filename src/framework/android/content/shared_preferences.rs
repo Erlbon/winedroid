@@ -46,6 +46,12 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "()Landroid/content/SharedPreferences$Editor;",
                 handler: prefs_edit,
             },
+            // cite: frameworks-base SharedPreferences.java#getAll
+            MethodSpec {
+                name: "getAll",
+                proto: "()Ljava/util/Map;",
+                handler: prefs_get_all,
+            },
             // cite: frameworks-base SharedPreferences.java#registerOnSharedPreferenceChangeListener, unregisterOnSharedPreferenceChangeListener
             MethodSpec {
                 name: "registerOnSharedPreferenceChangeListener",
@@ -126,6 +132,30 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
 
 fn prefs_noop_void(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base SharedPreferencesImpl.java#getAll
+fn prefs_get_all(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let pref_key = call.value_identity_key(receiver);
+    let pairs: Vec<(String, DexValue)> = call
+        .storage()
+        .shared_preferences_entries
+        .iter()
+        .filter_map(|((store, k), v)| (store == &pref_key).then(|| (k.clone(), v.clone())))
+        .collect();
+    let map = call.alloc_object("Ljava/util/HashMap;");
+    let map_key = call.value_identity_key(&map);
+    let mut entries = crate::fxhash::FxHashMap::default();
+    for (k, v) in pairs {
+        let key_val = DexValue::String(std::rc::Rc::from(k.as_str()));
+        let entry_key = call.value_identity_key(&key_val);
+        entries.insert(entry_key, (key_val, v));
+    }
+    call.collections_mut().map_entries.insert(map_key, entries);
+    Ok(Some(DexExecutionResult::Value(map)))
 }
 
 fn prefs_contains(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

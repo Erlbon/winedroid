@@ -40,6 +40,12 @@ const BOOLEAN_METHODS: &[MethodSpec] = &[
         proto: "()Z",
         handler: boolean_boolean_value,
     },
+    // cite: libcore Boolean.java#parseBoolean
+    MethodSpec {
+        name: "parseBoolean",
+        proto: "(Ljava/lang/String;)Z",
+        handler: boolean_parse_boolean,
+    },
     MethodSpec {
         name: "hashCode",
         proto: "(Z)I",
@@ -185,6 +191,12 @@ const INTEGER_METHODS: &[MethodSpec] = &[
         name: "min",
         proto: "(II)I",
         handler: integer_min,
+    },
+    // cite: libcore Integer.java#toString
+    MethodSpec {
+        name: "toString",
+        proto: "(I)Ljava/lang/String;",
+        handler: integer_to_string_dec,
     },
 ];
 
@@ -601,6 +613,15 @@ fn boolean_boolean_value(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecu
     Ok(java_primitives::boolean_boolean_value(invocation).map(DexExecutionResult::Int))
 }
 
+// cite: libcore Boolean.java#parseBoolean
+fn boolean_parse_boolean(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let parsed = call
+        .arg(0)
+        .and_then(|value| call.vm().string_text(value))
+        .is_some_and(|text| text.eq_ignore_ascii_case("true"));
+    Ok(Some(DexExecutionResult::Int(i32::from(parsed))))
+}
+
 fn boolean_hash_code_static(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     // cite: libcore Boolean.java#hashCode
     let Some(invocation) = call.invocation() else {
@@ -749,6 +770,16 @@ fn integer_parse_int_radix(call: &mut FrameworkCall<'_>) -> Result<Option<DexExe
             Ok(Some(DexExecutionResult::Throw(ex)))
         }
     }
+}
+
+fn integer_to_string_dec(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    // cite: libcore Integer.java#toString
+    let Some(DexValue::Int(value)) = call.arg(0) else {
+        return Ok(None);
+    };
+    Ok(Some(DexExecutionResult::Value(DexValue::String(
+        std::rc::Rc::from(value.to_string()),
+    ))))
 }
 
 fn integer_to_string_radix(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

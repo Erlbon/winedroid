@@ -1,4 +1,5 @@
 pub(crate) mod android_exception;
+pub(crate) mod base64;
 pub(crate) mod display_metrics;
 pub(crate) mod float_math;
 pub(crate) mod log;

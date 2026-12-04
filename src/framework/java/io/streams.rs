@@ -379,9 +379,15 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(I)V",
                 handler: noop_void,
             },
+            // cite: libcore DataOutputStream.java#writeInt, writeLong
             MethodSpec {
                 name: "writeInt",
                 proto: "(I)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "writeLong",
+                proto: "(J)V",
                 handler: noop_void,
             },
             MethodSpec {

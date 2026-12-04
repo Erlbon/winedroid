@@ -151,11 +151,21 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(Ljava/lang/String;)V",
                 handler: bi_init_string,
             },
-            // cite: libcore BigInteger.java#toString, valueOf, multiply
+            MethodSpec {
+                name: "<init>",
+                proto: "(I[B)V",
+                handler: bi_init_signum_bytes,
+            },
+            // cite: libcore BigInteger.java#toString, valueOf, multiply, toByteArray
             MethodSpec {
                 name: "toString",
                 proto: "()Ljava/lang/String;",
                 handler: bi_to_string,
+            },
+            MethodSpec {
+                name: "toByteArray",
+                proto: "()[B",
+                handler: bi_to_byte_array,
             },
             MethodSpec {
                 name: "valueOf",
@@ -444,6 +454,137 @@ fn bi_init_string(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRes
         .vm()
         .initialize_big_integer_from_string(invocation)
         .map(|()| DexExecutionResult::Void))
+}
+
+fn decimal_add_u8(digits: &mut Vec<u8>, add: u8) {
+    let mut carry = u32::from(add);
+    for d in digits.iter_mut() {
+        let val = u32::from(*d) + carry;
+        *d = (val % 10) as u8;
+        carry = val / 10;
+    }
+    while carry > 0 {
+        digits.push((carry % 10) as u8);
+        carry /= 10;
+    }
+}
+
+fn decimal_mul_u32(digits: &mut Vec<u8>, factor: u32) {
+    let mut carry = 0u32;
+    for d in digits.iter_mut() {
+        let val = u32::from(*d) * factor + carry;
+        *d = (val % 10) as u8;
+        carry = val / 10;
+    }
+    while carry > 0 {
+        digits.push((carry % 10) as u8);
+        carry /= 10;
+    }
+}
+
+fn decimal_div_mod_256(digits: &mut Vec<u8>) -> u8 {
+    let mut rem = 0u32;
+    for d in digits.iter_mut().rev() {
+        let cur = rem * 10 + u32::from(*d);
+        *d = (cur / 256) as u8;
+        rem = cur % 256;
+    }
+    while digits.len() > 1 && digits.last() == Some(&0) {
+        digits.pop();
+    }
+    rem as u8
+}
+
+// cite: libcore BigInteger.java#BigInteger
+fn bi_init_signum_bytes(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, DexValue::Int(signum), mag_arr]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let signum = *signum;
+    let mag_vals = call.vm().array_to_vec(mag_arr).unwrap_or_default();
+    let bytes: Vec<u8> = mag_vals
+        .into_iter()
+        .map(|v| match v {
+            DexValue::Int(b) => b as u8,
+            _ => 0,
+        })
+        .collect();
+    let mut digits = vec![0u8];
+    for byte in bytes {
+        decimal_mul_u32(&mut digits, 256);
+        decimal_add_u8(&mut digits, byte);
+    }
+    while digits.len() > 1 && digits.last() == Some(&0) {
+        digits.pop();
+    }
+    let is_zero = digits.len() == 1 && digits[0] == 0;
+    let mut text = String::new();
+    if signum < 0 && !is_zero {
+        text.push('-');
+    }
+    for &d in digits.iter().rev() {
+        text.push((b'0' + d) as char);
+    }
+    let key = call.value_identity_key(&receiver);
+    call.text_mut().big_integer_values.insert(key, text);
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: libcore BigInteger.java#toByteArray
+fn bi_to_byte_array(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let text = call
+        .vm()
+        .big_integer_value(receiver)
+        .unwrap_or_else(|| "0".to_owned());
+    let (negative, unsigned) = match text.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, text.as_str()),
+    };
+    let mut digits: Vec<u8> = unsigned
+        .bytes()
+        .rev()
+        .filter(|b| b.is_ascii_digit())
+        .map(|b| b - b'0')
+        .collect();
+    if digits.is_empty() {
+        digits.push(0);
+    }
+    let mut mag_le = Vec::new();
+    while !(digits.len() == 1 && digits[0] == 0) {
+        mag_le.push(decimal_div_mod_256(&mut digits));
+    }
+    if mag_le.is_empty() {
+        let arr = call
+            .vm()
+            .allocate_filled_array("[B".to_owned(), vec![DexValue::Int(0)]);
+        return Ok(Some(DexExecutionResult::Value(arr)));
+    }
+    let mut be: Vec<u8> = mag_le.into_iter().rev().collect();
+    if !negative {
+        if be[0] & 0x80 != 0 {
+            be.insert(0, 0);
+        }
+    } else {
+        let mut carry = 1u16;
+        for byte in be.iter_mut().rev() {
+            let v = u16::from(!*byte) + carry;
+            *byte = (v & 0xff) as u8;
+            carry = v >> 8;
+        }
+        if be[0] & 0x80 == 0 {
+            be.insert(0, 0xff);
+        }
+    }
+    let vals = be
+        .into_iter()
+        .map(|b| DexValue::Int(i32::from(b as i8)))
+        .collect();
+    let arr = call.vm().allocate_filled_array("[B".to_owned(), vals);
+    Ok(Some(DexExecutionResult::Value(arr)))
 }
 
 fn bi_to_string(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

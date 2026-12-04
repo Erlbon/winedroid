@@ -1067,6 +1067,18 @@ impl crate::framework::vm::FrameworkVm for DexProgram {
         &self.dex_files
     }
 
+    fn manifest_providers(&self) -> &[crate::manifest::Provider] {
+        &self.manifest_providers
+    }
+
+    fn manifest_services(&self) -> &[crate::manifest::Service] {
+        &self.manifest_services
+    }
+
+    fn manifest_application_meta_data(&self) -> &[crate::manifest::MetaDataEntry] {
+        &self.manifest_application_meta_data
+    }
+
     fn application_theme(&self) -> Option<u32> {
         self.application_theme
     }

@@ -1,6 +1,7 @@
 use crate::dex::DexFieldId;
 use crate::dex_interpreter::{DexExecutionResult, DexValue};
 use crate::error::Result;
+use crate::framework::java::lang::reflect_impl::class_reference_descriptor_from_value;
 use crate::framework::{
     FrameworkCall, FrameworkClassSpec, MethodSpec, ACC_ABSTRACT, ACC_FINAL, ACC_PUBLIC,
 };
@@ -129,6 +130,12 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "()Landroid/os/Bundle;",
                 handler: return_null,
             },
+            // cite: frameworks-base Intent.java#setPackage
+            MethodSpec {
+                name: "setPackage",
+                proto: "(Ljava/lang/String;)Landroid/content/Intent;",
+                handler: return_self,
+            },
         ],
     },
     FrameworkClassSpec {
@@ -146,6 +153,11 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 name: "<init>",
                 proto: "()V",
                 handler: noop_void,
+            },
+            MethodSpec {
+                name: "<init>",
+                proto: "(Ljava/lang/String;)V",
+                handler: filter_add_action,
             },
             // cite: frameworks-base IntentFilter.java#addAction
             MethodSpec {
@@ -197,11 +209,149 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
             MethodSpec {
                 name: "<init>",
                 proto: "(Landroid/content/Context;Ljava/lang/Class;)V",
-                handler: noop_void,
+                handler: component_name_init_context_class,
+            },
+            MethodSpec {
+                name: "<init>",
+                proto: "(Landroid/content/Context;Ljava/lang/String;)V",
+                handler: component_name_init_context_string,
+            },
+            MethodSpec {
+                name: "<init>",
+                proto: "(Ljava/lang/String;Ljava/lang/String;)V",
+                handler: component_name_init_strings,
+            },
+            // cite: frameworks-base ComponentName.java#getPackageName
+            MethodSpec {
+                name: "getPackageName",
+                proto: "()Ljava/lang/String;",
+                handler: component_name_get_package,
+            },
+            // cite: frameworks-base ComponentName.java#getClassName
+            MethodSpec {
+                name: "getClassName",
+                proto: "()Ljava/lang/String;",
+                handler: component_name_get_class,
             },
         ],
     },
 ];
+
+pub(crate) fn component_name_package_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Landroid/content/ComponentName;".to_owned(),
+        name: "mPackage".to_owned(),
+        type_descriptor: "Ljava/lang/String;".to_owned(),
+    }
+}
+
+pub(crate) fn component_name_class_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Landroid/content/ComponentName;".to_owned(),
+        name: "mClass".to_owned(),
+        type_descriptor: "Ljava/lang/String;".to_owned(),
+    }
+}
+
+fn descriptor_to_dotted_name(descriptor: &str) -> String {
+    descriptor
+        .strip_prefix('L')
+        .and_then(|s| s.strip_suffix(';'))
+        .unwrap_or(descriptor)
+        .replace('/', ".")
+}
+
+// cite: frameworks-base ComponentName.java#ComponentName
+fn component_name_init_context_class(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, _context, cls]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let cls = cls.clone();
+    let pkg = call.vm().package_name().unwrap_or_default().to_owned();
+    let cls_name = class_reference_descriptor_from_value(&cls)
+        .map(descriptor_to_dotted_name)
+        .unwrap_or_default();
+    call.write_field(
+        &receiver,
+        &component_name_package_field(),
+        DexValue::String(std::rc::Rc::from(pkg)),
+    );
+    call.write_field(
+        &receiver,
+        &component_name_class_field(),
+        DexValue::String(std::rc::Rc::from(cls_name)),
+    );
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base ComponentName.java#ComponentName
+fn component_name_init_context_string(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, _context, cls_arg]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let cls_name = call.vm().string_text(cls_arg).unwrap_or_default();
+    let pkg = call.vm().package_name().unwrap_or_default().to_owned();
+    call.write_field(
+        &receiver,
+        &component_name_package_field(),
+        DexValue::String(std::rc::Rc::from(pkg)),
+    );
+    call.write_field(
+        &receiver,
+        &component_name_class_field(),
+        DexValue::String(std::rc::Rc::from(cls_name)),
+    );
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base ComponentName.java#ComponentName
+fn component_name_init_strings(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, pkg_arg, cls_arg]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let pkg = call.vm().string_text(pkg_arg).unwrap_or_default();
+    let cls_name = call.vm().string_text(cls_arg).unwrap_or_default();
+    call.write_field(
+        &receiver,
+        &component_name_package_field(),
+        DexValue::String(std::rc::Rc::from(pkg)),
+    );
+    call.write_field(
+        &receiver,
+        &component_name_class_field(),
+        DexValue::String(std::rc::Rc::from(cls_name)),
+    );
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base ComponentName.java#getPackageName
+fn component_name_get_package(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let value = call
+        .read_field(receiver, &component_name_package_field())
+        .unwrap_or(DexValue::Null);
+    Ok(Some(DexExecutionResult::Value(value)))
+}
+
+// cite: frameworks-base ComponentName.java#getClassName
+fn component_name_get_class(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let value = call
+        .read_field(receiver, &component_name_class_field())
+        .unwrap_or(DexValue::Null);
+    Ok(Some(DexExecutionResult::Value(value)))
+}
 
 fn noop_void(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     Ok(Some(DexExecutionResult::Void))
@@ -213,6 +363,10 @@ fn return_zero(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResul
 
 fn return_null(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     Ok(Some(DexExecutionResult::Value(DexValue::Null)))
+}
+
+fn return_self(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(call.arg(0).cloned().map(DexExecutionResult::Value))
 }
 
 fn init_for_class(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

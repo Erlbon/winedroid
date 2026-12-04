@@ -70,6 +70,12 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "()Ljava/lang/Thread$UncaughtExceptionHandler;",
                 handler: thread_get_default_uncaught_exception_handler,
             },
+            // cite: libcore Thread.java#setUncaughtExceptionHandler
+            MethodSpec {
+                name: "setUncaughtExceptionHandler",
+                proto: "(Ljava/lang/Thread$UncaughtExceptionHandler;)V",
+                handler: noop_void,
+            },
             MethodSpec {
                 name: "start",
                 proto: "()V",

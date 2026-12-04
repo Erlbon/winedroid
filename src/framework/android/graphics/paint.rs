@@ -233,6 +233,47 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(Landroid/graphics/Typeface;)Landroid/graphics/Typeface;",
                 handler: set_typeface,
             },
+            // cite: frameworks-base Paint.java#setAntiAlias, setSubpixelText, setFilterBitmap, setDither, measureText, getFontMetrics
+            MethodSpec {
+                name: "setAntiAlias",
+                proto: "(Z)V",
+                handler: set_flag_noop,
+            },
+            MethodSpec {
+                name: "setSubpixelText",
+                proto: "(Z)V",
+                handler: set_flag_noop,
+            },
+            MethodSpec {
+                name: "setFilterBitmap",
+                proto: "(Z)V",
+                handler: set_flag_noop,
+            },
+            MethodSpec {
+                name: "setDither",
+                proto: "(Z)V",
+                handler: set_flag_noop,
+            },
+            MethodSpec {
+                name: "measureText",
+                proto: "(Ljava/lang/String;)F",
+                handler: measure_text,
+            },
+            MethodSpec {
+                name: "measureText",
+                proto: "(Ljava/lang/String;II)F",
+                handler: measure_text_range,
+            },
+            MethodSpec {
+                name: "getFontMetrics",
+                proto: "()Landroid/graphics/Paint$FontMetrics;",
+                handler: get_font_metrics,
+            },
+            MethodSpec {
+                name: "getFontMetrics",
+                proto: "(Landroid/graphics/Paint$FontMetrics;)F",
+                handler: get_font_metrics_into,
+            },
         ],
     },
     FrameworkClassSpec {
@@ -315,7 +356,38 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         new_instance: Some(FrameworkNewInstanceKind::PublicZeroArgumentConstructor),
         enum_constants: &[],
         static_fields: &[],
-        instance_fields: &[],
+        instance_fields: &[
+            crate::framework::InstanceFieldSpec {
+                name: "top",
+                type_descriptor: "F",
+                default: default_float_zero,
+                writable: true,
+            },
+            crate::framework::InstanceFieldSpec {
+                name: "ascent",
+                type_descriptor: "F",
+                default: default_float_zero,
+                writable: true,
+            },
+            crate::framework::InstanceFieldSpec {
+                name: "descent",
+                type_descriptor: "F",
+                default: default_float_zero,
+                writable: true,
+            },
+            crate::framework::InstanceFieldSpec {
+                name: "bottom",
+                type_descriptor: "F",
+                default: default_float_zero,
+                writable: true,
+            },
+            crate::framework::InstanceFieldSpec {
+                name: "leading",
+                type_descriptor: "F",
+                default: default_float_zero,
+                writable: true,
+            },
+        ],
         methods: &[],
     },
     FrameworkClassSpec {
@@ -353,6 +425,104 @@ fn align_values(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResul
     Ok(Some(DexExecutionResult::Value(
         call.vm().paint_align_values(),
     )))
+}
+
+fn default_float_zero(
+    _ctx: &crate::framework::FrameworkFieldContext<'_>,
+    _object: &DexValue,
+) -> Option<DexValue> {
+    Some(DexValue::Float(0.0))
+}
+
+fn set_flag_noop(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn read_paint_text_size(call: &FrameworkCall<'_>, paint: &DexValue) -> f32 {
+    let field = crate::dex::DexFieldId {
+        class_descriptor: "Landroid/graphics/Paint;".to_owned(),
+        name: "textSize".to_owned(),
+        type_descriptor: "F".to_owned(),
+    };
+    match call.read_field(paint, &field) {
+        Some(DexValue::Float(s)) if s > 0.0 => s,
+        _ => 12.0,
+    }
+}
+
+fn write_font_metrics_fields(call: &mut FrameworkCall<'_>, metrics: &DexValue, text_size: f32) {
+    let top = -text_size * 1.056;
+    let ascent = -text_size * 0.928;
+    let descent = text_size * 0.244;
+    let bottom = text_size * 0.271;
+    let leading = 0.0f32;
+    for (name, val) in [
+        ("top", top),
+        ("ascent", ascent),
+        ("descent", descent),
+        ("bottom", bottom),
+        ("leading", leading),
+    ] {
+        call.write_field(
+            metrics,
+            &crate::dex::DexFieldId {
+                class_descriptor: "Landroid/graphics/Paint$FontMetrics;".to_owned(),
+                name: name.to_owned(),
+                type_descriptor: "F".to_owned(),
+            },
+            DexValue::Float(val),
+        );
+    }
+}
+
+// cite: frameworks-base Paint.java#measureText
+fn measure_text(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([paint, text_arg]) = call.args() else {
+        return Ok(None);
+    };
+    let text = call.vm().string_text(text_arg).unwrap_or_default();
+    let text_size = read_paint_text_size(call, paint);
+    let width = (text.chars().count() as f32) * text_size * 0.6;
+    Ok(Some(DexExecutionResult::Value(DexValue::Float(width))))
+}
+
+// cite: frameworks-base Paint.java#measureText
+fn measure_text_range(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([paint, text_arg, DexValue::Int(start), DexValue::Int(end)]) = call.args() else {
+        return Ok(None);
+    };
+    let text = call.vm().string_text(text_arg).unwrap_or_default();
+    let text_size = read_paint_text_size(call, paint);
+    let len = ((*end).max(0) - (*start).max(0)).max(0) as usize;
+    let chars = len.min(text.chars().count());
+    let width = (chars as f32) * text_size * 0.6;
+    Ok(Some(DexExecutionResult::Value(DexValue::Float(width))))
+}
+
+// cite: frameworks-base Paint.java#getFontMetrics
+fn get_font_metrics(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(paint) = call.arg(0) else {
+        return Ok(None);
+    };
+    let text_size = read_paint_text_size(call, paint);
+    let metrics = call.alloc_object("Landroid/graphics/Paint$FontMetrics;");
+    write_font_metrics_fields(call, &metrics, text_size);
+    Ok(Some(DexExecutionResult::Value(metrics)))
+}
+
+// cite: frameworks-base Paint.java#getFontMetrics
+fn get_font_metrics_into(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([paint, metrics]) = call.args() else {
+        return Ok(None);
+    };
+    let text_size = read_paint_text_size(call, paint);
+    let metrics = metrics.clone();
+    if !matches!(metrics, DexValue::Null) {
+        write_font_metrics_fields(call, &metrics, text_size);
+    }
+    Ok(Some(DexExecutionResult::Value(DexValue::Float(
+        text_size * 1.172,
+    ))))
 }
 
 fn init_default(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
