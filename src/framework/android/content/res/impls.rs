@@ -1601,7 +1601,7 @@ impl dyn FrameworkVm + '_ {
             .input_stream_values
             .insert(
                 map_identity_key(&reference),
-                InputStreamState { bytes, position: 0 },
+                InputStreamState::from_bytes(bytes),
             );
         Some(reference)
     }
@@ -2664,6 +2664,7 @@ fn system_service_runtime_descriptor(service_name: &str) -> Option<&'static str>
         "connectivity" => Some("Landroid/net/ConnectivityManager;"),
         "input_method" => Some("Landroid/view/inputmethod/InputMethodManager;"),
         "layout_inflater" => Some("Landroid/view/LayoutInflater;"),
+        "power" => Some("Landroid/os/PowerManager;"),
         "vibrator_manager" => Some("Landroid/os/SystemVibratorManager;"),
         "window" => Some("Landroid/view/WindowManagerImpl;"),
         _ => None,
@@ -2681,6 +2682,7 @@ fn system_service_name_for_class(class_descriptor: &str) -> Option<&'static str>
         "Landroid/view/autofill/AutofillManager;" => Some("autofill"),
         "Landroid/view/inputmethod/InputMethodManager;" => Some("input_method"),
         "Landroid/view/LayoutInflater;" => Some("layout_inflater"),
+        "Landroid/os/PowerManager;" => Some("power"),
         "Landroid/os/Vibrator;" => Some("vibrator"),
         "Landroid/os/VibratorManager;" => Some("vibrator_manager"),
         "Landroid/view/WindowManager;" => Some("window"),

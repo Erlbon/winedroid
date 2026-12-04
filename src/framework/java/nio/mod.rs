@@ -1,3 +1,5 @@
+pub(crate) mod buffer;
+
 use std::rc::Rc;
 
 use crate::dex_interpreter::{DexExecutionResult, DexValue};

@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use crate::dex_interpreter::{DexExecutionResult, DexValue};
+use crate::dex_interpreter::{DexExecutionResult, DexParkedExecution, DexValue};
 use crate::error::Result;
 use crate::framework::java::lang::{core_impl as java_core, primitives_impl as java_primitives};
 use crate::framework::{
@@ -54,6 +54,12 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "()Z",
                 handler: false_int,
             },
+            // cite: libcore Thread.java#interrupt
+            MethodSpec {
+                name: "interrupt",
+                proto: "()V",
+                handler: noop_void,
+            },
             MethodSpec {
                 name: "getUncaughtExceptionHandler",
                 proto: "()Ljava/lang/Thread$UncaughtExceptionHandler;",
@@ -83,6 +89,12 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 name: "setName",
                 proto: "(Ljava/lang/String;)V",
                 handler: thread_set_name,
+            },
+            // cite: libcore Thread.java#getName
+            MethodSpec {
+                name: "getName",
+                proto: "()Ljava/lang/String;",
+                handler: thread_get_name,
             },
             MethodSpec {
                 name: "getId",
@@ -132,6 +144,14 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
 
 fn false_int(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     Ok(Some(DexExecutionResult::Int(0)))
+}
+
+fn noop_void(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn is_main_guest_thread(thread: &DexValue) -> bool {
+    matches!(thread, DexValue::Reference(r) if r.as_ref() == "Ljava/lang/Thread;:main")
 }
 
 fn thread_init(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
@@ -227,6 +247,17 @@ fn thread_set_name(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRe
     Ok(Some(DexExecutionResult::Void))
 }
 
+// cite: libcore Thread.java#getName
+fn thread_get_name(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .vm()
+        .thread_get_name(invocation)
+        .map(|name| DexExecutionResult::Value(DexValue::String(std::rc::Rc::from(name)))))
+}
+
 fn thread_get_id(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(invocation) = call.invocation() else {
         return Ok(None);
@@ -253,6 +284,12 @@ fn thread_sleep(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResul
         _ => return Ok(None),
     };
     if millis > 0 {
+        let current = call.vm().current_guest_thread();
+        if !is_main_guest_thread(&current) {
+            return Ok(Some(DexExecutionResult::Parked(
+                DexParkedExecution::with_park_timeout(millis.saturating_mul(1_000_000)),
+            )));
+        }
         std::thread::sleep(Duration::from_millis(millis as u64));
     }
     Ok(Some(DexExecutionResult::Void))
@@ -269,6 +306,16 @@ fn thread_sleep_nanos(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutio
         _ => return Ok(None),
     };
     if millis > 0 || extra_nanos > 0 {
+        let current = call.vm().current_guest_thread();
+        if !is_main_guest_thread(&current) {
+            let total_nanos = millis
+                .max(0)
+                .saturating_mul(1_000_000)
+                .saturating_add(i64::from(extra_nanos.max(0)));
+            return Ok(Some(DexExecutionResult::Parked(
+                DexParkedExecution::with_park_timeout(total_nanos),
+            )));
+        }
         std::thread::sleep(
             Duration::from_millis(millis.max(0) as u64)
                 + Duration::from_nanos(extra_nanos.max(0) as u64),

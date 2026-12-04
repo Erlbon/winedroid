@@ -12,6 +12,7 @@ pub(crate) mod layout_inflater;
 pub(crate) mod menu_inflater;
 pub(crate) mod menu_item;
 pub(crate) mod scale_gesture_detector;
+pub(crate) mod surface_view;
 pub(crate) mod velocity_tracker;
 pub(crate) mod view;
 pub(crate) mod view_configuration;

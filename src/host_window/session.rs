@@ -913,6 +913,21 @@ pub(in crate::host_window) fn rendered_click_target_at(
                             && element.contains_host_point(x, y)
                     })
                     .map(|_| RenderedClickTarget::Point { x, y })
+                    .or_else(|| {
+                        let px = x as i32;
+                        let py = y as i32;
+                        surface
+                            .runtime_canvas_frames
+                            .iter()
+                            .rev()
+                            .find(|frame| {
+                                px >= frame.x
+                                    && px < frame.x.saturating_add(frame.width as i32)
+                                    && py >= frame.y
+                                    && py < frame.y.saturating_add(frame.height as i32)
+                            })
+                            .map(|_| RenderedClickTarget::Point { x, y })
+                    })
             })
     })
 }

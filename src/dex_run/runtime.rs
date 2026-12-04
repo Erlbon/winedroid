@@ -657,12 +657,31 @@ impl DexRuntimeState {
         self.has_traversal_request() && !self.vm.borrow().traversal_dispatched_since_drive
     }
 
+    pub(super) fn has_active_gl_surface_work(&self) -> bool {
+        self.framework.gles.borrow().has_active_continuous_surface()
+    }
+
+    pub(super) fn is_thread_parked(&self, thread: &DexValue) -> bool {
+        let Some(key) = thread_storage_key(thread) else {
+            return false;
+        };
+        self.vm.borrow().parked_threads.contains_key(&key)
+    }
+
     // cite: frameworks-base ViewRootImpl.java#scheduleTraversals
     // cite: androidx AndroidUiDispatcher.android.kt#postFrameCallback
     pub(super) fn next_wake_delay_millis(&self) -> Option<i64> {
         let has_traversal = self.has_traversal_request();
+        let (has_gl_surface, has_urgent_gl) = {
+            let gles = self.framework.gles.borrow();
+            (
+                gles.has_active_continuous_surface(),
+                gles.has_urgent_surface_work(),
+            )
+        };
         let vm = self.vm.borrow();
         if has_traversal
+            || has_urgent_gl
             || !vm.main_thread_tasks.is_empty()
             || !vm.thread_resumes.is_empty()
             || !vm.choreographer_frame_callbacks.is_empty()
@@ -673,7 +692,7 @@ impl DexRuntimeState {
 
         let frame_interval = vm.frame_interval_millis_ceil();
         let now = vm.main_thread_uptime_millis;
-        let mut earliest: Option<i64> = None;
+        let mut earliest: Option<i64> = has_gl_surface.then_some(frame_interval);
         for post in &vm.handler_posts {
             let delay = post.due_time_millis.saturating_sub(now).max(0);
             earliest = Some(earliest.map_or(delay, |current| current.min(delay)));

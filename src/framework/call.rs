@@ -6,8 +6,8 @@ use crate::dex_interpreter::{DexInvocation, DexValue};
 
 use super::helpers::{dex_value_is_object_like, map_identity_key, value_class_descriptor};
 use super::state::{
-    AppState, CollectionState, GraphicsState, IoNetState, ResourcesState, StorageState, TextState,
-    ViewState,
+    AppState, CollectionState, GlesState, GraphicsState, IoNetState, NioBufferState,
+    ResourcesState, StorageState, TextState, ViewState,
 };
 use super::vm::FrameworkVm;
 
@@ -226,6 +226,26 @@ impl<'a> FrameworkCall<'a> {
     #[inline]
     pub(crate) fn io_net_mut(&self) -> RefMut<'a, IoNetState> {
         self.vm.framework().io_net.borrow_mut()
+    }
+
+    #[inline]
+    pub(crate) fn nio(&self) -> Ref<'a, NioBufferState> {
+        self.vm.framework().nio.borrow()
+    }
+
+    #[inline]
+    pub(crate) fn nio_mut(&self) -> RefMut<'a, NioBufferState> {
+        self.vm.framework().nio.borrow_mut()
+    }
+
+    #[inline]
+    pub(crate) fn gles(&self) -> Ref<'a, GlesState> {
+        self.vm.framework().gles.borrow()
+    }
+
+    #[inline]
+    pub(crate) fn gles_mut(&self) -> RefMut<'a, GlesState> {
+        self.vm.framework().gles.borrow_mut()
     }
 
     #[inline]

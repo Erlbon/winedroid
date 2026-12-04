@@ -29,6 +29,7 @@ mod external_storage;
 mod frame_clock;
 mod framework;
 mod fxhash;
+mod gles2;
 mod guest_filesystem;
 mod host_bridge;
 mod host_window;

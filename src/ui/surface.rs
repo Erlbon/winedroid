@@ -287,6 +287,15 @@ pub enum ActivityRuntimeCanvasOp {
         clip_to_bounds: bool,
         ops: Vec<ActivityRuntimeCanvasOp>,
     },
+    RgbaImage {
+        left: f32,
+        top: f32,
+        right: f32,
+        bottom: f32,
+        width: u32,
+        height: u32,
+        rgba: std::sync::Arc<[u8]>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -26,4 +26,15 @@ impl IoNetState {
 pub(crate) struct InputStreamState {
     pub(crate) bytes: Vec<u8>,
     pub(crate) position: usize,
+    pub(crate) mark: usize,
+}
+
+impl InputStreamState {
+    pub(crate) fn from_bytes(bytes: Vec<u8>) -> Self {
+        Self {
+            bytes,
+            position: 0,
+            mark: 0,
+        }
+    }
 }

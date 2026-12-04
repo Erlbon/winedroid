@@ -378,7 +378,9 @@ impl DexActivityRuntime {
 
     pub fn wants_frames(&self) -> bool {
         let runtime = &self.program.runtime;
-        runtime.has_pending_main_work() || runtime.has_delayed_handler_posts()
+        runtime.has_pending_main_work()
+            || runtime.has_delayed_handler_posts()
+            || runtime.has_active_gl_surface_work()
     }
 
     pub fn main_thread_idle(&self) -> bool {
@@ -1231,30 +1233,80 @@ impl DexProgram {
             return Ok(Some(Rc::clone(resolved)));
         }
 
-        let (field, signature) = self.field_id_and_signature(dex_file_index, field_index)?;
-        self.ensure_static_class_layout(&field.class_descriptor)?;
-        let Some(slot) = self
+        let (field, _signature) = self.field_id_and_signature(dex_file_index, field_index)?;
+        let mut visited = HashSet::new();
+        let Some((resolved_field, resolved_signature, slot)) = self
+            .resolve_static_field_in_hierarchy(
+                &field.class_descriptor,
+                &field.name,
+                &field.type_descriptor,
+                &mut visited,
+            )?
+        else {
+            return Ok(None);
+        };
+        let access_flags = self.static_field_access_flags(&resolved_field).unwrap_or(0);
+        let resolved_field_rc = Rc::new(resolved_field);
+        let resolved = Rc::new(ResolvedStaticField {
+            declaring_class: resolved_field_rc.class_descriptor.clone(),
+            type_descriptor: resolved_field_rc.type_descriptor.clone(),
+            access_flags,
+            is_volatile: access_flags & DEX_ACC_VOLATILE != 0,
+            slot,
+            default_value: default_field_value(&resolved_field_rc),
+            field: resolved_field_rc,
+            signature: resolved_signature,
+        });
+        self.store_resolved_static_field(dex_file_index, field_index, &resolved);
+        Ok(Some(resolved))
+    }
+
+    // cite: art class_linker.cc#ResolveField
+    fn resolve_static_field_in_hierarchy(
+        &self,
+        class_descriptor: &str,
+        name: &str,
+        type_descriptor: &str,
+        visited: &mut HashSet<String>,
+    ) -> Result<Option<(DexFieldId, Rc<str>, u16)>> {
+        if !visited.insert(class_descriptor.to_owned()) {
+            return Ok(None);
+        }
+        self.ensure_static_class_layout(class_descriptor)?;
+        let candidate = DexFieldId {
+            class_descriptor: class_descriptor.to_owned(),
+            name: name.to_owned(),
+            type_descriptor: type_descriptor.to_owned(),
+        };
+        let signature = self.field_signature(&candidate);
+        if let Some(slot) = self
             .runtime
             .heap
             .borrow()
             .static_fields
-            .class_field_slot(&field.class_descriptor, &signature)
-        else {
+            .class_field_slot(class_descriptor, &signature)
+        {
+            return Ok(Some((candidate, signature, slot)));
+        }
+        let Some(loaded_class) = self.load_class(class_descriptor) else {
             return Ok(None);
         };
-        let access_flags = self.static_field_access_flags(&field).unwrap_or(0);
-        let resolved = Rc::new(ResolvedStaticField {
-            declaring_class: field.class_descriptor.clone(),
-            type_descriptor: field.type_descriptor.clone(),
-            access_flags,
-            is_volatile: access_flags & DEX_ACC_VOLATILE != 0,
-            slot,
-            default_value: default_field_value(&field),
-            field,
-            signature,
-        });
-        self.store_resolved_static_field(dex_file_index, field_index, &resolved);
-        Ok(Some(resolved))
+        for interface in &loaded_class.class_def.interface_descriptors {
+            if let Some(found) =
+                self.resolve_static_field_in_hierarchy(interface, name, type_descriptor, visited)?
+            {
+                return Ok(Some(found));
+            }
+        }
+        if let Some(superclass) = loaded_class.class_def.superclass_descriptor.as_deref() {
+            return self.resolve_static_field_in_hierarchy(
+                superclass,
+                name,
+                type_descriptor,
+                visited,
+            );
+        }
+        Ok(None)
     }
 
     fn store_resolved_static_field(
@@ -3036,6 +3088,8 @@ impl DexProgram {
     ) -> Result<MainLoopDispatchResult> {
         let mut dispatched = 0usize;
         let mut dispatched_frame_batch = false;
+        let mut pumped_gl_surfaces = false;
+        let mut advanced_virtual_time = false;
         let mut work_budget_exhausted = false;
 
         for pass in 0..max_passes {
@@ -3050,6 +3104,7 @@ impl DexProgram {
             let has_frame_callbacks =
                 !work.choreographer_callbacks.is_empty() || !work.frame_callbacks.is_empty();
             let traversal_pending = self.runtime.has_dispatchable_traversal_request();
+            let gl_pending = !pumped_gl_surfaces && self.runtime.has_active_gl_surface_work();
 
             if work.tasks.is_empty()
                 && work.handler_posts.is_empty()
@@ -3057,18 +3112,24 @@ impl DexProgram {
                 && work.frame_callbacks.is_empty()
                 && work.thread_resumes.is_empty()
                 && !traversal_pending
+                && !gl_pending
             {
-                let frame_interval_millis_ceil = self.runtime.frame_interval_millis_ceil();
-                let advanced_to_timed_event = self
-                    .runtime
-                    .advance_main_thread_uptime_to_next_timed_event(frame_interval_millis_ceil);
-                if advanced_to_timed_event {
-                    self.runtime.resume_expired_parked_threads();
-                    trace::event(
-                        "runtime",
-                        format!("main loop pass {pass} advanced uptime to the next timed event"),
-                    );
-                    continue;
+                if !advanced_virtual_time {
+                    let frame_interval_millis_ceil = self.runtime.frame_interval_millis_ceil();
+                    let advanced_to_timed_event = self
+                        .runtime
+                        .advance_main_thread_uptime_to_next_timed_event(frame_interval_millis_ceil);
+                    if advanced_to_timed_event {
+                        advanced_virtual_time = true;
+                        self.runtime.resume_expired_parked_threads();
+                        trace::event(
+                            "runtime",
+                            format!(
+                                "main loop pass {pass} advanced uptime to the next timed event"
+                            ),
+                        );
+                        continue;
+                    }
                 }
 
                 trace::event(
@@ -3217,6 +3278,12 @@ impl DexProgram {
                         dispatched += listeners;
                     }
                 }
+            }
+
+            if !pumped_gl_surfaces && self.runtime.has_active_gl_surface_work() {
+                pumped_gl_surfaces = true;
+                let gl_frames = self.pump_gl_surface_views(width, height, depth + 1)?;
+                dispatched += gl_frames;
             }
 
             trace::event(
@@ -3595,9 +3662,424 @@ impl DexProgram {
         execution: DexParkedExecution,
         depth: usize,
     ) -> Result<()> {
+        let gl_surface_key = self
+            .runtime
+            .framework
+            .gles
+            .borrow()
+            .surface_key_for_gl_thread(&thread);
+        if let Some(surface_key) = gl_surface_key {
+            self.runtime.framework.gles.borrow_mut().active_surface_key = Some(surface_key.clone());
+            let result = self.with_current_guest_thread(thread.clone(), || {
+                self.resume_parked_thread_as_current(thread.clone(), execution, depth)
+            });
+            self.runtime.framework.gles.borrow_mut().active_surface_key = None;
+            result?;
+            if !self.runtime.is_thread_parked(&thread) {
+                self.snapshot_gl_surface_framebuffer(&surface_key);
+            }
+            return Ok(());
+        }
         self.with_current_guest_thread(thread.clone(), || {
             self.resume_parked_thread_as_current(thread, execution, depth)
         })
+    }
+
+    // cite: cts GLSurfaceViewCtsActivity.java#GLSurfaceView, onResume, onPause
+    fn pump_gl_surface_views(&self, width: u32, height: u32, depth: usize) -> Result<usize> {
+        let keys: Vec<String> = {
+            let gles = self.runtime.framework.gles.borrow();
+            let mut active: Vec<String> = gles
+                .gl_surface_views
+                .iter()
+                .filter(|(_, surface)| surface.wants_frame())
+                .map(|(key, _)| key.clone())
+                .collect();
+            active.sort();
+            active
+        };
+        if keys.is_empty() {
+            return Ok(0);
+        }
+
+        let mut rendered = 0usize;
+        for key in keys {
+            rendered += self.pump_single_gl_surface_view(&key, width, height, depth)?;
+        }
+        Ok(rendered)
+    }
+
+    // cite: cts GLSurfaceViewCtsActivity.java#GLSurfaceView, onResume, onPause
+    fn pump_single_gl_surface_view(
+        &self,
+        key: &str,
+        fallback_width: u32,
+        fallback_height: u32,
+        depth: usize,
+    ) -> Result<usize> {
+        let (view, renderer, config_chooser, existing_thread, existing_gl10) = {
+            let gles = self.runtime.framework.gles.borrow();
+            let Some(surface) = gles.gl_surface_views.get(key) else {
+                return Ok(0);
+            };
+            if !surface.wants_frame() {
+                return Ok(0);
+            }
+            let Some(renderer) = surface.renderer.clone() else {
+                return Ok(0);
+            };
+            (
+                surface.view.clone(),
+                renderer,
+                surface.config_chooser.clone(),
+                surface.gl_thread.clone(),
+                surface.gl10.clone(),
+            )
+        };
+
+        let gl_thread = match existing_thread {
+            Some(thread) => thread,
+            None => {
+                let thread = self.allocate_object("Ljava/lang/Thread;".to_owned());
+                if let Some(surface) = self
+                    .runtime
+                    .framework
+                    .gles
+                    .borrow_mut()
+                    .gl_surface_views
+                    .get_mut(key)
+                {
+                    surface.gl_thread = Some(thread.clone());
+                }
+                thread
+            }
+        };
+        let gl10 = match existing_gl10 {
+            Some(gl) => gl,
+            None => {
+                let gl =
+                    self.allocate_object("Ljavax/microedition/khronos/opengles/GL10;".to_owned());
+                if let Some(surface) = self
+                    .runtime
+                    .framework
+                    .gles
+                    .borrow_mut()
+                    .gl_surface_views
+                    .get_mut(key)
+                {
+                    surface.gl10 = Some(gl.clone());
+                }
+                gl
+            }
+        };
+
+        let (surf_w, surf_h) = self.gl_surface_dimensions(&view, fallback_width, fallback_height);
+        {
+            let mut gles = self.runtime.framework.gles.borrow_mut();
+            gles.active_surface_key = Some(key.to_owned());
+            if let Some(surface) = gles.gl_surface_views.get_mut(key) {
+                surface.context.resize_framebuffer(surf_w, surf_h);
+            }
+        }
+
+        let result = self.with_current_guest_thread(gl_thread.clone(), || {
+            self.run_gl_surface_step(
+                key,
+                &gl_thread,
+                &gl10,
+                &renderer,
+                config_chooser.as_ref(),
+                surf_w,
+                surf_h,
+                depth,
+            )
+        });
+        self.runtime.framework.gles.borrow_mut().active_surface_key = None;
+        result
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_gl_surface_step(
+        &self,
+        key: &str,
+        gl_thread: &DexValue,
+        gl10: &DexValue,
+        renderer: &DexValue,
+        config_chooser: Option<&DexValue>,
+        surf_w: u32,
+        surf_h: u32,
+        depth: usize,
+    ) -> Result<usize> {
+        let queued_events = {
+            let mut gles = self.runtime.framework.gles.borrow_mut();
+            gles.gl_surface_views
+                .get_mut(key)
+                .map(|surface| std::mem::take(&mut surface.queued_events))
+                .unwrap_or_default()
+        };
+        for runnable in queued_events {
+            self.dispatch_runnable(&runnable, "GLSurfaceView.queueEvent", depth + 1)?;
+        }
+
+        let (surface_created, last_w, last_h, in_flight_draw) = {
+            let gles = self.runtime.framework.gles.borrow();
+            let Some(surface) = gles.gl_surface_views.get(key) else {
+                return Ok(0);
+            };
+            (
+                surface.surface_created,
+                surface.last_width,
+                surface.last_height,
+                surface.in_flight_draw,
+            )
+        };
+
+        if !surface_created {
+            let egl_config = if let Some(chooser) = config_chooser {
+                let egl10 =
+                    self.allocate_object("Ljavax/microedition/khronos/egl/EGL10;".to_owned());
+                let egl_display =
+                    self.allocate_object("Ljavax/microedition/khronos/egl/EGLDisplay;".to_owned());
+                let proto = dex::DexProto {
+                    shorty: "LLL".to_owned(),
+                    return_type: "Ljavax/microedition/khronos/egl/EGLConfig;".to_owned(),
+                    parameters: vec![
+                        "Ljavax/microedition/khronos/egl/EGL10;".to_owned(),
+                        "Ljavax/microedition/khronos/egl/EGLDisplay;".to_owned(),
+                    ],
+                };
+                match self.invoke_object_method_raw(
+                    chooser,
+                    "chooseConfig",
+                    proto,
+                    vec![egl10, egl_display],
+                    "GLSurfaceView.chooseConfig",
+                    depth + 1,
+                )? {
+                    DexExecutionResult::Value(value) if value != DexValue::Null => value,
+                    _ => self
+                        .allocate_object("Ljavax/microedition/khronos/egl/EGLConfig;".to_owned()),
+                }
+            } else {
+                self.allocate_object("Ljavax/microedition/khronos/egl/EGLConfig;".to_owned())
+            };
+
+            if let Some(surface) = self
+                .runtime
+                .framework
+                .gles
+                .borrow_mut()
+                .gl_surface_views
+                .get_mut(key)
+            {
+                surface.egl_config = Some(egl_config.clone());
+            }
+
+            let created_proto = dex::DexProto {
+                shorty: "VLL".to_owned(),
+                return_type: "V".to_owned(),
+                parameters: vec![
+                    "Ljavax/microedition/khronos/opengles/GL10;".to_owned(),
+                    "Ljavax/microedition/khronos/egl/EGLConfig;".to_owned(),
+                ],
+            };
+            let _ = self.invoke_object_method_raw(
+                renderer,
+                "onSurfaceCreated",
+                created_proto,
+                vec![gl10.clone(), egl_config],
+                "GLSurfaceView.Renderer.onSurfaceCreated",
+                depth + 1,
+            )?;
+
+            let changed_proto = dex::DexProto {
+                shorty: "VLII".to_owned(),
+                return_type: "V".to_owned(),
+                parameters: vec![
+                    "Ljavax/microedition/khronos/opengles/GL10;".to_owned(),
+                    "I".to_owned(),
+                    "I".to_owned(),
+                ],
+            };
+            let _ = self.invoke_object_method_raw(
+                renderer,
+                "onSurfaceChanged",
+                changed_proto,
+                vec![
+                    gl10.clone(),
+                    DexValue::Int(surf_w as i32),
+                    DexValue::Int(surf_h as i32),
+                ],
+                "GLSurfaceView.Renderer.onSurfaceChanged",
+                depth + 1,
+            )?;
+
+            if let Some(surface) = self
+                .runtime
+                .framework
+                .gles
+                .borrow_mut()
+                .gl_surface_views
+                .get_mut(key)
+            {
+                surface.surface_created = true;
+                surface.last_width = surf_w;
+                surface.last_height = surf_h;
+            }
+        } else if last_w != surf_w || last_h != surf_h {
+            let changed_proto = dex::DexProto {
+                shorty: "VLII".to_owned(),
+                return_type: "V".to_owned(),
+                parameters: vec![
+                    "Ljavax/microedition/khronos/opengles/GL10;".to_owned(),
+                    "I".to_owned(),
+                    "I".to_owned(),
+                ],
+            };
+            let _ = self.invoke_object_method_raw(
+                renderer,
+                "onSurfaceChanged",
+                changed_proto,
+                vec![
+                    gl10.clone(),
+                    DexValue::Int(surf_w as i32),
+                    DexValue::Int(surf_h as i32),
+                ],
+                "GLSurfaceView.Renderer.onSurfaceChanged",
+                depth + 1,
+            )?;
+
+            if let Some(surface) = self
+                .runtime
+                .framework
+                .gles
+                .borrow_mut()
+                .gl_surface_views
+                .get_mut(key)
+            {
+                surface.last_width = surf_w;
+                surface.last_height = surf_h;
+            }
+        }
+
+        if in_flight_draw {
+            return Ok(0);
+        }
+
+        let draw_proto = dex::DexProto {
+            shorty: "VL".to_owned(),
+            return_type: "V".to_owned(),
+            parameters: vec!["Ljavax/microedition/khronos/opengles/GL10;".to_owned()],
+        };
+        let draw_result = self.invoke_object_method_raw(
+            renderer,
+            "onDrawFrame",
+            draw_proto,
+            vec![gl10.clone()],
+            "GLSurfaceView.Renderer.onDrawFrame",
+            depth + 1,
+        )?;
+        match draw_result {
+            DexExecutionResult::Void => {
+                self.snapshot_gl_surface_framebuffer(key);
+                Ok(1)
+            }
+            DexExecutionResult::Parked(execution) => {
+                let cleanup_execution = execution.clone();
+                if self
+                    .runtime
+                    .store_parked_thread(gl_thread, execution)
+                    .is_some()
+                {
+                    if let Some(surface) = self
+                        .runtime
+                        .framework
+                        .gles
+                        .borrow_mut()
+                        .gl_surface_views
+                        .get_mut(key)
+                    {
+                        surface.in_flight_draw = true;
+                    }
+                    return Ok(0);
+                }
+                self.discard_parked_execution(&cleanup_execution);
+                Err(WinedroidError::new(format!(
+                    "GLSurfaceView GLThread could not store parked execution\nthread: {gl_thread}"
+                )))
+            }
+            DexExecutionResult::Throw(exception) => Err(WinedroidError::new(format!(
+                "GLSurfaceView.Renderer.onDrawFrame threw uncaught exception: {exception}"
+            ))),
+            DexExecutionResult::Int(_) | DexExecutionResult::Value(_) => {
+                self.snapshot_gl_surface_framebuffer(key);
+                Ok(1)
+            }
+        }
+    }
+
+    fn gl_surface_dimensions(
+        &self,
+        view: &DexValue,
+        fallback_width: u32,
+        fallback_height: u32,
+    ) -> (u32, u32) {
+        let fw = self.fw();
+        let left = fw.read_view_bound(view, "left");
+        let top = fw.read_view_bound(view, "top");
+        let right = fw.read_view_bound(view, "right");
+        let bottom = fw.read_view_bound(view, "bottom");
+        let laid_w = right.saturating_sub(left).max(0) as u32;
+        let laid_h = bottom.saturating_sub(top).max(0) as u32;
+        if laid_w > 0 && laid_h > 0 {
+            return (laid_w, laid_h);
+        }
+        (fallback_width.max(1), fallback_height.max(1))
+    }
+
+    fn snapshot_gl_surface_framebuffer(&self, key: &str) {
+        let mut gles = self.runtime.framework.gles.borrow_mut();
+        if let Some(surface) = gles.gl_surface_views.get_mut(key) {
+            let rgba = surface.context.snapshot_top_down_rgba();
+            surface.framebuffer_width = surface.context.framebuffer_width();
+            surface.framebuffer_height = surface.context.framebuffer_height();
+            surface.framebuffer_rgba = Some(rgba);
+            surface.in_flight_draw = false;
+            surface.dirty = false;
+        }
+    }
+
+    fn invoke_object_method_raw(
+        &self,
+        receiver: &DexValue,
+        method_name: &str,
+        proto: dex::DexProto,
+        mut arguments: Vec<DexValue>,
+        context: &str,
+        depth: usize,
+    ) -> Result<DexExecutionResult> {
+        let Some(class_descriptor) = value_class_descriptor(receiver) else {
+            return Err(WinedroidError::new(format!(
+                "{context} requires an object-backed receiver\nreceiver: {receiver}"
+            )));
+        };
+        let method = DexMethodId {
+            class_descriptor: class_descriptor.to_owned(),
+            name: method_name.to_owned(),
+            proto,
+        };
+        let Some(resolved) =
+            self.resolve_exact_method_in_class_hierarchy(class_descriptor, &method)?
+        else {
+            return Err(WinedroidError::new(format!(
+                "{context} method was not found\nclass: {class_descriptor}\nmethod: {method_name}{}",
+                method.proto.descriptor()
+            )));
+        };
+        let mut initial_arguments = Vec::with_capacity(arguments.len() + 1);
+        initial_arguments.push(receiver.clone());
+        initial_arguments.append(&mut arguments);
+        self.execute_method(None, &resolved, Some(&initial_arguments), depth + 1)
     }
 
     fn current_guest_thread_is_main(&self) -> bool {
@@ -3723,9 +4205,20 @@ impl DexProgram {
         }
 
         match invocation_result {
-            DexInvocationResult::Throw(exception) => Err(WinedroidError::new(format!(
-                "parked Java thread threw while resuming\nthread: {thread}\nexception: {exception}"
-            ))),
+            DexInvocationResult::Throw(exception) => {
+                let detail_field = DexFieldId {
+                    class_descriptor: "Ljava/lang/Throwable;".to_owned(),
+                    name: "detailMessage".to_owned(),
+                    type_descriptor: "Ljava/lang/String;".to_owned(),
+                };
+                let detail = match self.read_stored_instance_field(&exception, &detail_field) {
+                    Some(DexValue::String(msg)) => format!("\nmessage: {msg}"),
+                    _ => String::new(),
+                };
+                Err(WinedroidError::new(format!(
+                    "parked Java thread threw while resuming\nthread: {thread}\nexception: {exception}{detail}"
+                )))
+            }
             DexInvocationResult::Void
             | DexInvocationResult::Value(_)
             | DexInvocationResult::RawValue(_) => Ok(()),

@@ -2549,8 +2549,11 @@ impl dyn FrameworkVm + '_ {
 
         let value = self.string_text(value)?;
         let pattern = self.string_text(pattern)?;
-        let delimiter = string_split_literal_delimiter(&pattern)?;
-        let parts = string_fast_split(&value, delimiter, limit);
+        let parts = if let Some(delimiter) = string_split_literal_delimiter(&pattern) {
+            string_fast_split(&value, delimiter, limit)
+        } else {
+            string_regex_split(&value, &pattern, limit)?
+        };
         let values = parts
             .into_iter()
             .map(|value| DexValue::String(value.into()))
@@ -3999,6 +4002,27 @@ fn string_fast_split(value: &str, delimiter: char, limit: i32) -> Vec<String> {
     parts.push(value[begin..last_part_end].to_owned());
 
     parts
+}
+
+fn string_regex_split(value: &str, pattern: &str, limit: i32) -> Option<Vec<String>> {
+    // cite: libcore Pattern.java#split
+    let re = regex::Regex::new(pattern).ok()?;
+    if value.is_empty() {
+        return Some(vec![String::new()]);
+    }
+    let mut parts: Vec<String> = if limit > 0 {
+        re.splitn(value, limit as usize)
+            .map(str::to_owned)
+            .collect()
+    } else {
+        re.split(value).map(str::to_owned).collect()
+    };
+    if limit == 0 {
+        while parts.last().is_some_and(|s| s.is_empty()) {
+            parts.pop();
+        }
+    }
+    Some(parts)
 }
 
 fn is_high_surrogate(unit: u16) -> bool {

@@ -4439,6 +4439,22 @@ fn fast_direct_map_key(program: &DexProgram, frame: &DexFrame, reg: u16) -> Opti
             }
         }
         RegTag::Object => {
+            let mut buf = [0u8; 32];
+            let obj_key = format_object_id_key(word, &mut buf);
+            // cite: libcore String.java#hashCode, equals
+            if let Some(text) = program
+                .runtime
+                .framework
+                .text
+                .borrow()
+                .string_values
+                .get(obj_key)
+            {
+                let mut key = String::with_capacity(7 + text.len());
+                key.push_str("string:");
+                key.push_str(text);
+                return Some(key);
+            }
             let layout = fast_object_layout(program, word)?;
             if !program.layout_is_identity_map_key(layout, word) {
                 return None;
@@ -4449,8 +4465,7 @@ fn fast_direct_map_key(program: &DexProgram, frame: &DexFrame, reg: u16) -> Opti
             {
                 return None;
             }
-            let mut buf = [0u8; 32];
-            Some(format_object_id_key(word, &mut buf).to_owned())
+            Some(obj_key.to_owned())
         }
         _ => None,
     }

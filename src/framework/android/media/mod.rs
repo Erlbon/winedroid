@@ -1,8 +1,12 @@
 use std::rc::Rc;
 
+use crate::dex::{DexFieldId, DexMethodId, DexProto};
 use crate::dex_interpreter::{DexExecutionResult, DexValue};
 use crate::error::Result;
-use crate::framework::{FrameworkCall, FrameworkClassSpec, MethodSpec, ACC_PUBLIC, ACC_STATIC};
+use crate::framework::{
+    FrameworkCall, FrameworkClassSpec, MethodSpec, ACC_ABSTRACT, ACC_INTERFACE, ACC_PUBLIC,
+    ACC_STATIC,
+};
 
 pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
     FrameworkClassSpec {
@@ -197,6 +201,17 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         ],
     },
     FrameworkClassSpec {
+        descriptor: "Landroid/media/SoundPool$OnLoadCompleteListener;",
+        superclass: None,
+        interfaces: &[],
+        modifiers: ACC_PUBLIC | ACC_STATIC | ACC_INTERFACE | ACC_ABSTRACT,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[],
+    },
+    FrameworkClassSpec {
         descriptor: "Landroid/media/SoundPool;",
         superclass: Some("Ljava/lang/Object;"),
         interfaces: &[],
@@ -209,17 +224,27 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
             MethodSpec {
                 name: "<init>",
                 proto: "(III)V",
-                handler: noop_void,
+                handler: sound_pool_init,
             },
             MethodSpec {
                 name: "load",
                 proto: "(Landroid/content/Context;II)I",
-                handler: return_one,
+                handler: sound_pool_load,
             },
             MethodSpec {
                 name: "load",
                 proto: "(Ljava/lang/String;I)I",
-                handler: return_one,
+                handler: sound_pool_load,
+            },
+            MethodSpec {
+                name: "load",
+                proto: "(Landroid/content/res/AssetFileDescriptor;I)I",
+                handler: sound_pool_load,
+            },
+            MethodSpec {
+                name: "load",
+                proto: "(Ljava/io/FileDescriptor;JJI)I",
+                handler: sound_pool_load,
             },
             MethodSpec {
                 name: "play",
@@ -237,13 +262,48 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 handler: noop_void,
             },
             MethodSpec {
+                name: "autoPause",
+                proto: "()V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "autoResume",
+                proto: "()V",
+                handler: noop_void,
+            },
+            MethodSpec {
                 name: "stop",
                 proto: "(I)V",
                 handler: noop_void,
             },
             MethodSpec {
                 name: "unload",
+                proto: "(I)Z",
+                handler: return_one,
+            },
+            MethodSpec {
+                name: "unload",
                 proto: "(I)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "setLoop",
+                proto: "(II)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "setVolume",
+                proto: "(IFF)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "setRate",
+                proto: "(IF)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "setPriority",
+                proto: "(II)V",
                 handler: noop_void,
             },
             MethodSpec {
@@ -254,7 +314,7 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
             MethodSpec {
                 name: "setOnLoadCompleteListener",
                 proto: "(Landroid/media/SoundPool$OnLoadCompleteListener;)V",
-                handler: noop_void,
+                handler: sound_pool_set_on_load_complete_listener,
             },
         ],
     },
@@ -297,8 +357,94 @@ fn audio_track_write(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecution
     Ok(Some(DexExecutionResult::Int((*size_in_shorts).max(0))))
 }
 
-fn build_sound_pool(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    Ok(Some(DexExecutionResult::Value(DexValue::Reference(
-        Rc::from("Landroid/media/SoundPool;:default"),
-    ))))
+fn build_sound_pool(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let pool = call.alloc_object("Landroid/media/SoundPool;");
+    call.write_field(&pool, &sound_pool_next_id_field(), DexValue::Int(1));
+    Ok(Some(DexExecutionResult::Value(pool)))
+}
+
+fn sound_pool_next_id_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Landroid/media/SoundPool;".to_owned(),
+        name: "mNextSoundId".to_owned(),
+        type_descriptor: "I".to_owned(),
+    }
+}
+
+fn sound_pool_listener_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Landroid/media/SoundPool;".to_owned(),
+        name: "mOnLoadCompleteListener".to_owned(),
+        type_descriptor: "Landroid/media/SoundPool$OnLoadCompleteListener;".to_owned(),
+    }
+}
+
+fn sound_pool_init(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0).cloned() else {
+        return Ok(None);
+    };
+    call.write_field(&receiver, &sound_pool_next_id_field(), DexValue::Int(1));
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn sound_pool_set_on_load_complete_listener(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0).cloned() else {
+        return Ok(None);
+    };
+    let Some(listener) = call.arg(1).cloned() else {
+        return Ok(None);
+    };
+    call.write_field(&receiver, &sound_pool_listener_field(), listener);
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn sound_pool_load(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0).cloned() else {
+        return Ok(None);
+    };
+    let sound_id = match call.read_field(&receiver, &sound_pool_next_id_field()) {
+        Some(DexValue::Int(next)) if next > 0 => next,
+        _ => 1,
+    };
+    call.write_field(
+        &receiver,
+        &sound_pool_next_id_field(),
+        DexValue::Int(sound_id.saturating_add(1)),
+    );
+
+    if let Some(listener) = call.read_field(&receiver, &sound_pool_listener_field()) {
+        if let Some(listener_class) = call.value_class_descriptor(&listener).map(str::to_owned) {
+            let method = DexMethodId {
+                class_descriptor: listener_class.clone(),
+                name: "onLoadComplete".to_owned(),
+                proto: DexProto {
+                    shorty: "VLII".to_owned(),
+                    return_type: "V".to_owned(),
+                    parameters: vec![
+                        "Landroid/media/SoundPool;".to_owned(),
+                        "I".to_owned(),
+                        "I".to_owned(),
+                    ],
+                },
+            };
+            if let Some(resolved) = call
+                .vm()
+                .resolve_exact_method_in_class_hierarchy(&listener_class, &method)?
+            {
+                let args = [
+                    listener,
+                    receiver,
+                    DexValue::Int(sound_id),
+                    DexValue::Int(0),
+                ];
+                let _ = call
+                    .vm()
+                    .execute_method(None, &resolved, Some(&args), call.depth() + 1)?;
+            }
+        }
+    }
+
+    Ok(Some(DexExecutionResult::Int(sound_id)))
 }

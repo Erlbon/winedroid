@@ -263,6 +263,12 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "()Landroid/content/res/Resources;",
                 handler: get_resources,
             },
+            // cite: frameworks-base Context.java#getAssets
+            MethodSpec {
+                name: "getAssets",
+                proto: "()Landroid/content/res/AssetManager;",
+                handler: get_assets,
+            },
             // cite: frameworks-base Context.java#getContentResolver
             MethodSpec {
                 name: "getContentResolver",
@@ -696,6 +702,13 @@ fn get_main_executor(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutio
 fn get_resources(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     Ok(Some(DexExecutionResult::Value(DexValue::Reference(
         Rc::from("Landroid/content/res/Resources;.bootstrap"),
+    ))))
+}
+
+// cite: frameworks-base Context.java#getAssets
+fn get_assets(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Value(DexValue::Reference(
+        Rc::from("Landroid/content/res/AssetManager;.bootstrap"),
     ))))
 }
 

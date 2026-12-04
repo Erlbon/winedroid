@@ -8,6 +8,42 @@ const ARRAYS_METHODS: &[MethodSpec] = &[
         proto: "([Ljava/lang/Object;)Ljava/util/List;",
         handler: arrays_as_list,
     },
+    // cite: libcore Arrays.java#fill
+    MethodSpec {
+        name: "fill",
+        proto: "([II)V",
+        handler: arrays_fill_all,
+    },
+    MethodSpec {
+        name: "fill",
+        proto: "([FF)V",
+        handler: arrays_fill_all,
+    },
+    MethodSpec {
+        name: "fill",
+        proto: "([BB)V",
+        handler: arrays_fill_all,
+    },
+    MethodSpec {
+        name: "fill",
+        proto: "([ZZ)V",
+        handler: arrays_fill_all,
+    },
+    MethodSpec {
+        name: "fill",
+        proto: "([SS)V",
+        handler: arrays_fill_all,
+    },
+    MethodSpec {
+        name: "fill",
+        proto: "([JJ)V",
+        handler: arrays_fill_long_all,
+    },
+    MethodSpec {
+        name: "fill",
+        proto: "([Ljava/lang/Object;Ljava/lang/Object;)V",
+        handler: arrays_fill_all,
+    },
     MethodSpec {
         name: "fill",
         proto: "([JIIJ)V",
@@ -183,6 +219,39 @@ fn arrays_as_list(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRes
         .vm()
         .arrays_as_list(invocation)
         .map(DexExecutionResult::Value))
+}
+
+// cite: libcore Arrays.java#fill
+fn arrays_fill_all(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([array, value]) = call.args() else {
+        return Ok(None);
+    };
+    let Some(len) = call.vm().array_len(array) else {
+        return Ok(None);
+    };
+    for i in 0..len {
+        call.vm().array_set(array, i, value.clone());
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: libcore Arrays.java#fill
+fn arrays_fill_long_all(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    let (array, val) = match args {
+        [array, DexValue::Long(v)] => (array, *v),
+        [array, DexValue::Long(lo), DexValue::Long(hi)] if lo == hi => (array, *lo),
+        _ => return Ok(None),
+    };
+    let Some(len) = call.vm().array_len(array) else {
+        return Ok(None);
+    };
+    for i in 0..len {
+        call.vm().array_set(array, i, DexValue::Long(val));
+    }
+    Ok(Some(DexExecutionResult::Void))
 }
 
 fn arrays_fill_long_range(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

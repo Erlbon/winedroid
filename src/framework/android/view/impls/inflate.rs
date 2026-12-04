@@ -732,26 +732,36 @@ impl dyn FrameworkVm + '_ {
         view: &DexValue,
         class_descriptor: &str,
     ) -> Result<()> {
-        if class_descriptor.starts_with("Landroid/")
-            || class_descriptor.starts_with("Landroidx/")
-            || class_descriptor.starts_with("Lcom/google/android/material/")
-        {
-            return Ok(());
-        }
-        let on_draw = DexMethodId {
-            class_descriptor: class_descriptor.to_owned(),
-            name: "onDraw".to_owned(),
-            proto: crate::dex::DexProto {
-                shorty: "VL".to_owned(),
-                return_type: "V".to_owned(),
-                parameters: vec!["Landroid/graphics/Canvas;".to_owned()],
-            },
-        };
-        if self
-            .resolve_exact_method_in_class_hierarchy(class_descriptor, &on_draw)?
-            .is_none()
-        {
-            return Ok(());
+        // cite: cts GLSurfaceViewCtsActivity.java#GLSurfaceView
+        let is_gl_surface = class_descriptor == "Landroid/opengl/GLSurfaceView;"
+            || self
+                .framework()
+                .gles
+                .borrow()
+                .gl_surface_views
+                .contains_key(&map_identity_key(view));
+        if !is_gl_surface {
+            if class_descriptor.starts_with("Landroid/")
+                || class_descriptor.starts_with("Landroidx/")
+                || class_descriptor.starts_with("Lcom/google/android/material/")
+            {
+                return Ok(());
+            }
+            let on_draw = DexMethodId {
+                class_descriptor: class_descriptor.to_owned(),
+                name: "onDraw".to_owned(),
+                proto: crate::dex::DexProto {
+                    shorty: "VL".to_owned(),
+                    return_type: "V".to_owned(),
+                    parameters: vec!["Landroid/graphics/Canvas;".to_owned()],
+                },
+            };
+            if self
+                .resolve_exact_method_in_class_hierarchy(class_descriptor, &on_draw)?
+                .is_none()
+            {
+                return Ok(());
+            }
         }
         let view_key = map_identity_key(view);
         let mut view_state = self.framework().view.borrow_mut();

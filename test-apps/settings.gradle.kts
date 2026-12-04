@@ -18,3 +18,4 @@ rootProject.name = "winedroid-test-apps"
 include(":xml-kitchensink")
 include(":compose-kitchensink")
 include(":canvas-arcade")
+include(":gles2-quad")

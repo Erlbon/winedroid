@@ -1,8 +1,10 @@
 mod app;
 mod collections;
+mod gles;
 mod graphics;
 mod input;
 mod io_net;
+mod nio;
 mod object_map;
 mod resources;
 mod storage;
@@ -14,9 +16,11 @@ use std::cell::RefCell;
 
 pub(crate) use app::*;
 pub(crate) use collections::*;
+pub(crate) use gles::*;
 pub(crate) use graphics::*;
 pub(crate) use input::*;
 pub(crate) use io_net::*;
+pub(crate) use nio::*;
 pub(crate) use object_map::*;
 pub(crate) use resources::*;
 pub(crate) use storage::*;
@@ -36,6 +40,8 @@ pub(crate) struct FrameworkState {
     pub(crate) storage: RefCell<StorageState>,
     pub(crate) sqlite_sessions: SqliteSessionPool,
     pub(crate) io_net: RefCell<IoNetState>,
+    pub(crate) nio: RefCell<NioBufferState>,
+    pub(crate) gles: RefCell<GlesState>,
 }
 
 impl FrameworkState {
@@ -52,6 +58,8 @@ impl FrameworkState {
             storage: RefCell::new(StorageState::new()),
             sqlite_sessions: SqliteSessionPool::new(),
             io_net: RefCell::new(IoNetState::new()),
+            nio: RefCell::new(NioBufferState::new()),
+            gles: RefCell::new(GlesState::new()),
         }
     }
 }

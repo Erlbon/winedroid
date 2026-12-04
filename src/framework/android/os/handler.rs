@@ -57,11 +57,31 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(Ljava/lang/Runnable;)V",
                 handler: remove_callbacks,
             },
-            // cite: frameworks-base Handler.java#obtainMessage
+            // cite: frameworks-base Handler.java#obtainMessage, sendMessage, sendEmptyMessage, removeMessages
+            MethodSpec {
+                name: "obtainMessage",
+                proto: "(I)Landroid/os/Message;",
+                handler: obtain_message_what,
+            },
             MethodSpec {
                 name: "obtainMessage",
                 proto: "(ILjava/lang/Object;)Landroid/os/Message;",
                 handler: obtain_message,
+            },
+            MethodSpec {
+                name: "sendMessage",
+                proto: "(Landroid/os/Message;)Z",
+                handler: send_message,
+            },
+            MethodSpec {
+                name: "sendEmptyMessage",
+                proto: "(I)Z",
+                handler: send_empty_message,
+            },
+            MethodSpec {
+                name: "removeMessages",
+                proto: "(I)V",
+                handler: remove_messages,
             },
             // cite: frameworks-base Handler.java#getLooper
             MethodSpec {
@@ -211,6 +231,114 @@ fn obtain_message(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRes
         .vm()
         .handler_obtain_message(invocation)
         .map(DexExecutionResult::Value))
+}
+
+// cite: frameworks-base Handler.java#obtainMessage
+fn obtain_message_what(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([handler, DexValue::Int(what)]) = call.args() else {
+        return Ok(None);
+    };
+    let handler = handler.clone();
+    let what = *what;
+    let message = call.alloc_object("Landroid/os/Message;");
+    call.write_field(
+        &message,
+        &crate::dex::DexFieldId {
+            class_descriptor: "Landroid/os/Message;".to_owned(),
+            name: "what".to_owned(),
+            type_descriptor: "I".to_owned(),
+        },
+        DexValue::Int(what),
+    );
+    call.write_field(
+        &message,
+        &crate::dex::DexFieldId {
+            class_descriptor: "Landroid/os/Message;".to_owned(),
+            name: "target".to_owned(),
+            type_descriptor: "Landroid/os/Handler;".to_owned(),
+        },
+        handler,
+    );
+    Ok(Some(DexExecutionResult::Value(message)))
+}
+
+// cite: frameworks-base Handler.java#sendMessage, dispatchMessage, handleMessage
+fn send_message(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([handler, message]) = call.args() else {
+        return Ok(None);
+    };
+    let handler = handler.clone();
+    let message = message.clone();
+    if let Some(handler_class) = call.value_class_descriptor(&handler).map(str::to_owned) {
+        let method = crate::dex::DexMethodId {
+            class_descriptor: handler_class.clone(),
+            name: "handleMessage".to_owned(),
+            proto: crate::dex::DexProto {
+                shorty: "VL".to_owned(),
+                return_type: "V".to_owned(),
+                parameters: vec!["Landroid/os/Message;".to_owned()],
+            },
+        };
+        if let Some(resolved) = call
+            .vm()
+            .resolve_exact_method_in_class_hierarchy(&handler_class, &method)?
+        {
+            let _ = call.vm().execute_method(
+                None,
+                &resolved,
+                Some(&[handler, message]),
+                call.depth() + 1,
+            )?;
+        }
+    }
+    Ok(Some(DexExecutionResult::Int(1)))
+}
+
+// cite: frameworks-base Handler.java#sendEmptyMessage
+fn send_empty_message(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([handler, DexValue::Int(what)]) = call.args() else {
+        return Ok(None);
+    };
+    let handler = handler.clone();
+    let what = *what;
+    let message = call.alloc_object("Landroid/os/Message;");
+    call.write_field(
+        &message,
+        &crate::dex::DexFieldId {
+            class_descriptor: "Landroid/os/Message;".to_owned(),
+            name: "what".to_owned(),
+            type_descriptor: "I".to_owned(),
+        },
+        DexValue::Int(what),
+    );
+    if let Some(handler_class) = call.value_class_descriptor(&handler).map(str::to_owned) {
+        let method = crate::dex::DexMethodId {
+            class_descriptor: handler_class.clone(),
+            name: "handleMessage".to_owned(),
+            proto: crate::dex::DexProto {
+                shorty: "VL".to_owned(),
+                return_type: "V".to_owned(),
+                parameters: vec!["Landroid/os/Message;".to_owned()],
+            },
+        };
+        if let Some(resolved) = call
+            .vm()
+            .resolve_exact_method_in_class_hierarchy(&handler_class, &method)?
+        {
+            let _ = call.vm().execute_method(
+                None,
+                &resolved,
+                Some(&[handler, message]),
+                call.depth() + 1,
+            )?;
+        }
+    }
+    Ok(Some(DexExecutionResult::Int(1)))
+}
+
+// cite: frameworks-base Handler.java#removeMessages
+fn remove_messages(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Void))
 }
 
 fn get_looper(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

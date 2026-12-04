@@ -107,6 +107,12 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "()Ljava/lang/String;",
                 handler: locale_get_country,
             },
+            // cite: libcore Locale.java#getLanguage
+            MethodSpec {
+                name: "getLanguage",
+                proto: "()Ljava/lang/String;",
+                handler: locale_get_language,
+            },
             MethodSpec {
                 name: "getDisplayLanguage",
                 proto: "()Ljava/lang/String;",
@@ -234,6 +240,27 @@ fn locale_for_language_tag(call: &mut FrameworkCall<'_>) -> Result<Option<DexExe
 fn locale_get_country(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     Ok(Some(DexExecutionResult::Value(DexValue::String(
         std::rc::Rc::from("US"),
+    ))))
+}
+
+// cite: libcore Locale.java#getLanguage
+fn locale_get_language(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let lang = match call.arg(0) {
+        Some(DexValue::Reference(reference)) => {
+            match reference.strip_prefix("Ljava/util/Locale;:") {
+                Some("ROOT") => "",
+                Some("FRANCE" | "CANADA_FRENCH") => "fr",
+                Some("GERMAN") => "de",
+                Some(tag) if tag.contains('-') => tag.split('-').next().unwrap_or("en"),
+                Some(tag) if tag.contains('_') => tag.split('_').next().unwrap_or("en"),
+                Some("default" | "US" | "UK" | "ENGLISH" | "CANADA") | None => "en",
+                Some(tag) => tag,
+            }
+        }
+        _ => "en",
+    };
+    Ok(Some(DexExecutionResult::Value(DexValue::String(
+        std::rc::Rc::from(lang.to_ascii_lowercase()),
     ))))
 }
 

@@ -5,7 +5,7 @@ use crate::dex_interpreter::{DexExecutionResult, DexValue};
 use crate::error::Result;
 use crate::framework::{FrameworkCall, FrameworkClassSpec, MethodSpec, ACC_FINAL, ACC_PUBLIC};
 
-// cite: frameworks-base Bitmap.java#Bitmap, Config, createBitmap, prepareToDraw, getWidth, getHeight, getConfig
+// cite: frameworks-base Bitmap.java#Bitmap, Config, createBitmap, prepareToDraw, getWidth, getHeight, getConfig, getPixels, getPixel, setPixel, setPixels, recycle, isRecycled, hasAlpha, getByteCount, getRowBytes
 pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
     FrameworkClassSpec {
         descriptor: "Landroid/graphics/Bitmap;",
@@ -46,6 +46,52 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 name: "getConfig",
                 proto: "()Landroid/graphics/Bitmap$Config;",
                 handler: get_config,
+            },
+            // cite: frameworks-base Bitmap.java#getPixels, getPixel, setPixel, setPixels, recycle, isRecycled, hasAlpha, getByteCount, getRowBytes
+            MethodSpec {
+                name: "getPixels",
+                proto: "([IIIIIII)V",
+                handler: get_pixels,
+            },
+            MethodSpec {
+                name: "getPixel",
+                proto: "(II)I",
+                handler: get_pixel,
+            },
+            MethodSpec {
+                name: "setPixel",
+                proto: "(III)V",
+                handler: set_pixel,
+            },
+            MethodSpec {
+                name: "setPixels",
+                proto: "([IIIIIII)V",
+                handler: set_pixels,
+            },
+            MethodSpec {
+                name: "recycle",
+                proto: "()V",
+                handler: recycle_bitmap,
+            },
+            MethodSpec {
+                name: "isRecycled",
+                proto: "()Z",
+                handler: is_recycled,
+            },
+            MethodSpec {
+                name: "hasAlpha",
+                proto: "()Z",
+                handler: has_alpha,
+            },
+            MethodSpec {
+                name: "getByteCount",
+                proto: "()I",
+                handler: get_byte_count,
+            },
+            MethodSpec {
+                name: "getRowBytes",
+                proto: "()I",
+                handler: get_row_bytes,
             },
         ],
     },
@@ -204,7 +250,7 @@ fn get_config(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>
     Ok(Some(DexExecutionResult::Value(config)))
 }
 
-fn bitmap_int_field(name: &str) -> DexFieldId {
+pub(crate) fn bitmap_int_field(name: &str) -> DexFieldId {
     DexFieldId {
         class_descriptor: "Landroid/graphics/Bitmap;".to_owned(),
         type_descriptor: "I".to_owned(),
@@ -212,7 +258,7 @@ fn bitmap_int_field(name: &str) -> DexFieldId {
     }
 }
 
-fn bitmap_bool_field(name: &str) -> DexFieldId {
+pub(crate) fn bitmap_bool_field(name: &str) -> DexFieldId {
     DexFieldId {
         class_descriptor: "Landroid/graphics/Bitmap;".to_owned(),
         type_descriptor: "Z".to_owned(),
@@ -220,10 +266,314 @@ fn bitmap_bool_field(name: &str) -> DexFieldId {
     }
 }
 
-fn bitmap_object_field(name: &str, type_descriptor: &str) -> DexFieldId {
+pub(crate) fn bitmap_object_field(name: &str, type_descriptor: &str) -> DexFieldId {
     DexFieldId {
         class_descriptor: "Landroid/graphics/Bitmap;".to_owned(),
         type_descriptor: type_descriptor.to_owned(),
         name: name.to_owned(),
     }
+}
+
+pub(crate) fn decode_encoded_bitmap_argb(bytes: &[u8]) -> Option<(u32, u32, Vec<u32>)> {
+    let data = skia_safe::Data::new_copy(bytes);
+    let image = skia_safe::Image::from_encoded(data)?;
+    let width = u32::try_from(image.width()).ok()?;
+    let height = u32::try_from(image.height()).ok()?;
+    let info = skia_safe::ImageInfo::new(
+        (image.width(), image.height()),
+        skia_safe::ColorType::RGBA8888,
+        skia_safe::AlphaType::Unpremul,
+        None,
+    );
+    let row_bytes = (width as usize).checked_mul(4)?;
+    let mut rgba = vec![0u8; row_bytes.checked_mul(height as usize)?];
+    if !image.read_pixels(
+        &info,
+        &mut rgba,
+        row_bytes,
+        (0, 0),
+        skia_safe::image::CachingHint::Disallow,
+    ) {
+        return None;
+    }
+    let mut argb = Vec::with_capacity((width as usize) * (height as usize));
+    for px in rgba.chunks_exact(4) {
+        let r = u32::from(px[0]);
+        let g = u32::from(px[1]);
+        let b = u32::from(px[2]);
+        let a = u32::from(px[3]);
+        argb.push((a << 24) | (r << 16) | (g << 8) | b);
+    }
+    Some((width, height, argb))
+}
+
+pub(crate) fn ensure_bitmap_pixels(
+    call: &FrameworkCall<'_>,
+    bitmap: &DexValue,
+) -> Option<(u32, u32, Vec<u32>)> {
+    let key = call.value_identity_key(bitmap);
+    if let Some(decoded) = call.graphics().bitmap_pixels.get(&key) {
+        return Some((decoded.width, decoded.height, decoded.argb.clone()));
+    }
+    let encoded = call.graphics().bitmap_encoded_images.get(&key).cloned();
+    if let Some(bytes) = encoded {
+        if let Some((width, height, argb)) = decode_encoded_bitmap_argb(&bytes) {
+            call.graphics_mut().bitmap_pixels.insert(
+                key,
+                crate::framework::state::DecodedBitmapPixels {
+                    width,
+                    height,
+                    argb: argb.clone(),
+                },
+            );
+            return Some((width, height, argb));
+        }
+    }
+    let width = match call.read_field(bitmap, &bitmap_int_field("width")) {
+        Some(DexValue::Int(w)) if w > 0 => w as u32,
+        _ => return None,
+    };
+    let height = match call.read_field(bitmap, &bitmap_int_field("height")) {
+        Some(DexValue::Int(h)) if h > 0 => h as u32,
+        _ => return None,
+    };
+    let count = (width as usize).checked_mul(height as usize)?;
+    let argb = vec![0u32; count];
+    call.graphics_mut().bitmap_pixels.insert(
+        key,
+        crate::framework::state::DecodedBitmapPixels {
+            width,
+            height,
+            argb: argb.clone(),
+        },
+    );
+    Some((width, height, argb))
+}
+
+// cite: frameworks-base Bitmap.java#getPixels
+fn get_pixels(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(
+        [bitmap, pixels, DexValue::Int(offset), DexValue::Int(stride), DexValue::Int(x), DexValue::Int(y), DexValue::Int(width), DexValue::Int(height)],
+    ) = call.args()
+    else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(bitmap) {
+        return Ok(None);
+    }
+    if matches!(pixels, DexValue::Null) {
+        let ex = call.alloc_object("Ljava/lang/NullPointerException;");
+        return Ok(Some(DexExecutionResult::Throw(ex)));
+    }
+    if *width == 0 || *height == 0 {
+        return Ok(Some(DexExecutionResult::Void));
+    }
+    if *x < 0 || *y < 0 || *width < 0 || *height < 0 || *offset < 0 || stride.abs() < *width {
+        let ex = call.alloc_object("Ljava/lang/IllegalArgumentException;");
+        return Ok(Some(DexExecutionResult::Throw(ex)));
+    }
+    let Some((bmp_w, bmp_h, argb)) = ensure_bitmap_pixels(call, bitmap) else {
+        return Ok(None);
+    };
+    let (x_u, y_u, w_u, h_u) = (*x as u32, *y as u32, *width as u32, *height as u32);
+    if x_u.saturating_add(w_u) > bmp_w || y_u.saturating_add(h_u) > bmp_h {
+        let ex = call.alloc_object("Ljava/lang/IllegalArgumentException;");
+        return Ok(Some(DexExecutionResult::Throw(ex)));
+    }
+    let Some(arr_len) = call.vm().array_len(pixels) else {
+        return Ok(None);
+    };
+    let mut dst_row = *offset as isize;
+    for row in 0..h_u {
+        let src_row_start = ((y_u + row) as usize) * (bmp_w as usize) + (x_u as usize);
+        for col in 0..w_u as usize {
+            let dst_idx = dst_row + (col as isize);
+            if dst_idx < 0 || (dst_idx as usize) >= arr_len {
+                let ex = call.alloc_object("Ljava/lang/ArrayIndexOutOfBoundsException;");
+                return Ok(Some(DexExecutionResult::Throw(ex)));
+            }
+            call.vm().array_set(
+                pixels,
+                dst_idx as usize,
+                DexValue::Int(argb[src_row_start + col] as i32),
+            );
+        }
+        dst_row += *stride as isize;
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base Bitmap.java#getPixel
+fn get_pixel(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([bitmap, DexValue::Int(x), DexValue::Int(y)]) = call.args() else {
+        return Ok(None);
+    };
+    let Some((bmp_w, bmp_h, argb)) = ensure_bitmap_pixels(call, bitmap) else {
+        return Ok(None);
+    };
+    if *x < 0 || *y < 0 || (*x as u32) >= bmp_w || (*y as u32) >= bmp_h {
+        let ex = call.alloc_object("Ljava/lang/IllegalArgumentException;");
+        return Ok(Some(DexExecutionResult::Throw(ex)));
+    }
+    let idx = (*y as usize) * (bmp_w as usize) + (*x as usize);
+    Ok(Some(DexExecutionResult::Int(argb[idx] as i32)))
+}
+
+// cite: frameworks-base Bitmap.java#setPixel
+fn set_pixel(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([bitmap, DexValue::Int(x), DexValue::Int(y), DexValue::Int(color)]) = call.args()
+    else {
+        return Ok(None);
+    };
+    let Some((bmp_w, bmp_h, _)) = ensure_bitmap_pixels(call, bitmap) else {
+        return Ok(None);
+    };
+    if *x < 0 || *y < 0 || (*x as u32) >= bmp_w || (*y as u32) >= bmp_h {
+        let ex = call.alloc_object("Ljava/lang/IllegalArgumentException;");
+        return Ok(Some(DexExecutionResult::Throw(ex)));
+    }
+    let key = call.value_identity_key(bitmap);
+    if let Some(decoded) = call.graphics_mut().bitmap_pixels.get_mut(&key) {
+        let idx = (*y as usize) * (bmp_w as usize) + (*x as usize);
+        decoded.argb[idx] = *color as u32;
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base Bitmap.java#setPixels
+fn set_pixels(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(
+        [bitmap, pixels, DexValue::Int(offset), DexValue::Int(stride), DexValue::Int(x), DexValue::Int(y), DexValue::Int(width), DexValue::Int(height)],
+    ) = call.args()
+    else {
+        return Ok(None);
+    };
+    if *width == 0 || *height == 0 {
+        return Ok(Some(DexExecutionResult::Void));
+    }
+    if *x < 0 || *y < 0 || *width < 0 || *height < 0 || *offset < 0 || stride.abs() < *width {
+        let ex = call.alloc_object("Ljava/lang/IllegalArgumentException;");
+        return Ok(Some(DexExecutionResult::Throw(ex)));
+    }
+    let Some((bmp_w, bmp_h, _)) = ensure_bitmap_pixels(call, bitmap) else {
+        return Ok(None);
+    };
+    let (x_u, y_u, w_u, h_u) = (*x as u32, *y as u32, *width as u32, *height as u32);
+    if x_u.saturating_add(w_u) > bmp_w || y_u.saturating_add(h_u) > bmp_h {
+        let ex = call.alloc_object("Ljava/lang/IllegalArgumentException;");
+        return Ok(Some(DexExecutionResult::Throw(ex)));
+    }
+    let Some(arr_len) = call.vm().array_len(pixels) else {
+        return Ok(None);
+    };
+    let mut rows = Vec::with_capacity((w_u as usize) * (h_u as usize));
+    let mut src_row = *offset as isize;
+    for _ in 0..h_u {
+        for col in 0..w_u as usize {
+            let src_idx = src_row + (col as isize);
+            if src_idx < 0 || (src_idx as usize) >= arr_len {
+                let ex = call.alloc_object("Ljava/lang/ArrayIndexOutOfBoundsException;");
+                return Ok(Some(DexExecutionResult::Throw(ex)));
+            }
+            let color = match call.vm().array_get(pixels, src_idx as usize) {
+                Some(DexValue::Int(c)) => c as u32,
+                _ => 0,
+            };
+            rows.push(color);
+        }
+        src_row += *stride as isize;
+    }
+    let key = call.value_identity_key(bitmap);
+    if let Some(decoded) = call.graphics_mut().bitmap_pixels.get_mut(&key) {
+        let mut cursor = 0usize;
+        for row in 0..h_u {
+            let dst_row_start = ((y_u + row) as usize) * (bmp_w as usize) + (x_u as usize);
+            for col in 0..w_u as usize {
+                decoded.argb[dst_row_start + col] = rows[cursor];
+                cursor += 1;
+            }
+        }
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base Bitmap.java#recycle
+fn recycle_bitmap(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([bitmap]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(bitmap) {
+        return Ok(None);
+    }
+    let key = call.value_identity_key(bitmap);
+    {
+        let mut graphics = call.graphics_mut();
+        graphics.bitmap_pixels.remove(&key);
+        graphics.bitmap_encoded_images.remove(&key);
+    }
+    call.write_field(bitmap, &bitmap_bool_field("recycled"), DexValue::Int(1));
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base Bitmap.java#isRecycled
+fn is_recycled(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([bitmap]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(bitmap) {
+        return Ok(None);
+    }
+    let recycled = matches!(
+        call.read_field(bitmap, &bitmap_bool_field("recycled")),
+        Some(DexValue::Int(v)) if v != 0
+    );
+    Ok(Some(DexExecutionResult::Int(i32::from(recycled))))
+}
+
+// cite: frameworks-base Bitmap.java#hasAlpha
+fn has_alpha(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([bitmap]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(bitmap) {
+        return Ok(None);
+    }
+    let is_rgb565 = matches!(
+        call.read_field(
+            bitmap,
+            &bitmap_object_field("config", "Landroid/graphics/Bitmap$Config;")
+        ),
+        Some(DexValue::Reference(r)) if r.ends_with(".RGB_565")
+    );
+    Ok(Some(DexExecutionResult::Int(i32::from(!is_rgb565))))
+}
+
+// cite: frameworks-base Bitmap.java#getRowBytes
+fn get_row_bytes(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([bitmap]) = call.args() else {
+        return Ok(None);
+    };
+    let width = match call.read_field(bitmap, &bitmap_int_field("width")) {
+        Some(DexValue::Int(w)) => w.max(0),
+        _ => 0,
+    };
+    Ok(Some(DexExecutionResult::Int(width.saturating_mul(4))))
+}
+
+// cite: frameworks-base Bitmap.java#getByteCount
+fn get_byte_count(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([bitmap]) = call.args() else {
+        return Ok(None);
+    };
+    let width = match call.read_field(bitmap, &bitmap_int_field("width")) {
+        Some(DexValue::Int(w)) => w.max(0),
+        _ => 0,
+    };
+    let height = match call.read_field(bitmap, &bitmap_int_field("height")) {
+        Some(DexValue::Int(h)) => h.max(0),
+        _ => 0,
+    };
+    Ok(Some(DexExecutionResult::Int(
+        width.saturating_mul(height).saturating_mul(4),
+    )))
 }

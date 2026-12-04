@@ -88,10 +88,14 @@ const THROWABLE_METHODS: &[MethodSpec] = &[
 // cite: libcore RuntimeException.java#RuntimeException
 // cite: libcore Error.java#Error
 // cite: libcore IllegalArgumentException.java#IllegalArgumentException
+// cite: libcore NumberFormatException.java#NumberFormatException
 // cite: libcore IllegalStateException.java#IllegalStateException
 // cite: libcore NullPointerException.java#NullPointerException
 // cite: libcore UnsupportedOperationException.java#UnsupportedOperationException
 // cite: libcore IndexOutOfBoundsException.java#IndexOutOfBoundsException
+// cite: libcore ArrayIndexOutOfBoundsException.java#ArrayIndexOutOfBoundsException
+// cite: libcore LinkageError.java#LinkageError
+// cite: libcore UnsatisfiedLinkError.java#UnsatisfiedLinkError
 // cite: libcore ClassCastException.java#ClassCastException
 // cite: libcore ReflectiveOperationException.java#ReflectiveOperationException
 // cite: libcore InstantiationException.java#InstantiationException
@@ -143,8 +147,41 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         methods: THROWABLE_INIT_METHODS,
     },
     FrameworkClassSpec {
+        descriptor: "Ljava/lang/LinkageError;",
+        superclass: Some("Ljava/lang/Error;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: THROWABLE_INIT_METHODS,
+    },
+    FrameworkClassSpec {
+        descriptor: "Ljava/lang/UnsatisfiedLinkError;",
+        superclass: Some("Ljava/lang/LinkageError;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: THROWABLE_INIT_METHODS,
+    },
+    FrameworkClassSpec {
         descriptor: "Ljava/lang/IllegalArgumentException;",
         superclass: Some("Ljava/lang/RuntimeException;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: THROWABLE_INIT_METHODS,
+    },
+    FrameworkClassSpec {
+        descriptor: "Ljava/lang/NumberFormatException;",
+        superclass: Some("Ljava/lang/IllegalArgumentException;"),
         interfaces: &[],
         modifiers: ACC_PUBLIC,
         new_instance: None,
@@ -189,6 +226,17 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
     FrameworkClassSpec {
         descriptor: "Ljava/lang/IndexOutOfBoundsException;",
         superclass: Some("Ljava/lang/RuntimeException;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: THROWABLE_INIT_METHODS,
+    },
+    FrameworkClassSpec {
+        descriptor: "Ljava/lang/ArrayIndexOutOfBoundsException;",
+        superclass: Some("Ljava/lang/IndexOutOfBoundsException;"),
         interfaces: &[],
         modifiers: ACC_PUBLIC,
         new_instance: None,

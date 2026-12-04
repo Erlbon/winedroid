@@ -85,16 +85,16 @@ if [ ! -f "$KEYSTORE_PATH" ]; then
     -dname "CN=Winedroid Test, OU=QA, O=Winedroid, L=Local, S=Local, C=US" >/dev/null 2>&1
 fi
 
-ALL_APPS=(xml-kitchensink compose-kitchensink canvas-arcade)
+ALL_APPS=(xml-kitchensink compose-kitchensink canvas-arcade gles2-quad)
 APPS=()
 if [ "$#" -eq 0 ]; then
   APPS=("${ALL_APPS[@]}")
 else
   for app in "$@"; do
     case "$app" in
-      xml-kitchensink|compose-kitchensink|canvas-arcade) APPS+=("$app") ;;
+      xml-kitchensink|compose-kitchensink|canvas-arcade|gles2-quad) APPS+=("$app") ;;
       *)
-        echo "build_test_apps: unknown app '$app' (expected: xml-kitchensink, compose-kitchensink, canvas-arcade)" >&2
+        echo "build_test_apps: unknown app '$app' (expected: xml-kitchensink, compose-kitchensink, canvas-arcade, gles2-quad)" >&2
         exit 64
         ;;
     esac

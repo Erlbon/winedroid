@@ -30,6 +30,17 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "()I",
                 handler: my_uid,
             },
+            // cite: frameworks-base Process.java#setThreadPriority
+            MethodSpec {
+                name: "setThreadPriority",
+                proto: "(I)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "setThreadPriority",
+                proto: "(II)V",
+                handler: noop_void,
+            },
         ],
     },
     FrameworkClassSpec {

@@ -49,6 +49,17 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(I)V",
                 handler: set_text_res_id,
             },
+            // cite: frameworks-base TextView.java#setGravity, getGravity
+            MethodSpec {
+                name: "setGravity",
+                proto: "(I)V",
+                handler: set_gravity,
+            },
+            MethodSpec {
+                name: "getGravity",
+                proto: "()I",
+                handler: get_gravity,
+            },
             // cite: frameworks-base TextView.java#setMovementMethod
             MethodSpec {
                 name: "setMovementMethod",
@@ -193,6 +204,39 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
 
 fn noop_void(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base TextView.java#setGravity
+fn set_gravity(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    let field = crate::dex::DexFieldId {
+        class_descriptor: "Landroid/widget/TextView;".to_owned(),
+        type_descriptor: "I".to_owned(),
+        name: "gravity".to_owned(),
+    };
+    Ok(call
+        .vm()
+        .write_view_int_field_and_request_layout(invocation, &field)
+        .map(|()| DexExecutionResult::Void))
+}
+
+// cite: frameworks-base TextView.java#getGravity
+fn get_gravity(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver]) = call.args() else {
+        return Ok(None);
+    };
+    let field = crate::dex::DexFieldId {
+        class_descriptor: "Landroid/widget/TextView;".to_owned(),
+        type_descriptor: "I".to_owned(),
+        name: "gravity".to_owned(),
+    };
+    let gravity = match call.read_field(receiver, &field) {
+        Some(DexValue::Int(v)) => v,
+        _ => 0x800033,
+    };
+    Ok(Some(DexExecutionResult::Int(gravity)))
 }
 
 fn return_null(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

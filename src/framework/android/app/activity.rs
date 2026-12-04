@@ -85,6 +85,17 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[FrameworkClassSpec {
             proto: "()I",
             handler: get_requested_orientation,
         },
+        // cite: frameworks-base Activity.java#setVolumeControlStream, getVolumeControlStream
+        MethodSpec {
+            name: "setVolumeControlStream",
+            proto: "(I)V",
+            handler: set_volume_control_stream,
+        },
+        MethodSpec {
+            name: "getVolumeControlStream",
+            proto: "()I",
+            handler: get_volume_control_stream,
+        },
         // cite: frameworks-base Activity.java#setShowWhenLocked, setTurnScreenOn
         MethodSpec {
             name: "setShowWhenLocked",
@@ -287,6 +298,40 @@ fn set_requested_orientation(call: &mut FrameworkCall<'_>) -> Result<Option<DexE
         .vm()
         .activity_write_requested_orientation(invocation)
         .map(|()| DexExecutionResult::Void))
+}
+
+// cite: frameworks-base Activity.java#setVolumeControlStream
+fn set_volume_control_stream(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, DexValue::Int(stream_type)]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    let field = crate::dex::DexFieldId {
+        class_descriptor: "Landroid/app/Activity;".to_owned(),
+        type_descriptor: "I".to_owned(),
+        name: "volumeControlStream".to_owned(),
+    };
+    call.write_field(receiver, &field, DexValue::Int(*stream_type));
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base Activity.java#getVolumeControlStream
+fn get_volume_control_stream(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver]) = call.args() else {
+        return Ok(None);
+    };
+    let field = crate::dex::DexFieldId {
+        class_descriptor: "Landroid/app/Activity;".to_owned(),
+        type_descriptor: "I".to_owned(),
+        name: "volumeControlStream".to_owned(),
+    };
+    let stream_type = match call.read_field(receiver, &field) {
+        Some(DexValue::Int(v)) => v,
+        _ => i32::MIN,
+    };
+    Ok(Some(DexExecutionResult::Int(stream_type)))
 }
 
 fn get_requested_orientation(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

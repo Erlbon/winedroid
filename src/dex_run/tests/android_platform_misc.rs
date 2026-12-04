@@ -326,7 +326,6 @@ fn builtin_sound_pool_builder_and_playback_methods_are_noop_audio_backend() {
         id: 11,
         class_descriptor: std::rc::Rc::from("Landroid/media/SoundPool$Builder;"),
     });
-    let sound_pool = DexValue::Reference(std::rc::Rc::from("Landroid/media/SoundPool;:default"));
 
     assert_eq!(
         program.invoke_builtin_method(
@@ -342,9 +341,14 @@ fn builtin_sound_pool_builder_and_playback_methods_are_noop_audio_backend() {
         ),
         Some(DexExecutionResult::Value(builder.clone()))
     );
+    let Some(DexExecutionResult::Value(sound_pool)) =
+        program.invoke_builtin_method(&build, Some(&test_invocation(vec![builder])))
+    else {
+        panic!("SoundPool.Builder.build did not return a SoundPool");
+    };
     assert_eq!(
-        program.invoke_builtin_method(&build, Some(&test_invocation(vec![builder]))),
-        Some(DexExecutionResult::Value(sound_pool.clone()))
+        value_class_descriptor(&sound_pool),
+        Some("Landroid/media/SoundPool;")
     );
     assert_eq!(
         program.invoke_builtin_method(

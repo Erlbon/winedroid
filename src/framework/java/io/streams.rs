@@ -11,6 +11,8 @@ use crate::framework::{
 // cite: libcore Flushable.java#Flushable
 // cite: libcore Serializable.java#Serializable
 // cite: libcore InputStream.java#InputStream
+// cite: libcore ByteArrayInputStream.java#ByteArrayInputStream
+// cite: libcore FileDescriptor.java#FileDescriptor
 // cite: libcore OutputStream.java#OutputStream
 // cite: libcore FilterOutputStream.java#FilterOutputStream
 // cite: libcore ByteArrayOutputStream.java#ByteArrayOutputStream
@@ -88,7 +90,7 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         static_fields: &[],
         instance_fields: &[],
         methods: &[
-            // cite: libcore InputStream.java#read, close
+            // cite: libcore InputStream.java#read, skip, available, mark, reset, markSupported, close
             MethodSpec {
                 name: "read",
                 proto: "()I",
@@ -105,9 +107,120 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 handler: input_stream_read_bytes_range,
             },
             MethodSpec {
+                name: "skip",
+                proto: "(J)J",
+                handler: input_stream_skip,
+            },
+            MethodSpec {
+                name: "available",
+                proto: "()I",
+                handler: input_stream_available,
+            },
+            MethodSpec {
+                name: "mark",
+                proto: "(I)V",
+                handler: input_stream_mark,
+            },
+            MethodSpec {
+                name: "reset",
+                proto: "()V",
+                handler: input_stream_reset,
+            },
+            MethodSpec {
+                name: "markSupported",
+                proto: "()Z",
+                handler: input_stream_mark_supported_false,
+            },
+            MethodSpec {
                 name: "close",
                 proto: "()V",
                 handler: input_stream_close,
+            },
+        ],
+    },
+    FrameworkClassSpec {
+        descriptor: "Ljava/io/ByteArrayInputStream;",
+        superclass: Some("Ljava/io/InputStream;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[
+            // cite: libcore ByteArrayInputStream.java#ByteArrayInputStream, read, skip, available, markSupported, mark, reset, close
+            MethodSpec {
+                name: "<init>",
+                proto: "([B)V",
+                handler: byte_array_input_stream_init,
+            },
+            MethodSpec {
+                name: "<init>",
+                proto: "([BII)V",
+                handler: byte_array_input_stream_init_range,
+            },
+            MethodSpec {
+                name: "read",
+                proto: "()I",
+                handler: input_stream_read_byte,
+            },
+            MethodSpec {
+                name: "read",
+                proto: "([BII)I",
+                handler: input_stream_read_bytes_range,
+            },
+            MethodSpec {
+                name: "skip",
+                proto: "(J)J",
+                handler: input_stream_skip,
+            },
+            MethodSpec {
+                name: "available",
+                proto: "()I",
+                handler: input_stream_available,
+            },
+            MethodSpec {
+                name: "markSupported",
+                proto: "()Z",
+                handler: input_stream_mark_supported_true,
+            },
+            MethodSpec {
+                name: "mark",
+                proto: "(I)V",
+                handler: input_stream_mark,
+            },
+            MethodSpec {
+                name: "reset",
+                proto: "()V",
+                handler: input_stream_reset,
+            },
+            MethodSpec {
+                name: "close",
+                proto: "()V",
+                handler: noop_void,
+            },
+        ],
+    },
+    FrameworkClassSpec {
+        descriptor: "Ljava/io/FileDescriptor;",
+        superclass: Some("Ljava/lang/Object;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[
+            // cite: libcore FileDescriptor.java#FileDescriptor, valid
+            MethodSpec {
+                name: "<init>",
+                proto: "()V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "valid",
+                proto: "()Z",
+                handler: input_stream_mark_supported_true,
             },
         ],
     },
@@ -508,6 +621,167 @@ fn input_stream_close(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutio
     if let Some(key) = call.vm().resolve_input_stream_key(receiver) {
         call.io_net_mut().input_stream_values.remove(&key);
     }
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: libcore InputStream.java#available
+// cite: libcore ByteArrayInputStream.java#available
+fn input_stream_available(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let Some(key) = call.vm().resolve_input_stream_key(receiver) else {
+        return Ok(Some(DexExecutionResult::Int(0)));
+    };
+    let remaining = call
+        .io_net()
+        .input_stream_values
+        .get(&key)
+        .map(|s| s.bytes.len().saturating_sub(s.position))
+        .unwrap_or(0);
+    Ok(Some(DexExecutionResult::Int(
+        i32::try_from(remaining).unwrap_or(i32::MAX),
+    )))
+}
+
+// cite: libcore InputStream.java#skip
+// cite: libcore ByteArrayInputStream.java#skip
+fn input_stream_skip(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    let n = match args {
+        [_, crate::dex_interpreter::DexValue::Long(n)] => *n,
+        [_, crate::dex_interpreter::DexValue::Long(lo), crate::dex_interpreter::DexValue::Long(hi)]
+            if lo == hi =>
+        {
+            *lo
+        }
+        _ => return Ok(None),
+    };
+    if n <= 0 {
+        return Ok(Some(DexExecutionResult::Value(
+            crate::dex_interpreter::DexValue::Long(0),
+        )));
+    }
+    let Some(key) = call.vm().resolve_input_stream_key(&args[0]) else {
+        return Ok(Some(DexExecutionResult::Value(
+            crate::dex_interpreter::DexValue::Long(0),
+        )));
+    };
+    let skipped = {
+        let mut io_net = call.io_net_mut();
+        if let Some(stream) = io_net.input_stream_values.get_mut(&key) {
+            let remaining = stream.bytes.len().saturating_sub(stream.position);
+            let step = usize::try_from(n).unwrap_or(remaining).min(remaining);
+            stream.position += step;
+            step as i64
+        } else {
+            0
+        }
+    };
+    Ok(Some(DexExecutionResult::Value(
+        crate::dex_interpreter::DexValue::Long(skipped),
+    )))
+}
+
+// cite: libcore InputStream.java#mark
+// cite: libcore ByteArrayInputStream.java#mark
+fn input_stream_mark(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, crate::dex_interpreter::DexValue::Int(_)]) = call.args() else {
+        return Ok(None);
+    };
+    if let Some(key) = call.vm().resolve_input_stream_key(receiver) {
+        if let Some(stream) = call.io_net_mut().input_stream_values.get_mut(&key) {
+            stream.mark = stream.position;
+        }
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: libcore InputStream.java#reset
+// cite: libcore ByteArrayInputStream.java#reset
+fn input_stream_reset(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    if let Some(key) = call.vm().resolve_input_stream_key(receiver) {
+        if let Some(stream) = call.io_net_mut().input_stream_values.get_mut(&key) {
+            stream.position = stream.mark.min(stream.bytes.len());
+        }
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn input_stream_mark_supported_false(
+    _call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Int(0)))
+}
+
+fn input_stream_mark_supported_true(
+    _call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Int(1)))
+}
+
+// cite: libcore ByteArrayInputStream.java#ByteArrayInputStream
+fn byte_array_input_stream_init(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, buffer]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    if matches!(buffer, crate::dex_interpreter::DexValue::Null) {
+        let ex = call.alloc_object("Ljava/lang/NullPointerException;");
+        return Ok(Some(DexExecutionResult::Throw(ex)));
+    }
+    let Some(bytes) = read_guest_byte_array(call.vm(), buffer, 0, None) else {
+        return Ok(None);
+    };
+    let key = call.value_identity_key(receiver);
+    call.io_net_mut().input_stream_values.insert(
+        key,
+        crate::framework::state::InputStreamState::from_bytes(bytes),
+    );
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: libcore ByteArrayInputStream.java#ByteArrayInputStream
+fn byte_array_input_stream_init_range(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(
+        [receiver, buffer, crate::dex_interpreter::DexValue::Int(offset), crate::dex_interpreter::DexValue::Int(length)],
+    ) = call.args()
+    else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    if matches!(buffer, crate::dex_interpreter::DexValue::Null) {
+        let ex = call.alloc_object("Ljava/lang/NullPointerException;");
+        return Ok(Some(DexExecutionResult::Throw(ex)));
+    }
+    let Some(total) = call.vm().array_len(buffer) else {
+        return Ok(None);
+    };
+    let start = usize::try_from(*offset).unwrap_or(total).min(total);
+    let count = usize::try_from(*length)
+        .unwrap_or(0)
+        .min(total.saturating_sub(start));
+    let Some(bytes) = read_guest_byte_array(call.vm(), buffer, start, Some(count)) else {
+        return Ok(None);
+    };
+    let key = call.value_identity_key(receiver);
+    call.io_net_mut().input_stream_values.insert(
+        key,
+        crate::framework::state::InputStreamState::from_bytes(bytes),
+    );
     Ok(Some(DexExecutionResult::Void))
 }
 

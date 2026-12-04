@@ -1,6 +1,7 @@
 use super::super::*;
 use super::helpers::*;
 
+// cite: frameworks-base Context.java#getSystemService, POWER_SERVICE
 #[test]
 fn builtin_context_get_system_service_returns_named_reference() {
     let program = DexProgram::new(Vec::new());
@@ -21,7 +22,7 @@ fn builtin_context_get_system_service_returns_named_reference() {
     assert_eq!(
         program.invoke_builtin_method(&method, Some(&invocation)),
         Some(DexExecutionResult::Value(DexValue::Reference(
-            std::rc::Rc::from("Landroid/content/SystemService;:power")
+            std::rc::Rc::from("Landroid/os/PowerManager;:power")
         )))
     );
 }

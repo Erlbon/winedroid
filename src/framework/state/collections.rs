@@ -30,6 +30,7 @@ pub(crate) struct CollectionState {
     pub(crate) atomic_integer_values: ObjectMap<i32>,
     pub(crate) atomic_reference_values: ObjectMap<DexValue>,
     pub(crate) weak_reference_values: ObjectMap<DexValue>,
+    pub(crate) condition_waiters: HashMap<String, Vec<DexValue>>,
 }
 
 impl CollectionState {
@@ -53,6 +54,7 @@ impl CollectionState {
             atomic_integer_values: ObjectMap::default(),
             atomic_reference_values: ObjectMap::default(),
             weak_reference_values: ObjectMap::default(),
+            condition_waiters: HashMap::new(),
         }
     }
 }

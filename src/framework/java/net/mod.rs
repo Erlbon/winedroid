@@ -546,7 +546,7 @@ fn ensure_response(
             let key = call.value_identity_key(&stream);
             call.io_net_mut()
                 .input_stream_values
-                .insert(key, InputStreamState { bytes, position: 0 });
+                .insert(key, InputStreamState::from_bytes(bytes));
             call.write_field(
                 connection,
                 &connection_response_code_field(),
@@ -920,7 +920,7 @@ fn socket_get_input_stream(call: &mut FrameworkCall<'_>) -> Result<Option<DexExe
     let stream_key = call.value_identity_key(&input_stream);
     call.io_net_mut()
         .input_stream_values
-        .insert(stream_key, InputStreamState { bytes, position: 0 });
+        .insert(stream_key, InputStreamState::from_bytes(bytes));
     Ok(Some(DexExecutionResult::Value(input_stream)))
 }
 

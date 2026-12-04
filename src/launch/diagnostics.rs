@@ -164,7 +164,8 @@ fn collect_runtime_canvas_op_lines(
             | dex_run::DexRuntimeCanvasOp::Circle { .. }
             | dex_run::DexRuntimeCanvasOp::RoundRect { .. }
             | dex_run::DexRuntimeCanvasOp::Path { .. }
-            | dex_run::DexRuntimeCanvasOp::Text { .. } => {}
+            | dex_run::DexRuntimeCanvasOp::Text { .. }
+            | dex_run::DexRuntimeCanvasOp::RgbaImage { .. } => {}
         }
     }
 }
@@ -307,6 +308,17 @@ fn runtime_canvas_op_line(op: &dex_run::DexRuntimeCanvasOp, depth: usize) -> Str
         } => format!(
             "{indent}render_node bounds={left:.2},{top:.2},{right:.2},{bottom:.2} alpha={alpha:.2} scale={scale_x:.2},{scale_y:.2} clip_to_bounds={clip_to_bounds} nested_ops={}",
             ops.len()
+        ),
+        dex_run::DexRuntimeCanvasOp::RgbaImage {
+            left,
+            top,
+            right,
+            bottom,
+            width,
+            height,
+            ..
+        } => format!(
+            "{indent}rgba_image dst={left:.2},{top:.2},{right:.2},{bottom:.2} size={width}x{height}"
         ),
     }
 }
@@ -453,6 +465,9 @@ impl RuntimeCanvasOpSummary {
             dex_run::DexRuntimeCanvasOp::RenderNode { ops, .. } => {
                 self.render_node += 1;
                 self.record_ops(ops);
+            }
+            dex_run::DexRuntimeCanvasOp::RgbaImage { .. } => {
+                self.bitmap += 1;
             }
         }
     }

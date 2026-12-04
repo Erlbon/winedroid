@@ -1,4 +1,5 @@
 pub(crate) mod bitmap;
+pub(crate) mod bitmap_factory;
 pub(crate) mod blend_mode;
 pub(crate) mod canvas;
 pub(crate) mod color;

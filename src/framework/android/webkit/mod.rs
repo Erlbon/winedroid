@@ -1,11 +1,164 @@
 use std::rc::Rc;
 
+use crate::dex::DexFieldId;
 use crate::dex_interpreter::{DexExecutionResult, DexValue};
 use crate::error::Result;
-use crate::framework::{FrameworkCall, FrameworkClassSpec, MethodSpec, ACC_PUBLIC};
+use crate::framework::{
+    FrameworkCall, FrameworkClassSpec, MethodSpec, ACC_ABSTRACT, ACC_INTERFACE, ACC_PUBLIC,
+};
 
 // cite: frameworks-base MimeTypeMap.java#MimeTypeMap
-pub(crate) const CLASSES: &[FrameworkClassSpec] = &[FrameworkClassSpec {
+// cite: frameworks-base WebView.java#WebView, getSettings, setWebViewClient, setDownloadListener, loadUrl, loadData, loadDataWithBaseURL, stopLoading, destroy
+// cite: frameworks-base WebSettings.java#WebSettings, getUserAgentString, setUserAgentString, setJavaScriptEnabled, setSupportMultipleWindows, setSavePassword
+// cite: frameworks-base WebViewClient.java#WebViewClient
+// cite: frameworks-base DownloadListener.java#DownloadListener
+pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
+    FrameworkClassSpec {
+        descriptor: "Landroid/webkit/DownloadListener;",
+        superclass: None,
+        interfaces: &[],
+        modifiers: ACC_PUBLIC | ACC_INTERFACE | ACC_ABSTRACT,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[],
+    },
+    FrameworkClassSpec {
+        descriptor: "Landroid/webkit/WebViewClient;",
+        superclass: Some("Ljava/lang/Object;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[MethodSpec {
+            name: "<init>",
+            proto: "()V",
+            handler: noop_void,
+        }],
+    },
+    FrameworkClassSpec {
+        descriptor: "Landroid/webkit/WebSettings;",
+        superclass: Some("Ljava/lang/Object;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC | ACC_ABSTRACT,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[
+            MethodSpec {
+                name: "getUserAgentString",
+                proto: "()Ljava/lang/String;",
+                handler: web_settings_get_user_agent,
+            },
+            MethodSpec {
+                name: "setUserAgentString",
+                proto: "(Ljava/lang/String;)V",
+                handler: web_settings_set_user_agent,
+            },
+            MethodSpec {
+                name: "setJavaScriptEnabled",
+                proto: "(Z)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "setSupportMultipleWindows",
+                proto: "(Z)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "setSavePassword",
+                proto: "(Z)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "setDomStorageEnabled",
+                proto: "(Z)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "setCacheMode",
+                proto: "(I)V",
+                handler: noop_void,
+            },
+        ],
+    },
+    FrameworkClassSpec {
+        descriptor: "Landroid/webkit/WebView;",
+        superclass: Some("Landroid/view/ViewGroup;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[
+            MethodSpec {
+                name: "<init>",
+                proto: "(Landroid/content/Context;)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "<init>",
+                proto: "(Landroid/content/Context;Landroid/util/AttributeSet;)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "<init>",
+                proto: "(Landroid/content/Context;Landroid/util/AttributeSet;I)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "getSettings",
+                proto: "()Landroid/webkit/WebSettings;",
+                handler: web_view_get_settings,
+            },
+            MethodSpec {
+                name: "setWebViewClient",
+                proto: "(Landroid/webkit/WebViewClient;)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "setDownloadListener",
+                proto: "(Landroid/webkit/DownloadListener;)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "loadUrl",
+                proto: "(Ljava/lang/String;)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "loadData",
+                proto: "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "loadDataWithBaseURL",
+                proto: "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "stopLoading",
+                proto: "()V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "destroy",
+                proto: "()V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "setScrollBarStyle",
+                proto: "(I)V",
+                handler: noop_void,
+            },
+        ],
+    },
+    FrameworkClassSpec {
     descriptor: "Landroid/webkit/MimeTypeMap;",
     superclass: Some("Ljava/lang/Object;"),
     interfaces: &[],
@@ -184,4 +337,64 @@ fn get_extension_from_mime_type(
         None => DexValue::Null,
     };
     Ok(Some(DexExecutionResult::Value(value)))
+}
+
+fn noop_void(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn web_view_settings_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Landroid/webkit/WebView;".to_owned(),
+        name: "mSettings".to_owned(),
+        type_descriptor: "Landroid/webkit/WebSettings;".to_owned(),
+    }
+}
+
+fn web_settings_user_agent_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Landroid/webkit/WebSettings;".to_owned(),
+        name: "mUserAgent".to_owned(),
+        type_descriptor: "Ljava/lang/String;".to_owned(),
+    }
+}
+
+// cite: frameworks-base WebView.java#getSettings
+fn web_view_get_settings(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0).cloned() else {
+        return Ok(None);
+    };
+    if let Some(existing) = call.read_field(&receiver, &web_view_settings_field()) {
+        if existing != DexValue::Null {
+            return Ok(Some(DexExecutionResult::Value(existing)));
+        }
+    }
+    let settings = call.alloc_object("Landroid/webkit/WebSettings;");
+    call.write_field(&receiver, &web_view_settings_field(), settings.clone());
+    Ok(Some(DexExecutionResult::Value(settings)))
+}
+
+// cite: frameworks-base WebSettings.java#getUserAgentString
+fn web_settings_get_user_agent(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    if let Some(DexValue::String(ua)) = call.read_field(receiver, &web_settings_user_agent_field())
+    {
+        return Ok(Some(DexExecutionResult::Value(DexValue::String(ua))));
+    }
+    Ok(Some(DexExecutionResult::Value(DexValue::String(Rc::from(
+        "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Mobile Safari/537.36",
+    )))))
+}
+
+// cite: frameworks-base WebSettings.java#setUserAgentString
+fn web_settings_set_user_agent(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, ua]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let ua = ua.clone();
+    call.write_field(&receiver, &web_settings_user_agent_field(), ua);
+    Ok(Some(DexExecutionResult::Void))
 }

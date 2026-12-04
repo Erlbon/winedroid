@@ -70,7 +70,8 @@ fn trace_activity_runtime_canvas_ops(
             | ActivityRuntimeCanvasOp::Circle { .. }
             | ActivityRuntimeCanvasOp::RoundRect { .. }
             | ActivityRuntimeCanvasOp::Path { .. }
-            | ActivityRuntimeCanvasOp::Text { .. } => {}
+            | ActivityRuntimeCanvasOp::Text { .. }
+            | ActivityRuntimeCanvasOp::RgbaImage { .. } => {}
         }
     }
 }
@@ -202,6 +203,17 @@ fn activity_runtime_canvas_op_line(op: &ActivityRuntimeCanvasOp) -> String {
         } => format!(
             "render_node bounds={left:.2},{top:.2},{right:.2},{bottom:.2} alpha={alpha:.2} scale={scale_x:.2},{scale_y:.2} clip_to_bounds={clip_to_bounds} nested_ops={}",
             ops.len()
+        ),
+        ActivityRuntimeCanvasOp::RgbaImage {
+            left,
+            top,
+            right,
+            bottom,
+            width,
+            height,
+            ..
+        } => format!(
+            "rgba_image dst={left:.2},{top:.2},{right:.2},{bottom:.2} size={width}x{height}"
         ),
     }
 }

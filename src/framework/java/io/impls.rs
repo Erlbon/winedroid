@@ -285,7 +285,7 @@ impl dyn FrameworkVm + '_ {
             .input_stream_values
             .insert(
                 map_identity_key(&invocation.arguments[0]),
-                InputStreamState { bytes, position: 0 },
+                InputStreamState::from_bytes(bytes),
             );
 
         self.write_stored_instance_field(
@@ -628,7 +628,7 @@ impl dyn FrameworkVm + '_ {
             .input_stream_values
             .insert(
                 map_identity_key(&invocation.arguments[0]),
-                InputStreamState { bytes, position: 0 },
+                InputStreamState::from_bytes(bytes),
             );
 
         Some(DexExecutionResult::Void)

@@ -146,6 +146,15 @@ impl CachedApk {
         })
     }
 
+    pub fn list_entries(&self) -> Result<Vec<String>> {
+        let entries = self
+            .archive
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .entries()?;
+        Ok(entries.into_iter().map(|entry| entry.name).collect())
+    }
+
     pub fn read_xml_events(&self, name: &str) -> Result<Arc<[XmlEvent]>> {
         if let Some(cached) = self
             .xml_events

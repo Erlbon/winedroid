@@ -19,10 +19,53 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[FrameworkClassSpec {
             proto: "(Ljava/lang/String;I)Z",
             handler: return_zero,
         },
+        // cite: frameworks-base Log.java#v
+        MethodSpec {
+            name: "v",
+            proto: "(Ljava/lang/String;Ljava/lang/String;)I",
+            handler: return_zero,
+        },
+        MethodSpec {
+            name: "v",
+            proto: "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)I",
+            handler: return_zero,
+        },
+        // cite: frameworks-base Log.java#d
+        MethodSpec {
+            name: "d",
+            proto: "(Ljava/lang/String;Ljava/lang/String;)I",
+            handler: return_zero,
+        },
+        MethodSpec {
+            name: "d",
+            proto: "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)I",
+            handler: return_zero,
+        },
         // cite: frameworks-base Log.java#i
         MethodSpec {
             name: "i",
             proto: "(Ljava/lang/String;Ljava/lang/String;)I",
+            handler: return_zero,
+        },
+        MethodSpec {
+            name: "i",
+            proto: "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)I",
+            handler: return_zero,
+        },
+        // cite: frameworks-base Log.java#w
+        MethodSpec {
+            name: "w",
+            proto: "(Ljava/lang/String;Ljava/lang/String;)I",
+            handler: return_zero,
+        },
+        MethodSpec {
+            name: "w",
+            proto: "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)I",
+            handler: return_zero,
+        },
+        MethodSpec {
+            name: "w",
+            proto: "(Ljava/lang/String;Ljava/lang/Throwable;)I",
             handler: return_zero,
         },
         // cite: frameworks-base Log.java#e

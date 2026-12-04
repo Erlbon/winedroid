@@ -1565,6 +1565,129 @@ impl dyn FrameworkVm + '_ {
         box_reflected_field_value(&field.field, value)
     }
 
+    // cite: libcore Field.java#set
+    pub(crate) fn reflect_field_set(&self, invocation: &DexInvocation) -> Option<()> {
+        if invocation.arguments.len() != 3 {
+            return None;
+        }
+        let field = reflect_field_reference(&invocation.arguments[0])?;
+        let value = self.unbox_reflected_field_value(&field.field, &invocation.arguments[2])?;
+        let is_static = field
+            .access_flags
+            .is_some_and(|flags| flags & DEX_ACC_STATIC != 0);
+        if is_static {
+            self.write_static_field(&field.field, value);
+            return Some(());
+        }
+        let target = &invocation.arguments[1];
+        if !dex_value_is_object_like(target) {
+            return None;
+        }
+        self.write_stored_instance_field(target, &field.field, value)
+            .then_some(())
+    }
+
+    fn unbox_reflected_field_value(
+        &self,
+        field: &DexFieldId,
+        value: &DexValue,
+    ) -> Option<DexValue> {
+        match field.type_descriptor.as_str() {
+            "Z" => match value {
+                DexValue::Int(v) => Some(DexValue::Int(i32::from(*v != 0))),
+                DexValue::Reference(r) if r.as_ref() == "Ljava/lang/Boolean;:true" => {
+                    Some(DexValue::Int(1))
+                }
+                DexValue::Reference(r) if r.as_ref() == "Ljava/lang/Boolean;:false" => {
+                    Some(DexValue::Int(0))
+                }
+                _ => self.read_stored_instance_field(
+                    value,
+                    &DexFieldId {
+                        class_descriptor: "Ljava/lang/Boolean;".to_owned(),
+                        name: "value".to_owned(),
+                        type_descriptor: "Z".to_owned(),
+                    },
+                ),
+            },
+            "B" | "C" | "S" | "I" => match value {
+                DexValue::Int(v) => Some(DexValue::Int(*v)),
+                DexValue::Reference(r) => {
+                    let tail = r.rsplit(':').next()?;
+                    tail.parse::<i32>().ok().map(DexValue::Int)
+                }
+                _ => {
+                    let class = value_class_descriptor(value)?;
+                    let ty = match class {
+                        "Ljava/lang/Byte;" => "B",
+                        "Ljava/lang/Character;" => "C",
+                        "Ljava/lang/Short;" => "S",
+                        "Ljava/lang/Integer;" => "I",
+                        _ => return None,
+                    };
+                    self.read_stored_instance_field(
+                        value,
+                        &DexFieldId {
+                            class_descriptor: class.to_owned(),
+                            name: "value".to_owned(),
+                            type_descriptor: ty.to_owned(),
+                        },
+                    )
+                }
+            },
+            "J" => match value {
+                DexValue::Long(v) => Some(DexValue::Long(*v)),
+                DexValue::Int(v) => Some(DexValue::Long(i64::from(*v))),
+                DexValue::Reference(r) => {
+                    let tail = r.rsplit(':').next()?;
+                    tail.parse::<i64>().ok().map(DexValue::Long)
+                }
+                _ => self.read_stored_instance_field(
+                    value,
+                    &DexFieldId {
+                        class_descriptor: "Ljava/lang/Long;".to_owned(),
+                        name: "value".to_owned(),
+                        type_descriptor: "J".to_owned(),
+                    },
+                ),
+            },
+            "F" => match value {
+                DexValue::Float(v) => Some(DexValue::Float(*v)),
+                DexValue::Int(v) => Some(DexValue::Float(f32::from_bits(*v as u32))),
+                DexValue::Reference(r) => {
+                    let tail = r.rsplit(':').next()?;
+                    tail.parse::<f32>().ok().map(DexValue::Float)
+                }
+                _ => self.read_stored_instance_field(
+                    value,
+                    &DexFieldId {
+                        class_descriptor: "Ljava/lang/Float;".to_owned(),
+                        name: "value".to_owned(),
+                        type_descriptor: "F".to_owned(),
+                    },
+                ),
+            },
+            "D" => match value {
+                DexValue::Long(bits) => Some(DexValue::Long(*bits)),
+                DexValue::Reference(r) => {
+                    let tail = r.rsplit(':').next()?;
+                    tail.parse::<f64>()
+                        .ok()
+                        .map(|f| DexValue::Long(f.to_bits() as i64))
+                }
+                _ => self.read_stored_instance_field(
+                    value,
+                    &DexFieldId {
+                        class_descriptor: "Ljava/lang/Double;".to_owned(),
+                        name: "value".to_owned(),
+                        type_descriptor: "D".to_owned(),
+                    },
+                ),
+            },
+            _ => Some(value.clone()),
+        }
+    }
+
     pub(crate) fn reflect_field_read_value(
         &self,
         field: &ReflectFieldReference,

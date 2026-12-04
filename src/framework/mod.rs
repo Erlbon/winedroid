@@ -5,6 +5,7 @@ pub(crate) mod call;
 pub(crate) mod constants;
 pub(crate) mod helpers;
 pub(crate) mod java;
+pub(crate) mod javax;
 pub(crate) mod model;
 pub(crate) mod org;
 pub(crate) mod pre_dispatch;
@@ -108,6 +109,7 @@ impl FrameworkRegistry {
                 android::ALL_CLASS_GROUPS,
                 androidx::ALL_CLASS_GROUPS,
                 java::ALL_CLASS_GROUPS,
+                javax::ALL_CLASS_GROUPS,
                 org::ALL_CLASS_GROUPS,
                 sun::ALL_CLASS_GROUPS,
             ])

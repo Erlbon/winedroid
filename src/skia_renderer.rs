@@ -1970,6 +1970,38 @@ fn draw_runtime_canvas_op(canvas: &skia_safe::Canvas, op: &ActivityRuntimeCanvas
             draw_runtime_canvas_ops(canvas, ops);
             canvas.restore_to_count(save_count);
         }
+        ActivityRuntimeCanvasOp::RgbaImage {
+            left,
+            top,
+            right,
+            bottom,
+            width,
+            height,
+            rgba,
+        } => {
+            let dst_w = right - left;
+            let dst_h = bottom - top;
+            if *width == 0 || *height == 0 || dst_w <= 0.0 || dst_h <= 0.0 {
+                return;
+            }
+            let row_bytes = (*width as usize).saturating_mul(4);
+            if rgba.len() < row_bytes.saturating_mul(*height as usize) {
+                return;
+            }
+            let info = ImageInfo::new(
+                (*width as i32, *height as i32),
+                ColorType::RGBA8888,
+                AlphaType::Unpremul,
+                None,
+            );
+            if let Some(image) =
+                skia_safe::images::raster_from_data(&info, Data::new_copy(rgba), row_bytes)
+            {
+                let dst = Rect::new(*left, *top, *right, *bottom);
+                let paint = Paint::default();
+                canvas.draw_image_rect(image, None, dst, &paint);
+            }
+        }
     }
 }
 

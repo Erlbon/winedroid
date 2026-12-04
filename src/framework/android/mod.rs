@@ -2,10 +2,12 @@ pub(crate) mod animation;
 pub(crate) mod app;
 pub(crate) mod content;
 pub(crate) mod database;
+pub(crate) mod gesture;
 pub(crate) mod graphics;
 pub(crate) mod location;
 pub(crate) mod media;
 pub(crate) mod net;
+pub(crate) mod opengl;
 pub(crate) mod os;
 pub(crate) mod preference;
 pub(crate) mod provider;
@@ -32,6 +34,7 @@ pub(crate) const ALL_CLASS_GROUPS: &[&'static [FrameworkClassSpec]] = &[
     content::context::CLASSES,
     content::intent::CLASSES,
     content::pm::CLASSES,
+    content::res::asset_manager::CLASSES,
     content::res::color_state_list::CLASSES,
     content::res::configuration::CLASSES,
     content::res::resources::CLASSES,
@@ -41,7 +44,9 @@ pub(crate) const ALL_CLASS_GROUPS: &[&'static [FrameworkClassSpec]] = &[
     database::observable::CLASSES,
     database::sql_exception::CLASSES,
     database::sqlite::CLASSES,
+    gesture::CLASSES,
     graphics::bitmap::CLASSES,
+    graphics::bitmap_factory::CLASSES,
     graphics::blend_mode::CLASSES,
     graphics::canvas::CLASSES,
     graphics::color::CLASSES,
@@ -66,10 +71,15 @@ pub(crate) const ALL_CLASS_GROUPS: &[&'static [FrameworkClassSpec]] = &[
     media::CLASSES,
     net::connectivity_manager::CLASSES,
     net::uri::CLASSES,
+    opengl::gl_surface_view::CLASSES,
+    opengl::gl_utils::CLASSES,
+    opengl::gles20::CLASSES,
+    opengl::matrix::CLASSES,
     os::build::CLASSES,
     os::bundle::CLASSES,
     os::handler::CLASSES,
     os::locale_list::CLASSES,
+    os::power::CLASSES,
     os::process::CLASSES,
     os::stat_fs::CLASSES,
     os::vibrator::CLASSES,
@@ -87,7 +97,9 @@ pub(crate) const ALL_CLASS_GROUPS: &[&'static [FrameworkClassSpec]] = &[
     text::layout::CLASSES,
     text::boring_layout::CLASSES,
     text::static_layout::CLASSES,
+    util::android_exception::CLASSES,
     util::display_metrics::CLASSES,
+    util::float_math::CLASSES,
     util::log::CLASSES,
     util::sparse_array::CLASSES,
     util::typed_value::CLASSES,
@@ -105,6 +117,7 @@ pub(crate) const ALL_CLASS_GROUPS: &[&'static [FrameworkClassSpec]] = &[
     view::menu_inflater::CLASSES,
     view::menu_item::CLASSES,
     view::scale_gesture_detector::CLASSES,
+    view::surface_view::CLASSES,
     view::velocity_tracker::CLASSES,
     view::view::CLASSES,
     view::view_configuration::CLASSES,

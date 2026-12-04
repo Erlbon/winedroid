@@ -39,6 +39,12 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "()Landroid/content/res/Resources;",
                 handler: get_system,
             },
+            // cite: frameworks-base Resources.java#getAssets
+            MethodSpec {
+                name: "getAssets",
+                proto: "()Landroid/content/res/AssetManager;",
+                handler: get_assets,
+            },
             // cite: frameworks-base Resources.java#openRawResource
             MethodSpec {
                 name: "openRawResource",
@@ -260,6 +266,13 @@ fn get_drawable(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResul
 fn get_system(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     Ok(Some(DexExecutionResult::Value(DexValue::Reference(
         Rc::from("Landroid/content/res/Resources;.bootstrap"),
+    ))))
+}
+
+// cite: frameworks-base Resources.java#getAssets
+fn get_assets(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Value(DexValue::Reference(
+        Rc::from("Landroid/content/res/AssetManager;.bootstrap"),
     ))))
 }
 

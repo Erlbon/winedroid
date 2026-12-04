@@ -1,0 +1,5 @@
+0    waittext "GLES2 Ready" 5000
+150  screenshot gles2-initial.png
+150  tap 210:380 50
+0    waittext "GLES2 Taps: 1" 3000
+150  screenshot gles2-tapped.png

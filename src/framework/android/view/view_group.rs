@@ -198,6 +198,11 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
             },
             MethodSpec {
                 name: "addView",
+                proto: "(Landroid/view/View;II)V",
+                handler: add_view_with_size,
+            },
+            MethodSpec {
+                name: "addView",
                 proto: "(Landroid/view/View;I)V",
                 handler: add_view_at_index,
             },
@@ -591,6 +596,45 @@ fn add_view_with_layout_params(call: &mut FrameworkCall<'_>) -> Result<Option<De
     Ok(call
         .vm()
         .view_group_add_view_with_layout_params(invocation)
+        .map(|()| DexExecutionResult::Void))
+}
+
+// cite: frameworks-base ViewGroup.java#addView
+fn add_view_with_size(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation().cloned() else {
+        return Ok(None);
+    };
+    let [group, child, DexValue::Int(width), DexValue::Int(height)] =
+        invocation.arguments.as_slice()
+    else {
+        return Ok(None);
+    };
+    let params = call.alloc_object("Landroid/view/ViewGroup$LayoutParams;");
+    call.write_field(
+        &params,
+        &DexFieldId {
+            class_descriptor: "Landroid/view/ViewGroup$LayoutParams;".to_owned(),
+            type_descriptor: "I".to_owned(),
+            name: "width".to_owned(),
+        },
+        DexValue::Int(*width),
+    );
+    call.write_field(
+        &params,
+        &DexFieldId {
+            class_descriptor: "Landroid/view/ViewGroup$LayoutParams;".to_owned(),
+            type_descriptor: "I".to_owned(),
+            name: "height".to_owned(),
+        },
+        DexValue::Int(*height),
+    );
+    let forward = crate::dex_interpreter::DexInvocation {
+        arguments: smallvec::smallvec![group.clone(), child.clone(), params],
+        ..invocation
+    };
+    Ok(call
+        .vm()
+        .view_group_add_view_with_layout_params(&forward)
         .map(|()| DexExecutionResult::Void))
 }
 

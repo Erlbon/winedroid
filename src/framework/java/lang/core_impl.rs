@@ -97,6 +97,24 @@ impl dyn FrameworkVm + '_ {
         self.thread_store_name(invocation)
     }
 
+    // cite: libcore Thread.java#getName
+    pub(crate) fn thread_get_name(&self, invocation: &DexInvocation) -> Option<String> {
+        let receiver = invocation.arguments.first()?;
+        if let Some(DexValue::String(name)) =
+            self.read_stored_instance_field(receiver, &thread_name_field())
+        {
+            return Some(name.as_ref().to_owned());
+        }
+        match receiver {
+            DexValue::Reference(reference) if reference.ends_with(":main") => {
+                Some("main".to_owned())
+            }
+            DexValue::Object(obj) => Some(format!("Thread-{}", obj.id)),
+            DexValue::Reference(_) => Some("main".to_owned()),
+            _ => None,
+        }
+    }
+
     fn thread_store_target(&self, invocation: &DexInvocation) -> Option<()> {
         if !dex_value_is_object_like(&invocation.arguments[0]) {
             return None;

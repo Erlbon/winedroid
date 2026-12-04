@@ -5,6 +5,7 @@ use crate::framework::{FrameworkCall, FrameworkClassSpec, MethodSpec, ACC_PUBLIC
 // cite: frameworks-base SparseArray.java#SparseArray
 // cite: frameworks-base SparseLongArray.java#SparseLongArray
 // cite: frameworks-base SparseBooleanArray.java#SparseBooleanArray
+// cite: frameworks-base SparseIntArray.java#SparseIntArray
 pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
     FrameworkClassSpec {
         descriptor: "Landroid/util/SparseArray;",
@@ -265,6 +266,95 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
             },
         ],
     },
+    FrameworkClassSpec {
+        descriptor: "Landroid/util/SparseIntArray;",
+        superclass: Some("Ljava/lang/Object;"),
+        interfaces: &["Ljava/lang/Cloneable;"],
+        modifiers: ACC_PUBLIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[
+            // cite: frameworks-base SparseIntArray.java#SparseIntArray
+            MethodSpec {
+                name: "<init>",
+                proto: "()V",
+                handler: init,
+            },
+            MethodSpec {
+                name: "<init>",
+                proto: "(I)V",
+                handler: init,
+            },
+            // cite: frameworks-base SparseIntArray.java#size
+            MethodSpec {
+                name: "size",
+                proto: "()I",
+                handler: size,
+            },
+            // cite: frameworks-base SparseIntArray.java#put, append
+            MethodSpec {
+                name: "put",
+                proto: "(II)V",
+                handler: put_int,
+            },
+            MethodSpec {
+                name: "append",
+                proto: "(II)V",
+                handler: put_int,
+            },
+            // cite: frameworks-base SparseIntArray.java#get
+            MethodSpec {
+                name: "get",
+                proto: "(I)I",
+                handler: get_int,
+            },
+            MethodSpec {
+                name: "get",
+                proto: "(II)I",
+                handler: get_int_default,
+            },
+            // cite: frameworks-base SparseIntArray.java#delete
+            MethodSpec {
+                name: "delete",
+                proto: "(I)V",
+                handler: remove,
+            },
+            MethodSpec {
+                name: "removeAt",
+                proto: "(I)V",
+                handler: remove_at,
+            },
+            // cite: frameworks-base SparseIntArray.java#clear
+            MethodSpec {
+                name: "clear",
+                proto: "()V",
+                handler: clear,
+            },
+            // cite: frameworks-base SparseIntArray.java#keyAt, valueAt, indexOfKey, indexOfValue
+            MethodSpec {
+                name: "keyAt",
+                proto: "(I)I",
+                handler: key_at,
+            },
+            MethodSpec {
+                name: "valueAt",
+                proto: "(I)I",
+                handler: value_at_int,
+            },
+            MethodSpec {
+                name: "indexOfKey",
+                proto: "(I)I",
+                handler: index_of_key,
+            },
+            MethodSpec {
+                name: "indexOfValue",
+                proto: "(I)I",
+                handler: index_of_int_value,
+            },
+        ],
+    },
 ];
 
 fn init(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
@@ -436,4 +526,121 @@ fn value_at_boolean(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionR
         .vm()
         .sparse_boolean_array_value_at(invocation)
         .map(DexExecutionResult::Int))
+}
+
+// cite: frameworks-base SparseIntArray.java#put, append
+fn put_int(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, DexValue::Int(key), DexValue::Int(value)]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    let id = call.value_identity_key(receiver);
+    let mut collections = call.collections_mut();
+    let entries = collections.sparse_array_entries.entry(id).or_default();
+    match entries.binary_search_by_key(key, |(k, _)| *k) {
+        Ok(idx) => entries[idx].1 = DexValue::Int(*value),
+        Err(idx) => entries.insert(idx, (*key, DexValue::Int(*value))),
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base SparseIntArray.java#get
+fn get_int(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, DexValue::Int(key)]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    let id = call.value_identity_key(receiver);
+    let value = call
+        .collections()
+        .sparse_array_entries
+        .get(&id)
+        .and_then(|entries| {
+            entries
+                .binary_search_by_key(key, |(k, _)| *k)
+                .ok()
+                .and_then(|idx| match entries[idx].1 {
+                    DexValue::Int(v) => Some(v),
+                    _ => None,
+                })
+        })
+        .unwrap_or(0);
+    Ok(Some(DexExecutionResult::Int(value)))
+}
+
+// cite: frameworks-base SparseIntArray.java#get
+fn get_int_default(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, DexValue::Int(key), DexValue::Int(default_value)]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    let id = call.value_identity_key(receiver);
+    let value = call
+        .collections()
+        .sparse_array_entries
+        .get(&id)
+        .and_then(|entries| {
+            entries
+                .binary_search_by_key(key, |(k, _)| *k)
+                .ok()
+                .and_then(|idx| match entries[idx].1 {
+                    DexValue::Int(v) => Some(v),
+                    _ => None,
+                })
+        })
+        .unwrap_or(*default_value);
+    Ok(Some(DexExecutionResult::Int(value)))
+}
+
+// cite: frameworks-base SparseIntArray.java#valueAt
+fn value_at_int(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, DexValue::Int(index)]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    let Ok(idx) = usize::try_from(*index) else {
+        return Ok(None);
+    };
+    let id = call.value_identity_key(receiver);
+    let value = call
+        .collections()
+        .sparse_array_entries
+        .get(&id)
+        .and_then(|entries| entries.get(idx))
+        .and_then(|(_, v)| match v {
+            DexValue::Int(v) => Some(*v),
+            _ => None,
+        });
+    Ok(value.map(DexExecutionResult::Int))
+}
+
+// cite: frameworks-base SparseIntArray.java#indexOfValue
+fn index_of_int_value(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, DexValue::Int(target)]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    let id = call.value_identity_key(receiver);
+    let found = call
+        .collections()
+        .sparse_array_entries
+        .get(&id)
+        .and_then(|entries| {
+            entries
+                .iter()
+                .position(|(_, v)| matches!(v, DexValue::Int(n) if n == target))
+        })
+        .map(|idx| idx as i32)
+        .unwrap_or(-1);
+    Ok(Some(DexExecutionResult::Int(found)))
 }

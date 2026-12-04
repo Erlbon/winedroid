@@ -312,6 +312,12 @@ const FLOAT_METHODS: &[MethodSpec] = &[
         proto: "(F)Z",
         handler: float_is_infinite,
     },
+    // cite: libcore Float.java#parseFloat
+    MethodSpec {
+        name: "parseFloat",
+        proto: "(Ljava/lang/String;)F",
+        handler: float_parse_float,
+    },
 ];
 
 const DOUBLE_METHODS: &[MethodSpec] = &[
@@ -714,13 +720,21 @@ fn integer_init(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResul
     Ok(Some(DexExecutionResult::Void))
 }
 
+// cite: libcore Integer.java#parseInt
 fn integer_parse_int_dec(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
-    Ok(java_primitives::integer_parse_int(invocation, 10).map(DexExecutionResult::Int))
+    match java_primitives::integer_parse_int(invocation, 10) {
+        Some(value) => Ok(Some(DexExecutionResult::Int(value))),
+        None => {
+            let ex = call.alloc_object("Ljava/lang/NumberFormatException;");
+            Ok(Some(DexExecutionResult::Throw(ex)))
+        }
+    }
 }
 
+// cite: libcore Integer.java#parseInt
 fn integer_parse_int_radix(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(invocation) = call.invocation() else {
         return Ok(None);
@@ -728,7 +742,13 @@ fn integer_parse_int_radix(call: &mut FrameworkCall<'_>) -> Result<Option<DexExe
     let Some(DexValue::Int(radix)) = invocation.arguments.get(1) else {
         return Ok(None);
     };
-    Ok(java_primitives::integer_parse_int(invocation, *radix).map(DexExecutionResult::Int))
+    match java_primitives::integer_parse_int(invocation, *radix) {
+        Some(value) => Ok(Some(DexExecutionResult::Int(value))),
+        None => {
+            let ex = call.alloc_object("Ljava/lang/NumberFormatException;");
+            Ok(Some(DexExecutionResult::Throw(ex)))
+        }
+    }
 }
 
 fn integer_to_string_radix(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
@@ -1054,6 +1074,24 @@ fn float_is_infinite(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecution
         return Ok(None);
     };
     Ok(java_primitives::float_is_infinite(invocation).map(DexExecutionResult::Int))
+}
+
+// cite: libcore Float.java#parseFloat
+fn float_parse_float(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([arg]) = call.args() else {
+        return Ok(None);
+    };
+    let Some(text) = call.vm().string_text(arg) else {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/NullPointerException;"),
+        )));
+    };
+    match text.trim().parse::<f32>() {
+        Ok(value) => Ok(Some(DexExecutionResult::Value(DexValue::Float(value)))),
+        Err(_) => Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/NumberFormatException;"),
+        ))),
+    }
 }
 
 fn double_value_of(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

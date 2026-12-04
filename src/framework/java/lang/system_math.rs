@@ -232,6 +232,17 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(Ljava/lang/Object;)I",
                 handler: system_identity_hash_code,
             },
+            // cite: libcore System.java#loadLibrary, gc
+            MethodSpec {
+                name: "loadLibrary",
+                proto: "(Ljava/lang/String;)V",
+                handler: system_load_library,
+            },
+            MethodSpec {
+                name: "gc",
+                proto: "()V",
+                handler: system_gc,
+            },
         ],
     },
     FrameworkClassSpec {
@@ -308,6 +319,33 @@ fn system_arraycopy(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionR
         return Ok(None);
     }
     Ok(Some(DexExecutionResult::Void))
+}
+
+fn system_gc(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: libcore System.java#loadLibrary
+// cite: libcore Runtime.java#loadLibrary0
+fn system_load_library(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(arg) = call.arg(0) else {
+        return Ok(None);
+    };
+    let libname = call.vm().string_text(arg).unwrap_or_default();
+    let exception = call.alloc_object("Ljava/lang/UnsatisfiedLinkError;");
+    let detail_field = crate::dex::DexFieldId {
+        class_descriptor: "Ljava/lang/Throwable;".to_owned(),
+        type_descriptor: "Ljava/lang/String;".to_owned(),
+        name: "detailMessage".to_owned(),
+    };
+    call.vm().write_stored_instance_field(
+        &exception,
+        &detail_field,
+        DexValue::String(std::rc::Rc::from(format!(
+            "couldn't find \"lib{libname}.so\""
+        ))),
+    );
+    Ok(Some(DexExecutionResult::Throw(exception)))
 }
 
 fn system_identity_hash_code(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

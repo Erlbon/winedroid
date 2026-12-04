@@ -4,10 +4,73 @@ use crate::framework::{
     FrameworkCall, FrameworkClassSpec, MethodSpec, ACC_ABSTRACT, ACC_INTERFACE, ACC_PUBLIC,
 };
 
-// cite: libcore Lock.java#Lock
-// cite: libcore ReentrantLock.java#ReentrantLock
+const MAIN_GUEST_THREAD_REF: &str = "Ljava/lang/Thread;:main";
+
+const CONDITION_METHODS: &[MethodSpec] = &[
+    // cite: libcore Condition.java#await, awaitUninterruptibly, awaitNanos, signal, signalAll
+    MethodSpec {
+        name: "await",
+        proto: "()V",
+        handler: condition_await,
+    },
+    MethodSpec {
+        name: "awaitUninterruptibly",
+        proto: "()V",
+        handler: condition_await,
+    },
+    MethodSpec {
+        name: "awaitNanos",
+        proto: "(J)J",
+        handler: condition_await_nanos,
+    },
+    MethodSpec {
+        name: "await",
+        proto: "(JLjava/util/concurrent/TimeUnit;)Z",
+        handler: condition_await_time_unit,
+    },
+    MethodSpec {
+        name: "signal",
+        proto: "()V",
+        handler: condition_signal,
+    },
+    MethodSpec {
+        name: "signalAll",
+        proto: "()V",
+        handler: condition_signal_all,
+    },
+];
+
+// cite: libcore Lock.java#Lock, newCondition
+// cite: libcore Condition.java#Condition
+// cite: libcore AbstractQueuedSynchronizer.java#ConditionObject
+// cite: libcore ReentrantLock.java#ReentrantLock, newCondition
 // cite: libcore LockSupport.java#LockSupport
 pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
+    FrameworkClassSpec {
+        descriptor: "Ljava/util/concurrent/locks/Condition;",
+        superclass: None,
+        interfaces: &[],
+        modifiers: ACC_PUBLIC | ACC_INTERFACE | ACC_ABSTRACT,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: CONDITION_METHODS,
+    },
+    FrameworkClassSpec {
+        descriptor: "Ljava/util/concurrent/locks/AbstractQueuedSynchronizer$ConditionObject;",
+        superclass: Some("Ljava/lang/Object;"),
+        interfaces: &[
+            "Ljava/util/concurrent/locks/Condition;",
+            "Ljava/io/Serializable;",
+        ],
+        modifiers: ACC_PUBLIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: CONDITION_METHODS,
+    },
     FrameworkClassSpec {
         descriptor: "Ljava/util/concurrent/locks/Lock;",
         superclass: None,
@@ -18,7 +81,7 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         static_fields: &[],
         instance_fields: &[],
         methods: &[
-            // cite: libcore Lock.java#lock, unlock, tryLock
+            // cite: libcore Lock.java#lock, unlock, tryLock, newCondition
             MethodSpec {
                 name: "lock",
                 proto: "()V",
@@ -33,6 +96,11 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 name: "tryLock",
                 proto: "()Z",
                 handler: return_one,
+            },
+            MethodSpec {
+                name: "newCondition",
+                proto: "()Ljava/util/concurrent/locks/Condition;",
+                handler: new_condition,
             },
         ],
     },
@@ -49,7 +117,7 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         static_fields: &[],
         instance_fields: &[],
         methods: &[
-            // cite: libcore ReentrantLock.java#ReentrantLock, lock, unlock, tryLock
+            // cite: libcore ReentrantLock.java#ReentrantLock, lock, unlock, tryLock, newCondition
             MethodSpec {
                 name: "<init>",
                 proto: "()V",
@@ -74,6 +142,11 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 name: "tryLock",
                 proto: "()Z",
                 handler: return_one,
+            },
+            MethodSpec {
+                name: "newCondition",
+                proto: "()Ljava/util/concurrent/locks/Condition;",
+                handler: new_condition,
             },
         ],
     },
@@ -113,6 +186,156 @@ fn noop_void(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>
 
 fn return_one(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     Ok(Some(DexExecutionResult::Int(1)))
+}
+
+fn current_thread_is_main(thread: &DexValue) -> bool {
+    matches!(thread, DexValue::Reference(r) if r.as_ref() == MAIN_GUEST_THREAD_REF)
+}
+
+// cite: libcore ReentrantLock.java#newCondition
+fn new_condition(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    let condition = call
+        .alloc_object("Ljava/util/concurrent/locks/AbstractQueuedSynchronizer$ConditionObject;");
+    Ok(Some(DexExecutionResult::Value(condition)))
+}
+
+// cite: libcore AbstractQueuedSynchronizer.java#await
+fn condition_await(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    let current = call.vm().current_guest_thread();
+    if current_thread_is_main(&current) {
+        let _ = call.vm().pump_pending_threads(call.depth())?;
+        return Ok(Some(DexExecutionResult::Void));
+    }
+    let cond_key = call.value_identity_key(receiver);
+    let mut collections = call.collections_mut();
+    let waiters = collections.condition_waiters.entry(cond_key).or_default();
+    if !waiters.contains(&current) {
+        waiters.push(current);
+    }
+    Ok(Some(
+        DexExecutionResult::Parked(DexParkedExecution::empty()),
+    ))
+}
+
+// cite: libcore AbstractQueuedSynchronizer.java#awaitNanos
+fn condition_await_nanos(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    let (receiver, nanos) = match args {
+        [receiver, DexValue::Long(nanos)] => (receiver, *nanos),
+        [receiver, DexValue::Long(lo), DexValue::Long(hi)] if lo == hi => (receiver, *lo),
+        _ => return Ok(None),
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    if nanos <= 0 {
+        return Ok(Some(DexExecutionResult::Value(DexValue::Long(0))));
+    }
+    let current = call.vm().current_guest_thread();
+    if current_thread_is_main(&current) {
+        let _ = call.vm().pump_pending_threads(call.depth())?;
+        return Ok(Some(DexExecutionResult::Value(DexValue::Long(0))));
+    }
+    let cond_key = call.value_identity_key(receiver);
+    let mut collections = call.collections_mut();
+    let waiters = collections.condition_waiters.entry(cond_key).or_default();
+    if !waiters.contains(&current) {
+        waiters.push(current);
+    }
+    Ok(Some(DexExecutionResult::Parked(
+        DexParkedExecution::with_park_timeout(nanos),
+    )))
+}
+
+// cite: libcore AbstractQueuedSynchronizer.java#await
+fn condition_await_time_unit(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    let (receiver, amount) = match args {
+        [receiver, DexValue::Long(amount), _unit] => (receiver, *amount),
+        [receiver, DexValue::Long(lo), DexValue::Long(hi), _unit] if lo == hi => (receiver, *lo),
+        _ => return Ok(None),
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    if amount <= 0 {
+        return Ok(Some(DexExecutionResult::Int(0)));
+    }
+    let current = call.vm().current_guest_thread();
+    if current_thread_is_main(&current) {
+        let _ = call.vm().pump_pending_threads(call.depth())?;
+        return Ok(Some(DexExecutionResult::Int(1)));
+    }
+    let cond_key = call.value_identity_key(receiver);
+    let mut collections = call.collections_mut();
+    let waiters = collections.condition_waiters.entry(cond_key).or_default();
+    if !waiters.contains(&current) {
+        waiters.push(current);
+    }
+    let timeout_nanos = amount.saturating_mul(1_000_000);
+    Ok(Some(DexExecutionResult::Parked(
+        DexParkedExecution::with_park_timeout(timeout_nanos),
+    )))
+}
+
+// cite: libcore AbstractQueuedSynchronizer.java#signal
+fn condition_signal(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    let cond_key = call.value_identity_key(receiver);
+    let waiter = {
+        let mut collections = call.collections_mut();
+        collections
+            .condition_waiters
+            .get_mut(&cond_key)
+            .and_then(|waiters| (!waiters.is_empty()).then(|| waiters.remove(0)))
+    };
+    if let Some(thread) = waiter {
+        let _ = call.vm().unpark_thread(&thread);
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: libcore AbstractQueuedSynchronizer.java#signalAll
+fn condition_signal_all(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    let cond_key = call.value_identity_key(receiver);
+    let waiters = {
+        let mut collections = call.collections_mut();
+        collections
+            .condition_waiters
+            .remove(&cond_key)
+            .unwrap_or_default()
+    };
+    for thread in waiters {
+        let _ = call.vm().unpark_thread(&thread);
+    }
+    Ok(Some(DexExecutionResult::Void))
 }
 
 fn park_nanos(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

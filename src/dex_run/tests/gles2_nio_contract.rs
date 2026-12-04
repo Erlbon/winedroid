@@ -1,0 +1,844 @@
+use std::rc::Rc;
+
+use super::super::*;
+use super::helpers::*;
+
+fn contract_method(
+    class_descriptor: &str,
+    name: &str,
+    return_type: &str,
+    parameters: &[&str],
+) -> DexMethodId {
+    DexMethodId {
+        class_descriptor: class_descriptor.to_owned(),
+        name: name.to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: String::new(),
+            return_type: return_type.to_owned(),
+            parameters: parameters.iter().map(|p| (*p).to_owned()).collect(),
+        },
+    }
+}
+
+#[test]
+fn vector_linked_list_and_byte_array_input_stream_follow_libcore_contracts() {
+    // cite: libcore Vector.java#Vector, add, size, copyInto, elementAt
+    // cite: libcore LinkedList.java#LinkedList, add, addFirst, removeFirst, clear, size
+    // cite: libcore ByteArrayInputStream.java#ByteArrayInputStream, read, available, mark, reset
+    let program = DexProgram::new(Vec::new());
+
+    let vec_obj = program.allocate_object("Ljava/util/Vector;".to_owned());
+    assert_eq!(
+        program.invoke_builtin_method(
+            &contract_method("Ljava/util/Vector;", "<init>", "V", &[]),
+            Some(&test_invocation(vec![vec_obj.clone()])),
+        ),
+        Some(DexExecutionResult::Void)
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &contract_method("Ljava/util/Vector;", "add", "Z", &["Ljava/lang/Object;"]),
+            Some(&test_invocation(vec![
+                vec_obj.clone(),
+                DexValue::String(Rc::from("alpha")),
+            ])),
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &contract_method("Ljava/util/Vector;", "add", "Z", &["Ljava/lang/Object;"]),
+            Some(&test_invocation(vec![
+                vec_obj.clone(),
+                DexValue::String(Rc::from("beta")),
+            ])),
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &contract_method("Ljava/util/Vector;", "size", "I", &[]),
+            Some(&test_invocation(vec![vec_obj.clone()])),
+        ),
+        Some(DexExecutionResult::Int(2))
+    );
+    let dst = program.allocate_filled_array(
+        "[Ljava/lang/Object;".to_owned(),
+        vec![DexValue::Null, DexValue::Null],
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &contract_method(
+                "Ljava/util/Vector;",
+                "copyInto",
+                "V",
+                &["[Ljava/lang/Object;"],
+            ),
+            Some(&test_invocation(vec![vec_obj.clone(), dst.clone()])),
+        ),
+        Some(DexExecutionResult::Void)
+    );
+    assert_eq!(
+        program.fw().array_get(&dst, 0),
+        Some(DexValue::String(Rc::from("alpha")))
+    );
+    assert_eq!(
+        program.fw().array_get(&dst, 1),
+        Some(DexValue::String(Rc::from("beta")))
+    );
+
+    let list_obj = program.allocate_object("Ljava/util/LinkedList;".to_owned());
+    program.invoke_builtin_method(
+        &contract_method("Ljava/util/LinkedList;", "<init>", "V", &[]),
+        Some(&test_invocation(vec![list_obj.clone()])),
+    );
+    program.invoke_builtin_method(
+        &contract_method(
+            "Ljava/util/LinkedList;",
+            "add",
+            "Z",
+            &["Ljava/lang/Object;"],
+        ),
+        Some(&test_invocation(vec![
+            list_obj.clone(),
+            DexValue::String(Rc::from("second")),
+        ])),
+    );
+    program.invoke_builtin_method(
+        &contract_method(
+            "Ljava/util/LinkedList;",
+            "addFirst",
+            "V",
+            &["Ljava/lang/Object;"],
+        ),
+        Some(&test_invocation(vec![
+            list_obj.clone(),
+            DexValue::String(Rc::from("first")),
+        ])),
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &contract_method(
+                "Ljava/util/LinkedList;",
+                "removeFirst",
+                "Ljava/lang/Object;",
+                &[]
+            ),
+            Some(&test_invocation(vec![list_obj.clone()])),
+        ),
+        Some(DexExecutionResult::Value(DexValue::String(Rc::from(
+            "first"
+        ))))
+    );
+    program.invoke_builtin_method(
+        &contract_method("Ljava/util/LinkedList;", "clear", "V", &[]),
+        Some(&test_invocation(vec![list_obj.clone()])),
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &contract_method("Ljava/util/LinkedList;", "size", "I", &[]),
+            Some(&test_invocation(vec![list_obj])),
+        ),
+        Some(DexExecutionResult::Int(0))
+    );
+
+    let raw_bytes = program.allocate_filled_array(
+        "[B".to_owned(),
+        vec![DexValue::Int(10), DexValue::Int(20), DexValue::Int(30)],
+    );
+    let bais = program.allocate_object("Ljava/io/ByteArrayInputStream;".to_owned());
+    program.invoke_builtin_method(
+        &contract_method("Ljava/io/ByteArrayInputStream;", "<init>", "V", &["[B"]),
+        Some(&test_invocation(vec![bais.clone(), raw_bytes])),
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &contract_method("Ljava/io/ByteArrayInputStream;", "available", "I", &[]),
+            Some(&test_invocation(vec![bais.clone()])),
+        ),
+        Some(DexExecutionResult::Int(3))
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &contract_method("Ljava/io/ByteArrayInputStream;", "read", "I", &[]),
+            Some(&test_invocation(vec![bais.clone()])),
+        ),
+        Some(DexExecutionResult::Int(10))
+    );
+    program.invoke_builtin_method(
+        &contract_method("Ljava/io/ByteArrayInputStream;", "mark", "V", &["I"]),
+        Some(&test_invocation(vec![bais.clone(), DexValue::Int(0)])),
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &contract_method("Ljava/io/ByteArrayInputStream;", "read", "I", &[]),
+            Some(&test_invocation(vec![bais.clone()])),
+        ),
+        Some(DexExecutionResult::Int(20))
+    );
+    program.invoke_builtin_method(
+        &contract_method("Ljava/io/ByteArrayInputStream;", "reset", "V", &[]),
+        Some(&test_invocation(vec![bais.clone()])),
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &contract_method("Ljava/io/ByteArrayInputStream;", "read", "I", &[]),
+            Some(&test_invocation(vec![bais])),
+        ),
+        Some(DexExecutionResult::Int(20))
+    );
+}
+
+#[test]
+fn nio_byte_buffer_and_typed_views_share_backing_memory_with_endianness() {
+    // cite: libcore ByteBuffer.java#allocateDirect, order, asFloatBuffer, asIntBuffer, asShortBuffer
+    // cite: libcore ByteOrder.java#nativeOrder, LITTLE_ENDIAN, BIG_ENDIAN
+    let program = DexProgram::new(Vec::new());
+
+    let Some(DexExecutionResult::Value(bb)) = program.invoke_builtin_method(
+        &contract_method(
+            "Ljava/nio/ByteBuffer;",
+            "allocateDirect",
+            "Ljava/nio/ByteBuffer;",
+            &["I"],
+        ),
+        Some(&test_invocation(vec![DexValue::Int(16)])),
+    ) else {
+        panic!("ByteBuffer.allocateDirect failed");
+    };
+    let Some(DexExecutionResult::Value(native_order)) = program.invoke_builtin_method(
+        &contract_method(
+            "Ljava/nio/ByteOrder;",
+            "nativeOrder",
+            "Ljava/nio/ByteOrder;",
+            &[],
+        ),
+        Some(&test_invocation(Vec::new())),
+    ) else {
+        panic!("ByteOrder.nativeOrder failed");
+    };
+    assert_eq!(
+        program.invoke_builtin_method(
+            &contract_method(
+                "Ljava/nio/ByteBuffer;",
+                "order",
+                "Ljava/nio/ByteBuffer;",
+                &["Ljava/nio/ByteOrder;"],
+            ),
+            Some(&test_invocation(vec![bb.clone(), native_order])),
+        ),
+        Some(DexExecutionResult::Value(bb.clone()))
+    );
+
+    let Some(DexExecutionResult::Value(fb)) = program.invoke_builtin_method(
+        &contract_method(
+            "Ljava/nio/ByteBuffer;",
+            "asFloatBuffer",
+            "Ljava/nio/FloatBuffer;",
+            &[],
+        ),
+        Some(&test_invocation(vec![bb.clone()])),
+    ) else {
+        panic!("ByteBuffer.asFloatBuffer failed");
+    };
+    let Some(DexExecutionResult::Value(ib)) = program.invoke_builtin_method(
+        &contract_method(
+            "Ljava/nio/ByteBuffer;",
+            "asIntBuffer",
+            "Ljava/nio/IntBuffer;",
+            &[],
+        ),
+        Some(&test_invocation(vec![bb.clone()])),
+    ) else {
+        panic!("ByteBuffer.asIntBuffer failed");
+    };
+
+    program.invoke_builtin_method(
+        &contract_method(
+            "Ljava/nio/FloatBuffer;",
+            "put",
+            "Ljava/nio/FloatBuffer;",
+            &["I", "F"],
+        ),
+        Some(&test_invocation(vec![
+            fb.clone(),
+            DexValue::Int(0),
+            DexValue::Float(1.5),
+        ])),
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &contract_method("Ljava/nio/FloatBuffer;", "get", "F", &["I"]),
+            Some(&test_invocation(vec![fb, DexValue::Int(0)])),
+        ),
+        Some(DexExecutionResult::Value(DexValue::Float(1.5)))
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &contract_method("Ljava/nio/IntBuffer;", "get", "I", &["I"]),
+            Some(&test_invocation(vec![ib, DexValue::Int(0)])),
+        ),
+        Some(DexExecutionResult::Int(1.5f32.to_bits() as i32))
+    );
+}
+
+#[test]
+fn bitmap_factory_decode_stream_and_bitmap_get_pixels_decode_png_bytes() {
+    // cite: frameworks-base BitmapFactory.java#decodeStream, Options
+    // cite: frameworks-base Bitmap.java#getPixels, getWidth, getHeight
+    let mut surface = skia_safe::surfaces::raster_n32_premul((2, 2)).expect("surface");
+    let canvas = surface.canvas();
+    let mut paint = skia_safe::Paint::default();
+    paint.set_color(skia_safe::Color::from_argb(255, 255, 0, 0));
+    canvas.draw_rect(skia_safe::Rect::from_xywh(0.0, 0.0, 1.0, 2.0), &paint);
+    paint.set_color(skia_safe::Color::from_argb(255, 0, 0, 255));
+    canvas.draw_rect(skia_safe::Rect::from_xywh(1.0, 0.0, 1.0, 2.0), &paint);
+    let image = surface.image_snapshot();
+    let png = image
+        .encode(None, skia_safe::EncodedImageFormat::PNG, 100)
+        .expect("png");
+    let bytes: Vec<DexValue> = png
+        .as_bytes()
+        .iter()
+        .map(|&b| DexValue::Int(i32::from(b as i8)))
+        .collect();
+
+    let program = DexProgram::new(Vec::new());
+    let arr = program.allocate_filled_array("[B".to_owned(), bytes);
+
+    let bais_bounds = program.allocate_object("Ljava/io/ByteArrayInputStream;".to_owned());
+    program.invoke_builtin_method(
+        &contract_method("Ljava/io/ByteArrayInputStream;", "<init>", "V", &["[B"]),
+        Some(&test_invocation(vec![bais_bounds.clone(), arr.clone()])),
+    );
+    let opts = program.allocate_object("Landroid/graphics/BitmapFactory$Options;".to_owned());
+    program.fw().write_stored_instance_field(
+        &opts,
+        &DexFieldId {
+            class_descriptor: "Landroid/graphics/BitmapFactory$Options;".to_owned(),
+            name: "inJustDecodeBounds".to_owned(),
+            type_descriptor: "Z".to_owned(),
+        },
+        DexValue::Int(1),
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &contract_method(
+                "Landroid/graphics/BitmapFactory;",
+                "decodeStream",
+                "Landroid/graphics/Bitmap;",
+                &[
+                    "Ljava/io/InputStream;",
+                    "Landroid/graphics/Rect;",
+                    "Landroid/graphics/BitmapFactory$Options;",
+                ],
+            ),
+            Some(&test_invocation(vec![
+                bais_bounds,
+                DexValue::Null,
+                opts.clone(),
+            ])),
+        ),
+        Some(DexExecutionResult::Value(DexValue::Null))
+    );
+    assert_eq!(
+        program.fw().read_stored_instance_field(
+            &opts,
+            &DexFieldId {
+                class_descriptor: "Landroid/graphics/BitmapFactory$Options;".to_owned(),
+                name: "outWidth".to_owned(),
+                type_descriptor: "I".to_owned(),
+            },
+        ),
+        Some(DexValue::Int(2))
+    );
+    assert_eq!(
+        program.fw().read_stored_instance_field(
+            &opts,
+            &DexFieldId {
+                class_descriptor: "Landroid/graphics/BitmapFactory$Options;".to_owned(),
+                name: "outHeight".to_owned(),
+                type_descriptor: "I".to_owned(),
+            },
+        ),
+        Some(DexValue::Int(2))
+    );
+
+    let bais_full = program.allocate_object("Ljava/io/ByteArrayInputStream;".to_owned());
+    program.invoke_builtin_method(
+        &contract_method("Ljava/io/ByteArrayInputStream;", "<init>", "V", &["[B"]),
+        Some(&test_invocation(vec![bais_full.clone(), arr])),
+    );
+    let Some(DexExecutionResult::Value(bitmap)) = program.invoke_builtin_method(
+        &contract_method(
+            "Landroid/graphics/BitmapFactory;",
+            "decodeStream",
+            "Landroid/graphics/Bitmap;",
+            &["Ljava/io/InputStream;"],
+        ),
+        Some(&test_invocation(vec![bais_full])),
+    ) else {
+        panic!("BitmapFactory.decodeStream failed");
+    };
+    let pixels = program.allocate_filled_array("[I".to_owned(), vec![DexValue::Int(0); 4]);
+    program.invoke_builtin_method(
+        &contract_method(
+            "Landroid/graphics/Bitmap;",
+            "getPixels",
+            "V",
+            &["[I", "I", "I", "I", "I", "I", "I"],
+        ),
+        Some(&test_invocation(vec![
+            bitmap,
+            pixels.clone(),
+            DexValue::Int(0),
+            DexValue::Int(2),
+            DexValue::Int(0),
+            DexValue::Int(0),
+            DexValue::Int(2),
+            DexValue::Int(2),
+        ])),
+    );
+    assert_eq!(
+        program.fw().array_get(&pixels, 0),
+        Some(DexValue::Int(0xFFFF_0000u32 as i32))
+    );
+    assert_eq!(
+        program.fw().array_get(&pixels, 1),
+        Some(DexValue::Int(0xFF00_00FFu32 as i32))
+    );
+}
+
+#[test]
+fn android_opengl_matrix_operations_match_aosp_column_major_contract() {
+    // cite: frameworks-base android_opengl_GLES20.cpp#glUniformMatrix4fv
+    let program = DexProgram::new(Vec::new());
+
+    let m = program.allocate_filled_array("[F".to_owned(), vec![DexValue::Float(0.0); 16]);
+    program.invoke_builtin_method(
+        &contract_method("Landroid/opengl/Matrix;", "setIdentityM", "V", &["[F", "I"]),
+        Some(&test_invocation(vec![m.clone(), DexValue::Int(0)])),
+    );
+    program.invoke_builtin_method(
+        &contract_method(
+            "Landroid/opengl/Matrix;",
+            "translateM",
+            "V",
+            &["[F", "I", "F", "F", "F"],
+        ),
+        Some(&test_invocation(vec![
+            m.clone(),
+            DexValue::Int(0),
+            DexValue::Float(10.0),
+            DexValue::Float(20.0),
+            DexValue::Float(0.0),
+        ])),
+    );
+    program.invoke_builtin_method(
+        &contract_method(
+            "Landroid/opengl/Matrix;",
+            "scaleM",
+            "V",
+            &["[F", "I", "F", "F", "F"],
+        ),
+        Some(&test_invocation(vec![
+            m.clone(),
+            DexValue::Int(0),
+            DexValue::Float(2.0),
+            DexValue::Float(4.0),
+            DexValue::Float(1.0),
+        ])),
+    );
+    assert_eq!(program.fw().array_get(&m, 0), Some(DexValue::Float(2.0)));
+    assert_eq!(program.fw().array_get(&m, 5), Some(DexValue::Float(4.0)));
+    assert_eq!(program.fw().array_get(&m, 12), Some(DexValue::Float(10.0)));
+    assert_eq!(program.fw().array_get(&m, 13), Some(DexValue::Float(20.0)));
+
+    let inv = program.allocate_filled_array("[F".to_owned(), vec![DexValue::Float(0.0); 16]);
+    assert_eq!(
+        program.invoke_builtin_method(
+            &contract_method(
+                "Landroid/opengl/Matrix;",
+                "invertM",
+                "Z",
+                &["[F", "I", "[F", "I"],
+            ),
+            Some(&test_invocation(vec![
+                inv.clone(),
+                DexValue::Int(0),
+                m.clone(),
+                DexValue::Int(0),
+            ])),
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    let prod = program.allocate_filled_array("[F".to_owned(), vec![DexValue::Float(0.0); 16]);
+    program.invoke_builtin_method(
+        &contract_method(
+            "Landroid/opengl/Matrix;",
+            "multiplyMM",
+            "V",
+            &["[F", "I", "[F", "I", "[F", "I"],
+        ),
+        Some(&test_invocation(vec![
+            prod.clone(),
+            DexValue::Int(0),
+            m,
+            DexValue::Int(0),
+            inv,
+            DexValue::Int(0),
+        ])),
+    );
+    for col in 0..4 {
+        for row in 0..4 {
+            let expected = if col == row { 1.0f32 } else { 0.0f32 };
+            let Some(DexValue::Float(actual)) = program.fw().array_get(&prod, col * 4 + row) else {
+                panic!("expected float");
+            };
+            assert!((actual - expected).abs() < 1e-5);
+        }
+    }
+
+    let ortho = program.allocate_filled_array("[F".to_owned(), vec![DexValue::Float(0.0); 16]);
+    program.invoke_builtin_method(
+        &contract_method(
+            "Landroid/opengl/Matrix;",
+            "orthoM",
+            "V",
+            &["[F", "I", "F", "F", "F", "F", "F", "F"],
+        ),
+        Some(&test_invocation(vec![
+            ortho.clone(),
+            DexValue::Int(0),
+            DexValue::Float(0.0),
+            DexValue::Float(288.0),
+            DexValue::Float(512.0),
+            DexValue::Float(0.0),
+            DexValue::Float(-1.0),
+            DexValue::Float(1.0),
+        ])),
+    );
+    let Some(DexValue::Float(m0)) = program.fw().array_get(&ortho, 0) else {
+        panic!("expected float");
+    };
+    let Some(DexValue::Float(m5)) = program.fw().array_get(&ortho, 5) else {
+        panic!("expected float");
+    };
+    assert!((m0 - (2.0 / 288.0)).abs() < 1e-6);
+    assert!((m5 - (-2.0 / 512.0)).abs() < 1e-6);
+}
+
+#[test]
+fn reentrant_lock_condition_parks_background_thread_and_unparks_on_signal_all() {
+    // cite: libcore ReentrantLock.java#newCondition
+    // cite: libcore AbstractQueuedSynchronizer.java#await, signalAll
+    let program = DexProgram::new(Vec::new());
+    let lock = program.allocate_object("Ljava/util/concurrent/locks/ReentrantLock;".to_owned());
+    program.invoke_builtin_method(
+        &contract_method(
+            "Ljava/util/concurrent/locks/ReentrantLock;",
+            "<init>",
+            "V",
+            &[],
+        ),
+        Some(&test_invocation(vec![lock.clone()])),
+    );
+    let Some(DexExecutionResult::Value(cond)) = program.invoke_builtin_method(
+        &contract_method(
+            "Ljava/util/concurrent/locks/ReentrantLock;",
+            "newCondition",
+            "Ljava/util/concurrent/locks/Condition;",
+            &[],
+        ),
+        Some(&test_invocation(vec![lock])),
+    ) else {
+        panic!("newCondition failed");
+    };
+
+    let bg_thread = program.allocate_object("Ljava/lang/Thread;".to_owned());
+    let result = program.with_current_guest_thread(bg_thread.clone(), || {
+        program.invoke_builtin_method(
+            &contract_method("Ljava/util/concurrent/locks/Condition;", "await", "V", &[]),
+            Some(&test_invocation(vec![cond.clone()])),
+        )
+    });
+    assert!(matches!(result, Some(DexExecutionResult::Parked(_))));
+    if let Some(DexExecutionResult::Parked(execution)) = result {
+        assert!(program
+            .runtime
+            .store_parked_thread(&bg_thread, execution)
+            .is_some());
+    }
+    assert!(program.runtime.is_thread_parked(&bg_thread));
+
+    program.invoke_builtin_method(
+        &contract_method(
+            "Ljava/util/concurrent/locks/Condition;",
+            "signalAll",
+            "V",
+            &[],
+        ),
+        Some(&test_invocation(vec![cond])),
+    );
+    assert!(!program.runtime.is_thread_parked(&bg_thread));
+}
+
+#[test]
+fn hash_map_matches_constructed_byte_array_string_with_string_literal() {
+    // cite: libcore String.java#String, hashCode, equals
+    // cite: libcore HashMap.java#put, get
+    let program = DexProgram::new(Vec::new());
+    let bytes: Vec<DexValue> = b"u_mvp"
+        .iter()
+        .map(|&b| DexValue::Int(i32::from(b as i8)))
+        .collect();
+    let arr = program.allocate_filled_array("[B".to_owned(), bytes);
+    let str_obj = program.allocate_object("Ljava/lang/String;".to_owned());
+    program.invoke_builtin_method(
+        &contract_method("Ljava/lang/String;", "<init>", "V", &["[B", "I", "I"]),
+        Some(&test_invocation(vec![
+            str_obj.clone(),
+            arr,
+            DexValue::Int(0),
+            DexValue::Int(5),
+        ])),
+    );
+
+    let map = program.allocate_object("Ljava/util/HashMap;".to_owned());
+    program.invoke_builtin_method(
+        &contract_method(
+            "Ljava/util/HashMap;",
+            "put",
+            "Ljava/lang/Object;",
+            &["Ljava/lang/Object;", "Ljava/lang/Object;"],
+        ),
+        Some(&test_invocation(vec![
+            map.clone(),
+            str_obj,
+            DexValue::Reference(Rc::from("Ljava/lang/Integer;:7")),
+        ])),
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &contract_method(
+                "Ljava/util/HashMap;",
+                "get",
+                "Ljava/lang/Object;",
+                &["Ljava/lang/Object;"],
+            ),
+            Some(&test_invocation(vec![
+                map,
+                DexValue::String(Rc::from("u_mvp")),
+            ])),
+        ),
+        Some(DexExecutionResult::Value(DexValue::Reference(Rc::from(
+            "Ljava/lang/Integer;:7"
+        ))))
+    );
+}
+
+#[test]
+fn gl_surface_view_egl10_and_gles20_clear_produces_rgba_runtime_canvas_frame() {
+    // cite: cts GLSurfaceViewCtsActivity.java#GLSurfaceView, onResume, onPause
+    // cite: frameworks-base com_google_android_gles_jni_EGLImpl.cpp#eglChooseConfig, eglGetConfigAttrib
+    // cite: frameworks-base android_opengl_GLES20.cpp#glClearColor, glClear, glGetString
+    let program = DexProgram::new(Vec::new());
+    let gl_view = program.allocate_object("Landroid/opengl/GLSurfaceView;".to_owned());
+    let ctx = program.allocate_object("Landroid/app/Activity;".to_owned());
+    assert_eq!(
+        program.invoke_builtin_method(
+            &contract_method(
+                "Landroid/opengl/GLSurfaceView;",
+                "<init>",
+                "V",
+                &["Landroid/content/Context;"],
+            ),
+            Some(&test_invocation(vec![gl_view.clone(), ctx])),
+        ),
+        Some(DexExecutionResult::Void)
+    );
+    program.invoke_builtin_method(
+        &contract_method(
+            "Landroid/opengl/GLSurfaceView;",
+            "setEGLContextClientVersion",
+            "V",
+            &["I"],
+        ),
+        Some(&test_invocation(vec![gl_view.clone(), DexValue::Int(2)])),
+    );
+    program.invoke_builtin_method(
+        &contract_method(
+            "Landroid/opengl/GLSurfaceView;",
+            "setRenderMode",
+            "V",
+            &["I"],
+        ),
+        Some(&test_invocation(vec![gl_view.clone(), DexValue::Int(0)])),
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &contract_method("Landroid/opengl/GLSurfaceView;", "getRenderMode", "I", &[]),
+            Some(&test_invocation(vec![gl_view.clone()])),
+        ),
+        Some(DexExecutionResult::Int(0))
+    );
+    program.invoke_builtin_method(
+        &contract_method("Landroid/opengl/GLSurfaceView;", "onResume", "V", &[]),
+        Some(&test_invocation(vec![gl_view.clone()])),
+    );
+
+    let egl = program.allocate_object("Ljavax/microedition/khronos/egl/EGL10;".to_owned());
+    let display = program.allocate_object("Ljavax/microedition/khronos/egl/EGLDisplay;".to_owned());
+    let attrib_list = program.allocate_filled_array("[I".to_owned(), vec![DexValue::Int(0x3038)]);
+    let configs = program.allocate_filled_array(
+        "[Ljavax/microedition/khronos/egl/EGLConfig;".to_owned(),
+        vec![DexValue::Null],
+    );
+    let num_config = program.allocate_filled_array("[I".to_owned(), vec![DexValue::Int(0)]);
+    assert_eq!(
+        program.invoke_builtin_method(
+            &contract_method(
+                "Ljavax/microedition/khronos/egl/EGL10;",
+                "eglChooseConfig",
+                "Z",
+                &[
+                    "Ljavax/microedition/khronos/egl/EGLDisplay;",
+                    "[I",
+                    "[Ljavax/microedition/khronos/egl/EGLConfig;",
+                    "I",
+                    "[I",
+                ],
+            ),
+            Some(&test_invocation(vec![
+                egl.clone(),
+                display.clone(),
+                attrib_list,
+                configs.clone(),
+                DexValue::Int(1),
+                num_config.clone(),
+            ])),
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert_eq!(
+        program.fw().array_get(&num_config, 0),
+        Some(DexValue::Int(1))
+    );
+    let chosen_config = program.fw().array_get(&configs, 0).expect("config");
+    let attr_out = program.allocate_filled_array("[I".to_owned(), vec![DexValue::Int(0)]);
+    assert_eq!(
+        program.invoke_builtin_method(
+            &contract_method(
+                "Ljavax/microedition/khronos/egl/EGL10;",
+                "eglGetConfigAttrib",
+                "Z",
+                &[
+                    "Ljavax/microedition/khronos/egl/EGLDisplay;",
+                    "Ljavax/microedition/khronos/egl/EGLConfig;",
+                    "I",
+                    "[I",
+                ],
+            ),
+            Some(&test_invocation(vec![
+                egl,
+                display,
+                chosen_config,
+                DexValue::Int(0x3024),
+                attr_out.clone(),
+            ])),
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert_eq!(program.fw().array_get(&attr_out, 0), Some(DexValue::Int(8)));
+
+    let key = map_identity_key(&gl_view);
+    {
+        let mut gles = program.runtime.framework.gles.borrow_mut();
+        gles.active_surface_key = Some(key.clone());
+        gles.gl_surface_views
+            .get_mut(&key)
+            .expect("surface")
+            .context
+            .resize_framebuffer(2, 2);
+    }
+    program.invoke_builtin_method(
+        &contract_method(
+            "Landroid/opengl/GLES20;",
+            "glClearColor",
+            "V",
+            &["F", "F", "F", "F"],
+        ),
+        Some(&test_invocation(vec![
+            DexValue::Float(0.0),
+            DexValue::Float(1.0),
+            DexValue::Float(0.0),
+            DexValue::Float(1.0),
+        ])),
+    );
+    program.invoke_builtin_method(
+        &contract_method("Landroid/opengl/GLES20;", "glClear", "V", &["I"]),
+        Some(&test_invocation(vec![DexValue::Int(0x4000)])),
+    );
+    program.snapshot_gl_surface_framebuffer(&key);
+    program
+        .runtime
+        .framework
+        .gles
+        .borrow_mut()
+        .active_surface_key = None;
+
+    let snapshot = program.fw().view_snapshot();
+    assert_eq!(snapshot.runtime_canvas_frames.len(), 1);
+    match &snapshot.runtime_canvas_frames[0].ops[0] {
+        DexRuntimeCanvasOp::RgbaImage {
+            width,
+            height,
+            rgba,
+            ..
+        } => {
+            assert_eq!((*width, *height), (2, 2));
+            assert_eq!(&rgba[0..4], &[0, 255, 0, 255]);
+        }
+        other => panic!("expected RgbaImage op, got {other:?}"),
+    }
+}
+
+#[test]
+fn sound_pool_load_assigns_monotonic_sound_ids() {
+    let program = DexProgram::new(Vec::new());
+    let pool = program.allocate_object("Landroid/media/SoundPool;".to_owned());
+    program.invoke_builtin_method(
+        &contract_method("Landroid/media/SoundPool;", "<init>", "V", &["I", "I", "I"]),
+        Some(&test_invocation(vec![
+            pool.clone(),
+            DexValue::Int(4),
+            DexValue::Int(3),
+            DexValue::Int(0),
+        ])),
+    );
+    let afd = program.allocate_object("Landroid/content/res/AssetFileDescriptor;".to_owned());
+    let id1 = program.invoke_builtin_method(
+        &contract_method(
+            "Landroid/media/SoundPool;",
+            "load",
+            "I",
+            &["Landroid/content/res/AssetFileDescriptor;", "I"],
+        ),
+        Some(&test_invocation(vec![
+            pool.clone(),
+            afd.clone(),
+            DexValue::Int(1),
+        ])),
+    );
+    let id2 = program.invoke_builtin_method(
+        &contract_method(
+            "Landroid/media/SoundPool;",
+            "load",
+            "I",
+            &["Landroid/content/res/AssetFileDescriptor;", "I"],
+        ),
+        Some(&test_invocation(vec![pool, afd, DexValue::Int(1)])),
+    );
+    assert_eq!(id1, Some(DexExecutionResult::Int(1)));
+    assert_eq!(id2, Some(DexExecutionResult::Int(2)));
+}

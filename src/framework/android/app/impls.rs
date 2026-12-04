@@ -1078,9 +1078,41 @@ impl dyn FrameworkVm + '_ {
                 ));
             };
             if map_identity_key(&active_activity.receiver) != receiver_key {
-                return Err(WinedroidError::new(format!(
-                    "Activity.finish only supports finishing the active Activity\nreceiver: {receiver}"
-                )));
+                // cite: frameworks-base Activity.java#finish
+                if let Some(pos) = app
+                    .activity_stack
+                    .iter()
+                    .rposition(|activity| map_identity_key(&activity.receiver) == receiver_key)
+                {
+                    let finished = app.activity_stack.remove(pos);
+                    app.activity_lifecycle_callbacks
+                        .remove(&map_identity_key(&finished.receiver));
+                    let closed_windows = self
+                        .framework()
+                        .window
+                        .borrow_mut()
+                        .close_all_for_owner(&receiver_key);
+                    if !closed_windows.is_empty() {
+                        let closed_root_keys: HashSet<String> = closed_windows
+                            .iter()
+                            .filter_map(|w| w.root_view_key.clone())
+                            .collect();
+                        if !closed_root_keys.is_empty() {
+                            let mut view = self.framework().view.borrow_mut();
+                            view.runtime_view_roots
+                                .retain(|root| !closed_root_keys.contains(&root.view_key));
+                            for root_key in &closed_root_keys {
+                                view.view_parents.remove(root_key);
+                            }
+                            self.framework()
+                                .graphics
+                                .borrow_mut()
+                                .runtime_canvas_frames
+                                .retain(|frame| !closed_root_keys.contains(&frame.root_view_key));
+                        }
+                    }
+                }
+                return Ok(());
             }
 
             let finished = app
@@ -3272,11 +3304,62 @@ fn preference_field_string(
 }
 
 fn runtime_canvas_frame_snapshot(runtime: &dyn FrameworkVm) -> Vec<DexRuntimeCanvasFrame> {
+    let mut frames = Vec::new();
+    {
+        // cite: frameworks-base SurfaceView.java#updateSurface
+        let gles = runtime.framework().gles.borrow();
+        let mut keys: Vec<&String> = gles.gl_surface_views.keys().collect();
+        keys.sort();
+        for key in keys {
+            let Some(surface) = gles.gl_surface_views.get(key) else {
+                continue;
+            };
+            let Some(rgba) = surface.framebuffer_rgba.clone() else {
+                continue;
+            };
+            if surface.framebuffer_width == 0 || surface.framebuffer_height == 0 {
+                continue;
+            }
+            let left = runtime.read_view_bound(&surface.view, "left");
+            let top = runtime.read_view_bound(&surface.view, "top");
+            let right = runtime.read_view_bound(&surface.view, "right");
+            let bottom = runtime.read_view_bound(&surface.view, "bottom");
+            let laid_out_w = right.saturating_sub(left).max(0) as u32;
+            let laid_out_h = bottom.saturating_sub(top).max(0) as u32;
+            let (x, y, frame_w, frame_h) = if laid_out_w > 0 && laid_out_h > 0 {
+                let (wx, wy) = runtime
+                    .view_location_on_screen(&surface.view)
+                    .unwrap_or((left, top));
+                (wx, wy, laid_out_w, laid_out_h)
+            } else {
+                (0, 0, surface.framebuffer_width, surface.framebuffer_height)
+            };
+            let class_descriptor = value_class_descriptor(&surface.view)
+                .unwrap_or("Landroid/opengl/GLSurfaceView;")
+                .to_owned();
+            frames.push(DexRuntimeCanvasFrame {
+                root_view_key: key.clone(),
+                class_descriptor,
+                x,
+                y,
+                width: frame_w,
+                height: frame_h,
+                ops: vec![DexRuntimeCanvasOp::RgbaImage {
+                    left: 0.0,
+                    top: 0.0,
+                    right: frame_w as f32,
+                    bottom: frame_h as f32,
+                    width: surface.framebuffer_width,
+                    height: surface.framebuffer_height,
+                    rgba,
+                }],
+            });
+        }
+    }
+
     let graphics = runtime.framework().graphics.borrow();
-    graphics
-        .runtime_canvas_frames
-        .iter()
-        .map(|frame| DexRuntimeCanvasFrame {
+    for frame in &graphics.runtime_canvas_frames {
+        frames.push(DexRuntimeCanvasFrame {
             root_view_key: frame.root_view_key.clone(),
             class_descriptor: frame.class_descriptor.clone(),
             x: frame.x,
@@ -3284,8 +3367,9 @@ fn runtime_canvas_frame_snapshot(runtime: &dyn FrameworkVm) -> Vec<DexRuntimeCan
             width: frame.width,
             height: frame.height,
             ops: runtime_canvas_ops_snapshot(runtime, &graphics, &frame.canvas_key),
-        })
-        .collect()
+        });
+    }
+    frames
 }
 
 fn runtime_canvas_ops_snapshot(

@@ -720,6 +720,344 @@ const PRIORITY_QUEUE_METHODS: &[MethodSpec] = &[
     },
 ];
 
+// cite: libcore Vector.java#Vector, add, addElement, get, elementAt, firstElement, lastElement, set, setElementAt, size, isEmpty, contains, indexOf, lastIndexOf, copyInto, remove, removeElement, removeElementAt, removeAllElements, clear, iterator, toArray
+const VECTOR_METHODS: &[MethodSpec] = &[
+    MethodSpec {
+        name: "<init>",
+        proto: "()V",
+        handler: init_empty_list,
+    },
+    MethodSpec {
+        name: "<init>",
+        proto: "(I)V",
+        handler: init_empty_list,
+    },
+    MethodSpec {
+        name: "<init>",
+        proto: "(II)V",
+        handler: init_vector_with_capacity_increment,
+    },
+    MethodSpec {
+        name: "<init>",
+        proto: "(Ljava/util/Collection;)V",
+        handler: init_array_list_from_collection,
+    },
+    MethodSpec {
+        name: "add",
+        proto: "(Ljava/lang/Object;)Z",
+        handler: list_add,
+    },
+    MethodSpec {
+        name: "add",
+        proto: "(ILjava/lang/Object;)V",
+        handler: list_add_at,
+    },
+    MethodSpec {
+        name: "addElement",
+        proto: "(Ljava/lang/Object;)V",
+        handler: vector_add_element,
+    },
+    MethodSpec {
+        name: "get",
+        proto: "(I)Ljava/lang/Object;",
+        handler: list_get,
+    },
+    MethodSpec {
+        name: "elementAt",
+        proto: "(I)Ljava/lang/Object;",
+        handler: list_get,
+    },
+    MethodSpec {
+        name: "firstElement",
+        proto: "()Ljava/lang/Object;",
+        handler: deque_get_first,
+    },
+    MethodSpec {
+        name: "lastElement",
+        proto: "()Ljava/lang/Object;",
+        handler: deque_get_last,
+    },
+    MethodSpec {
+        name: "set",
+        proto: "(ILjava/lang/Object;)Ljava/lang/Object;",
+        handler: list_set,
+    },
+    MethodSpec {
+        name: "setElementAt",
+        proto: "(Ljava/lang/Object;I)V",
+        handler: vector_set_element_at,
+    },
+    MethodSpec {
+        name: "size",
+        proto: "()I",
+        handler: concrete_list_size,
+    },
+    MethodSpec {
+        name: "isEmpty",
+        proto: "()Z",
+        handler: concrete_list_is_empty,
+    },
+    MethodSpec {
+        name: "contains",
+        proto: "(Ljava/lang/Object;)Z",
+        handler: list_contains,
+    },
+    MethodSpec {
+        name: "indexOf",
+        proto: "(Ljava/lang/Object;)I",
+        handler: list_index_of,
+    },
+    MethodSpec {
+        name: "lastIndexOf",
+        proto: "(Ljava/lang/Object;)I",
+        handler: list_last_index_of,
+    },
+    MethodSpec {
+        name: "copyInto",
+        proto: "([Ljava/lang/Object;)V",
+        handler: vector_copy_into,
+    },
+    MethodSpec {
+        name: "remove",
+        proto: "(I)Ljava/lang/Object;",
+        handler: list_remove_at,
+    },
+    MethodSpec {
+        name: "remove",
+        proto: "(Ljava/lang/Object;)Z",
+        handler: collection_remove,
+    },
+    MethodSpec {
+        name: "removeElement",
+        proto: "(Ljava/lang/Object;)Z",
+        handler: collection_remove,
+    },
+    MethodSpec {
+        name: "removeElementAt",
+        proto: "(I)V",
+        handler: vector_remove_element_at,
+    },
+    MethodSpec {
+        name: "removeAllElements",
+        proto: "()V",
+        handler: list_clear,
+    },
+    MethodSpec {
+        name: "clear",
+        proto: "()V",
+        handler: list_clear,
+    },
+    MethodSpec {
+        name: "iterator",
+        proto: "()Ljava/util/Iterator;",
+        handler: list_iterator,
+    },
+    MethodSpec {
+        name: "listIterator",
+        proto: "(I)Ljava/util/ListIterator;",
+        handler: list_iterator_at,
+    },
+    MethodSpec {
+        name: "toArray",
+        proto: "()[Ljava/lang/Object;",
+        handler: list_to_object_array,
+    },
+    MethodSpec {
+        name: "toArray",
+        proto: "([Ljava/lang/Object;)[Ljava/lang/Object;",
+        handler: collection_to_array,
+    },
+];
+
+// cite: libcore LinkedList.java#LinkedList, add, addFirst, addLast, offer, offerFirst, offerLast, push, get, getFirst, getLast, peek, peekFirst, peekLast, element, set, poll, pollFirst, pollLast, pop, remove, removeFirst, removeLast, size, contains, indexOf, lastIndexOf, clear, iterator, listIterator, toArray
+const LINKED_LIST_METHODS: &[MethodSpec] = &[
+    MethodSpec {
+        name: "<init>",
+        proto: "()V",
+        handler: init_empty_list,
+    },
+    MethodSpec {
+        name: "<init>",
+        proto: "(Ljava/util/Collection;)V",
+        handler: init_array_list_from_collection,
+    },
+    MethodSpec {
+        name: "add",
+        proto: "(Ljava/lang/Object;)Z",
+        handler: list_add,
+    },
+    MethodSpec {
+        name: "add",
+        proto: "(ILjava/lang/Object;)V",
+        handler: list_add_at,
+    },
+    MethodSpec {
+        name: "addFirst",
+        proto: "(Ljava/lang/Object;)V",
+        handler: deque_add_first,
+    },
+    MethodSpec {
+        name: "addLast",
+        proto: "(Ljava/lang/Object;)V",
+        handler: vector_add_element,
+    },
+    MethodSpec {
+        name: "offer",
+        proto: "(Ljava/lang/Object;)Z",
+        handler: list_add,
+    },
+    MethodSpec {
+        name: "offerFirst",
+        proto: "(Ljava/lang/Object;)Z",
+        handler: deque_offer_first,
+    },
+    MethodSpec {
+        name: "offerLast",
+        proto: "(Ljava/lang/Object;)Z",
+        handler: list_add,
+    },
+    MethodSpec {
+        name: "push",
+        proto: "(Ljava/lang/Object;)V",
+        handler: deque_add_first,
+    },
+    MethodSpec {
+        name: "get",
+        proto: "(I)Ljava/lang/Object;",
+        handler: list_get,
+    },
+    MethodSpec {
+        name: "getFirst",
+        proto: "()Ljava/lang/Object;",
+        handler: deque_get_first,
+    },
+    MethodSpec {
+        name: "getLast",
+        proto: "()Ljava/lang/Object;",
+        handler: deque_get_last,
+    },
+    MethodSpec {
+        name: "peek",
+        proto: "()Ljava/lang/Object;",
+        handler: deque_peek_first,
+    },
+    MethodSpec {
+        name: "peekFirst",
+        proto: "()Ljava/lang/Object;",
+        handler: deque_peek_first,
+    },
+    MethodSpec {
+        name: "peekLast",
+        proto: "()Ljava/lang/Object;",
+        handler: deque_peek_last,
+    },
+    MethodSpec {
+        name: "element",
+        proto: "()Ljava/lang/Object;",
+        handler: deque_get_first,
+    },
+    MethodSpec {
+        name: "set",
+        proto: "(ILjava/lang/Object;)Ljava/lang/Object;",
+        handler: list_set,
+    },
+    MethodSpec {
+        name: "poll",
+        proto: "()Ljava/lang/Object;",
+        handler: deque_poll_first,
+    },
+    MethodSpec {
+        name: "pollFirst",
+        proto: "()Ljava/lang/Object;",
+        handler: deque_poll_first,
+    },
+    MethodSpec {
+        name: "pollLast",
+        proto: "()Ljava/lang/Object;",
+        handler: deque_poll_last,
+    },
+    MethodSpec {
+        name: "pop",
+        proto: "()Ljava/lang/Object;",
+        handler: deque_remove_first,
+    },
+    MethodSpec {
+        name: "remove",
+        proto: "()Ljava/lang/Object;",
+        handler: deque_remove_first,
+    },
+    MethodSpec {
+        name: "removeFirst",
+        proto: "()Ljava/lang/Object;",
+        handler: deque_remove_first,
+    },
+    MethodSpec {
+        name: "removeLast",
+        proto: "()Ljava/lang/Object;",
+        handler: deque_remove_last,
+    },
+    MethodSpec {
+        name: "remove",
+        proto: "(I)Ljava/lang/Object;",
+        handler: list_remove_at,
+    },
+    MethodSpec {
+        name: "remove",
+        proto: "(Ljava/lang/Object;)Z",
+        handler: collection_remove,
+    },
+    MethodSpec {
+        name: "size",
+        proto: "()I",
+        handler: concrete_list_size,
+    },
+    MethodSpec {
+        name: "isEmpty",
+        proto: "()Z",
+        handler: concrete_list_is_empty,
+    },
+    MethodSpec {
+        name: "contains",
+        proto: "(Ljava/lang/Object;)Z",
+        handler: list_contains,
+    },
+    MethodSpec {
+        name: "indexOf",
+        proto: "(Ljava/lang/Object;)I",
+        handler: list_index_of,
+    },
+    MethodSpec {
+        name: "lastIndexOf",
+        proto: "(Ljava/lang/Object;)I",
+        handler: list_last_index_of,
+    },
+    MethodSpec {
+        name: "clear",
+        proto: "()V",
+        handler: list_clear,
+    },
+    MethodSpec {
+        name: "iterator",
+        proto: "()Ljava/util/Iterator;",
+        handler: list_iterator,
+    },
+    MethodSpec {
+        name: "listIterator",
+        proto: "(I)Ljava/util/ListIterator;",
+        handler: list_iterator_at,
+    },
+    MethodSpec {
+        name: "toArray",
+        proto: "()[Ljava/lang/Object;",
+        handler: list_to_object_array,
+    },
+    MethodSpec {
+        name: "toArray",
+        proto: "([Ljava/lang/Object;)[Ljava/lang/Object;",
+        handler: collection_to_array,
+    },
+];
+
 // cite: libcore RandomAccess.java#RandomAccess
 // cite: libcore Iterator.java#Iterator
 // cite: libcore ListIterator.java#ListIterator
@@ -728,6 +1066,9 @@ const PRIORITY_QUEUE_METHODS: &[MethodSpec] = &[
 // cite: libcore List.java#List
 // cite: libcore AbstractList.java#AbstractList
 // cite: libcore ArrayList.java#ArrayList
+// cite: libcore Vector.java#Vector
+// cite: libcore AbstractSequentialList.java#AbstractSequentialList
+// cite: libcore LinkedList.java#LinkedList
 // cite: libcore Arrays.java#ArrayList
 // cite: libcore CopyOnWriteArrayList.java#CopyOnWriteArrayList
 // cite: libcore Set.java#Set
@@ -836,6 +1177,49 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         static_fields: &[],
         instance_fields: &[],
         methods: ARRAY_LIST_METHODS,
+    },
+    FrameworkClassSpec {
+        descriptor: "Ljava/util/Vector;",
+        superclass: Some("Ljava/util/AbstractList;"),
+        interfaces: &[
+            "Ljava/util/List;",
+            "Ljava/util/RandomAccess;",
+            "Ljava/lang/Cloneable;",
+            "Ljava/io/Serializable;",
+        ],
+        modifiers: ACC_PUBLIC,
+        new_instance: Some(FrameworkNewInstanceKind::PublicZeroArgumentConstructor),
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: VECTOR_METHODS,
+    },
+    FrameworkClassSpec {
+        descriptor: "Ljava/util/AbstractSequentialList;",
+        superclass: Some("Ljava/util/AbstractList;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC | ACC_ABSTRACT,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[],
+    },
+    FrameworkClassSpec {
+        descriptor: "Ljava/util/LinkedList;",
+        superclass: Some("Ljava/util/AbstractSequentialList;"),
+        interfaces: &[
+            "Ljava/util/List;",
+            "Ljava/util/Deque;",
+            "Ljava/lang/Cloneable;",
+            "Ljava/io/Serializable;",
+        ],
+        modifiers: ACC_PUBLIC,
+        new_instance: Some(FrameworkNewInstanceKind::PublicZeroArgumentConstructor),
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: LINKED_LIST_METHODS,
     },
     FrameworkClassSpec {
         descriptor: "Ljava/util/Arrays$ArrayList;",
@@ -1505,4 +1889,344 @@ fn priority_queue_iterator(call: &mut FrameworkCall<'_>) -> Result<Option<DexExe
         .vm()
         .collection_iterator(&invocation.arguments[0])
         .map(DexExecutionResult::Value))
+}
+
+// cite: libcore Vector.java#Vector
+fn init_vector_with_capacity_increment(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, DexValue::Int(initial_capacity), DexValue::Int(_)]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    if *initial_capacity < 0 {
+        let ex = call.alloc_object("Ljava/lang/IllegalArgumentException;");
+        return Ok(Some(DexExecutionResult::Throw(ex)));
+    }
+    let key = call.value_identity_key(receiver);
+    call.collections_mut().list_entries.insert(key, Vec::new());
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: libcore Vector.java#addElement
+// cite: libcore LinkedList.java#addLast
+fn vector_add_element(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, value]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    let key = call.value_identity_key(receiver);
+    call.collections_mut()
+        .list_entries
+        .entry(key)
+        .or_default()
+        .push(value.clone());
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: libcore Vector.java#setElementAt
+fn vector_set_element_at(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, value, DexValue::Int(index)]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    let key = call.value_identity_key(receiver);
+    let mut collections = call.collections_mut();
+    let entries = collections.list_entries.entry(key).or_default();
+    let Ok(idx) = usize::try_from(*index) else {
+        drop(collections);
+        let ex = call.alloc_object("Ljava/lang/ArrayIndexOutOfBoundsException;");
+        return Ok(Some(DexExecutionResult::Throw(ex)));
+    };
+    if idx >= entries.len() {
+        drop(collections);
+        let ex = call.alloc_object("Ljava/lang/ArrayIndexOutOfBoundsException;");
+        return Ok(Some(DexExecutionResult::Throw(ex)));
+    }
+    entries[idx] = value.clone();
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: libcore Vector.java#removeElementAt
+fn vector_remove_element_at(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, DexValue::Int(index)]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    let key = call.value_identity_key(receiver);
+    let mut collections = call.collections_mut();
+    let entries = collections.list_entries.entry(key).or_default();
+    let Ok(idx) = usize::try_from(*index) else {
+        drop(collections);
+        let ex = call.alloc_object("Ljava/lang/ArrayIndexOutOfBoundsException;");
+        return Ok(Some(DexExecutionResult::Throw(ex)));
+    };
+    if idx >= entries.len() {
+        drop(collections);
+        let ex = call.alloc_object("Ljava/lang/ArrayIndexOutOfBoundsException;");
+        return Ok(Some(DexExecutionResult::Throw(ex)));
+    }
+    entries.remove(idx);
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: libcore Vector.java#copyInto
+fn vector_copy_into(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, dest_array]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    if matches!(dest_array, DexValue::Null) {
+        let ex = call.alloc_object("Ljava/lang/NullPointerException;");
+        return Ok(Some(DexExecutionResult::Throw(ex)));
+    }
+    let Some(dest_len) = call.vm().array_len(dest_array) else {
+        return Ok(None);
+    };
+    let key = call.value_identity_key(receiver);
+    let values = call
+        .collections()
+        .list_entries
+        .get(&key)
+        .cloned()
+        .unwrap_or_default();
+    if values.len() > dest_len {
+        let ex = call.alloc_object("Ljava/lang/IndexOutOfBoundsException;");
+        return Ok(Some(DexExecutionResult::Throw(ex)));
+    }
+    for (idx, value) in values.into_iter().enumerate() {
+        call.vm().array_set(dest_array, idx, value);
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: libcore Vector.java#toArray
+// cite: libcore LinkedList.java#toArray
+fn list_to_object_array(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    let key = call.value_identity_key(receiver);
+    let values = call
+        .collections()
+        .list_entries
+        .get(&key)
+        .cloned()
+        .unwrap_or_default();
+    Ok(Some(DexExecutionResult::Value(
+        call.alloc_filled_array("[Ljava/lang/Object;", values),
+    )))
+}
+
+// cite: libcore LinkedList.java#addFirst, push
+fn deque_add_first(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, value]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    let key = call.value_identity_key(receiver);
+    call.collections_mut()
+        .list_entries
+        .entry(key)
+        .or_default()
+        .insert(0, value.clone());
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: libcore LinkedList.java#offerFirst
+fn deque_offer_first(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, value]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    let key = call.value_identity_key(receiver);
+    call.collections_mut()
+        .list_entries
+        .entry(key)
+        .or_default()
+        .insert(0, value.clone());
+    Ok(Some(DexExecutionResult::Int(1)))
+}
+
+// cite: libcore LinkedList.java#getFirst, element
+// cite: libcore Vector.java#firstElement
+fn deque_get_first(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    let key = call.value_identity_key(receiver);
+    let first = call
+        .collections()
+        .list_entries
+        .get(&key)
+        .and_then(|v| v.first().cloned());
+    match first {
+        Some(value) => Ok(Some(DexExecutionResult::Value(value))),
+        None => {
+            let ex = call.alloc_object("Ljava/util/NoSuchElementException;");
+            Ok(Some(DexExecutionResult::Throw(ex)))
+        }
+    }
+}
+
+// cite: libcore LinkedList.java#getLast
+// cite: libcore Vector.java#lastElement
+fn deque_get_last(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    let key = call.value_identity_key(receiver);
+    let last = call
+        .collections()
+        .list_entries
+        .get(&key)
+        .and_then(|v| v.last().cloned());
+    match last {
+        Some(value) => Ok(Some(DexExecutionResult::Value(value))),
+        None => {
+            let ex = call.alloc_object("Ljava/util/NoSuchElementException;");
+            Ok(Some(DexExecutionResult::Throw(ex)))
+        }
+    }
+}
+
+// cite: libcore LinkedList.java#peek, peekFirst
+fn deque_peek_first(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    let key = call.value_identity_key(receiver);
+    let first = call
+        .collections()
+        .list_entries
+        .get(&key)
+        .and_then(|v| v.first().cloned())
+        .unwrap_or(DexValue::Null);
+    Ok(Some(DexExecutionResult::Value(first)))
+}
+
+// cite: libcore LinkedList.java#peekLast
+fn deque_peek_last(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    let key = call.value_identity_key(receiver);
+    let last = call
+        .collections()
+        .list_entries
+        .get(&key)
+        .and_then(|v| v.last().cloned())
+        .unwrap_or(DexValue::Null);
+    Ok(Some(DexExecutionResult::Value(last)))
+}
+
+// cite: libcore LinkedList.java#poll, pollFirst
+fn deque_poll_first(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    let key = call.value_identity_key(receiver);
+    let mut collections = call.collections_mut();
+    let value = collections
+        .list_entries
+        .get_mut(&key)
+        .and_then(|v| (!v.is_empty()).then(|| v.remove(0)))
+        .unwrap_or(DexValue::Null);
+    Ok(Some(DexExecutionResult::Value(value)))
+}
+
+// cite: libcore LinkedList.java#pollLast
+fn deque_poll_last(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    let key = call.value_identity_key(receiver);
+    let mut collections = call.collections_mut();
+    let value = collections
+        .list_entries
+        .get_mut(&key)
+        .and_then(Vec::pop)
+        .unwrap_or(DexValue::Null);
+    Ok(Some(DexExecutionResult::Value(value)))
+}
+
+// cite: libcore LinkedList.java#remove, removeFirst, pop
+fn deque_remove_first(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    let key = call.value_identity_key(receiver);
+    let value = call
+        .collections_mut()
+        .list_entries
+        .get_mut(&key)
+        .and_then(|v| (!v.is_empty()).then(|| v.remove(0)));
+    match value {
+        Some(item) => Ok(Some(DexExecutionResult::Value(item))),
+        None => {
+            let ex = call.alloc_object("Ljava/util/NoSuchElementException;");
+            Ok(Some(DexExecutionResult::Throw(ex)))
+        }
+    }
+}
+
+// cite: libcore LinkedList.java#removeLast
+fn deque_remove_last(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    let key = call.value_identity_key(receiver);
+    let value = call
+        .collections_mut()
+        .list_entries
+        .get_mut(&key)
+        .and_then(Vec::pop);
+    match value {
+        Some(item) => Ok(Some(DexExecutionResult::Value(item))),
+        None => {
+            let ex = call.alloc_object("Ljava/util/NoSuchElementException;");
+            Ok(Some(DexExecutionResult::Throw(ex)))
+        }
+    }
 }

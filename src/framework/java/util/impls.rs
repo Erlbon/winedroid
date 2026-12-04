@@ -257,6 +257,15 @@ impl dyn FrameworkVm + '_ {
             return value_key;
         }
 
+        // cite: libcore String.java#hashCode, equals
+        if !matches!(value, DexValue::String(_))
+            && value_class_descriptor(value) == Some("Ljava/lang/String;")
+        {
+            if let Some(text) = self.string_text(value) {
+                return format!("string:{text}");
+            }
+        }
+
         map_identity_key(value)
     }
 

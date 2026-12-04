@@ -452,7 +452,12 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         static_fields: &[],
         instance_fields: &[],
         methods: &[
-            // cite: frameworks-base Display.java#getSize, getRealSize, getWidth, getHeight, getRotation, getRefreshRate
+            // cite: frameworks-base Display.java#getDisplayId, getSize, getRealSize, getWidth, getHeight, getRotation, getRefreshRate
+            MethodSpec {
+                name: "getDisplayId",
+                proto: "()I",
+                handler: return_zero,
+            },
             MethodSpec {
                 name: "getSize",
                 proto: "(Landroid/graphics/Point;)V",

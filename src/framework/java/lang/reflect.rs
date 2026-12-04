@@ -177,6 +177,12 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(Ljava/lang/Object;)Ljava/lang/Object;",
                 handler: field_get,
             },
+            // cite: libcore Field.java#set
+            MethodSpec {
+                name: "set",
+                proto: "(Ljava/lang/Object;Ljava/lang/Object;)V",
+                handler: field_set,
+            },
             MethodSpec {
                 name: "getName",
                 proto: "()Ljava/lang/String;",
@@ -373,6 +379,17 @@ fn field_get(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>>
         .vm()
         .reflect_field_get(invocation)
         .map(DexExecutionResult::Value))
+}
+
+// cite: libcore Field.java#set
+fn field_set(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .vm()
+        .reflect_field_set(invocation)
+        .map(|()| DexExecutionResult::Void))
 }
 
 fn field_get_name(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

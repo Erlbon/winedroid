@@ -8,6 +8,7 @@ pub(crate) struct GraphicsState {
     pub(crate) matrix_values: ObjectMap<AndroidMatrixState>,
     pub(crate) path_ops: ObjectMap<Vec<PathOp>>,
     pub(crate) bitmap_encoded_images: HashMap<String, Vec<u8>>,
+    pub(crate) bitmap_pixels: HashMap<String, DecodedBitmapPixels>,
     pub(crate) bitmap_canvas_owners: crate::fxhash::FxHashMap<String, String>,
     pub(crate) canvas_draw_ops: ObjectMap<Vec<CanvasDrawOp>>,
     pub(crate) active_canvas_key: Option<String>,
@@ -27,6 +28,7 @@ impl GraphicsState {
             matrix_values: ObjectMap::default(),
             path_ops: ObjectMap::default(),
             bitmap_encoded_images: HashMap::new(),
+            bitmap_pixels: HashMap::new(),
             bitmap_canvas_owners: crate::fxhash::FxHashMap::default(),
             canvas_draw_ops: ObjectMap::default(),
             active_canvas_key: None,
@@ -40,6 +42,13 @@ impl GraphicsState {
             runtime_canvas_frames: Vec::new(),
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DecodedBitmapPixels {
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) argb: Vec<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

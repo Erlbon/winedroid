@@ -7,6 +7,7 @@ pub(crate) struct ResourcesState {
     pub(crate) themes: HashMap<String, RuntimeTheme>,
     pub(crate) typed_arrays: HashMap<String, RuntimeTypedArray>,
     pub(crate) xml_parsers: HashMap<String, XmlParserState>,
+    pub(crate) asset_fds: HashMap<String, AssetFdState>,
 }
 
 impl ResourcesState {
@@ -15,8 +16,16 @@ impl ResourcesState {
             themes: HashMap::new(),
             typed_arrays: HashMap::new(),
             xml_parsers: HashMap::new(),
+            asset_fds: HashMap::new(),
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AssetFdState {
+    pub(crate) asset_path: String,
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) closed: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
