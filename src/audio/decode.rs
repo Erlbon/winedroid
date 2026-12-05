@@ -114,7 +114,7 @@ pub(crate) struct ProbedAudioStream {
     pub(crate) duration_ms: u32,
 }
 
-#[cfg(all(feature = "audio", not(target_family = "wasm")))]
+#[cfg(feature = "audio-decode")]
 pub(crate) struct OpenedStreamDecoder {
     pub(crate) format: Box<dyn symphonia::core::formats::FormatReader>,
     pub(crate) decoder: Box<dyn symphonia::core::codecs::Decoder>,
@@ -124,7 +124,7 @@ pub(crate) struct OpenedStreamDecoder {
     pub(crate) duration_ms: u32,
 }
 
-#[cfg(all(feature = "audio", not(target_family = "wasm")))]
+#[cfg(feature = "audio-decode")]
 pub(crate) fn open_stream_decoder(
     source: SharedByteSlice,
     hint_ext: Option<&str>,
@@ -193,7 +193,7 @@ pub(crate) fn open_stream_decoder(
     })
 }
 
-#[cfg(all(feature = "audio", not(target_family = "wasm")))]
+#[cfg(feature = "audio-decode")]
 pub(crate) fn probe_audio_stream(
     source: SharedByteSlice,
     hint_ext: Option<&str>,
@@ -208,7 +208,7 @@ pub(crate) fn probe_audio_stream(
     })
 }
 
-#[cfg(not(all(feature = "audio", not(target_family = "wasm"))))]
+#[cfg(not(feature = "audio-decode"))]
 pub(crate) fn probe_audio_stream(
     _source: SharedByteSlice,
     _hint_ext: Option<&str>,
@@ -216,7 +216,7 @@ pub(crate) fn probe_audio_stream(
     Err(AudioDecodeError::AudioFeatureDisabled)
 }
 
-#[cfg(all(feature = "audio", not(target_family = "wasm")))]
+#[cfg(feature = "audio-decode")]
 pub(crate) fn decode_audio_slice(
     source: SharedByteSlice,
     hint_ext: Option<&str>,
@@ -278,7 +278,7 @@ pub(crate) fn decode_audio_slice(
     ))
 }
 
-#[cfg(not(all(feature = "audio", not(target_family = "wasm"))))]
+#[cfg(not(feature = "audio-decode"))]
 pub(crate) fn decode_audio_slice(
     _source: SharedByteSlice,
     _hint_ext: Option<&str>,
@@ -294,7 +294,7 @@ pub(crate) fn decode_audio_bytes(
     decode_audio_slice(SharedByteSlice::from_vec(bytes.to_vec()), hint_ext)
 }
 
-#[cfg(all(feature = "audio", not(target_family = "wasm")))]
+#[cfg(feature = "audio-decode")]
 pub(crate) fn append_downmixed_samples(slice: &[f32], src_channels: usize, out: &mut Vec<f32>) {
     if src_channels <= 2 {
         out.extend_from_slice(slice);

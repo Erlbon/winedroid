@@ -74,6 +74,7 @@ env \
         --locked \
         --target wasm32-unknown-emscripten \
         --no-default-features \
+        --features audio-decode \
         --bin winedroid_web
 
 cp "$target_dir/winedroid_web.js" "$distribution_dir/winedroid.js"

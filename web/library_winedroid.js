@@ -5,6 +5,10 @@ mergeInto(LibraryManager.library, {
     logicalHeight: 0,
     presentation: 0,
     running: false,
+    audioCtx: null,
+    audioNode: null,
+    audioPtr: 0,
+    audioFrames: 0,
 
     module() {
       return typeof Module === "object" ? Module : globalThis.Module;
@@ -64,10 +68,38 @@ mergeInto(LibraryManager.library, {
       }));
     },
 
+    resumeAudio() {
+      if (this.audioCtx && this.audioCtx.state === "suspended") {
+        this.audioCtx.resume().catch(() => {});
+      }
+    },
+
+    stopAudio() {
+      if (this.audioNode) {
+        try {
+          this.audioNode.disconnect();
+        } catch (_) {}
+        this.audioNode.onaudioprocess = null;
+        this.audioNode = null;
+      }
+      if (this.audioCtx) {
+        this.audioCtx.close().catch(() => {});
+        this.audioCtx = null;
+      }
+      if (this.audioPtr) {
+        try {
+          this.module()._free(this.audioPtr);
+        } catch (_) {}
+        this.audioPtr = 0;
+        this.audioFrames = 0;
+      }
+    },
+
     stop(message) {
       const wasRunning = this.running;
       this.running = false;
       this.presentation += 1;
+      this.stopAudio();
       document.body.dataset.runtime = "stopped";
       if (wasRunning) {
         _emscripten_cancel_main_loop();
@@ -88,12 +120,28 @@ mergeInto(LibraryManager.library, {
     if (!screen) {
       throw new Error("winedroid phone screen was not found");
     }
-    if (
-      screen.dataset.displayWidth !== String(width)
-      || screen.dataset.displayHeight !== String(height)
-    ) {
+    const exactMatch =
+      screen.dataset.displayWidth === String(width)
+      && screen.dataset.displayHeight === String(height);
+    const rotatedMatch =
+      screen.dataset.displayWidth === String(height)
+      && screen.dataset.displayHeight === String(width);
+    if (!exactMatch && !rotatedMatch) {
       throw new Error("winedroid browser and runtime display sizes do not match");
     }
+    const orientation = width > height ? "landscape" : "portrait";
+    screen.dataset.displayWidth = String(width);
+    screen.dataset.displayHeight = String(height);
+    screen.dataset.orientation = orientation;
+    const shell = typeof screen.closest === "function"
+      ? screen.closest(".phone-shell")
+      : null;
+    if (shell) {
+      shell.dataset.orientation = orientation;
+    }
+    document.dispatchEvent(new CustomEvent("winedroid-orientation", {
+      detail: { width, height, orientation },
+    }));
     host.canvas = canvas;
     host.logicalWidth = width;
     host.logicalHeight = height;
@@ -106,6 +154,7 @@ mergeInto(LibraryManager.library, {
     canvas.setAttribute("aria-label", "Running Android application");
 
     canvas.addEventListener("pointerdown", (event) => {
+      host.resumeAudio();
       const rect = host.surfaceRect();
       const point = host.point(event, rect);
       canvas.setPointerCapture(event.pointerId);
@@ -139,6 +188,7 @@ mergeInto(LibraryManager.library, {
       event.preventDefault();
     }, { passive: false });
     canvas.addEventListener("keydown", (event) => {
+      host.resumeAudio();
       const keys = {
         Enter: 1,
         Backspace: 2,
@@ -216,6 +266,56 @@ mergeInto(LibraryManager.library, {
     document.dispatchEvent(new CustomEvent("winedroid-ui-dump", {
       detail: { dump },
     }));
+  },
+
+  winedroid_web_audio_start__deps: ["$WinedroidWebHost"],
+  winedroid_web_audio_start() {
+    const host = WinedroidWebHost;
+    if (host.audioCtx) {
+      host.resumeAudio();
+      return;
+    }
+    const AudioCtx = globalThis.AudioContext || globalThis.webkitAudioContext;
+    if (!AudioCtx) {
+      return;
+    }
+    let ctx;
+    try {
+      ctx = new AudioCtx();
+    } catch (_) {
+      return;
+    }
+    const frames = 2048;
+    const mod = host.module();
+    const ptr = mod._malloc(frames * 2 * 4);
+    if (!ptr) {
+      ctx.close().catch(() => {});
+      return;
+    }
+    mod._winedroid_web_audio_set_sample_rate(Math.round(ctx.sampleRate || 48000));
+    const node = ctx.createScriptProcessor(frames, 0, 2);
+    node.onaudioprocess = (event) => {
+      const outL = event.outputBuffer.getChannelData(0);
+      const outR = event.outputBuffer.getChannelData(1);
+      if (!host.running || !host.audioPtr) {
+        outL.fill(0);
+        outR.fill(0);
+        return;
+      }
+      const n = Math.min(outL.length, host.audioFrames);
+      mod._winedroid_web_audio_mix(host.audioPtr, n);
+      const base = host.audioPtr >> 2;
+      for (let i = 0; i < n; i++) {
+        outL[i] = HEAPF32[base + i * 2];
+        outR[i] = HEAPF32[base + i * 2 + 1];
+      }
+    };
+    node.connect(ctx.destination);
+    host.audioCtx = ctx;
+    host.audioNode = node;
+    host.audioPtr = ptr;
+    host.audioFrames = frames;
+    host.resumeAudio();
   },
 
   winedroid_web_open_url(data, length) {

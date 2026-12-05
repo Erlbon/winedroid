@@ -1,6 +1,9 @@
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+#[cfg(all(feature = "audio", not(target_family = "wasm")))]
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+#[cfg(all(feature = "audio", not(target_family = "wasm")))]
 use std::time::Duration;
 
 use super::decode::{DecodedClip, ProbedAudioStream};
@@ -70,12 +73,13 @@ pub(crate) fn shared_audio_engine() -> &'static AudioEngine {
 
 impl AudioEngine {
     pub(crate) fn new(kind: AudioBackendKind, sample_rate: u32) -> Self {
+        let background_streams = kind != AudioBackendKind::Null && !cfg!(target_family = "wasm");
         Self {
             kind,
             next_voice_id: AtomicU64::new(1),
             commands: Arc::new(CommandQueue::new(COMMAND_QUEUE_CAPACITY)),
             voices: Mutex::new(HashMap::new()),
-            streams: StreamDecoderPool::new(kind != AudioBackendKind::Null),
+            streams: StreamDecoderPool::new(background_streams),
             mixer: Arc::new(Mutex::new(AudioMixer::new(sample_rate))),
             output_init: OnceLock::new(),
         }
@@ -114,11 +118,15 @@ impl AudioEngine {
         self.output_init.get_or_init(|| {
             #[cfg(all(feature = "audio", not(target_family = "wasm")))]
             spawn_cpal_output_thread(Arc::clone(&self.mixer), Arc::clone(&self.commands));
+            #[cfg(target_os = "emscripten")]
+            unsafe {
+                winedroid_web_audio_start();
+            }
         });
     }
 
     pub(crate) fn is_null_backend(&self) -> bool {
-        self.kind == AudioBackendKind::Null
+        self.kind == AudioBackendKind::Null || cfg!(target_family = "wasm")
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -466,6 +474,38 @@ impl AudioEngine {
             }
         }
         self.push_command(AudioCommand::RemoveVoice { voice_id });
+    }
+}
+
+#[cfg(target_os = "emscripten")]
+extern "C" {
+    fn winedroid_web_audio_start();
+}
+
+#[cfg(target_os = "emscripten")]
+#[no_mangle]
+pub extern "C" fn winedroid_web_audio_set_sample_rate(sample_rate: u32) {
+    let engine = shared_audio_engine();
+    if let Ok(mut mixer) = engine.mixer.lock() {
+        mixer.set_output_sample_rate(sample_rate);
+    }
+}
+
+#[cfg(target_os = "emscripten")]
+#[no_mangle]
+pub extern "C" fn winedroid_web_audio_mix(out_ptr: *mut f32, frame_count: u32) {
+    if out_ptr.is_null() || frame_count == 0 {
+        return;
+    }
+    let engine = shared_audio_engine();
+    engine.streams.pump_all();
+    let sample_count = (frame_count as usize).saturating_mul(2);
+    let out = unsafe { std::slice::from_raw_parts_mut(out_ptr, sample_count) };
+    if let Ok(mut mixer) = engine.mixer.lock() {
+        mixer.drain_commands(&engine.commands);
+        mixer.mix_interleaved_f32(out, 2);
+    } else {
+        out.fill(0.0);
     }
 }
 

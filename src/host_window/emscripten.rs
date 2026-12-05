@@ -6,13 +6,16 @@ use crate::host_window::session::{
     active_render_surface, active_render_surface_size, apply_runtime_frame_interval,
     drive_session_frame, initial_render_scroll_y, install_render_surface_state,
     interactive_pointer_release_action, refresh_idle_render_surface, rendered_click_target_at,
-    scroll_active_surface, scrolled_render_surface, session_key_input, session_touch_swipe,
-    ActiveClickHandlerGuard, ActiveRenderSurfaceGuard, InteractivePointerMotionState,
-    InteractivePointerReleaseAction, RenderedClickTarget, SessionSurfaceHost,
-    FALLBACK_FRAMES_PER_SECOND,
+    scroll_active_surface, scrolled_render_surface, session_dispatch_host_input, session_key_input,
+    session_touch_swipe, ActiveClickHandlerGuard, ActiveRenderSurfaceGuard,
+    InteractivePointerMotionState, InteractivePointerReleaseAction, RenderedClickTarget,
+    SessionSurfaceHost, FALLBACK_FRAMES_PER_SECOND,
 };
 use crate::host_window::{ActivityClickHandler, ActivityWindowRequest};
-use crate::input::InputKey;
+use crate::input::{HostInputEvent, InputKey, PointerToolType};
+
+// cite: frameworks-base MotionEvent.java#BUTTON_PRIMARY
+const BUTTON_PRIMARY: i32 = 1;
 use crate::skia_renderer;
 
 // cite: frameworks-base ViewConfiguration.java#TOUCH_SLOP
@@ -29,6 +32,7 @@ struct PointerGesture {
     target: Option<RenderedClickTarget>,
     started_millis: f64,
     motion: InteractivePointerMotionState,
+    live_runtime_pointer: bool,
 }
 
 struct BrowserLoopState {
@@ -146,6 +150,21 @@ extern "C" fn browser_animation_frame() {
 pub extern "C" fn winedroid_web_pointer_down(x: f64, y: f64, now_millis: f64) {
     let target = active_surface_size()
         .and_then(|(width, height)| rendered_click_target_at((x, y), width, height));
+    let live_runtime_pointer = matches!(target, Some(RenderedClickTarget::Point { .. }));
+    if live_runtime_pointer {
+        let event = HostInputEvent::PointerDown {
+            pointer_id: 0,
+            x: x as f32,
+            y: y as f32,
+            button_state: BUTTON_PRIMARY,
+            tool_type: PointerToolType::Finger,
+            modifiers: 0,
+        };
+        if let Err(error) = session_dispatch_host_input(&BrowserHost, event) {
+            report_error("Browser pointer down failed", &error);
+        }
+        wake_runtime_frames();
+    }
     POINTER_GESTURE.with(|gesture| {
         *gesture.borrow_mut() = Some(PointerGesture {
             start: (x, y),
@@ -153,20 +172,24 @@ pub extern "C" fn winedroid_web_pointer_down(x: f64, y: f64, now_millis: f64) {
             target,
             started_millis: now_millis,
             motion: InteractivePointerMotionState::new(),
+            live_runtime_pointer,
         });
     });
 }
 
 #[no_mangle]
 pub extern "C" fn winedroid_web_pointer_move(x: f64, y: f64) {
-    POINTER_GESTURE.with(|gesture| {
+    let live_move = POINTER_GESTURE.with(|gesture| {
         let mut gesture = gesture.borrow_mut();
         let Some(current) = gesture.as_mut() else {
-            return;
+            return false;
         };
         current.last = (x, y);
+        if current.live_runtime_pointer {
+            return true;
+        }
         let Some((width, height)) = active_surface_size() else {
-            return;
+            return false;
         };
         current.motion.update(
             current.start,
@@ -176,7 +199,22 @@ pub extern "C" fn winedroid_web_pointer_move(x: f64, y: f64) {
             width,
             height,
         );
+        false
     });
+    if live_move {
+        let event = HostInputEvent::PointerMove {
+            pointer_id: 0,
+            x: x as f32,
+            y: y as f32,
+            button_state: BUTTON_PRIMARY,
+            tool_type: PointerToolType::Finger,
+            modifiers: 0,
+        };
+        if let Err(error) = session_dispatch_host_input(&BrowserHost, event) {
+            report_error("Browser pointer move failed", &error);
+        }
+        wake_runtime_frames();
+    }
 }
 
 #[no_mangle]
@@ -184,6 +222,22 @@ pub extern "C" fn winedroid_web_pointer_up(x: f64, y: f64, now_millis: f64) {
     let Some(mut gesture) = POINTER_GESTURE.with(|gesture| gesture.borrow_mut().take()) else {
         return;
     };
+
+    if gesture.live_runtime_pointer {
+        let event = HostInputEvent::PointerUp {
+            pointer_id: 0,
+            x: x as f32,
+            y: y as f32,
+            button_state: 0,
+            tool_type: PointerToolType::Finger,
+            modifiers: 0,
+        };
+        if let Err(error) = session_dispatch_host_input(&BrowserHost, event) {
+            report_error("Browser pointer up failed", &error);
+        }
+        wake_runtime_frames();
+        return;
+    }
 
     let Some((width, height)) = active_surface_size() else {
         return;
@@ -227,7 +281,20 @@ pub extern "C" fn winedroid_web_pointer_up(x: f64, y: f64, now_millis: f64) {
 
 #[no_mangle]
 pub extern "C" fn winedroid_web_pointer_cancel() {
-    POINTER_GESTURE.with(|gesture| *gesture.borrow_mut() = None);
+    let was_live = POINTER_GESTURE.with(|gesture| {
+        gesture
+            .borrow_mut()
+            .take()
+            .is_some_and(|g| g.live_runtime_pointer)
+    });
+    if was_live {
+        let _ = session_dispatch_host_input(
+            &BrowserHost,
+            HostInputEvent::PointerCancel {
+                pointer_id: Some(0),
+            },
+        );
+    }
 }
 
 fn update_pointer_gesture(

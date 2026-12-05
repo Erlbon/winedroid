@@ -42,7 +42,9 @@ pub(crate) fn launch_apk_with_display_size(
     };
     if let Some(display_size) = display_size {
         config = config.override_display_size(display_size);
-    } else if report
+    }
+    // cite: frameworks-base ActivityInfo.java#SCREEN_ORIENTATION_LANDSCAPE, SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+    if report
         .manifest()
         .launchable_activities()
         .first()

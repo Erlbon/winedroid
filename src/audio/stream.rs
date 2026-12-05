@@ -1,10 +1,13 @@
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
+#[cfg(all(feature = "audio-decode", not(target_family = "wasm")))]
+use std::sync::{Condvar, OnceLock};
+#[cfg(all(feature = "audio-decode", not(target_family = "wasm")))]
 use std::time::Duration;
 
 use super::decode::{ProbedAudioStream, SharedByteSlice};
 use super::ring::PcmRingBuffer;
 
-#[cfg(all(feature = "audio", not(target_family = "wasm")))]
+#[cfg(feature = "audio-decode")]
 struct StreamDecoderEntry {
     voice_id: u64,
     source: SharedByteSlice,
@@ -18,7 +21,7 @@ struct StreamDecoderEntry {
     pending_offset: usize,
 }
 
-#[cfg(all(feature = "audio", not(target_family = "wasm")))]
+#[cfg(feature = "audio-decode")]
 impl StreamDecoderEntry {
     fn new(
         voice_id: u64,
@@ -240,29 +243,30 @@ impl StreamDecoderEntry {
 }
 
 pub(crate) struct StreamDecoderPool {
-    #[cfg(all(feature = "audio", not(target_family = "wasm")))]
+    #[cfg(feature = "audio-decode")]
     entries: Arc<Mutex<Vec<StreamDecoderEntry>>>,
-    #[cfg(all(feature = "audio", not(target_family = "wasm")))]
+    #[cfg(all(feature = "audio-decode", not(target_family = "wasm")))]
     wake: Arc<Condvar>,
-    #[cfg(all(feature = "audio", not(target_family = "wasm")))]
+    #[cfg(all(feature = "audio-decode", not(target_family = "wasm")))]
     worker_started: OnceLock<()>,
+    #[allow(dead_code)]
     background_worker: bool,
 }
 
 impl StreamDecoderPool {
     pub(crate) fn new(background_worker: bool) -> Self {
         Self {
-            #[cfg(all(feature = "audio", not(target_family = "wasm")))]
+            #[cfg(feature = "audio-decode")]
             entries: Arc::new(Mutex::new(Vec::new())),
-            #[cfg(all(feature = "audio", not(target_family = "wasm")))]
+            #[cfg(all(feature = "audio-decode", not(target_family = "wasm")))]
             wake: Arc::new(Condvar::new()),
-            #[cfg(all(feature = "audio", not(target_family = "wasm")))]
+            #[cfg(all(feature = "audio-decode", not(target_family = "wasm")))]
             worker_started: OnceLock::new(),
             background_worker,
         }
     }
 
-    #[cfg(all(feature = "audio", not(target_family = "wasm")))]
+    #[cfg(all(feature = "audio-decode", not(target_family = "wasm")))]
     fn ensure_worker_started(&self) {
         if !self.background_worker {
             return;
@@ -306,7 +310,7 @@ impl StreamDecoderPool {
         ring: Arc<PcmRingBuffer>,
         looping: bool,
     ) -> bool {
-        #[cfg(all(feature = "audio", not(target_family = "wasm")))]
+        #[cfg(feature = "audio-decode")]
         {
             let Some(entry) = StreamDecoderEntry::new(voice_id, probed, ring, looping) else {
                 return false;
@@ -314,11 +318,14 @@ impl StreamDecoderPool {
             if let Ok(mut guard) = self.entries.lock() {
                 guard.push(entry);
             }
-            self.ensure_worker_started();
-            self.wake.notify_one();
+            #[cfg(not(target_family = "wasm"))]
+            {
+                self.ensure_worker_started();
+                self.wake.notify_one();
+            }
             true
         }
-        #[cfg(not(all(feature = "audio", not(target_family = "wasm"))))]
+        #[cfg(not(feature = "audio-decode"))]
         {
             let _ = (voice_id, probed, ring, looping, self.background_worker);
             false
@@ -326,53 +333,55 @@ impl StreamDecoderPool {
     }
 
     pub(crate) fn set_looping(&self, voice_id: u64, looping: bool) {
-        #[cfg(all(feature = "audio", not(target_family = "wasm")))]
+        #[cfg(feature = "audio-decode")]
         {
             if let Ok(mut guard) = self.entries.lock() {
                 if let Some(entry) = guard.iter_mut().find(|e| e.voice_id == voice_id) {
                     entry.looping = looping;
                 }
             }
+            #[cfg(not(target_family = "wasm"))]
             self.wake.notify_one();
         }
-        #[cfg(not(all(feature = "audio", not(target_family = "wasm"))))]
+        #[cfg(not(feature = "audio-decode"))]
         {
             let _ = (voice_id, looping);
         }
     }
 
     pub(crate) fn seek_ms(&self, voice_id: u64, position_ms: u32, new_ring: Arc<PcmRingBuffer>) {
-        #[cfg(all(feature = "audio", not(target_family = "wasm")))]
+        #[cfg(feature = "audio-decode")]
         {
             if let Ok(mut guard) = self.entries.lock() {
                 if let Some(entry) = guard.iter_mut().find(|e| e.voice_id == voice_id) {
                     entry.seek_ms(position_ms, new_ring);
                 }
             }
+            #[cfg(not(target_family = "wasm"))]
             self.wake.notify_one();
         }
-        #[cfg(not(all(feature = "audio", not(target_family = "wasm"))))]
+        #[cfg(not(feature = "audio-decode"))]
         {
             let _ = (voice_id, position_ms, new_ring);
         }
     }
 
     pub(crate) fn remove(&self, voice_id: u64) {
-        #[cfg(all(feature = "audio", not(target_family = "wasm")))]
+        #[cfg(feature = "audio-decode")]
         {
             if let Ok(mut guard) = self.entries.lock() {
                 guard.retain(|e| e.voice_id != voice_id);
             }
         }
-        #[cfg(not(all(feature = "audio", not(target_family = "wasm"))))]
+        #[cfg(not(feature = "audio-decode"))]
         {
             let _ = voice_id;
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, target_os = "emscripten"))]
     pub(crate) fn pump_all(&self) {
-        #[cfg(all(feature = "audio", not(target_family = "wasm")))]
+        #[cfg(feature = "audio-decode")]
         {
             if let Ok(mut guard) = self.entries.lock() {
                 for entry in guard.iter_mut() {
