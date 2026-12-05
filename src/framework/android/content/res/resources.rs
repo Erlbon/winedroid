@@ -307,7 +307,7 @@ fn open_raw_resource_fd(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecut
         let ex = call.alloc_object("Landroid/content/res/Resources$NotFoundException;");
         return Ok(Some(DexExecutionResult::Throw(ex)));
     };
-    let afd = super::asset_manager::allocate_asset_fd(call, path, bytes);
+    let afd = super::asset_manager::allocate_asset_fd(call, path, std::sync::Arc::from(bytes));
     Ok(Some(DexExecutionResult::Value(afd)))
 }
 

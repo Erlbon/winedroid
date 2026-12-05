@@ -1,3 +1,4 @@
+use crate::audio::shared_audio_engine;
 use crate::dex_interpreter::{DexExecutionResult, DexValue};
 use crate::error::Result;
 use crate::framework::state::{
@@ -170,7 +171,8 @@ fn set_stream_volume(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecution
     let Some([_, DexValue::Int(stream_type), DexValue::Int(index), _]) = call.args() else {
         return Ok(None);
     };
-    call.audio_mut().set_stream_volume(*stream_type, *index);
+    let gain = call.audio_mut().set_stream_volume(*stream_type, *index);
+    shared_audio_engine().set_stream_gain(*stream_type, gain);
     Ok(Some(DexExecutionResult::Void))
 }
 

@@ -1,27 +1,33 @@
+use std::time::{Duration, Instant};
+
 use crate::audio::shared_audio_engine;
 use crate::dex_interpreter::{DexExecutionResult, DexValue};
 use crate::error::Result;
 use crate::framework::state::{
-    AudioFormatConfig, AudioTrackEntry, ENCODING_PCM_16BIT, ENCODING_PCM_8BIT,
+    AudioFormatConfig, AudioTrackBuilderConfig, AudioTrackEntry, ENCODING_PCM_16BIT,
+    ENCODING_PCM_8BIT, MODE_STREAM, STREAM_ALARM, STREAM_MUSIC, STREAM_NOTIFICATION, STREAM_RING,
+    STREAM_SYSTEM, STREAM_VOICE_CALL,
 };
 use crate::framework::{
     FrameworkCall, FrameworkClassSpec, MethodSpec, StaticFieldSpec, ACC_PUBLIC, ACC_STATIC,
 };
 
-use super::{dex_value_as_f32, noop_void, return_self};
+use super::{dex_value_as_f32, return_self};
 
-const ENCODING_PCM_FLOAT: i32 = 4;
 const CHANNEL_OUT_MONO: i32 = 4;
 const CHANNEL_OUT_STEREO: i32 = 12;
 const CHANNEL_CONFIGURATION_MONO: i32 = 2;
-const CHANNEL_CONFIGURATION_STEREO: i32 = 3;
-
-const MODE_STATIC: i32 = 0;
-const MODE_STREAM: i32 = 1;
 const PLAYSTATE_STOPPED: i32 = 1;
 const PLAYSTATE_PAUSED: i32 = 2;
 const PLAYSTATE_PLAYING: i32 = 3;
 const SUCCESS: i32 = 0;
+const ERROR_BAD_VALUE: i32 = -2;
+const USAGE_VOICE_COMMUNICATION: i32 = 2;
+const USAGE_ALARM: i32 = 4;
+const USAGE_NOTIFICATION: i32 = 5;
+const USAGE_NOTIFICATION_RINGTONE: i32 = 6;
+const USAGE_ASSISTANCE_SONIFICATION: i32 = 13;
+const WRITE_BACKPRESSURE_LIMIT: Duration = Duration::from_millis(500);
 
 // cite: frameworks-base AudioAttributes.java#AudioAttributes, Builder
 // cite: frameworks-base AudioFormat.java#AudioFormat, Builder
@@ -52,13 +58,13 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
             MethodSpec {
                 name: "<init>",
                 proto: "()V",
-                handler: noop_void,
+                handler: audio_attributes_builder_init,
             },
             // cite: frameworks-base AudioAttributes.java#setUsage
             MethodSpec {
                 name: "setUsage",
                 proto: "(I)Landroid/media/AudioAttributes$Builder;",
-                handler: return_self,
+                handler: audio_attributes_set_usage,
             },
             // cite: frameworks-base AudioAttributes.java#setContentType
             MethodSpec {
@@ -66,11 +72,11 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(I)Landroid/media/AudioAttributes$Builder;",
                 handler: return_self,
             },
-            // cite: frameworks-base AudioAttributes.java#setFlags
+            // cite: frameworks-base AudioAttributes.java#setLegacyStreamType
             MethodSpec {
-                name: "setFlags",
+                name: "setLegacyStreamType",
                 proto: "(I)Landroid/media/AudioAttributes$Builder;",
-                handler: return_self,
+                handler: audio_attributes_set_legacy_stream_type,
             },
             // cite: frameworks-base AudioAttributes.java#build
             MethodSpec {
@@ -87,11 +93,10 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         modifiers: ACC_PUBLIC,
         new_instance: None,
         enum_constants: &[],
-        // cite: frameworks-base AudioFormat.java#ENCODING_PCM_16BIT, ENCODING_PCM_8BIT, ENCODING_PCM_FLOAT, CHANNEL_OUT_MONO, CHANNEL_OUT_STEREO
+        // cite: frameworks-base AudioFormat.java#ENCODING_PCM_16BIT, ENCODING_PCM_8BIT, CHANNEL_OUT_MONO, CHANNEL_OUT_STEREO
         static_fields: &[
             StaticFieldSpec::int("ENCODING_PCM_16BIT", ENCODING_PCM_16BIT),
             StaticFieldSpec::int("ENCODING_PCM_8BIT", ENCODING_PCM_8BIT),
-            StaticFieldSpec::int("ENCODING_PCM_FLOAT", ENCODING_PCM_FLOAT),
             StaticFieldSpec::int("CHANNEL_OUT_MONO", CHANNEL_OUT_MONO),
             StaticFieldSpec::int("CHANNEL_OUT_STEREO", CHANNEL_OUT_STEREO),
         ],
@@ -118,19 +123,19 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
             MethodSpec {
                 name: "setEncoding",
                 proto: "(I)Landroid/media/AudioFormat$Builder;",
-                handler: audio_format_builder_set_encoding,
+                handler: audio_format_set_encoding,
             },
             // cite: frameworks-base AudioFormat.java#setSampleRate
             MethodSpec {
                 name: "setSampleRate",
                 proto: "(I)Landroid/media/AudioFormat$Builder;",
-                handler: audio_format_builder_set_sample_rate,
+                handler: audio_format_set_sample_rate,
             },
             // cite: frameworks-base AudioFormat.java#setChannelMask
             MethodSpec {
                 name: "setChannelMask",
                 proto: "(I)Landroid/media/AudioFormat$Builder;",
-                handler: audio_format_builder_set_channel_mask,
+                handler: audio_format_set_channel_mask,
             },
             // cite: frameworks-base AudioFormat.java#build
             MethodSpec {
@@ -160,7 +165,7 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
             MethodSpec {
                 name: "setAudioAttributes",
                 proto: "(Landroid/media/AudioAttributes;)Landroid/media/AudioTrack$Builder;",
-                handler: return_self,
+                handler: audio_track_builder_set_attributes,
             },
             // cite: frameworks-base AudioTrack.java#setAudioFormat
             MethodSpec {
@@ -172,13 +177,13 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
             MethodSpec {
                 name: "setBufferSizeInBytes",
                 proto: "(I)Landroid/media/AudioTrack$Builder;",
-                handler: return_self,
+                handler: audio_track_builder_set_buffer_size,
             },
             // cite: frameworks-base AudioTrack.java#setTransferMode
             MethodSpec {
                 name: "setTransferMode",
                 proto: "(I)Landroid/media/AudioTrack$Builder;",
-                handler: return_self,
+                handler: audio_track_builder_set_transfer_mode,
             },
             // cite: frameworks-base AudioTrack.java#build
             MethodSpec {
@@ -195,14 +200,13 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         modifiers: ACC_PUBLIC,
         new_instance: None,
         enum_constants: &[],
-        // cite: frameworks-base AudioTrack.java#MODE_STATIC, MODE_STREAM, PLAYSTATE_STOPPED, PLAYSTATE_PAUSED, PLAYSTATE_PLAYING, SUCCESS
+        // cite: frameworks-base AudioTrack.java#MODE_STATIC, MODE_STREAM, PLAYSTATE_STOPPED, PLAYSTATE_PAUSED, PLAYSTATE_PLAYING
         static_fields: &[
-            StaticFieldSpec::int("MODE_STATIC", MODE_STATIC),
+            StaticFieldSpec::int("MODE_STATIC", 0),
             StaticFieldSpec::int("MODE_STREAM", MODE_STREAM),
             StaticFieldSpec::int("PLAYSTATE_STOPPED", PLAYSTATE_STOPPED),
             StaticFieldSpec::int("PLAYSTATE_PAUSED", PLAYSTATE_PAUSED),
             StaticFieldSpec::int("PLAYSTATE_PLAYING", PLAYSTATE_PLAYING),
-            StaticFieldSpec::int("SUCCESS", SUCCESS),
         ],
         instance_fields: &[],
         methods: &[
@@ -288,17 +292,96 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
     },
 ];
 
-fn channels_from_mask(channel_mask: i32) -> u16 {
-    match channel_mask {
-        CHANNEL_OUT_MONO | CHANNEL_CONFIGURATION_MONO | 1 => 1,
-        CHANNEL_OUT_STEREO | CHANNEL_CONFIGURATION_STEREO => 2,
-        other if (other as u32).count_ones() == 1 => 1,
-        _ => 2,
+// cite: frameworks-base AudioAttributes.java#toLegacyStreamType
+fn usage_to_legacy_stream_type(usage: i32) -> i32 {
+    match usage {
+        USAGE_VOICE_COMMUNICATION => STREAM_VOICE_CALL,
+        USAGE_ALARM => STREAM_ALARM,
+        USAGE_NOTIFICATION => STREAM_NOTIFICATION,
+        USAGE_NOTIFICATION_RINGTONE => STREAM_RING,
+        USAGE_ASSISTANCE_SONIFICATION => STREAM_SYSTEM,
+        _ => STREAM_MUSIC,
     }
 }
 
+fn channels_from_mask(mask: i32) -> u16 {
+    if mask == CHANNEL_OUT_MONO || mask == CHANNEL_CONFIGURATION_MONO || mask == 1 {
+        1
+    } else {
+        2
+    }
+}
+
+fn bytes_per_sample(encoding: i32) -> usize {
+    if encoding == ENCODING_PCM_8BIT {
+        1
+    } else {
+        2
+    }
+}
+
+fn frames_from_buffer_bytes(format: AudioFormatConfig, buffer_size_bytes: usize) -> usize {
+    let frame_bytes = bytes_per_sample(format.encoding) * usize::from(format.channels.max(1));
+    if buffer_size_bytes == 0 || frame_bytes == 0 {
+        (format.sample_rate as usize / 4).max(1024)
+    } else {
+        (buffer_size_bytes / frame_bytes).max(256)
+    }
+}
+
+fn audio_attributes_builder_init(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let key = call.value_identity_key(receiver);
+    call.audio_mut()
+        .attributes_streams
+        .insert(key, STREAM_MUSIC);
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base AudioAttributes.java#setUsage
+fn audio_attributes_set_usage(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, DexValue::Int(usage)]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let key = call.value_identity_key(&receiver);
+    call.audio_mut()
+        .attributes_streams
+        .insert(key, usage_to_legacy_stream_type(*usage));
+    Ok(Some(DexExecutionResult::Value(receiver)))
+}
+
+// cite: frameworks-base AudioAttributes.java#setLegacyStreamType
+fn audio_attributes_set_legacy_stream_type(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, DexValue::Int(stream_type)]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let key = call.value_identity_key(&receiver);
+    call.audio_mut()
+        .attributes_streams
+        .insert(key, *stream_type);
+    Ok(Some(DexExecutionResult::Value(receiver)))
+}
+
+// cite: frameworks-base AudioAttributes.java#build
 fn build_audio_attributes(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let stream_type = call
+        .arg(0)
+        .map(|builder| call.value_identity_key(builder))
+        .and_then(|key| call.audio().attributes_streams.get(&key).copied())
+        .unwrap_or(STREAM_MUSIC);
     let attrs = call.alloc_object("Landroid/media/AudioAttributes;");
+    let attrs_key = call.value_identity_key(&attrs);
+    call.audio_mut()
+        .attributes_streams
+        .insert(attrs_key, stream_type);
     Ok(Some(DexExecutionResult::Value(attrs)))
 }
 
@@ -313,51 +396,50 @@ fn audio_format_builder_init(call: &mut FrameworkCall<'_>) -> Result<Option<DexE
     Ok(Some(DexExecutionResult::Void))
 }
 
-fn audio_format_builder_set_encoding(
-    call: &mut FrameworkCall<'_>,
-) -> Result<Option<DexExecutionResult>> {
+fn audio_format_set_encoding(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some([receiver, DexValue::Int(encoding)]) = call.args() else {
         return Ok(None);
     };
-    let key = call.value_identity_key(receiver);
+    let receiver = receiver.clone();
+    let key = call.value_identity_key(&receiver);
     call.audio_mut().formats.entry(key).or_default().encoding = *encoding;
-    Ok(Some(DexExecutionResult::Value(receiver.clone())))
+    Ok(Some(DexExecutionResult::Value(receiver)))
 }
 
-fn audio_format_builder_set_sample_rate(
+fn audio_format_set_sample_rate(
     call: &mut FrameworkCall<'_>,
 ) -> Result<Option<DexExecutionResult>> {
     let Some([receiver, DexValue::Int(rate)]) = call.args() else {
         return Ok(None);
     };
-    let key = call.value_identity_key(receiver);
-    if *rate > 0 {
-        call.audio_mut().formats.entry(key).or_default().sample_rate = *rate as u32;
-    }
-    Ok(Some(DexExecutionResult::Value(receiver.clone())))
+    let receiver = receiver.clone();
+    let key = call.value_identity_key(&receiver);
+    call.audio_mut().formats.entry(key).or_default().sample_rate = (*rate).max(8_000) as u32;
+    Ok(Some(DexExecutionResult::Value(receiver)))
 }
 
-fn audio_format_builder_set_channel_mask(
+fn audio_format_set_channel_mask(
     call: &mut FrameworkCall<'_>,
 ) -> Result<Option<DexExecutionResult>> {
     let Some([receiver, DexValue::Int(mask)]) = call.args() else {
         return Ok(None);
     };
-    let key = call.value_identity_key(receiver);
+    let receiver = receiver.clone();
+    let key = call.value_identity_key(&receiver);
     call.audio_mut().formats.entry(key).or_default().channels = channels_from_mask(*mask);
-    Ok(Some(DexExecutionResult::Value(receiver.clone())))
+    Ok(Some(DexExecutionResult::Value(receiver)))
 }
 
 fn build_audio_format(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    let Some(receiver) = call.arg(0) else {
-        return Ok(None);
-    };
-    let bkey = call.value_identity_key(receiver);
-    let cfg = call.audio().formats.get(&bkey).copied().unwrap_or_default();
-    let format_obj = call.alloc_object("Landroid/media/AudioFormat;");
-    let fkey = call.value_identity_key(&format_obj);
-    call.audio_mut().formats.insert(fkey, cfg);
-    Ok(Some(DexExecutionResult::Value(format_obj)))
+    let cfg = call
+        .arg(0)
+        .map(|builder| call.value_identity_key(builder))
+        .and_then(|key| call.audio().formats.get(&key).copied())
+        .unwrap_or_default();
+    let format = call.alloc_object("Landroid/media/AudioFormat;");
+    let fmt_key = call.value_identity_key(&format);
+    call.audio_mut().formats.insert(fmt_key, cfg);
+    Ok(Some(DexExecutionResult::Value(format)))
 }
 
 fn audio_track_builder_init(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
@@ -366,77 +448,179 @@ fn audio_track_builder_init(call: &mut FrameworkCall<'_>) -> Result<Option<DexEx
     };
     let key = call.value_identity_key(receiver);
     call.audio_mut()
-        .formats
-        .insert(key, AudioFormatConfig::default());
+        .audio_track_builders
+        .insert(key, AudioTrackBuilderConfig::default());
     Ok(Some(DexExecutionResult::Void))
+}
+
+fn audio_track_builder_set_attributes(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, attrs]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let attrs_key = call.value_identity_key(attrs);
+    let stream_type = call
+        .audio()
+        .attributes_streams
+        .get(&attrs_key)
+        .copied()
+        .unwrap_or(STREAM_MUSIC);
+    let key = call.value_identity_key(&receiver);
+    call.audio_mut()
+        .audio_track_builders
+        .entry(key)
+        .or_default()
+        .stream_type = stream_type;
+    Ok(Some(DexExecutionResult::Value(receiver)))
 }
 
 fn audio_track_builder_set_format(
     call: &mut FrameworkCall<'_>,
 ) -> Result<Option<DexExecutionResult>> {
-    let Some([receiver, format_arg]) = call.args() else {
+    let Some([receiver, format]) = call.args() else {
         return Ok(None);
     };
-    let fkey = call.value_identity_key(format_arg);
-    let bkey = call.value_identity_key(receiver);
-    let cfg = call.audio().formats.get(&fkey).copied().unwrap_or_default();
-    call.audio_mut().formats.insert(bkey, cfg);
-    Ok(Some(DexExecutionResult::Value(receiver.clone())))
+    let receiver = receiver.clone();
+    let fmt_key = call.value_identity_key(format);
+    let cfg = call
+        .audio()
+        .formats
+        .get(&fmt_key)
+        .copied()
+        .unwrap_or_default();
+    let key = call.value_identity_key(&receiver);
+    call.audio_mut()
+        .audio_track_builders
+        .entry(key)
+        .or_default()
+        .format = cfg;
+    Ok(Some(DexExecutionResult::Value(receiver)))
 }
 
-fn build_audio_track(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    let Some(receiver) = call.arg(0) else {
+fn audio_track_builder_set_buffer_size(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, DexValue::Int(bytes)]) = call.args() else {
         return Ok(None);
     };
-    let bkey = call.value_identity_key(receiver);
-    let cfg = call.audio().formats.get(&bkey).copied().unwrap_or_default();
-    let track = call.alloc_object("Landroid/media/AudioTrack;");
-    let tkey = call.value_identity_key(&track);
-    let voice_id = shared_audio_engine().spawn_pcm_stream(cfg.sample_rate, cfg.channels);
+    let receiver = receiver.clone();
+    let key = call.value_identity_key(&receiver);
+    call.audio_mut()
+        .audio_track_builders
+        .entry(key)
+        .or_default()
+        .buffer_size_bytes = (*bytes).max(0) as usize;
+    Ok(Some(DexExecutionResult::Value(receiver)))
+}
+
+fn audio_track_builder_set_transfer_mode(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, DexValue::Int(mode)]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let key = call.value_identity_key(&receiver);
+    call.audio_mut()
+        .audio_track_builders
+        .entry(key)
+        .or_default()
+        .mode = *mode;
+    Ok(Some(DexExecutionResult::Value(receiver)))
+}
+
+fn register_audio_track(
+    call: &mut FrameworkCall<'_>,
+    track: &DexValue,
+    format: AudioFormatConfig,
+    stream_type: i32,
+    buffer_size_bytes: usize,
+    mode: i32,
+) {
+    let min_frames = frames_from_buffer_bytes(format, buffer_size_bytes);
+    let voice_id = shared_audio_engine().spawn_pcm_stream(
+        format.sample_rate,
+        format.channels,
+        stream_type,
+        min_frames,
+    );
+    let key = call.value_identity_key(track);
     call.audio_mut().audio_tracks.insert(
-        tkey,
+        key,
         AudioTrackEntry {
-            format: cfg,
+            format,
             voice_id,
+            mode,
             playing: false,
             paused: false,
         },
+    );
+}
+
+fn build_audio_track(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let cfg = call
+        .arg(0)
+        .map(|builder| call.value_identity_key(builder))
+        .and_then(|key| call.audio().audio_track_builders.get(&key).copied())
+        .unwrap_or_default();
+    let track = call.alloc_object("Landroid/media/AudioTrack;");
+    register_audio_track(
+        call,
+        &track,
+        cfg.format,
+        cfg.stream_type,
+        cfg.buffer_size_bytes,
+        cfg.mode,
     );
     Ok(Some(DexExecutionResult::Value(track)))
 }
 
 // cite: frameworks-base AudioTrack.java#AudioTrack
 fn audio_track_init_legacy(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    let Some(receiver) = call.arg(0) else {
+    let Some(args) = call.args() else {
         return Ok(None);
     };
-    let sample_rate = match call.arg(2) {
-        Some(DexValue::Int(r)) if *r > 0 => *r as u32,
+    if args.len() < 7 {
+        return Ok(None);
+    }
+    let receiver = args[0].clone();
+    let stream_type = match args[1] {
+        DexValue::Int(v) => v,
+        _ => STREAM_MUSIC,
+    };
+    let sample_rate = match args[2] {
+        DexValue::Int(v) => v.max(8_000) as u32,
         _ => 44_100,
     };
-    let channels = match call.arg(3) {
-        Some(DexValue::Int(mask)) => channels_from_mask(*mask),
+    let channels = match args[3] {
+        DexValue::Int(mask) => channels_from_mask(mask),
         _ => 2,
     };
-    let encoding = match call.arg(4) {
-        Some(DexValue::Int(enc)) => *enc,
+    let encoding = match args[4] {
+        DexValue::Int(enc) => enc,
         _ => ENCODING_PCM_16BIT,
     };
-    let cfg = AudioFormatConfig {
-        sample_rate,
-        channels,
-        encoding,
+    let buffer_size_bytes = match args[5] {
+        DexValue::Int(v) => v.max(0) as usize,
+        _ => 0,
     };
-    let tkey = call.value_identity_key(receiver);
-    let voice_id = shared_audio_engine().spawn_pcm_stream(cfg.sample_rate, cfg.channels);
-    call.audio_mut().audio_tracks.insert(
-        tkey,
-        AudioTrackEntry {
-            format: cfg,
-            voice_id,
-            playing: false,
-            paused: false,
+    let mode = match args[6] {
+        DexValue::Int(v) => v,
+        _ => MODE_STREAM,
+    };
+    register_audio_track(
+        call,
+        &receiver,
+        AudioFormatConfig {
+            sample_rate,
+            channels,
+            encoding,
         },
+        stream_type,
+        buffer_size_bytes,
+        mode,
     );
     Ok(Some(DexExecutionResult::Void))
 }
@@ -445,22 +629,72 @@ fn audio_track_init_legacy(call: &mut FrameworkCall<'_>) -> Result<Option<DexExe
 fn audio_track_get_min_buffer_size(
     call: &mut FrameworkCall<'_>,
 ) -> Result<Option<DexExecutionResult>> {
-    let Some([DexValue::Int(sample_rate), DexValue::Int(channel_cfg), DexValue::Int(audio_fmt)]) =
+    let Some([DexValue::Int(sample_rate), DexValue::Int(channel_config), DexValue::Int(encoding)]) =
         call.args()
     else {
         return Ok(None);
     };
     if *sample_rate < 4_000 || *sample_rate > 192_000 {
-        return Ok(Some(DexExecutionResult::Int(-2)));
+        return Ok(Some(DexExecutionResult::Int(ERROR_BAD_VALUE)));
     }
-    let ch = i32::from(channels_from_mask(*channel_cfg));
-    let bps = match *audio_fmt {
-        ENCODING_PCM_8BIT => 1,
-        ENCODING_PCM_FLOAT => 4,
-        _ => 2,
-    };
-    let frames = (*sample_rate / 25).max(256);
-    Ok(Some(DexExecutionResult::Int(frames * ch * bps)))
+    let ch = usize::from(channels_from_mask(*channel_config));
+    let frame_size = ch * bytes_per_sample(*encoding);
+    let min_frames = ((*sample_rate as usize) / 25).max(256);
+    Ok(Some(DexExecutionResult::Int(
+        (min_frames * frame_size) as i32,
+    )))
+}
+
+fn write_pcm_i16_with_backpressure(
+    voice_id: u64,
+    playing: bool,
+    mode: i32,
+    samples: &[i16],
+) -> usize {
+    let engine = shared_audio_engine();
+    if samples.is_empty() {
+        return 0;
+    }
+    let mut written = engine.push_pcm_i16(voice_id, samples);
+    if written >= samples.len() || !playing || mode != MODE_STREAM || engine.is_null_backend() {
+        return written;
+    }
+    let start = Instant::now();
+    while written < samples.len()
+        && engine.is_playing(voice_id)
+        && start.elapsed() < WRITE_BACKPRESSURE_LIMIT
+    {
+        std::thread::sleep(Duration::from_millis(2));
+        let n = engine.push_pcm_i16(voice_id, &samples[written..]);
+        written += n;
+    }
+    written
+}
+
+fn write_pcm_u8_with_backpressure(
+    voice_id: u64,
+    playing: bool,
+    mode: i32,
+    samples: &[u8],
+) -> usize {
+    let engine = shared_audio_engine();
+    if samples.is_empty() {
+        return 0;
+    }
+    let mut written = engine.push_pcm_u8(voice_id, samples);
+    if written >= samples.len() || !playing || mode != MODE_STREAM || engine.is_null_backend() {
+        return written;
+    }
+    let start = Instant::now();
+    while written < samples.len()
+        && engine.is_playing(voice_id)
+        && start.elapsed() < WRITE_BACKPRESSURE_LIMIT
+    {
+        std::thread::sleep(Duration::from_millis(2));
+        let n = engine.push_pcm_u8(voice_id, &samples[written..]);
+        written += n;
+    }
+    written
 }
 
 // cite: frameworks-base AudioTrack.java#write
@@ -468,28 +702,35 @@ fn audio_track_write_shorts(call: &mut FrameworkCall<'_>) -> Result<Option<DexEx
     let Some([receiver, array, DexValue::Int(offset), DexValue::Int(size)]) = call.args() else {
         return Ok(None);
     };
-    if *offset < 0 || *size <= 0 {
-        return Ok(Some(DexExecutionResult::Int(0)));
+    if *offset < 0 || *size < 0 {
+        return Ok(Some(DexExecutionResult::Int(ERROR_BAD_VALUE)));
     }
+    let Some(arr_len) = call.vm().array_len(array) else {
+        return Ok(Some(DexExecutionResult::Int(ERROR_BAD_VALUE)));
+    };
     let start = *offset as usize;
-    let count = *size as usize;
-    let end = start.saturating_add(count);
-    let key = call.value_identity_key(receiver);
-    let voice_id = call.audio().audio_tracks.get(&key).map(|t| t.voice_id);
-    if let (Some(voice_id), Some(values)) =
-        (voice_id, call.vm().array_slice_values(array, start, end))
-    {
-        let mut pcm = Vec::with_capacity(values.len());
-        for v in values {
-            match v {
-                DexValue::Int(s) => pcm.push(s as i16),
-                _ => pcm.push(0),
-            }
-        }
-        shared_audio_engine().push_pcm_i16(voice_id, &pcm);
-        return Ok(Some(DexExecutionResult::Int(pcm.len() as i32)));
+    let count = (*size as usize).min(arr_len.saturating_sub(start));
+    let mut samples = Vec::with_capacity(count);
+    for i in start..(start + count) {
+        let s = match call.vm().array_get(array, i) {
+            Some(DexValue::Int(v)) => v as i16,
+            _ => 0,
+        };
+        samples.push(s);
     }
-    Ok(Some(DexExecutionResult::Int(*size)))
+    let key = call.value_identity_key(receiver);
+    let track_info = call
+        .audio()
+        .audio_tracks
+        .get(&key)
+        .map(|e| (e.voice_id, e.playing, e.mode));
+    let written = match track_info {
+        Some((voice_id, playing, mode)) => {
+            write_pcm_i16_with_backpressure(voice_id, playing, mode, &samples)
+        }
+        None => 0,
+    };
+    Ok(Some(DexExecutionResult::Int(written as i32)))
 }
 
 // cite: frameworks-base AudioTrack.java#write
@@ -497,40 +738,43 @@ fn audio_track_write_bytes(call: &mut FrameworkCall<'_>) -> Result<Option<DexExe
     let Some([receiver, array, DexValue::Int(offset), DexValue::Int(size)]) = call.args() else {
         return Ok(None);
     };
-    if *offset < 0 || *size <= 0 {
-        return Ok(Some(DexExecutionResult::Int(0)));
+    if *offset < 0 || *size < 0 {
+        return Ok(Some(DexExecutionResult::Int(ERROR_BAD_VALUE)));
     }
+    let Some(arr_len) = call.vm().array_len(array) else {
+        return Ok(Some(DexExecutionResult::Int(ERROR_BAD_VALUE)));
+    };
     let start = *offset as usize;
-    let count = *size as usize;
-    let end = start.saturating_add(count);
+    let count = (*size as usize).min(arr_len.saturating_sub(start));
+    let mut bytes = Vec::with_capacity(count);
+    for i in start..(start + count) {
+        let b = match call.vm().array_get(array, i) {
+            Some(DexValue::Int(v)) => v as u8,
+            _ => 0,
+        };
+        bytes.push(b);
+    }
     let key = call.value_identity_key(receiver);
-    let info = call
+    let track_info = call
         .audio()
         .audio_tracks
         .get(&key)
-        .map(|t| (t.voice_id, t.format.encoding));
-    if let (Some((voice_id, encoding)), Some(values)) =
-        (info, call.vm().array_slice_values(array, start, end))
-    {
-        let bytes: Vec<u8> = values
-            .into_iter()
-            .map(|v| match v {
-                DexValue::Int(b) => b as u8,
-                _ => 0,
-            })
-            .collect();
-        if encoding == ENCODING_PCM_8BIT {
-            shared_audio_engine().push_pcm_u8(voice_id, &bytes);
-        } else {
-            let pcm: Vec<i16> = bytes
-                .chunks_exact(2)
-                .map(|c| i16::from_le_bytes([c[0], c[1]]))
-                .collect();
-            shared_audio_engine().push_pcm_i16(voice_id, &pcm);
+        .map(|e| (e.voice_id, e.format.encoding, e.playing, e.mode));
+    let written_bytes = match track_info {
+        Some((voice_id, encoding, playing, mode)) => {
+            if encoding == ENCODING_PCM_8BIT {
+                write_pcm_u8_with_backpressure(voice_id, playing, mode, &bytes)
+            } else {
+                let mut shorts = Vec::with_capacity(bytes.len() / 2);
+                for pair in bytes.chunks_exact(2) {
+                    shorts.push(i16::from_le_bytes([pair[0], pair[1]]));
+                }
+                write_pcm_i16_with_backpressure(voice_id, playing, mode, &shorts) * 2
+            }
         }
-        return Ok(Some(DexExecutionResult::Int(bytes.len() as i32)));
-    }
-    Ok(Some(DexExecutionResult::Int(*size)))
+        None => 0,
+    };
+    Ok(Some(DexExecutionResult::Int(written_bytes as i32)))
 }
 
 // cite: frameworks-base AudioTrack.java#play
@@ -578,7 +822,6 @@ fn audio_track_stop(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionR
         entry.playing = false;
         entry.paused = false;
         shared_audio_engine().set_playing(entry.voice_id, false);
-        shared_audio_engine().flush_pcm(entry.voice_id);
     }
     Ok(Some(DexExecutionResult::Void))
 }

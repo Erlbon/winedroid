@@ -1,16 +1,18 @@
-use crate::audio::{shared_audio_engine, DecodedClip};
+use crate::audio::{shared_audio_engine, ProbedAudioStream};
 use crate::dex::{DexMethodId, DexProto};
 use crate::dex_interpreter::{DexExecutionResult, DexValue};
 use crate::error::Result;
-use crate::framework::state::MediaPlayerEntry;
+use crate::framework::state::{MediaPlayerEntry, STREAM_MUSIC};
+use crate::framework::vm::FrameworkVm;
 use crate::framework::{
     FrameworkCall, FrameworkClassSpec, MethodSpec, ACC_ABSTRACT, ACC_INTERFACE, ACC_PUBLIC,
     ACC_STATIC,
 };
 
 use super::{
-    decode_from_asset_fd, decode_from_file_descriptor, decode_from_path, decode_from_raw_resource,
-    dex_value_as_f32, noop_void, unpack_two_longs,
+    dex_value_as_f32, probe_stream_from_slice, resolve_asset_fd_slice,
+    resolve_file_descriptor_slice, resolve_path_slice, resolve_raw_resource_slice,
+    throw_io_exception, unpack_two_longs,
 };
 
 // cite: frameworks-base MediaPlayer.java#MediaPlayer, OnCompletionListener, OnPreparedListener, OnErrorListener
@@ -194,13 +196,13 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
             MethodSpec {
                 name: "setAudioStreamType",
                 proto: "(I)V",
-                handler: noop_void,
+                handler: media_player_set_audio_stream_type,
             },
             // cite: frameworks-base MediaPlayer.java#setAudioAttributes
             MethodSpec {
                 name: "setAudioAttributes",
                 proto: "(Landroid/media/AudioAttributes;)V",
-                handler: noop_void,
+                handler: media_player_set_audio_attributes,
             },
             // cite: frameworks-base MediaPlayer.java#setOnCompletionListener
             MethodSpec {
@@ -224,14 +226,78 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
     },
 ];
 
-fn set_player_clip(call: &mut FrameworkCall<'_>, receiver: &DexValue, clip: Option<DecodedClip>) {
+// cite: frameworks-base MediaPlayer.java#OnCompletionListener
+pub(crate) fn pump_media_player_completions(vm: &dyn FrameworkVm, depth: usize) -> Result<usize> {
+    if vm.framework().audio.borrow().media_players.is_empty() {
+        return Ok(0);
+    }
+    let pending: Vec<(DexValue, DexValue)> = {
+        let mut audio = vm.framework().audio.borrow_mut();
+        let engine = shared_audio_engine();
+        let mut out = Vec::new();
+        for entry in audio.media_players.values_mut() {
+            let Some(voice_id) = entry.voice_id else {
+                continue;
+            };
+            if engine.take_completed(voice_id) {
+                entry.playing = false;
+                if let (Some(listener), Some(receiver)) =
+                    (entry.on_completion_listener.clone(), entry.receiver.clone())
+                {
+                    out.push((listener, receiver));
+                }
+            }
+        }
+        out
+    };
+
+    let count = pending.len();
+    for (listener, receiver) in pending {
+        dispatch_on_completion(vm, listener, receiver, depth)?;
+    }
+    Ok(count)
+}
+
+fn dispatch_on_completion(
+    vm: &dyn FrameworkVm,
+    listener: DexValue,
+    receiver: DexValue,
+    depth: usize,
+) -> Result<()> {
+    let Some(listener_class) =
+        crate::framework::helpers::value_class_descriptor(&listener).map(str::to_owned)
+    else {
+        return Ok(());
+    };
+    let method = DexMethodId {
+        class_descriptor: listener_class.clone(),
+        name: "onCompletion".to_owned(),
+        proto: DexProto {
+            shorty: "VL".to_owned(),
+            return_type: "V".to_owned(),
+            parameters: vec!["Landroid/media/MediaPlayer;".to_owned()],
+        },
+    };
+    if let Some(resolved) = vm.resolve_exact_method_in_class_hierarchy(&listener_class, &method)? {
+        let args = [listener, receiver];
+        let _ = vm.execute_method(None, &resolved, Some(&args), depth + 1)?;
+    }
+    Ok(())
+}
+
+fn set_player_stream(
+    call: &mut FrameworkCall<'_>,
+    receiver: &DexValue,
+    stream: Option<ProbedAudioStream>,
+) {
     let key = call.value_identity_key(receiver);
     let mut audio = call.audio_mut();
     let entry = audio.media_players.entry(key).or_default();
+    entry.receiver = Some(receiver.clone());
     if let Some(old_voice) = entry.voice_id.take() {
         shared_audio_engine().remove_voice(old_voice);
     }
-    entry.clip = clip;
+    entry.stream = stream;
     entry.playing = false;
     entry.position_ms = 0;
 }
@@ -239,6 +305,7 @@ fn set_player_clip(call: &mut FrameworkCall<'_>, receiver: &DexValue, clip: Opti
 fn ensure_player_voice(entry: &mut MediaPlayerEntry, start_playing: bool) {
     if let Some(voice_id) = entry.voice_id {
         let engine = shared_audio_engine();
+        engine.set_voice_stream_type(voice_id, entry.stream_type);
         engine.set_loop(voice_id, if entry.looping { -1 } else { 0 });
         engine.set_volume(voice_id, entry.left_volume, entry.right_volume);
         if start_playing {
@@ -253,28 +320,26 @@ fn ensure_player_voice(entry: &mut MediaPlayerEntry, start_playing: bool) {
         }
         return;
     }
-    let Some(clip) = entry.clip.clone() else {
+    let Some(probed) = entry.stream.clone() else {
         return;
     };
     crate::trace::event(
         "audio",
         format!(
-            "MediaPlayer voice rate={}Hz ch={} duration={}ms looping={} playing={start_playing}",
-            clip.sample_rate,
-            clip.channels,
-            clip.duration_ms(),
-            entry.looping
+            "MediaPlayer stream rate={}Hz ch={} duration={}ms looping={} playing={start_playing}",
+            probed.sample_rate, probed.channels, probed.duration_ms, entry.looping
         ),
     );
-    let voice_id = shared_audio_engine().spawn_clip(
-        clip,
+    let Some(voice_id) = shared_audio_engine().spawn_media_stream(
+        probed,
+        entry.stream_type,
         entry.left_volume,
         entry.right_volume,
-        if entry.looping { -1 } else { 0 },
-        1.0,
+        entry.looping,
         start_playing,
-        false,
-    );
+    ) else {
+        return;
+    };
     if entry.position_ms > 0 {
         shared_audio_engine().seek_ms(voice_id, entry.position_ms);
     }
@@ -282,13 +347,17 @@ fn ensure_player_voice(entry: &mut MediaPlayerEntry, start_playing: bool) {
 }
 
 fn media_player_init(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    let Some(receiver) = call.arg(0) else {
+    let Some(receiver) = call.arg(0).cloned() else {
         return Ok(None);
     };
-    let key = call.value_identity_key(receiver);
-    call.audio_mut()
-        .media_players
-        .insert(key, MediaPlayerEntry::default());
+    let key = call.value_identity_key(&receiver);
+    call.audio_mut().media_players.insert(
+        key,
+        MediaPlayerEntry {
+            receiver: Some(receiver),
+            ..MediaPlayerEntry::default()
+        },
+    );
     Ok(Some(DexExecutionResult::Void))
 }
 
@@ -297,24 +366,49 @@ fn media_player_create_res(call: &mut FrameworkCall<'_>) -> Result<Option<DexExe
     let Some(DexValue::Int(res_id)) = call.arg(1) else {
         return Ok(None);
     };
-    let clip = decode_from_raw_resource(call, *res_id)?;
+    let stream = resolve_raw_resource_slice(call, *res_id)?
+        .and_then(|(slice, hint)| probe_stream_from_slice(slice, hint.as_deref()).ok());
+    let Some(stream) = stream else {
+        return Ok(Some(DexExecutionResult::Value(DexValue::Null)));
+    };
     let player = call.alloc_object("Landroid/media/MediaPlayer;");
-    set_player_clip(call, &player, clip);
+    set_player_stream(call, &player, Some(stream));
+    let key = call.value_identity_key(&player);
+    if let Some(entry) = call.audio_mut().media_players.get_mut(&key) {
+        ensure_player_voice(entry, false);
+    }
     Ok(Some(DexExecutionResult::Value(player)))
 }
 
 // cite: frameworks-base MediaPlayer.java#create
 fn media_player_create_uri(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    let clip = call.arg(1).and_then(|uri| resolve_uri_clip(call, uri));
+    let stream = call
+        .arg(1)
+        .and_then(|uri| resolve_uri_stream(call, uri).ok());
+    let Some(stream) = stream else {
+        return Ok(Some(DexExecutionResult::Value(DexValue::Null)));
+    };
     let player = call.alloc_object("Landroid/media/MediaPlayer;");
-    set_player_clip(call, &player, clip);
+    set_player_stream(call, &player, Some(stream));
+    let key = call.value_identity_key(&player);
+    if let Some(entry) = call.audio_mut().media_players.get_mut(&key) {
+        ensure_player_voice(entry, false);
+    }
     Ok(Some(DexExecutionResult::Value(player)))
 }
 
-fn resolve_uri_clip(call: &FrameworkCall<'_>, uri: &DexValue) -> Option<DecodedClip> {
-    let text = call.vm().string_text(uri)?;
+fn resolve_uri_stream(
+    call: &FrameworkCall<'_>,
+    uri: &DexValue,
+) -> std::result::Result<ProbedAudioStream, String> {
+    let text = call
+        .vm()
+        .string_text(uri)
+        .ok_or_else(|| "invalid audio uri".to_owned())?;
     let path = text.strip_prefix("file://").unwrap_or(&text);
-    decode_from_path(call, path)
+    let (slice, hint) =
+        resolve_path_slice(call, path).ok_or_else(|| format!("audio source not found: {path}"))?;
+    probe_stream_from_slice(slice, hint.as_deref()).map_err(|err| err.to_string())
 }
 
 // cite: frameworks-base MediaPlayer.java#setDataSource
@@ -325,9 +419,16 @@ fn media_player_set_data_source_fd(
         return Ok(None);
     };
     let receiver = receiver.clone();
-    let clip = decode_from_file_descriptor(call, fd_arg, 0, -1);
-    set_player_clip(call, &receiver, clip);
-    Ok(Some(DexExecutionResult::Void))
+    let Some((slice, hint)) = resolve_file_descriptor_slice(call, fd_arg, 0, -1) else {
+        return Ok(Some(throw_io_exception(call, "invalid FileDescriptor")));
+    };
+    match probe_stream_from_slice(slice, hint.as_deref()) {
+        Ok(stream) => {
+            set_player_stream(call, &receiver, Some(stream));
+            Ok(Some(DexExecutionResult::Void))
+        }
+        Err(err) => Ok(Some(throw_io_exception(call, &err.to_string()))),
+    }
 }
 
 // cite: frameworks-base MediaPlayer.java#setDataSource
@@ -347,9 +448,16 @@ fn media_player_set_data_source_fd_range(
         return Ok(None);
     };
     let receiver = receiver.clone();
-    let clip = decode_from_file_descriptor(call, fd_arg, offset, length);
-    set_player_clip(call, &receiver, clip);
-    Ok(Some(DexExecutionResult::Void))
+    let Some((slice, hint)) = resolve_file_descriptor_slice(call, fd_arg, offset, length) else {
+        return Ok(Some(throw_io_exception(call, "invalid FileDescriptor")));
+    };
+    match probe_stream_from_slice(slice, hint.as_deref()) {
+        Ok(stream) => {
+            set_player_stream(call, &receiver, Some(stream));
+            Ok(Some(DexExecutionResult::Void))
+        }
+        Err(err) => Ok(Some(throw_io_exception(call, &err.to_string()))),
+    }
 }
 
 // cite: frameworks-base MediaPlayer.java#setDataSource
@@ -360,9 +468,19 @@ fn media_player_set_data_source_afd(
         return Ok(None);
     };
     let receiver = receiver.clone();
-    let clip = decode_from_asset_fd(call, afd_arg);
-    set_player_clip(call, &receiver, clip);
-    Ok(Some(DexExecutionResult::Void))
+    let Some((slice, hint)) = resolve_asset_fd_slice(call, afd_arg) else {
+        return Ok(Some(throw_io_exception(
+            call,
+            "invalid AssetFileDescriptor",
+        )));
+    };
+    match probe_stream_from_slice(slice, hint.as_deref()) {
+        Ok(stream) => {
+            set_player_stream(call, &receiver, Some(stream));
+            Ok(Some(DexExecutionResult::Void))
+        }
+        Err(err) => Ok(Some(throw_io_exception(call, &err.to_string()))),
+    }
 }
 
 // cite: frameworks-base MediaPlayer.java#setDataSource
@@ -373,12 +491,22 @@ fn media_player_set_data_source_path(
         return Ok(None);
     };
     let receiver = receiver.clone();
-    let clip = call
-        .vm()
-        .string_text(path_arg)
-        .and_then(|path| decode_from_path(call, &path));
-    set_player_clip(call, &receiver, clip);
-    Ok(Some(DexExecutionResult::Void))
+    let Some(path) = call.vm().string_text(path_arg) else {
+        return Ok(Some(throw_io_exception(call, "null data source path")));
+    };
+    let Some((slice, hint)) = resolve_path_slice(call, &path) else {
+        return Ok(Some(throw_io_exception(
+            call,
+            &format!("data source not found: {path}"),
+        )));
+    };
+    match probe_stream_from_slice(slice, hint.as_deref()) {
+        Ok(stream) => {
+            set_player_stream(call, &receiver, Some(stream));
+            Ok(Some(DexExecutionResult::Void))
+        }
+        Err(err) => Ok(Some(throw_io_exception(call, &err.to_string()))),
+    }
 }
 
 // cite: frameworks-base MediaPlayer.java#setDataSource
@@ -389,9 +517,13 @@ fn media_player_set_data_source_uri(
         return Ok(None);
     };
     let receiver = receiver.clone();
-    let clip = resolve_uri_clip(call, uri_arg);
-    set_player_clip(call, &receiver, clip);
-    Ok(Some(DexExecutionResult::Void))
+    match resolve_uri_stream(call, uri_arg) {
+        Ok(stream) => {
+            set_player_stream(call, &receiver, Some(stream));
+            Ok(Some(DexExecutionResult::Void))
+        }
+        Err(err) => Ok(Some(throw_io_exception(call, &err))),
+    }
 }
 
 // cite: frameworks-base MediaPlayer.java#prepare
@@ -415,6 +547,7 @@ fn media_player_prepare_async(call: &mut FrameworkCall<'_>) -> Result<Option<Dex
     let listener = {
         let mut audio = call.audio_mut();
         let entry = audio.media_players.entry(key).or_default();
+        entry.receiver = Some(receiver.clone());
         ensure_player_voice(entry, false);
         entry.on_prepared_listener.clone()
     };
@@ -445,12 +578,13 @@ fn media_player_prepare_async(call: &mut FrameworkCall<'_>) -> Result<Option<Dex
 
 // cite: frameworks-base MediaPlayer.java#start
 fn media_player_start(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    let Some(receiver) = call.arg(0) else {
+    let Some(receiver) = call.arg(0).cloned() else {
         return Ok(None);
     };
-    let key = call.value_identity_key(receiver);
+    let key = call.value_identity_key(&receiver);
     let mut audio = call.audio_mut();
     let entry = audio.media_players.entry(key).or_default();
+    entry.receiver = Some(receiver);
     entry.playing = true;
     ensure_player_voice(entry, true);
     Ok(Some(DexExecutionResult::Void))
@@ -499,7 +633,7 @@ fn media_player_reset(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutio
         if let Some(voice_id) = entry.voice_id.take() {
             shared_audio_engine().remove_voice(voice_id);
         }
-        entry.clip = None;
+        entry.stream = None;
         entry.playing = false;
         entry.looping = false;
         entry.position_ms = 0;
@@ -582,26 +716,7 @@ fn media_player_is_playing(call: &mut FrameworkCall<'_>) -> Result<Option<DexExe
         }
     };
     if let Some(listener) = completion_listener {
-        if let Some(listener_class) = call.value_class_descriptor(&listener).map(str::to_owned) {
-            let method = DexMethodId {
-                class_descriptor: listener_class.clone(),
-                name: "onCompletion".to_owned(),
-                proto: DexProto {
-                    shorty: "VL".to_owned(),
-                    return_type: "V".to_owned(),
-                    parameters: vec!["Landroid/media/MediaPlayer;".to_owned()],
-                },
-            };
-            if let Some(resolved) = call
-                .vm()
-                .resolve_exact_method_in_class_hierarchy(&listener_class, &method)?
-            {
-                let args = [listener, receiver];
-                let _ = call
-                    .vm()
-                    .execute_method(None, &resolved, Some(&args), call.depth() + 1)?;
-            }
-        }
+        dispatch_on_completion(call.vm(), listener, receiver, call.depth())?;
     }
     Ok(Some(DexExecutionResult::Int(i32::from(playing))))
 }
@@ -669,10 +784,51 @@ fn media_player_get_duration(call: &mut FrameworkCall<'_>) -> Result<Option<DexE
         .audio()
         .media_players
         .get(&key)
-        .and_then(|e| e.clip.as_ref())
-        .map(|c| c.duration_ms() as i32)
+        .and_then(|e| e.stream.as_ref())
+        .map(|s| s.duration_ms as i32)
         .unwrap_or(0);
     Ok(Some(DexExecutionResult::Int(duration)))
+}
+
+// cite: frameworks-base MediaPlayer.java#setAudioStreamType
+fn media_player_set_audio_stream_type(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, DexValue::Int(stream_type)]) = call.args() else {
+        return Ok(None);
+    };
+    let key = call.value_identity_key(receiver);
+    let mut audio = call.audio_mut();
+    let entry = audio.media_players.entry(key).or_default();
+    entry.stream_type = *stream_type;
+    if let Some(voice_id) = entry.voice_id {
+        shared_audio_engine().set_voice_stream_type(voice_id, *stream_type);
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base MediaPlayer.java#setAudioAttributes
+fn media_player_set_audio_attributes(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, attrs]) = call.args() else {
+        return Ok(None);
+    };
+    let attrs_key = call.value_identity_key(attrs);
+    let stream_type = call
+        .audio()
+        .attributes_streams
+        .get(&attrs_key)
+        .copied()
+        .unwrap_or(STREAM_MUSIC);
+    let key = call.value_identity_key(receiver);
+    let mut audio = call.audio_mut();
+    let entry = audio.media_players.entry(key).or_default();
+    entry.stream_type = stream_type;
+    if let Some(voice_id) = entry.voice_id {
+        shared_audio_engine().set_voice_stream_type(voice_id, stream_type);
+    }
+    Ok(Some(DexExecutionResult::Void))
 }
 
 // cite: frameworks-base MediaPlayer.java#setOnPreparedListener

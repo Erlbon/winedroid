@@ -2,15 +2,18 @@ use crate::audio::{shared_audio_engine, DecodedClip};
 use crate::dex::{DexMethodId, DexProto};
 use crate::dex_interpreter::{DexExecutionResult, DexValue};
 use crate::error::Result;
-use crate::framework::state::{SoundPoolEntry, SoundPoolStream};
+use crate::framework::state::{
+    SoundPoolBuilderConfig, SoundPoolEntry, SoundPoolStream, STREAM_MUSIC,
+};
 use crate::framework::{
     FrameworkCall, FrameworkClassSpec, MethodSpec, ACC_ABSTRACT, ACC_INTERFACE, ACC_PUBLIC,
     ACC_STATIC,
 };
 
 use super::{
-    decode_from_asset_fd, decode_from_file_descriptor, decode_from_path, decode_from_raw_resource,
-    dex_value_as_f32, noop_void, return_self, unpack_two_longs,
+    decode_clip_from_slice, dex_value_as_f32, resolve_asset_fd_slice,
+    resolve_file_descriptor_slice, resolve_path_slice, resolve_raw_resource_slice,
+    unpack_two_longs,
 };
 
 // cite: frameworks-base SoundPool.java#SoundPool, Builder, OnLoadCompleteListener
@@ -29,19 +32,19 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
             MethodSpec {
                 name: "<init>",
                 proto: "()V",
-                handler: noop_void,
+                handler: builder_init,
             },
             // cite: frameworks-base SoundPool.java#setMaxStreams
             MethodSpec {
                 name: "setMaxStreams",
                 proto: "(I)Landroid/media/SoundPool$Builder;",
-                handler: return_self,
+                handler: builder_set_max_streams,
             },
             // cite: frameworks-base SoundPool.java#setAudioAttributes
             MethodSpec {
                 name: "setAudioAttributes",
                 proto: "(Landroid/media/AudioAttributes;)Landroid/media/SoundPool$Builder;",
-                handler: return_self,
+                handler: builder_set_audio_attributes,
             },
             // cite: frameworks-base SoundPool.java#build
             MethodSpec {
@@ -178,7 +181,7 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
             MethodSpec {
                 name: "setPriority",
                 proto: "(II)V",
-                handler: noop_void,
+                handler: sound_pool_set_priority,
             },
             // cite: frameworks-base SoundPool.java#release
             MethodSpec {
@@ -196,23 +199,98 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
     },
 ];
 
-fn build_sound_pool(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    let pool = call.alloc_object("Landroid/media/SoundPool;");
-    let key = call.value_identity_key(&pool);
-    call.audio_mut()
-        .sound_pools
-        .insert(key, SoundPoolEntry::default());
-    Ok(Some(DexExecutionResult::Value(pool)))
-}
-
-fn sound_pool_init(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+fn builder_init(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(receiver) = call.arg(0) else {
         return Ok(None);
     };
     let key = call.value_identity_key(receiver);
     call.audio_mut()
-        .sound_pools
-        .insert(key, SoundPoolEntry::default());
+        .sound_pool_builders
+        .insert(key, SoundPoolBuilderConfig::default());
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base SoundPool.java#setMaxStreams
+fn builder_set_max_streams(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, DexValue::Int(max_streams)]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let key = call.value_identity_key(&receiver);
+    call.audio_mut()
+        .sound_pool_builders
+        .entry(key)
+        .or_default()
+        .max_streams = (*max_streams).max(1) as usize;
+    Ok(Some(DexExecutionResult::Value(receiver)))
+}
+
+// cite: frameworks-base SoundPool.java#setAudioAttributes
+fn builder_set_audio_attributes(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, attrs]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let attrs_key = call.value_identity_key(attrs);
+    let stream_type = call
+        .audio()
+        .attributes_streams
+        .get(&attrs_key)
+        .copied()
+        .unwrap_or(STREAM_MUSIC);
+    let key = call.value_identity_key(&receiver);
+    call.audio_mut()
+        .sound_pool_builders
+        .entry(key)
+        .or_default()
+        .stream_type = stream_type;
+    Ok(Some(DexExecutionResult::Value(receiver)))
+}
+
+// cite: frameworks-base SoundPool.java#build
+fn build_sound_pool(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let cfg = call
+        .arg(0)
+        .map(|builder| call.value_identity_key(builder))
+        .and_then(|key| call.audio().sound_pool_builders.get(&key).copied())
+        .unwrap_or_default();
+    let pool = call.alloc_object("Landroid/media/SoundPool;");
+    let key = call.value_identity_key(&pool);
+    call.audio_mut().sound_pools.insert(
+        key,
+        SoundPoolEntry {
+            max_streams: cfg.max_streams.max(1),
+            stream_type: cfg.stream_type,
+            ..SoundPoolEntry::default()
+        },
+    );
+    Ok(Some(DexExecutionResult::Value(pool)))
+}
+
+// cite: frameworks-base SoundPool.java#SoundPool
+fn sound_pool_init(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let max_streams = match call.arg(1) {
+        Some(DexValue::Int(v)) => (*v).max(1) as usize,
+        _ => 1,
+    };
+    let stream_type = match call.arg(2) {
+        Some(DexValue::Int(v)) => *v,
+        _ => STREAM_MUSIC,
+    };
+    let key = call.value_identity_key(receiver);
+    call.audio_mut().sound_pools.insert(
+        key,
+        SoundPoolEntry {
+            max_streams,
+            stream_type,
+            ..SoundPoolEntry::default()
+        },
+    );
     Ok(Some(DexExecutionResult::Void))
 }
 
@@ -234,6 +312,13 @@ fn sound_pool_set_on_load_complete_listener(
         .or_default()
         .on_load_complete_listener = listener;
     Ok(Some(DexExecutionResult::Void))
+}
+
+fn prune_dead_streams(entry: &mut SoundPoolEntry) {
+    let engine = shared_audio_engine();
+    entry
+        .streams
+        .retain(|_, stream| engine.is_voice_alive(stream.voice_id));
 }
 
 fn finish_sound_pool_load(
@@ -303,7 +388,8 @@ fn sound_pool_load_res(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecuti
         return Ok(None);
     };
     let receiver = receiver.clone();
-    let clip = decode_from_raw_resource(call, *res_id)?;
+    let clip = resolve_raw_resource_slice(call, *res_id)?
+        .and_then(|(slice, hint)| decode_clip_from_slice(slice, hint.as_deref()));
     finish_sound_pool_load(call, receiver, clip)
 }
 
@@ -316,7 +402,8 @@ fn sound_pool_load_path(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecut
     let clip = call
         .vm()
         .string_text(path_arg)
-        .and_then(|path| decode_from_path(call, &path));
+        .and_then(|path| resolve_path_slice(call, &path))
+        .and_then(|(slice, hint)| decode_clip_from_slice(slice, hint.as_deref()));
     finish_sound_pool_load(call, receiver, clip)
 }
 
@@ -326,7 +413,8 @@ fn sound_pool_load_afd(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecuti
         return Ok(None);
     };
     let receiver = receiver.clone();
-    let clip = decode_from_asset_fd(call, afd_arg);
+    let clip = resolve_asset_fd_slice(call, afd_arg)
+        .and_then(|(slice, hint)| decode_clip_from_slice(slice, hint.as_deref()));
     finish_sound_pool_load(call, receiver, clip)
 }
 
@@ -348,35 +436,60 @@ fn sound_pool_load_fd(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutio
         return Ok(None);
     };
     let receiver = receiver.clone();
-    let clip = decode_from_file_descriptor(call, fd_arg, offset, length);
+    let clip = resolve_file_descriptor_slice(call, fd_arg, offset, length)
+        .and_then(|(slice, hint)| decode_clip_from_slice(slice, hint.as_deref()));
     finish_sound_pool_load(call, receiver, clip)
-}
-
-fn arg_f32(val: &DexValue, fallback: f32) -> f32 {
-    dex_value_as_f32(val, fallback)
 }
 
 // cite: frameworks-base SoundPool.java#play
 fn sound_pool_play(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(
-        [receiver, DexValue::Int(sound_id), left_v, right_v, _, DexValue::Int(loop_count), rate_v],
+        [receiver, DexValue::Int(sound_id), left_v, right_v, DexValue::Int(priority), DexValue::Int(loop_count), rate_v],
     ) = call.args()
     else {
         return Ok(None);
     };
-    let left_vol = arg_f32(left_v, 1.0);
-    let right_vol = arg_f32(right_v, 1.0);
-    let rate = arg_f32(rate_v, 1.0);
+    let left_vol = dex_value_as_f32(left_v, 1.0);
+    let right_vol = dex_value_as_f32(right_v, 1.0);
+    let rate = dex_value_as_f32(rate_v, 1.0);
     let key = call.value_identity_key(receiver);
     let mut audio = call.audio_mut();
     let entry = audio.sound_pools.entry(key).or_default();
     let Some(clip) = entry.clips.get(sound_id).cloned() else {
         return Ok(Some(DexExecutionResult::Int(0)));
     };
+
+    prune_dead_streams(entry);
+    let limit = entry.max_streams.max(1);
+    while entry.streams.len() >= limit {
+        let victim = entry
+            .streams
+            .iter()
+            .filter(|(_, s)| s.priority <= *priority)
+            .min_by_key(|(_, s)| (s.priority, s.order))
+            .map(|(&sid, _)| sid);
+        let Some(victim_sid) = victim else {
+            return Ok(Some(DexExecutionResult::Int(0)));
+        };
+        if let Some(evicted) = entry.streams.remove(&victim_sid) {
+            shared_audio_engine().remove_voice(evicted.voice_id);
+        }
+    }
+
     let stream_id = entry.next_stream_id.max(1);
     entry.next_stream_id = stream_id.saturating_add(1);
-    let voice_id =
-        shared_audio_engine().spawn_clip(clip, left_vol, right_vol, *loop_count, rate, true, true);
+    let order = entry.next_play_order;
+    entry.next_play_order = order.saturating_add(1);
+    let voice_id = shared_audio_engine().spawn_clip(
+        clip,
+        entry.stream_type,
+        left_vol,
+        right_vol,
+        *loop_count,
+        rate,
+        true,
+        true,
+    );
     crate::trace::event(
         "audio",
         format!(
@@ -387,6 +500,8 @@ fn sound_pool_play(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRe
         stream_id,
         SoundPoolStream {
             voice_id,
+            priority: *priority,
+            order,
             paused: false,
         },
     );
@@ -430,6 +545,7 @@ fn sound_pool_auto_pause(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecu
     };
     let key = call.value_identity_key(receiver);
     if let Some(entry) = call.audio_mut().sound_pools.get_mut(&key) {
+        prune_dead_streams(entry);
         entry.auto_paused_streams.clear();
         let engine = shared_audio_engine();
         for (&sid, stream) in &mut entry.streams {
@@ -450,6 +566,7 @@ fn sound_pool_auto_resume(call: &mut FrameworkCall<'_>) -> Result<Option<DexExec
     };
     let key = call.value_identity_key(receiver);
     if let Some(entry) = call.audio_mut().sound_pools.get_mut(&key) {
+        prune_dead_streams(entry);
         let to_resume: Vec<i32> = entry.auto_paused_streams.drain(..).collect();
         let engine = shared_audio_engine();
         for sid in to_resume {
@@ -525,8 +642,8 @@ fn sound_pool_set_volume(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecu
     let Some([receiver, DexValue::Int(stream_id), left_v, right_v]) = call.args() else {
         return Ok(None);
     };
-    let left = arg_f32(left_v, 1.0);
-    let right = arg_f32(right_v, 1.0);
+    let left = dex_value_as_f32(left_v, 1.0);
+    let right = dex_value_as_f32(right_v, 1.0);
     let key = call.value_identity_key(receiver);
     if let Some(stream) = call
         .audio()
@@ -546,7 +663,7 @@ fn sound_pool_set_volume_single(
     let Some([receiver, DexValue::Int(stream_id), vol_v]) = call.args() else {
         return Ok(None);
     };
-    let vol = arg_f32(vol_v, 1.0);
+    let vol = dex_value_as_f32(vol_v, 1.0);
     let key = call.value_identity_key(receiver);
     if let Some(stream) = call
         .audio()
@@ -564,7 +681,7 @@ fn sound_pool_set_rate(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecuti
     let Some([receiver, DexValue::Int(stream_id), rate_v]) = call.args() else {
         return Ok(None);
     };
-    let rate = arg_f32(rate_v, 1.0);
+    let rate = dex_value_as_f32(rate_v, 1.0);
     let key = call.value_identity_key(receiver);
     if let Some(stream) = call
         .audio()
@@ -573,6 +690,23 @@ fn sound_pool_set_rate(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecuti
         .and_then(|e| e.streams.get(stream_id))
     {
         shared_audio_engine().set_rate(stream.voice_id, rate);
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base SoundPool.java#setPriority
+fn sound_pool_set_priority(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, DexValue::Int(stream_id), DexValue::Int(priority)]) = call.args() else {
+        return Ok(None);
+    };
+    let key = call.value_identity_key(receiver);
+    if let Some(stream) = call
+        .audio_mut()
+        .sound_pools
+        .get_mut(&key)
+        .and_then(|e| e.streams.get_mut(stream_id))
+    {
+        stream.priority = *priority;
     }
     Ok(Some(DexExecutionResult::Void))
 }

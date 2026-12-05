@@ -390,7 +390,7 @@ fn builtin_sound_pool_builder_and_playback_follow_aosp() {
             map_identity_key(&afd),
             crate::framework::state::AssetFdState {
                 asset_path: "click.wav".to_owned(),
-                bytes: wav,
+                bytes: std::sync::Arc::from(wav),
                 closed: false,
             },
         );

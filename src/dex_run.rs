@@ -3216,6 +3216,10 @@ impl DexProgram {
         let mut work_budget_exhausted = false;
 
         for pass in 0..max_passes {
+            dispatched +=
+                crate::framework::android::media::media_player::pump_media_player_completions(
+                    self, 0,
+                )?;
             let work = self
                 .runtime
                 .take_main_thread_work_with_limit(!dispatched_frame_batch, max_work_items_per_pass);

@@ -180,7 +180,7 @@ fn asset_manager_open(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutio
 pub(crate) fn allocate_asset_fd(
     call: &mut FrameworkCall<'_>,
     asset_path: String,
-    bytes: Vec<u8>,
+    bytes: std::sync::Arc<[u8]>,
 ) -> DexValue {
     let afd = call.alloc_object("Landroid/content/res/AssetFileDescriptor;");
     let key = call.value_identity_key(&afd);
@@ -209,7 +209,7 @@ fn asset_manager_open_fd(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecu
         return Ok(Some(throw_file_not_found(call, &relative_path)));
     };
     let bytes = match apk.read_optional_file(&apk_path)? {
-        Some(bytes) => bytes.to_vec(),
+        Some(bytes) => bytes,
         None => return Ok(Some(throw_file_not_found(call, &relative_path))),
     };
     let afd = allocate_asset_fd(call, relative_path, bytes);
@@ -301,7 +301,7 @@ fn asset_fd_create_input_stream(
         .resources()
         .asset_fds
         .get(&key)
-        .map(|fd| fd.bytes.clone())
+        .map(|fd| fd.bytes.to_vec())
         .unwrap_or_default();
     let stream = call.alloc_object("Ljava/io/FileInputStream;");
     let stream_key = call.value_identity_key(&stream);

@@ -1,15 +1,23 @@
 pub(crate) mod decode;
 pub(crate) mod mixer;
 pub(crate) mod output;
+pub(crate) mod ring;
+pub(crate) mod stream;
 
-pub(crate) use decode::{decode_audio_bytes, DecodedClip};
+pub(crate) use decode::{
+    decode_audio_slice, probe_audio_stream, AudioDecodeError, DecodedClip, ProbedAudioStream,
+    SharedByteSlice,
+};
+#[cfg(test)]
+pub(crate) use mixer::DEFAULT_STREAM_MUSIC;
 pub(crate) use output::shared_audio_engine;
 #[cfg(test)]
 pub(crate) use output::AudioEngine;
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::{decode_audio_bytes, AudioEngine};
+    use super::decode::decode_audio_bytes;
+    use super::{probe_audio_stream, AudioEngine, SharedByteSlice, DEFAULT_STREAM_MUSIC};
 
     pub(crate) fn make_test_wav_pcm16_mono(sample_rate: u32, samples: &[i16]) -> Vec<u8> {
         let data_len = (samples.len() * 2) as u32;
@@ -48,7 +56,16 @@ pub(crate) mod tests {
         assert_eq!(clip.duration_ms(), 10);
 
         let engine = AudioEngine::new_null(48_000);
-        let voice = engine.spawn_clip(clip.clone(), 0.25, 0.75, 0, 2.0, true, false);
+        let voice = engine.spawn_clip(
+            clip.clone(),
+            DEFAULT_STREAM_MUSIC,
+            0.25,
+            0.75,
+            0,
+            2.0,
+            true,
+            false,
+        );
         assert!(engine.is_playing(voice));
 
         let first = engine.render_stereo_frames(120);
@@ -62,7 +79,7 @@ pub(crate) mod tests {
         assert!(engine.take_completed(voice));
         assert!(!engine.take_completed(voice));
 
-        let looping = engine.spawn_clip(clip, 1.0, 1.0, -1, 1.0, true, false);
+        let looping = engine.spawn_clip(clip, DEFAULT_STREAM_MUSIC, 1.0, 1.0, -1, 1.0, true, false);
         let loop_out = engine.render_stereo_frames(1200);
         assert!(loop_out.iter().all(|&s| s > 0.4));
         assert!(engine.is_playing(looping));
@@ -73,12 +90,13 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn pcm_ring_resamples_audiotrack_writes_and_flushes() {
+    fn pcm_ring_resamples_audiotrack_writes_flushes_and_reports_capacity() {
         // cite: frameworks-base AudioTrack.java#write, play, flush
         let engine = AudioEngine::new_null(48_000);
-        let voice = engine.spawn_pcm_stream(24_000, 1);
+        let voice = engine.spawn_pcm_stream(24_000, 1, DEFAULT_STREAM_MUSIC, 256);
         let samples = vec![16384i16; 240];
-        engine.push_pcm_i16(voice, &samples);
+        let written = engine.push_pcm_i16(voice, &samples);
+        assert_eq!(written, 240);
         engine.set_playing(voice, true);
 
         let out = engine.render_stereo_frames(200);
@@ -88,5 +106,45 @@ pub(crate) mod tests {
         engine.flush_pcm(voice);
         let silent = engine.render_stereo_frames(32);
         assert!(silent.iter().all(|&s| s == 0.0));
+
+        let huge = vec![1000i16; 65536];
+        let partial = engine.push_pcm_i16(voice, &huge);
+        assert!(partial > 0 && partial < huge.len());
+    }
+
+    #[test]
+    fn streaming_media_decoder_seeks_completes_and_respects_stream_gain() {
+        // cite: frameworks-base MediaPlayer.java#setDataSource, start, seekTo, getCurrentPosition, OnCompletionListener
+        // cite: frameworks-base AudioManager.java#setStreamVolume
+        let mut pcm = Vec::with_capacity(4800);
+        pcm.extend(std::iter::repeat_n(8192i16, 2400));
+        pcm.extend(std::iter::repeat_n(24576i16, 2400));
+        let wav = make_test_wav_pcm16_mono(48_000, &pcm);
+        let probed = probe_audio_stream(SharedByteSlice::from_vec(wav), Some("wav"))
+            .expect("wav stream should probe");
+        assert_eq!(probed.duration_ms, 100);
+
+        let engine = AudioEngine::new_null(48_000);
+        let voice = engine
+            .spawn_media_stream(probed, DEFAULT_STREAM_MUSIC, 1.0, 1.0, false, true)
+            .expect("stream voice should spawn");
+
+        let first = engine.render_stereo_frames(240);
+        assert!((first[0] - 0.25).abs() < 0.05);
+
+        engine.set_stream_gain(DEFAULT_STREAM_MUSIC, 0.0);
+        let muted = engine.render_stereo_frames(240);
+        assert!(muted.iter().all(|&s| s == 0.0));
+
+        engine.set_stream_gain(DEFAULT_STREAM_MUSIC, 1.0);
+        engine.seek_ms(voice, 60);
+        assert!(engine.position_ms(voice) >= 60);
+        let after_seek = engine.render_stereo_frames(240);
+        assert!((after_seek[0] - 0.75).abs() < 0.05);
+
+        let _ = engine.render_stereo_frames(4800);
+        assert!(!engine.is_playing(voice));
+        assert!(engine.take_completed(voice));
+        assert!(!engine.take_completed(voice));
     }
 }

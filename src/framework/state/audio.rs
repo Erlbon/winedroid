@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::audio::{shared_audio_engine, DecodedClip};
+use crate::audio::{shared_audio_engine, DecodedClip, ProbedAudioStream};
 use crate::dex_interpreter::DexValue;
 
 pub(crate) const STREAM_VOICE_CALL: i32 = 0;
@@ -12,6 +12,8 @@ pub(crate) const STREAM_NOTIFICATION: i32 = 5;
 
 pub(crate) const ENCODING_PCM_16BIT: i32 = 2;
 pub(crate) const ENCODING_PCM_8BIT: i32 = 3;
+
+pub(crate) const MODE_STREAM: i32 = 1;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct AudioFormatConfig {
@@ -30,24 +32,64 @@ impl Default for AudioFormatConfig {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct AudioTrackBuilderConfig {
+    pub(crate) format: AudioFormatConfig,
+    pub(crate) stream_type: i32,
+    pub(crate) buffer_size_bytes: usize,
+    pub(crate) mode: i32,
+}
+
+impl Default for AudioTrackBuilderConfig {
+    fn default() -> Self {
+        Self {
+            format: AudioFormatConfig::default(),
+            stream_type: STREAM_MUSIC,
+            buffer_size_bytes: 0,
+            mode: MODE_STREAM,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct AudioTrackEntry {
     pub(crate) format: AudioFormatConfig,
     pub(crate) voice_id: u64,
+    pub(crate) mode: i32,
     pub(crate) playing: bool,
     pub(crate) paused: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
+pub(crate) struct SoundPoolBuilderConfig {
+    pub(crate) max_streams: usize,
+    pub(crate) stream_type: i32,
+}
+
+impl Default for SoundPoolBuilderConfig {
+    fn default() -> Self {
+        Self {
+            max_streams: 1,
+            stream_type: STREAM_MUSIC,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct SoundPoolStream {
     pub(crate) voice_id: u64,
+    pub(crate) priority: i32,
+    pub(crate) order: u64,
     pub(crate) paused: bool,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) struct SoundPoolEntry {
+    pub(crate) max_streams: usize,
+    pub(crate) stream_type: i32,
     pub(crate) next_sound_id: i32,
     pub(crate) next_stream_id: i32,
+    pub(crate) next_play_order: u64,
     pub(crate) clips: HashMap<i32, DecodedClip>,
     pub(crate) streams: HashMap<i32, SoundPoolStream>,
     pub(crate) on_load_complete_listener: Option<DexValue>,
@@ -57,8 +99,11 @@ pub(crate) struct SoundPoolEntry {
 impl Default for SoundPoolEntry {
     fn default() -> Self {
         Self {
+            max_streams: 1,
+            stream_type: STREAM_MUSIC,
             next_sound_id: 1,
             next_stream_id: 1,
+            next_play_order: 1,
             clips: HashMap::new(),
             streams: HashMap::new(),
             on_load_complete_listener: None,
@@ -69,7 +114,9 @@ impl Default for SoundPoolEntry {
 
 #[derive(Debug, Clone)]
 pub(crate) struct MediaPlayerEntry {
-    pub(crate) clip: Option<DecodedClip>,
+    pub(crate) receiver: Option<DexValue>,
+    pub(crate) stream: Option<ProbedAudioStream>,
+    pub(crate) stream_type: i32,
     pub(crate) voice_id: Option<u64>,
     pub(crate) playing: bool,
     pub(crate) looping: bool,
@@ -84,7 +131,9 @@ pub(crate) struct MediaPlayerEntry {
 impl Default for MediaPlayerEntry {
     fn default() -> Self {
         Self {
-            clip: None,
+            receiver: None,
+            stream: None,
+            stream_type: STREAM_MUSIC,
             voice_id: None,
             playing: false,
             looping: false,
@@ -99,8 +148,11 @@ impl Default for MediaPlayerEntry {
 }
 
 pub(crate) struct AudioState {
+    pub(crate) attributes_streams: HashMap<String, i32>,
     pub(crate) formats: HashMap<String, AudioFormatConfig>,
+    pub(crate) audio_track_builders: HashMap<String, AudioTrackBuilderConfig>,
     pub(crate) audio_tracks: HashMap<String, AudioTrackEntry>,
+    pub(crate) sound_pool_builders: HashMap<String, SoundPoolBuilderConfig>,
     pub(crate) sound_pools: HashMap<String, SoundPoolEntry>,
     pub(crate) media_players: HashMap<String, MediaPlayerEntry>,
     pub(crate) stream_volumes: HashMap<i32, i32>,
@@ -109,8 +161,11 @@ pub(crate) struct AudioState {
 impl AudioState {
     pub(crate) fn new() -> Self {
         Self {
+            attributes_streams: HashMap::new(),
             formats: HashMap::new(),
+            audio_track_builders: HashMap::new(),
             audio_tracks: HashMap::new(),
+            sound_pool_builders: HashMap::new(),
             sound_pools: HashMap::new(),
             media_players: HashMap::new(),
             stream_volumes: HashMap::new(),
@@ -142,10 +197,11 @@ impl AudioState {
             .unwrap_or_else(|| Self::default_stream_volume(stream_type))
     }
 
-    pub(crate) fn set_stream_volume(&mut self, stream_type: i32, index: i32) {
-        let max_v = Self::max_stream_volume(stream_type);
-        self.stream_volumes
-            .insert(stream_type, index.clamp(0, max_v));
+    pub(crate) fn set_stream_volume(&mut self, stream_type: i32, index: i32) -> f32 {
+        let max_v = Self::max_stream_volume(stream_type).max(1);
+        let clamped = index.clamp(0, max_v);
+        self.stream_volumes.insert(stream_type, clamped);
+        clamped as f32 / max_v as f32
     }
 }
 

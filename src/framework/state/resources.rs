@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use crate::binary_xml::XmlEvent;
 use crate::resource_table::ResourcePrimitive;
@@ -26,7 +27,7 @@ impl ResourcesState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AssetFdState {
     pub(crate) asset_path: String,
-    pub(crate) bytes: Vec<u8>,
+    pub(crate) bytes: Arc<[u8]>,
     pub(crate) closed: bool,
 }
 

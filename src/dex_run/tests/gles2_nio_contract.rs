@@ -1203,7 +1203,7 @@ fn audio_manager_media_player_sound_pool_and_audio_track_follow_aosp() {
             map_identity_key(&afd),
             crate::framework::state::AssetFdState {
                 asset_path: "sounds/beep.wav".to_owned(),
-                bytes: wav,
+                bytes: std::sync::Arc::from(wav),
                 closed: false,
             },
         );
@@ -1394,6 +1394,258 @@ fn audio_manager_media_player_sound_pool_and_audio_track_follow_aosp() {
         ),
         Some(DexExecutionResult::Int(3))
     );
+    program.invoke_builtin_method(
+        &contract_method("Landroid/media/AudioTrack;", "release", "V", &[]),
+        Some(&test_invocation(vec![track])),
+    );
+}
+
+#[test]
+fn audio_hardening_eviction_io_exception_looper_completion_and_backpressure() {
+    // cite: frameworks-base SoundPool.java#Builder, setMaxStreams, play, setPriority
+    // cite: frameworks-base MediaPlayer.java#setDataSource, OnCompletionListener
+    // cite: frameworks-base AudioTrack.java#write
+    let program = DexProgram::new(Vec::new());
+
+    let mp = program.allocate_object("Landroid/media/MediaPlayer;".to_owned());
+    program.invoke_builtin_method(
+        &contract_method("Landroid/media/MediaPlayer;", "<init>", "V", &[]),
+        Some(&test_invocation(vec![mp.clone()])),
+    );
+    let bad_source = program.invoke_builtin_method(
+        &contract_method(
+            "Landroid/media/MediaPlayer;",
+            "setDataSource",
+            "V",
+            &["Ljava/lang/String;"],
+        ),
+        Some(&test_invocation(vec![
+            mp.clone(),
+            DexValue::String(Rc::from("/nonexistent/audio.ogg")),
+        ])),
+    );
+    match bad_source {
+        Some(DexExecutionResult::Throw(ex)) => {
+            assert_eq!(value_class_descriptor(&ex), Some("Ljava/io/IOException;"));
+        }
+        other => panic!("expected IOException from MediaPlayer.setDataSource, got {other:?}"),
+    }
+
+    let wav = crate::audio::tests::make_test_wav_pcm16_mono(48_000, &vec![8192i16; 480]);
+    let afd = program.allocate_object("Landroid/content/res/AssetFileDescriptor;".to_owned());
+    program
+        .runtime
+        .framework
+        .resources
+        .borrow_mut()
+        .asset_fds
+        .insert(
+            map_identity_key(&afd),
+            crate::framework::state::AssetFdState {
+                asset_path: "short.wav".to_owned(),
+                bytes: std::sync::Arc::from(wav),
+                closed: false,
+            },
+        );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &contract_method(
+                "Landroid/media/MediaPlayer;",
+                "setDataSource",
+                "V",
+                &["Landroid/content/res/AssetFileDescriptor;"],
+            ),
+            Some(&test_invocation(vec![mp.clone(), afd.clone()])),
+        ),
+        Some(DexExecutionResult::Void)
+    );
+    program.invoke_builtin_method(
+        &contract_method("Landroid/media/MediaPlayer;", "start", "V", &[]),
+        Some(&test_invocation(vec![mp.clone()])),
+    );
+    let _ = crate::audio::shared_audio_engine().render_stereo_frames(1024);
+    let _ =
+        crate::framework::android::media::media_player::pump_media_player_completions(&program, 0)
+            .expect("pump completions");
+    assert!(
+        !program
+            .runtime
+            .framework
+            .audio
+            .borrow()
+            .media_players
+            .get(&map_identity_key(&mp))
+            .expect("media player entry")
+            .playing
+    );
+    program.invoke_builtin_method(
+        &contract_method("Landroid/media/MediaPlayer;", "release", "V", &[]),
+        Some(&test_invocation(vec![mp])),
+    );
+
+    let builder = program.allocate_object("Landroid/media/SoundPool$Builder;".to_owned());
+    program.invoke_builtin_method(
+        &contract_method("Landroid/media/SoundPool$Builder;", "<init>", "V", &[]),
+        Some(&test_invocation(vec![builder.clone()])),
+    );
+    program.invoke_builtin_method(
+        &contract_method(
+            "Landroid/media/SoundPool$Builder;",
+            "setMaxStreams",
+            "Landroid/media/SoundPool$Builder;",
+            &["I"],
+        ),
+        Some(&test_invocation(vec![builder.clone(), DexValue::Int(2)])),
+    );
+    let Some(DexExecutionResult::Value(pool)) = program.invoke_builtin_method(
+        &contract_method(
+            "Landroid/media/SoundPool$Builder;",
+            "build",
+            "Landroid/media/SoundPool;",
+            &[],
+        ),
+        Some(&test_invocation(vec![builder])),
+    ) else {
+        panic!("expected SoundPool from Builder.build");
+    };
+    let sid = program.invoke_builtin_method(
+        &contract_method(
+            "Landroid/media/SoundPool;",
+            "load",
+            "I",
+            &["Landroid/content/res/AssetFileDescriptor;", "I"],
+        ),
+        Some(&test_invocation(vec![pool.clone(), afd, DexValue::Int(1)])),
+    );
+    assert_eq!(sid, Some(DexExecutionResult::Int(1)));
+
+    let play_m = contract_method(
+        "Landroid/media/SoundPool;",
+        "play",
+        "I",
+        &["I", "F", "F", "I", "I", "F"],
+    );
+    let s1 = program.invoke_builtin_method(
+        &play_m,
+        Some(&test_invocation(vec![
+            pool.clone(),
+            DexValue::Int(1),
+            DexValue::Float(1.0),
+            DexValue::Float(1.0),
+            DexValue::Int(5),
+            DexValue::Int(-1),
+            DexValue::Float(1.0),
+        ])),
+    );
+    let s2 = program.invoke_builtin_method(
+        &play_m,
+        Some(&test_invocation(vec![
+            pool.clone(),
+            DexValue::Int(1),
+            DexValue::Float(1.0),
+            DexValue::Float(1.0),
+            DexValue::Int(5),
+            DexValue::Int(-1),
+            DexValue::Float(1.0),
+        ])),
+    );
+    assert_eq!(s1, Some(DexExecutionResult::Int(1)));
+    assert_eq!(s2, Some(DexExecutionResult::Int(2)));
+
+    let rejected = program.invoke_builtin_method(
+        &play_m,
+        Some(&test_invocation(vec![
+            pool.clone(),
+            DexValue::Int(1),
+            DexValue::Float(1.0),
+            DexValue::Float(1.0),
+            DexValue::Int(1),
+            DexValue::Int(0),
+            DexValue::Float(1.0),
+        ])),
+    );
+    assert_eq!(rejected, Some(DexExecutionResult::Int(0)));
+
+    let s3 = program.invoke_builtin_method(
+        &play_m,
+        Some(&test_invocation(vec![
+            pool.clone(),
+            DexValue::Int(1),
+            DexValue::Float(1.0),
+            DexValue::Float(1.0),
+            DexValue::Int(10),
+            DexValue::Int(0),
+            DexValue::Float(1.0),
+        ])),
+    );
+    assert_eq!(s3, Some(DexExecutionResult::Int(3)));
+    {
+        let audio = program.runtime.framework.audio.borrow();
+        let entry = audio
+            .sound_pools
+            .get(&map_identity_key(&pool))
+            .expect("pool entry");
+        assert_eq!(entry.streams.len(), 2);
+        assert!(!entry.streams.contains_key(&1));
+        assert!(entry.streams.contains_key(&2));
+        assert!(entry.streams.contains_key(&3));
+    }
+    let _ = crate::audio::shared_audio_engine().render_stereo_frames(1024);
+    program.invoke_builtin_method(
+        &contract_method("Landroid/media/SoundPool;", "autoPause", "V", &[]),
+        Some(&test_invocation(vec![pool.clone()])),
+    );
+    {
+        let audio = program.runtime.framework.audio.borrow();
+        let entry = audio
+            .sound_pools
+            .get(&map_identity_key(&pool))
+            .expect("pool entry");
+        assert_eq!(entry.streams.len(), 1);
+        assert!(entry.streams.contains_key(&2));
+        assert!(!entry.streams.contains_key(&3));
+    }
+    program.invoke_builtin_method(
+        &contract_method("Landroid/media/SoundPool;", "release", "V", &[]),
+        Some(&test_invocation(vec![pool])),
+    );
+
+    let track = program.allocate_object("Landroid/media/AudioTrack;".to_owned());
+    program.invoke_builtin_method(
+        &contract_method(
+            "Landroid/media/AudioTrack;",
+            "<init>",
+            "V",
+            &["I", "I", "I", "I", "I", "I"],
+        ),
+        Some(&test_invocation(vec![
+            track.clone(),
+            DexValue::Int(3),
+            DexValue::Int(8_000),
+            DexValue::Int(4),
+            DexValue::Int(2),
+            DexValue::Int(512),
+            DexValue::Int(1),
+        ])),
+    );
+    let big_pcm = program
+        .fw()
+        .allocate_filled_array("[S".to_owned(), vec![DexValue::Int(500); 8192]);
+    let written = program.invoke_builtin_method(
+        &contract_method(
+            "Landroid/media/AudioTrack;",
+            "write",
+            "I",
+            &["[S", "I", "I"],
+        ),
+        Some(&test_invocation(vec![
+            track.clone(),
+            big_pcm,
+            DexValue::Int(0),
+            DexValue::Int(8192),
+        ])),
+    );
+    assert!(matches!(written, Some(DexExecutionResult::Int(n)) if n > 0 && n < 8192));
     program.invoke_builtin_method(
         &contract_method("Landroid/media/AudioTrack;", "release", "V", &[]),
         Some(&test_invocation(vec![track])),
