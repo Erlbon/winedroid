@@ -177,6 +177,24 @@ fn asset_manager_open(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutio
     Ok(Some(DexExecutionResult::Value(stream)))
 }
 
+pub(crate) fn allocate_asset_fd(
+    call: &mut FrameworkCall<'_>,
+    asset_path: String,
+    bytes: Vec<u8>,
+) -> DexValue {
+    let afd = call.alloc_object("Landroid/content/res/AssetFileDescriptor;");
+    let key = call.value_identity_key(&afd);
+    call.resources_mut().asset_fds.insert(
+        key,
+        AssetFdState {
+            asset_path,
+            bytes,
+            closed: false,
+        },
+    );
+    afd
+}
+
 // cite: frameworks-base AssetManager.java#openFd
 fn asset_manager_open_fd(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(path_arg) = call.arg(1) else {
@@ -194,16 +212,7 @@ fn asset_manager_open_fd(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecu
         Some(bytes) => bytes.to_vec(),
         None => return Ok(Some(throw_file_not_found(call, &relative_path))),
     };
-    let afd = call.alloc_object("Landroid/content/res/AssetFileDescriptor;");
-    let key = call.value_identity_key(&afd);
-    call.resources_mut().asset_fds.insert(
-        key,
-        AssetFdState {
-            asset_path: relative_path,
-            bytes,
-            closed: false,
-        },
-    );
+    let afd = allocate_asset_fd(call, relative_path, bytes);
     Ok(Some(DexExecutionResult::Value(afd)))
 }
 
@@ -269,6 +278,14 @@ fn asset_fd_get_file_descriptor(
     call: &mut FrameworkCall<'_>,
 ) -> Result<Option<DexExecutionResult>> {
     let fd = call.alloc_object("Ljava/io/FileDescriptor;");
+    if let Some(receiver) = call.arg(0) {
+        let afd_key = call.value_identity_key(receiver);
+        let state = call.resources().asset_fds.get(&afd_key).cloned();
+        if let Some(state) = state {
+            let fd_key = call.value_identity_key(&fd);
+            call.resources_mut().file_descriptors.insert(fd_key, state);
+        }
+    }
     Ok(Some(DexExecutionResult::Value(fd)))
 }
 

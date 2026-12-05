@@ -21,6 +21,8 @@ cranelift-jit = { version = "0.125", optional = true }
 cranelift-module = { version = "0.125", optional = true }
 cranelift-native = { version = "0.125", optional = true }
 softbuffer = "0.4"
+cpal = { version = "0.15", optional = true }
+symphonia = { version = "0.5", default-features = false, features = ["ogg", "vorbis", "mp3", "wav", "pcm", "isomp4", "aac"], optional = true }
 wgpu = { version = "24", optional = true }
 winit = "0.30"
 
@@ -31,7 +33,8 @@ opt-level = 1
 opt-level = 3
 
 [features]
-default = ["jit", "gpu"]
+default = ["jit", "gpu", "audio"]
+audio = ["dep:cpal", "dep:symphonia"]
 gpu = ["dep:wgpu"]
 jit = [
     "dep:cranelift-jit",

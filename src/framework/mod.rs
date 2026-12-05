@@ -66,6 +66,16 @@ pub(crate) struct StaticFieldSpec {
     pub(crate) value: StaticFieldValue,
 }
 
+impl StaticFieldSpec {
+    pub(crate) const fn int(name: &'static str, value: i32) -> Self {
+        Self {
+            name,
+            type_descriptor: "I",
+            value: StaticFieldValue::Int(value),
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct InstanceFieldSpec {
     pub(crate) name: &'static str,

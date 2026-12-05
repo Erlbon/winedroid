@@ -11,6 +11,7 @@ mod activity_runtime;
 mod activity_runtime;
 mod android_framework;
 mod apk;
+mod audio;
 mod automation;
 mod binary_xml;
 mod capability_fs;

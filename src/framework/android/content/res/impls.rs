@@ -1606,6 +1606,25 @@ impl dyn FrameworkVm + '_ {
         Some(reference)
     }
 
+    pub(crate) fn read_raw_resource_with_path(
+        &self,
+        resource_id: i32,
+    ) -> Result<Option<(String, Vec<u8>)>> {
+        if resource_id <= 0 {
+            return Ok(None);
+        }
+        let Some(apk) = self.cached_apk() else {
+            return Ok(None);
+        };
+        let Some(resource) = self.resolve_resource_file(resource_id as u32)? else {
+            return Ok(None);
+        };
+        let Some(bytes) = apk.read_optional_file(&resource.path)? else {
+            return Ok(None);
+        };
+        Ok(Some((resource.path, bytes.to_vec())))
+    }
+
     fn read_raw_resource_bytes(&self, resource_id: i32) -> Result<Vec<u8>> {
         if resource_id <= 0 {
             return Err(WinedroidError::new(format!(
@@ -2654,11 +2673,12 @@ pub(crate) fn context_system_service_by_class(invocation: &DexInvocation) -> Opt
     ))))
 }
 
-// cite: frameworks-base SystemServiceRegistry.java#ACCESSIBILITY_SERVICE, AccessibilityManager, AUTOFILL_MANAGER_SERVICE, AutofillManager, CLIPBOARD_SERVICE, ClipboardManager, INPUT_METHOD_SERVICE, InputMethodManager, LAYOUT_INFLATER_SERVICE, LayoutInflater, SENSOR_SERVICE, SensorManager, VIBRATOR_MANAGER_SERVICE, VibratorManager, SystemVibratorManager, WINDOW_SERVICE, WindowManager, WindowManagerImpl
-// cite: frameworks-base Context.java#getSystemService, CONNECTIVITY_SERVICE, SENSOR_SERVICE, TELEPHONY_SERVICE
+// cite: frameworks-base SystemServiceRegistry.java#ACCESSIBILITY_SERVICE, AccessibilityManager, AUDIO_SERVICE, AudioManager, AUTOFILL_MANAGER_SERVICE, AutofillManager, CLIPBOARD_SERVICE, ClipboardManager, INPUT_METHOD_SERVICE, InputMethodManager, LAYOUT_INFLATER_SERVICE, LayoutInflater, SENSOR_SERVICE, SensorManager, VIBRATOR_MANAGER_SERVICE, VibratorManager, SystemVibratorManager, WINDOW_SERVICE, WindowManager, WindowManagerImpl
+// cite: frameworks-base Context.java#getSystemService, AUDIO_SERVICE, CONNECTIVITY_SERVICE, SENSOR_SERVICE, TELEPHONY_SERVICE
 fn system_service_runtime_descriptor(service_name: &str) -> Option<&'static str> {
     match service_name {
         "accessibility" => Some("Landroid/view/accessibility/AccessibilityManager;"),
+        "audio" => Some("Landroid/media/AudioManager;"),
         "autofill" => Some("Landroid/view/autofill/AutofillManager;"),
         "clipboard" => Some("Landroid/content/ClipboardManager;"),
         "connectivity" => Some("Landroid/net/ConnectivityManager;"),
@@ -2675,9 +2695,10 @@ fn system_service_runtime_descriptor(service_name: &str) -> Option<&'static str>
 }
 
 // cite: frameworks-base SystemServiceRegistry.java#registerService
-// cite: frameworks-base Context.java#CLIPBOARD_SERVICE, CONNECTIVITY_SERVICE, SENSOR_SERVICE, TELEPHONY_SERVICE, VIBRATOR_SERVICE, VIBRATOR_MANAGER_SERVICE
+// cite: frameworks-base Context.java#AUDIO_SERVICE, CLIPBOARD_SERVICE, CONNECTIVITY_SERVICE, SENSOR_SERVICE, TELEPHONY_SERVICE, VIBRATOR_SERVICE, VIBRATOR_MANAGER_SERVICE
 fn system_service_name_for_class(class_descriptor: &str) -> Option<&'static str> {
     match class_descriptor {
+        "Landroid/media/AudioManager;" => Some("audio"),
         "Landroid/content/ClipboardManager;" | "Landroid/text/ClipboardManager;" => {
             Some("clipboard")
         }

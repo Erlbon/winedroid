@@ -264,7 +264,8 @@ fn builtin_android_vibrator_service_methods_are_noops() {
 }
 
 #[test]
-fn builtin_sound_pool_builder_and_playback_methods_are_noop_audio_backend() {
+fn builtin_sound_pool_builder_and_playback_follow_aosp() {
+    // cite: frameworks-base SoundPool.java#Builder, load, play
     let program = DexProgram::new(Vec::new());
     let builder_constructor = DexMethodId {
         class_descriptor: "Landroid/media/SoundPool$Builder;".to_owned(),
@@ -366,8 +367,62 @@ fn builtin_sound_pool_builder_and_playback_methods_are_noop_audio_backend() {
         program.invoke_builtin_method(
             &play,
             Some(&test_invocation(vec![
-                sound_pool,
+                sound_pool.clone(),
                 DexValue::Int(1),
+                DexValue::Float(1.0),
+                DexValue::Float(1.0),
+                DexValue::Int(1),
+                DexValue::Int(0),
+                DexValue::Float(1.0),
+            ]))
+        ),
+        Some(DexExecutionResult::Int(0))
+    );
+    let wav = crate::audio::tests::make_test_wav_pcm16_mono(44_100, &vec![4000i16; 441]);
+    let afd = program.allocate_object("Landroid/content/res/AssetFileDescriptor;".to_owned());
+    program
+        .runtime
+        .framework
+        .resources
+        .borrow_mut()
+        .asset_fds
+        .insert(
+            map_identity_key(&afd),
+            crate::framework::state::AssetFdState {
+                asset_path: "click.wav".to_owned(),
+                bytes: wav,
+                closed: false,
+            },
+        );
+    let load_afd = DexMethodId {
+        class_descriptor: "Landroid/media/SoundPool;".to_owned(),
+        name: "load".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "ILI".to_owned(),
+            return_type: "I".to_owned(),
+            parameters: vec![
+                "Landroid/content/res/AssetFileDescriptor;".to_owned(),
+                "I".to_owned(),
+            ],
+        },
+    };
+    assert_eq!(
+        program.invoke_builtin_method(
+            &load_afd,
+            Some(&test_invocation(vec![
+                sound_pool.clone(),
+                afd,
+                DexValue::Int(1),
+            ]))
+        ),
+        Some(DexExecutionResult::Int(2))
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &play,
+            Some(&test_invocation(vec![
+                sound_pool,
+                DexValue::Int(2),
                 DexValue::Float(1.0),
                 DexValue::Float(1.0),
                 DexValue::Int(1),

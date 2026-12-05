@@ -1,4 +1,5 @@
 mod app;
+mod audio;
 mod collections;
 mod gles;
 mod graphics;
@@ -15,6 +16,7 @@ mod window;
 use std::cell::RefCell;
 
 pub(crate) use app::*;
+pub(crate) use audio::*;
 pub(crate) use collections::*;
 pub(crate) use gles::*;
 pub(crate) use graphics::*;
@@ -42,6 +44,7 @@ pub(crate) struct FrameworkState {
     pub(crate) io_net: RefCell<IoNetState>,
     pub(crate) nio: RefCell<NioBufferState>,
     pub(crate) gles: RefCell<GlesState>,
+    pub(crate) audio: RefCell<AudioState>,
 }
 
 impl FrameworkState {
@@ -60,6 +63,7 @@ impl FrameworkState {
             io_net: RefCell::new(IoNetState::new()),
             nio: RefCell::new(NioBufferState::new()),
             gles: RefCell::new(GlesState::new()),
+            audio: RefCell::new(AudioState::new()),
         }
     }
 }

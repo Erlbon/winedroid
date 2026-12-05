@@ -8,6 +8,7 @@ pub(crate) struct ResourcesState {
     pub(crate) typed_arrays: HashMap<String, RuntimeTypedArray>,
     pub(crate) xml_parsers: HashMap<String, XmlParserState>,
     pub(crate) asset_fds: HashMap<String, AssetFdState>,
+    pub(crate) file_descriptors: HashMap<String, AssetFdState>,
 }
 
 impl ResourcesState {
@@ -17,6 +18,7 @@ impl ResourcesState {
             typed_arrays: HashMap::new(),
             xml_parsers: HashMap::new(),
             asset_fds: HashMap::new(),
+            file_descriptors: HashMap::new(),
         }
     }
 }

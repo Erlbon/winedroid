@@ -51,6 +51,12 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(I)Ljava/io/InputStream;",
                 handler: open_raw_resource,
             },
+            // cite: frameworks-base Resources.java#openRawResourceFd
+            MethodSpec {
+                name: "openRawResourceFd",
+                proto: "(I)Landroid/content/res/AssetFileDescriptor;",
+                handler: open_raw_resource_fd,
+            },
             // cite: frameworks-base Resources.java#getIdentifier
             MethodSpec {
                 name: "getIdentifier",
@@ -290,6 +296,19 @@ fn open_raw_resource(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecution
         .vm()
         .open_raw_resource(invocation)
         .map(DexExecutionResult::Value))
+}
+
+// cite: frameworks-base Resources.java#openRawResourceFd
+fn open_raw_resource_fd(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(DexValue::Int(res_id)) = call.arg(1) else {
+        return Ok(None);
+    };
+    let Some((path, bytes)) = call.vm().read_raw_resource_with_path(*res_id)? else {
+        let ex = call.alloc_object("Landroid/content/res/Resources$NotFoundException;");
+        return Ok(Some(DexExecutionResult::Throw(ex)));
+    };
+    let afd = super::asset_manager::allocate_asset_fd(call, path, bytes);
+    Ok(Some(DexExecutionResult::Value(afd)))
 }
 
 fn get_identifier(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
