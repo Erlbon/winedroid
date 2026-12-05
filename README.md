@@ -25,17 +25,8 @@ limited. Expect missing APIs and broken apps.
 
 ## What runs today
 
-The [AppDB](https://winedroid.soham.sh/appdb/) tracks app compatibility,
-screenshots, and known issues:
-
-| App | Version | Rating |
-| --- | --- | --- |
-| [Weather Overview](https://winedroid.soham.sh/appdb/1783189860.html) | 0.1 | Gold |
-| [Candle](https://winedroid.soham.sh/appdb/1783192298.html) | 1.7.1 | Silver |
-| [Open Notes](https://winedroid.soham.sh/appdb/1783214748.html) | 1.4.0 | Bronze |
-| [Currency](https://winedroid.soham.sh/appdb/1782757383.html) | 1.58 | Bronze |
-| [OpenCalc](https://winedroid.soham.sh/appdb/1781784356.html) | 3.2.0 | Bronze |
-| [Meditation Timer](https://winedroid.soham.sh/appdb/1718264025.html) | 1.2.0 | Bronze |
+The [AppDB](https://winedroid.soham.sh/appdb/) tracks app compatibility and
+screenshots.
 
 See the individual reports for what works and what doesn't, and the
 [rating definitions](https://winedroid.soham.sh/about.html#ratings).
