@@ -71,10 +71,11 @@ libraries or the Cranelift JIT.
 Development is intermittent. Contributions and reproducible bug reports are
 welcome. Include the app version, host OS, steps to reproduce, and error output.
 
-Read the [architecture](docs/architecture.md) and [contributor instructions](AGENTS.md)
-before changing runtime behavior. Compatibility fixes should implement Android
-primitives that benefit other apps too. The validation gate is
-`scripts/validate.sh`; benchmark APK setup is described in `AGENTS.md`.
+Read the [contributing guide](CONTRIBUTING.md), [architecture](docs/architecture.md),
+and [agent instructions](AGENTS.md) before submitting a pull request or changing
+runtime behavior. Compatibility fixes should implement Android primitives that
+benefit other apps too. The validation gate is `scripts/validate.sh`; benchmark
+APK setup is described in `AGENTS.md`.
 
 ## License
 
