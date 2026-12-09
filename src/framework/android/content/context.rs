@@ -216,6 +216,11 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(Landroid/content/BroadcastReceiver;Landroid/content/IntentFilter;)Landroid/content/Intent;",
                 handler: return_null,
             },
+            MethodSpec {
+                name: "registerReceiver",
+                proto: "(Landroid/content/BroadcastReceiver;Landroid/content/IntentFilter;Ljava/lang/String;Landroid/os/Handler;)Landroid/content/Intent;",
+                handler: return_null,
+            },
             // cite: frameworks-base Context.java#getSharedPreferences
             MethodSpec {
                 name: "getSharedPreferences",
@@ -245,11 +250,16 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(I)Landroid/graphics/drawable/Drawable;",
                 handler: get_drawable,
             },
-            // cite: frameworks-base Context.java#getColor
+            // cite: frameworks-base Context.java#getColor, getColorStateList
             MethodSpec {
                 name: "getColor",
                 proto: "(I)I",
                 handler: get_color,
+            },
+            MethodSpec {
+                name: "getColorStateList",
+                proto: "(I)Landroid/content/res/ColorStateList;",
+                handler: get_color_state_list,
             },
             // cite: frameworks-base ContextImpl.java#getMainExecutor
             MethodSpec {
@@ -331,6 +341,11 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(Ljava/lang/String;II)I",
                 handler: check_permission,
             },
+            MethodSpec {
+                name: "checkSelfPermission",
+                proto: "(Ljava/lang/String;)I",
+                handler: check_self_permission,
+            },
             // cite: frameworks-base Context.java#getPackageManager
             MethodSpec {
                 name: "getPackageManager",
@@ -348,6 +363,32 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 name: "getMainLooper",
                 proto: "()Landroid/os/Looper;",
                 handler: get_main_looper,
+            },
+            // cite: frameworks-base ContextImpl.java#bindServiceCommon, unbindService, startService, startForegroundService, stopService
+            MethodSpec {
+                name: "bindService",
+                proto: "(Landroid/content/Intent;Landroid/content/ServiceConnection;I)Z",
+                handler: crate::framework::android::app::service::context_bind_service,
+            },
+            MethodSpec {
+                name: "unbindService",
+                proto: "(Landroid/content/ServiceConnection;)V",
+                handler: crate::framework::android::app::service::context_unbind_service,
+            },
+            MethodSpec {
+                name: "startService",
+                proto: "(Landroid/content/Intent;)Landroid/content/ComponentName;",
+                handler: crate::framework::android::app::service::context_start_service,
+            },
+            MethodSpec {
+                name: "startForegroundService",
+                proto: "(Landroid/content/Intent;)Landroid/content/ComponentName;",
+                handler: crate::framework::android::app::service::context_start_service,
+            },
+            MethodSpec {
+                name: "stopService",
+                proto: "(Landroid/content/Intent;)Z",
+                handler: crate::framework::android::app::service::context_stop_service,
             },
         ],
     },
@@ -705,6 +746,33 @@ fn get_color(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>>
     }
 }
 
+// cite: frameworks-base Context.java#getColorStateList
+fn get_color_state_list(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    let color = match call.vm().resources_get_color(invocation) {
+        Ok(Some(DexExecutionResult::Int(color))) => color,
+        Ok(Some(DexExecutionResult::Throw(exc))) => {
+            return Ok(Some(DexExecutionResult::Throw(exc)));
+        }
+        Ok(Some(_)) | Ok(None) => return Ok(None),
+        Err(error) => {
+            return Ok(Some(DexExecutionResult::Throw(
+                call.vm().resource_not_found_exception(error),
+            )));
+        }
+    };
+    let csl_invocation = crate::dex_interpreter::DexInvocation {
+        arguments: smallvec::smallvec![DexValue::Int(color)],
+        ..invocation.clone()
+    };
+    Ok(call
+        .vm()
+        .color_state_list_value_of(&csl_invocation)
+        .map(DexExecutionResult::Value))
+}
+
 fn get_main_executor(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     Ok(Some(DexExecutionResult::Value(DexValue::Reference(
         Rc::from("Ljava/util/concurrent/Executor;.main"),
@@ -860,6 +928,22 @@ fn check_permission(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionR
     Ok(call
         .vm()
         .context_check_permission(invocation)
+        .map(DexExecutionResult::Int))
+}
+
+// cite: frameworks-base ContextImpl.java#checkSelfPermission
+fn check_self_permission(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    if matches!(invocation.arguments.get(1), Some(DexValue::Null)) {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/IllegalArgumentException;"),
+        )));
+    }
+    Ok(call
+        .vm()
+        .context_check_self_permission(invocation)
         .map(DexExecutionResult::Int))
 }
 

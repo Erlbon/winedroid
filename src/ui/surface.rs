@@ -354,6 +354,8 @@ pub enum ActivityImageContent {
 pub struct ResolvedVectorDrawable {
     pub viewport_width: f32,
     pub viewport_height: f32,
+    pub intrinsic_width: Option<f32>,
+    pub intrinsic_height: Option<f32>,
     pub tint_color: Option<u32>,
     pub paths: Vec<ResolvedVectorPath>,
 }
@@ -385,6 +387,7 @@ pub struct ActivityImage {
     pub content: ActivityImageContent,
     pub tint_color: Option<u32>,
     pub padding_after: u32,
+    pub center_inside: bool,
 }
 
 pub const MISSING_FRAMEWORK_DRAWABLE_SOURCE: &str = "winedroid:missing-framework-drawable";

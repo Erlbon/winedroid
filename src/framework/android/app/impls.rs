@@ -578,7 +578,6 @@ impl dyn FrameworkVm + '_ {
                 active.saved_chrome = Some(chrome);
             }
             app.action_bar_overflow_open = false;
-            app.pending_fragment = None;
         }
         {
             let _span = trace::span("runtime", "ensure Application initialized");
@@ -633,6 +632,18 @@ impl dyn FrameworkVm + '_ {
                 depth + 1,
             )?;
         }
+        // cite: frameworks-base Activity.java#performCreate
+        {
+            let _span = trace::span(
+                "runtime",
+                "dispatch FragmentManager.dispatchActivityCreated",
+            );
+            self.dispatch_activity_fragments_state(
+                &activity_receiver,
+                crate::framework::state::FragmentState::ActivityCreated,
+                depth + 1,
+            )?;
+        }
         {
             let _span = trace::span("runtime", "dispatch onActivityPostCreated callbacks");
             self.dispatch_activity_lifecycle_callbacks(
@@ -665,12 +676,14 @@ impl dyn FrameworkVm + '_ {
         Ok(started)
     }
 
+    // cite: frameworks-base Activity.java#performStart, performResume
     fn dispatch_activity_foreground_lifecycle(
         &self,
         class_descriptor: &str,
         activity_receiver: &DexValue,
         depth: usize,
     ) -> Result<()> {
+        let _ = self.exec_pending_activity_fragments(activity_receiver, depth + 1)?;
         self.dispatch_optional_activity_lifecycle_callback(
             class_descriptor,
             activity_receiver,
@@ -683,12 +696,18 @@ impl dyn FrameworkVm + '_ {
             None,
             depth + 1,
         )?;
+        self.dispatch_activity_fragments_state(
+            activity_receiver,
+            crate::framework::state::FragmentState::Started,
+            depth + 1,
+        )?;
         self.dispatch_activity_lifecycle_callbacks(
             activity_receiver,
             "onActivityPostStarted",
             None,
             depth + 1,
         )?;
+        let _ = self.exec_pending_activity_fragments(activity_receiver, depth + 1)?;
         self.dispatch_optional_activity_lifecycle_callback(
             class_descriptor,
             activity_receiver,
@@ -701,6 +720,12 @@ impl dyn FrameworkVm + '_ {
             None,
             depth + 1,
         )?;
+        self.dispatch_activity_fragments_state(
+            activity_receiver,
+            crate::framework::state::FragmentState::Resumed,
+            depth + 1,
+        )?;
+        let _ = self.exec_pending_activity_fragments(activity_receiver, depth + 1)?;
         self.dispatch_activity_lifecycle_callbacks(
             activity_receiver,
             "onActivityPostResumed",
@@ -961,6 +986,10 @@ impl dyn FrameworkVm + '_ {
             adapter_rows_snapshot,
             adapter_item_clicks_snapshot,
             content_view_children_snapshot,
+            fragment_state: crate::framework::state::FragmentState::Initializing,
+            fragment_manager: None,
+            support_fragment_manager: None,
+            attached_fragment_managers: Vec::new(),
         });
     }
 
@@ -1069,6 +1098,7 @@ impl dyn FrameworkVm + '_ {
             )));
         }
 
+        self.destroy_activity_fragments(receiver, depth + 1)?;
         let receiver_key = map_identity_key(receiver);
         let pending_result = {
             let mut app = self.framework().app.borrow_mut();
@@ -1172,7 +1202,6 @@ impl dyn FrameworkVm + '_ {
             app.active_dialog_overlays.clear();
             app.action_bar_overflow_open = false;
             app.inflated_preferences.clear();
-            app.pending_fragment = None;
 
             let resumed_chrome = app
                 .activity_stack
@@ -2243,13 +2272,10 @@ impl dyn FrameworkVm + '_ {
                 continue;
             };
 
-            if let Some(DexValue::String(text)) =
-                self.read_stored_instance_field(&child, &text_view_text_field())
-            {
-                row.texts.push(DexViewText {
-                    view_id,
-                    text: text.to_string(),
-                });
+            if let Some(value) = self.read_stored_instance_field(&child, &text_view_text_field()) {
+                if let Some(text) = self.char_sequence_text(&value) {
+                    row.texts.push(DexViewText { view_id, text });
+                }
             }
             if let Some(value) =
                 self.read_stored_instance_field(&child, &image_view_drawable_field())
@@ -2393,6 +2419,17 @@ impl dyn FrameworkVm + '_ {
         }
 
         let view = self.canonical_view_for_id(view_id);
+        if let Some(existing) = self.read_stored_instance_field(&view, &text_view_text_field()) {
+            if value_class_descriptor(&existing) == Some("Landroid/text/SpannableStringBuilder;") {
+                let key = map_identity_key(&existing);
+                self.framework()
+                    .text
+                    .borrow_mut()
+                    .string_values
+                    .insert(key, text.to_owned());
+                return Ok(());
+            }
+        }
         if !self.write_stored_instance_field(
             &view,
             &text_view_text_field(),
@@ -2452,12 +2489,13 @@ impl dyn FrameworkVm + '_ {
             return Ok(None);
         };
 
-        match value {
-            DexValue::String(text) => Ok(Some(text.to_string())),
-            other => Err(WinedroidError::new(format!(
-                "stored TextView text is not a string\nview id: {view_id}\nvalue: {other}"
-            ))),
+        if let Some(text) = self.char_sequence_text(&value) {
+            return Ok(Some(text));
         }
+
+        Err(WinedroidError::new(format!(
+            "stored TextView text is not a string\nview id: {view_id}\nvalue: {value}"
+        )))
     }
 }
 
@@ -4080,11 +4118,13 @@ fn view_field_snapshot(
                 .map(|(_, val)| val.clone())
         };
 
-        if let Some(DexValue::String(text)) = field(0, &text_field) {
-            match texts.get(&view_id) {
-                Some((existing, _)) if *existing > priority => {}
-                _ => {
-                    texts.insert(view_id, (priority, text.to_string()));
+        if let Some(value) = field(0, &text_field) {
+            if let Some(text) = runtime.char_sequence_text(&value) {
+                match texts.get(&view_id) {
+                    Some((existing, _)) if *existing > priority => {}
+                    _ => {
+                        texts.insert(view_id, (priority, text));
+                    }
                 }
             }
         }

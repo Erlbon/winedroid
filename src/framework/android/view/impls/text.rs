@@ -1,5 +1,11 @@
 use crate::framework::prelude::*;
 
+enum CharSequenceToString {
+    Text(String),
+    Thrown(DexValue),
+    Unsupported,
+}
+
 impl dyn FrameworkVm + '_ {
     pub(crate) fn read_text_view_text(&self, invocation: &DexInvocation) -> Option<DexValue> {
         if invocation.arguments.len() != 1 {
@@ -26,7 +32,7 @@ impl dyn FrameworkVm + '_ {
         &self,
         invocation: &DexInvocation,
         depth: usize,
-    ) -> Result<()> {
+    ) -> Result<DexExecutionResult> {
         if invocation.arguments.len() != 2 {
             return Err(WinedroidError::new(format!(
                 "TextView.setText expected 2 arguments, got {}",
@@ -50,7 +56,25 @@ impl dyn FrameworkVm + '_ {
         }
 
         let old_text = self.text_view_text_string(&receiver)?;
-        let new_text = text_view_text_argument_string(&invocation.arguments[1])?;
+        // cite: frameworks-base TextView.java#setText
+        let new_text = match &invocation.arguments[1] {
+            DexValue::String(value) => value.to_string(),
+            DexValue::Null => String::new(),
+            arg @ (DexValue::Object(_) | DexValue::Reference(_)) => {
+                if let Some(text) = self.char_sequence_text(arg) {
+                    text
+                } else {
+                    match self.invoke_char_sequence_to_string(arg, depth + 1)? {
+                        CharSequenceToString::Text(text) => text,
+                        CharSequenceToString::Thrown(exc) => {
+                            return Ok(DexExecutionResult::Throw(exc));
+                        }
+                        CharSequenceToString::Unsupported => text_view_text_argument_string(arg)?,
+                    }
+                }
+            }
+            other => text_view_text_argument_string(other)?,
+        };
         let change = text_change_range(&old_text, &new_text);
         let watchers = self.text_view_text_watchers(&receiver);
 
@@ -58,7 +82,25 @@ impl dyn FrameworkVm + '_ {
             self.dispatch_text_watcher_before_text_changed(watcher, &old_text, change, depth)?;
         }
 
-        if !self.write_stored_instance_field(
+        let existing_value = self.read_stored_instance_field(&receiver, &text_view_text_field());
+        if let Some(existing) = existing_value.as_ref() {
+            if value_class_descriptor(existing) == Some("Landroid/text/SpannableStringBuilder;") {
+                let key = map_identity_key(existing);
+                let mut text_state = self.framework().text.borrow_mut();
+                text_state
+                    .string_values
+                    .insert(key.clone(), new_text.clone());
+                text_state.spannable_spans.remove(&key);
+            } else if !self.write_stored_instance_field(
+                &receiver,
+                &text_view_text_field(),
+                DexValue::String(std::rc::Rc::from(new_text.clone())),
+            ) {
+                return Err(WinedroidError::new(format!(
+                    "TextView.setText failed to store text\nreceiver: {receiver}"
+                )));
+            }
+        } else if !self.write_stored_instance_field(
             &receiver,
             &text_view_text_field(),
             DexValue::String(std::rc::Rc::from(new_text.clone())),
@@ -87,14 +129,53 @@ impl dyn FrameworkVm + '_ {
             self.dispatch_text_watcher_after_text_changed(watcher, &new_text, depth)?;
         }
 
-        Ok(())
+        Ok(DexExecutionResult::Void)
+    }
+
+    // cite: frameworks-base TextView.java#setText
+    fn invoke_char_sequence_to_string(
+        &self,
+        value: &DexValue,
+        depth: usize,
+    ) -> Result<CharSequenceToString> {
+        let Some(class_descriptor) = value_class_descriptor(value).map(str::to_owned) else {
+            return Ok(CharSequenceToString::Unsupported);
+        };
+        let to_string_method = DexMethodId {
+            class_descriptor: class_descriptor.clone(),
+            name: "toString".to_owned(),
+            proto: crate::dex::DexProto {
+                shorty: "L".to_owned(),
+                return_type: "Ljava/lang/String;".to_owned(),
+                parameters: Vec::new(),
+            },
+        };
+        let Some(resolved) =
+            self.resolve_exact_method_in_class_hierarchy(&class_descriptor, &to_string_method)?
+        else {
+            return Ok(CharSequenceToString::Unsupported);
+        };
+        match self.execute_method(None, &resolved, Some(&[value.clone()]), depth)? {
+            DexExecutionResult::Value(DexValue::String(text)) => {
+                Ok(CharSequenceToString::Text(text.to_string()))
+            }
+            DexExecutionResult::Value(DexValue::Null) => {
+                Ok(CharSequenceToString::Text(String::new()))
+            }
+            DexExecutionResult::Throw(exc) => Ok(CharSequenceToString::Thrown(exc)),
+            DexExecutionResult::Parked(execution) => {
+                self.discard_parked_execution(&execution);
+                Ok(CharSequenceToString::Unsupported)
+            }
+            _ => Ok(CharSequenceToString::Unsupported),
+        }
     }
 
     pub(crate) fn set_text_view_text_resource_and_dispatch(
         &self,
         invocation: &DexInvocation,
         depth: usize,
-    ) -> Result<()> {
+    ) -> Result<DexExecutionResult> {
         let (receiver, text) = self.text_view_resource_text(invocation)?;
         let text_invocation = DexInvocation {
             kind: invocation.kind,
@@ -145,11 +226,16 @@ impl dyn FrameworkVm + '_ {
             .read_stored_instance_field(receiver, &text_view_text_field())
             .unwrap_or(DexValue::String(std::rc::Rc::from(String::new())));
 
-        match value {
+        match &value {
             DexValue::String(value) => Ok(value.to_string()),
-            other => Err(WinedroidError::new(format!(
-                "TextView text is not represented as a string\nreceiver: {receiver}\nvalue: {other}\nnext missing primitive: CharSequence text storage"
-            ))),
+            other => {
+                if let Some(text) = self.char_sequence_text(other) {
+                    return Ok(text);
+                }
+                Err(WinedroidError::new(format!(
+                    "TextView text is not represented as a string\nreceiver: {receiver}\nvalue: {other}\nnext missing primitive: CharSequence text storage"
+                )))
+            }
         }
     }
 
@@ -425,16 +511,8 @@ impl dyn FrameworkVm + '_ {
             .read_stored_instance_field(receiver, &text_view_text_field())
             .unwrap_or(DexValue::String(std::rc::Rc::from(String::new())));
 
-        match value {
-            DexValue::String(value) => i32::try_from(value.encode_utf16().count()).ok(),
-            DexValue::Null
-            | DexValue::Object(_)
-            | DexValue::Reference(_)
-            | DexValue::Uninitialized
-            | DexValue::Int(_)
-            | DexValue::Long(_)
-            | DexValue::Float(_) => None,
-        }
+        let text = self.char_sequence_text(&value)?;
+        i32::try_from(text.encode_utf16().count()).ok()
     }
 
     pub(crate) fn read_text_view_cursor_visible(&self, invocation: &DexInvocation) -> Option<i32> {

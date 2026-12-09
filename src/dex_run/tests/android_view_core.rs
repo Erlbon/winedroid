@@ -7602,6 +7602,10 @@ fn builtin_view_find_view_by_id_returns_active_layout_child_for_decor_receiver()
             adapter_rows_snapshot: std::collections::HashMap::new(),
             adapter_item_clicks_snapshot: std::collections::HashMap::new(),
             content_view_children_snapshot: Vec::new(),
+            fragment_state: crate::framework::state::FragmentState::Resumed,
+            fragment_manager: None,
+            support_fragment_manager: None,
+            attached_fragment_managers: Vec::new(),
         });
     }
 
@@ -11029,11 +11033,15 @@ fn central_back_dispatch_dismisses_popup_dialog_pops_fragment_and_finishes_child
                 adapter_rows_snapshot: std::collections::HashMap::new(),
                 adapter_item_clicks_snapshot: std::collections::HashMap::new(),
                 content_view_children_snapshot: Vec::new(),
+                fragment_state: crate::framework::state::FragmentState::Resumed,
+                fragment_manager: None,
+                support_fragment_manager: None,
+                attached_fragment_managers: Vec::new(),
             });
         app.activity_stack
             .push(crate::framework::state::RuntimeActivity {
                 class_descriptor: "Landroid/app/Activity;".to_owned(),
-                receiver: child_act,
+                receiver: child_act.clone(),
                 method_signature: String::new(),
                 result: String::new(),
                 object_start: 0,
@@ -11050,6 +11058,10 @@ fn central_back_dispatch_dismisses_popup_dialog_pops_fragment_and_finishes_child
                 adapter_rows_snapshot: std::collections::HashMap::new(),
                 adapter_item_clicks_snapshot: std::collections::HashMap::new(),
                 content_view_children_snapshot: Vec::new(),
+                fragment_state: crate::framework::state::FragmentState::Resumed,
+                fragment_manager: None,
+                support_fragment_manager: None,
+                attached_fragment_managers: Vec::new(),
             });
     }
 
@@ -11075,13 +11087,22 @@ fn central_back_dispatch_dismisses_popup_dialog_pops_fragment_and_finishes_child
             .insert(container_key.clone(), vec![original_child.clone()]);
     }
 
-    let fm = DexValue::Reference(std::rc::Rc::from("Landroid/app/FragmentManager;:fm"));
+    let fm = match invoke(
+        "Landroid/app/Activity;",
+        "getFragmentManager",
+        "Landroid/app/FragmentManager;",
+        vec![],
+        vec![child_act],
+    ) {
+        Some(DexExecutionResult::Value(v)) => v,
+        other => panic!("expected fragment manager, got {other:?}"),
+    };
     let tx = match invoke(
         "Landroid/app/FragmentManager;",
         "beginTransaction",
         "Landroid/app/FragmentTransaction;",
         vec![],
-        vec![fm],
+        vec![fm.clone()],
     ) {
         Some(DexExecutionResult::Value(v)) => v,
         other => panic!("expected transaction, got {other:?}"),
@@ -11109,14 +11130,24 @@ fn central_back_dispatch_dismisses_popup_dialog_pops_fragment_and_finishes_child
         vec![tx],
     );
     assert_eq!(
-        program
-            .runtime
-            .framework
-            .app
-            .borrow()
-            .fragment_back_stack
-            .len(),
-        1
+        invoke(
+            "Landroid/app/FragmentManager;",
+            "executePendingTransactions",
+            "Z",
+            vec![],
+            vec![fm.clone()],
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/app/FragmentManager;",
+            "getBackStackEntryCount",
+            "I",
+            vec![],
+            vec![fm.clone()],
+        ),
+        Some(DexExecutionResult::Int(1))
     );
 
     {
@@ -11230,14 +11261,14 @@ fn central_back_dispatch_dismisses_popup_dialog_pops_fragment_and_finishes_child
     .expect("third back should succeed");
     assert_eq!(out3.handled, 1);
     assert_eq!(
-        program
-            .runtime
-            .framework
-            .app
-            .borrow()
-            .fragment_back_stack
-            .len(),
-        0
+        invoke(
+            "Landroid/app/FragmentManager;",
+            "getBackStackEntryCount",
+            "I",
+            vec![],
+            vec![fm],
+        ),
+        Some(DexExecutionResult::Int(0))
     );
     assert_eq!(
         program
@@ -11362,6 +11393,16 @@ fn fragment_manager_back_stack_add_pop_by_name_and_id_match_aosp() {
             vec![tx],
         );
     }
+    assert_eq!(
+        invoke(
+            "Landroid/app/FragmentManager;",
+            "executePendingTransactions",
+            "Z",
+            vec![],
+            vec![fm.clone()]
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
 
     assert_eq!(
         invoke(

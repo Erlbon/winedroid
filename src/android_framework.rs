@@ -1,6 +1,51 @@
+// cite: frameworks-base public-final.xml#config_shortAnimTime, config_mediumAnimTime, config_longAnimTime
+// cite: frameworks-base config.xml#config_shortAnimTime, config_mediumAnimTime, config_longAnimTime
+pub(crate) fn framework_integer_resource(resource_id: u32) -> Option<i32> {
+    match resource_id {
+        0x010e_0000 => Some(200),
+        0x010e_0001 => Some(400),
+        0x010e_0002 => Some(500),
+        _ => None,
+    }
+}
+
 // cite: frameworks-base ResourceTypes.h#Res_GETPACKAGE
 pub(crate) fn is_framework_package_resource_id(resource_id: u32) -> bool {
     resource_id >> 24 == 0x01
+}
+
+// cite: frameworks-base public-final.xml#gravity, layout_gravity, layout_width, layout_height, layout_margin, layout_marginStart, layout_marginEnd, padding, paddingStart, paddingEnd, visibility, tint, minWidth, minHeight, scaleType, elevation, textSize, orientation, layout_weight
+pub(crate) fn framework_layout_attribute_name(attribute_id: u32) -> Option<&'static str> {
+    match attribute_id {
+        0x0101_0095 => Some("textSize"),
+        0x0101_00af => Some("gravity"),
+        0x0101_00b3 => Some("layout_gravity"),
+        0x0101_00c4 => Some("orientation"),
+        0x0101_00d5 => Some("padding"),
+        0x0101_00d6 => Some("paddingLeft"),
+        0x0101_00d7 => Some("paddingTop"),
+        0x0101_00d8 => Some("paddingRight"),
+        0x0101_00d9 => Some("paddingBottom"),
+        0x0101_00dc => Some("visibility"),
+        0x0101_00f4 => Some("layout_width"),
+        0x0101_00f5 => Some("layout_height"),
+        0x0101_00f6 => Some("layout_margin"),
+        0x0101_00f7 => Some("layout_marginLeft"),
+        0x0101_00f8 => Some("layout_marginTop"),
+        0x0101_00f9 => Some("layout_marginRight"),
+        0x0101_00fa => Some("layout_marginBottom"),
+        0x0101_011d => Some("scaleType"),
+        0x0101_0121 => Some("tint"),
+        0x0101_013f => Some("minWidth"),
+        0x0101_0140 => Some("minHeight"),
+        0x0101_0181 => Some("layout_weight"),
+        0x0101_03b3 => Some("paddingStart"),
+        0x0101_03b4 => Some("paddingEnd"),
+        0x0101_03b5 => Some("layout_marginStart"),
+        0x0101_03b6 => Some("layout_marginEnd"),
+        0x0101_0440 => Some("elevation"),
+        _ => None,
+    }
 }
 
 // cite: frameworks-base public-final.xml#Theme.Material, Theme.Holo, Theme.DeviceDefault
@@ -376,6 +421,8 @@ pub(crate) fn framework_drawable_vector(
         crate::ui::ResolvedVectorDrawable {
             viewport_width: 24.0,
             viewport_height: 24.0,
+            intrinsic_width: Some(24.0),
+            intrinsic_height: Some(24.0),
             tint_color: None,
             paths: vec![crate::ui::ResolvedVectorPath {
                 data: "M6,4 H18 A2,2 0 0 1 20,6 V18 A2,2 0 0 1 18,20 H6 A2,2 0 0 1 4,18 V6 A2,2 0 0 1 6,4 Z M6,6 V18 H18 V6 Z".to_owned(),

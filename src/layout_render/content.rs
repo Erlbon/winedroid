@@ -45,6 +45,7 @@ pub(crate) fn node_render_content_cached(
             drawable_resource_id: compound_drawable_resource_id(node),
             drawable_padding: dimension_attribute(node, "drawablePadding").unwrap_or(0),
             drawable_tint: drawable_tint(node),
+            drawable_center_inside: false,
             text_size,
             text_padding_left: text_padding.left,
             text_padding_right: text_padding.right,
@@ -63,6 +64,7 @@ pub(crate) fn node_render_content_cached(
             drawable_resource_id: compound_drawable_resource_id(node),
             drawable_padding: dimension_attribute(node, "drawablePadding").unwrap_or(0),
             drawable_tint: drawable_tint(node),
+            drawable_center_inside: false,
             text_size,
             text_padding_left: text_padding.left,
             text_padding_right: text_padding.right,
@@ -76,6 +78,17 @@ pub(crate) fn node_render_content_cached(
     }
 
     if is_renderable_image_button(node) {
+        let is_fab = is_floating_action_button_node(node);
+        let effective_corner_radius = if is_fab && background_corner_radius == 0 {
+            floating_action_button_size(node) / 2
+        } else {
+            background_corner_radius
+        };
+        let effective_elevation = if is_fab {
+            dimension_attribute(node, "elevation").unwrap_or(6)
+        } else {
+            0
+        };
         if let Some(drawable_resource_id) = image_drawable_resource_id_with_table(
             node,
             resources,
@@ -87,15 +100,16 @@ pub(crate) fn node_render_content_cached(
                 drawable_resource_id: Some(drawable_resource_id),
                 drawable_padding: 0,
                 drawable_tint: drawable_tint(node),
+                drawable_center_inside: image_center_inside(node),
                 text_size: None,
                 text_padding_left: text_padding.left,
                 text_padding_right: text_padding.right,
                 text_color: node_text_color_cached(node, resources, theme, cache)?,
                 background_color: node_background_color_cached(node, resources, theme, cache)?,
-                background_corner_radius,
+                background_corner_radius: effective_corner_radius,
                 background_border_color,
                 background_border_width,
-                elevation_px: 0,
+                elevation_px: effective_elevation,
             }));
         }
 
@@ -104,15 +118,16 @@ pub(crate) fn node_render_content_cached(
             drawable_resource_id: None,
             drawable_padding: 0,
             drawable_tint: None,
+            drawable_center_inside: false,
             text_size: None,
             text_padding_left: text_padding.left,
             text_padding_right: text_padding.right,
             text_color: node_text_color_cached(node, resources, theme, cache)?,
             background_color: node_background_color_cached(node, resources, theme, cache)?,
-            background_corner_radius,
+            background_corner_radius: effective_corner_radius,
             background_border_color,
             background_border_width,
-            elevation_px: 0,
+            elevation_px: effective_elevation,
         }));
     }
 
@@ -127,6 +142,7 @@ pub(crate) fn node_render_content_cached(
             )?,
             drawable_padding: 0,
             drawable_tint: drawable_tint(node),
+            drawable_center_inside: image_center_inside(node),
             text_size: None,
             text_padding_left: text_padding.left,
             text_padding_right: text_padding.right,
@@ -147,6 +163,7 @@ pub(crate) fn node_render_content_cached(
             drawable_resource_id: None,
             drawable_padding: 0,
             drawable_tint: None,
+            drawable_center_inside: false,
             text_size: None,
             text_padding_left: text_padding.left,
             text_padding_right: text_padding.right,
@@ -179,6 +196,21 @@ pub(crate) fn is_button_node(node: &ViewNode) -> bool {
     node.name.ends_with("Button")
 }
 
+pub(crate) fn is_floating_action_button_node(node: &ViewNode) -> bool {
+    node.name.ends_with("FloatingActionButton")
+        && !node.name.ends_with("ExtendedFloatingActionButton")
+}
+
+// cite: frameworks-base ImageView.java#setScaleType, CENTER_INSIDE
+fn image_center_inside(node: &ViewNode) -> bool {
+    is_floating_action_button_node(node) || matches!(int_attribute(node, "scaleType"), Some(5 | 7))
+}
+
+// cite: frameworks-base ImageButton.java#ImageButton
+pub(crate) fn is_image_button_node(node: &ViewNode) -> bool {
+    node.name.ends_with("ImageButton") || is_floating_action_button_node(node)
+}
+
 fn is_color_backed_button_node(node: &ViewNode) -> bool {
     is_button_node(node) && !node.name.ends_with("ImageButton")
 }
@@ -194,7 +226,7 @@ pub(crate) fn is_edit_text_node(node: &ViewNode) -> bool {
 }
 
 pub(crate) fn is_text_view_node(node: &ViewNode) -> bool {
-    if node.name.ends_with("ImageButton") {
+    if is_image_button_node(node) {
         return false;
     }
 
@@ -208,7 +240,7 @@ pub(crate) fn is_text_view_node(node: &ViewNode) -> bool {
 }
 
 pub(crate) fn is_renderable_image_button(node: &ViewNode) -> bool {
-    node.name.ends_with("ImageButton")
+    is_image_button_node(node)
         && (node_id(node).is_some()
             || node_on_click(node).is_some()
             || attribute_value(node, "src").is_some()
@@ -337,6 +369,7 @@ pub(crate) fn tint_attribute(node: &ViewNode, name: &str) -> Option<LayoutDrawab
     match attribute.typed_value {
         XmlValue::Color(value) | XmlValue::Hex(value) => Some(LayoutDrawableTint::Color(value)),
         XmlValue::Integer(value) => Some(LayoutDrawableTint::Color(value as u32)),
+        XmlValue::Reference(0) => None,
         XmlValue::Reference(resource_id) => Some(LayoutDrawableTint::Resource(resource_id)),
         XmlValue::AttributeReference(attribute_id) => {
             Some(LayoutDrawableTint::Attribute(attribute_id))
@@ -416,7 +449,7 @@ fn node_color_attribute_cached(
         return Ok(None);
     };
 
-    let style_resource_id = reference_attribute(node, "style");
+    let style_resource_id = node_style_resource_id(node, resources, theme, cache);
 
     for name in names {
         if let Some(attribute) = attribute(node, name) {

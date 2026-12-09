@@ -494,6 +494,29 @@ impl dyn FrameworkVm + '_ {
         Some(Ok(self.sqlite_execute_insert_statement(statement)?))
     }
 
+    // cite: frameworks-base SQLiteStatement.java#executeUpdateDelete
+    fn sqlite_statement_execute_update_delete(
+        &self,
+        invocation: &DexInvocation,
+    ) -> Option<std::result::Result<i32, SqliteTransactionError>> {
+        if invocation.arguments.len() != 1 || !dex_value_is_object_like(&invocation.arguments[0]) {
+            return None;
+        }
+        let statement = &invocation.arguments[0];
+        let database = self
+            .framework()
+            .storage
+            .borrow()
+            .sqlite_statement_database
+            .get(&map_identity_key(statement))
+            .cloned()?;
+        let sql = self.sqlite_statement_sql(statement)?;
+        if let Some(result) = self.sqlite_execute_special(&database, &sql) {
+            return Some(result.map(|()| 0));
+        }
+        self.sqlite_execute_update_delete_statement(statement)
+    }
+
     // cite: frameworks-base SQLiteDatabase.java#rawQuery
     fn sqlite_database_raw_query(
         &self,
@@ -1215,6 +1238,19 @@ impl dyn FrameworkVm + '_ {
             Ok(value) => DexExecutionResult::Value(DexValue::Long(value)),
             Err(error) => DexExecutionResult::Throw(self.sqlite_transaction_exception(error)),
         })
+    }
+
+    // cite: frameworks-base SQLiteStatement.java#executeUpdateDelete
+    pub(crate) fn fw_sqlite_statement_execute_update_delete(
+        &self,
+        invocation: &DexInvocation,
+    ) -> Option<DexExecutionResult> {
+        Some(
+            match self.sqlite_statement_execute_update_delete(invocation)? {
+                Ok(value) => DexExecutionResult::Int(value),
+                Err(error) => DexExecutionResult::Throw(self.sqlite_transaction_exception(error)),
+            },
+        )
     }
 
     pub(crate) fn fw_sqlite_cursor_constructor(&self, invocation: &DexInvocation) -> Option<()> {

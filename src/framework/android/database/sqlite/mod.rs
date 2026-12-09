@@ -293,6 +293,12 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "()J",
                 handler: statement_execute_insert,
             },
+            // cite: frameworks-base SQLiteStatement.java#executeUpdateDelete
+            MethodSpec {
+                name: "executeUpdateDelete",
+                proto: "()I",
+                handler: statement_execute_update_delete,
+            },
         ],
     },
 ];
@@ -540,6 +546,18 @@ fn statement_execute_insert(call: &mut FrameworkCall<'_>) -> Result<Option<DexEx
         return Ok(None);
     };
     Ok(call.vm().fw_sqlite_statement_execute_insert(invocation))
+}
+
+// cite: frameworks-base SQLiteStatement.java#executeUpdateDelete
+fn statement_execute_update_delete(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .vm()
+        .fw_sqlite_statement_execute_update_delete(invocation))
 }
 
 fn cursor_init(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

@@ -29,6 +29,12 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(I)V",
                 handler: init_with_flags,
             },
+            // cite: frameworks-base Paint.java#Paint
+            MethodSpec {
+                name: "<init>",
+                proto: "(Landroid/graphics/Paint;)V",
+                handler: init_from_paint,
+            },
             // cite: frameworks-base Paint.java#getTextBounds
             MethodSpec {
                 name: "getTextBounds",
@@ -253,6 +259,17 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 name: "setDither",
                 proto: "(Z)V",
                 handler: set_flag_noop,
+            },
+            // cite: frameworks-base Paint.java#setXfermode, getXfermode
+            MethodSpec {
+                name: "setXfermode",
+                proto: "(Landroid/graphics/Xfermode;)Landroid/graphics/Xfermode;",
+                handler: set_xfermode,
+            },
+            MethodSpec {
+                name: "getXfermode",
+                proto: "()Landroid/graphics/Xfermode;",
+                handler: get_xfermode,
             },
             MethodSpec {
                 name: "measureText",
@@ -543,6 +560,44 @@ fn init_with_flags(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRe
         .vm()
         .paint_init_with_flags(invocation)
         .map(|()| DexExecutionResult::Void))
+}
+
+// cite: frameworks-base Paint.java#Paint
+fn init_from_paint(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    if matches!(invocation.arguments.get(1), Some(DexValue::Null)) {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/NullPointerException;"),
+        )));
+    }
+    Ok(call
+        .vm()
+        .paint_init_from_paint(invocation)
+        .map(|()| DexExecutionResult::Void))
+}
+
+// cite: frameworks-base Paint.java#setXfermode
+fn set_xfermode(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .vm()
+        .paint_set_xfermode(invocation)
+        .map(DexExecutionResult::Value))
+}
+
+// cite: frameworks-base Paint.java#getXfermode
+fn get_xfermode(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .vm()
+        .paint_get_xfermode(invocation)
+        .map(DexExecutionResult::Value))
 }
 
 fn get_text_bounds(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

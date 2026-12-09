@@ -74,6 +74,37 @@ const JSON_OBJECT_METHODS: &[MethodSpec] = &[
         proto: "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
         handler: json_object_opt_string_default,
     },
+    // cite: libcore JSONObject.java#getInt, optInt, getLong, optLong
+    MethodSpec {
+        name: "getInt",
+        proto: "(Ljava/lang/String;)I",
+        handler: json_object_get_int,
+    },
+    MethodSpec {
+        name: "optInt",
+        proto: "(Ljava/lang/String;)I",
+        handler: json_object_opt_int,
+    },
+    MethodSpec {
+        name: "optInt",
+        proto: "(Ljava/lang/String;I)I",
+        handler: json_object_opt_int_default,
+    },
+    MethodSpec {
+        name: "getLong",
+        proto: "(Ljava/lang/String;)J",
+        handler: json_object_get_long,
+    },
+    MethodSpec {
+        name: "optLong",
+        proto: "(Ljava/lang/String;)J",
+        handler: json_object_opt_long,
+    },
+    MethodSpec {
+        name: "optLong",
+        proto: "(Ljava/lang/String;J)J",
+        handler: json_object_opt_long_default,
+    },
 ];
 
 const JSON_ARRAY_METHODS: &[MethodSpec] = &[
@@ -450,12 +481,331 @@ fn json_array_to_string(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecut
         .map(|value| DexExecutionResult::Value(DexValue::String(std::rc::Rc::from(value)))))
 }
 
+fn json_object_get_int(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    // cite: libcore JSONObject.java#getInt
+    // cite: libcore JSON.java#toInteger, typeMismatch
+    Ok(json_object_int(call, None))
+}
+
+fn json_object_opt_int(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    // cite: libcore JSONObject.java#optInt
+    Ok(json_object_int(call, Some(0)))
+}
+
+fn json_object_opt_int_default(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    // cite: libcore JSONObject.java#optInt
+    let fallback = match call.arg(2) {
+        Some(DexValue::Int(v)) => *v,
+        _ => 0,
+    };
+    Ok(json_object_int(call, Some(fallback)))
+}
+
+fn json_object_int(call: &FrameworkCall<'_>, fallback: Option<i32>) -> Option<DexExecutionResult> {
+    let invocation = call.invocation()?;
+    let entry_key = match invocation.arguments.get(1)? {
+        DexValue::String(key) => key.clone(),
+        DexValue::Null => {
+            return match fallback {
+                Some(default) => Some(DexExecutionResult::Int(default)),
+                None => Some(DexExecutionResult::Throw(json_exception(
+                    call,
+                    "No value for null",
+                ))),
+            };
+        }
+        _ => return None,
+    };
+    let Some(raw) = call.vm().json_object_get_value(invocation) else {
+        return match fallback {
+            Some(default) => Some(DexExecutionResult::Int(default)),
+            None => Some(DexExecutionResult::Throw(json_exception(
+                call,
+                &format!("No value for {entry_key}"),
+            ))),
+        };
+    };
+    match json_coerce_to_i32(call, &raw) {
+        Some(v) => Some(DexExecutionResult::Int(v)),
+        None => match fallback {
+            Some(default) => Some(DexExecutionResult::Int(default)),
+            None => Some(DexExecutionResult::Throw(json_exception(
+                call,
+                &format!("Value at {entry_key} cannot be converted to int"),
+            ))),
+        },
+    }
+}
+
+fn json_object_get_long(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    // cite: libcore JSONObject.java#getLong
+    // cite: libcore JSON.java#toLong, typeMismatch
+    Ok(json_object_long(call, None))
+}
+
+fn json_object_opt_long(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    // cite: libcore JSONObject.java#optLong
+    Ok(json_object_long(call, Some(0)))
+}
+
+fn json_object_opt_long_default(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    // cite: libcore JSONObject.java#optLong
+    let fallback = match call.arg(2) {
+        Some(DexValue::Long(v)) => *v,
+        Some(DexValue::Int(v)) => i64::from(*v),
+        _ => 0,
+    };
+    Ok(json_object_long(call, Some(fallback)))
+}
+
+fn json_object_long(call: &FrameworkCall<'_>, fallback: Option<i64>) -> Option<DexExecutionResult> {
+    let invocation = call.invocation()?;
+    let entry_key = match invocation.arguments.get(1)? {
+        DexValue::String(key) => key.clone(),
+        DexValue::Null => {
+            return match fallback {
+                Some(default) => Some(DexExecutionResult::Value(DexValue::Long(default))),
+                None => Some(DexExecutionResult::Throw(json_exception(
+                    call,
+                    "No value for null",
+                ))),
+            };
+        }
+        _ => return None,
+    };
+    let Some(raw) = call.vm().json_object_get_value(invocation) else {
+        return match fallback {
+            Some(default) => Some(DexExecutionResult::Value(DexValue::Long(default))),
+            None => Some(DexExecutionResult::Throw(json_exception(
+                call,
+                &format!("No value for {entry_key}"),
+            ))),
+        };
+    };
+    match json_coerce_to_i64(call, &raw) {
+        Some(v) => Some(DexExecutionResult::Value(DexValue::Long(v))),
+        None => match fallback {
+            Some(default) => Some(DexExecutionResult::Value(DexValue::Long(default))),
+            None => Some(DexExecutionResult::Throw(json_exception(
+                call,
+                &format!("Value at {entry_key} cannot be converted to long"),
+            ))),
+        },
+    }
+}
+
+fn parse_java_finite_f64(text: &str) -> Option<f64> {
+    let trimmed = text.trim();
+    let v = trimmed.parse::<f64>().ok()?;
+    v.is_finite().then_some(v)
+}
+
+fn json_reference_number_f64(reference: &str) -> Option<f64> {
+    if let Some(s) = reference.strip_prefix("Ljava/lang/Integer;:") {
+        return s.parse::<i32>().ok().map(f64::from);
+    }
+    if let Some(s) = reference.strip_prefix("Ljava/lang/Long;:") {
+        return s.parse::<i64>().ok().map(|n| n as f64);
+    }
+    if let Some(s) = reference.strip_prefix("Ljava/lang/Short;:") {
+        return s.parse::<i16>().ok().map(f64::from);
+    }
+    if let Some(s) = reference.strip_prefix("Ljava/lang/Byte;:") {
+        return s.parse::<i8>().ok().map(f64::from);
+    }
+    if let Some(s) = reference.strip_prefix("Ljava/lang/Float;:") {
+        return s.parse::<f32>().ok().map(f64::from);
+    }
+    if let Some(s) = reference.strip_prefix("Ljava/lang/Double;:") {
+        return s.parse::<f64>().ok();
+    }
+    None
+}
+
+// cite: libcore JSON.java#toInteger
+fn json_coerce_to_i32(call: &FrameworkCall<'_>, value: &DexValue) -> Option<i32> {
+    match value {
+        DexValue::Int(v) => Some(*v),
+        DexValue::Long(v) => Some(*v as i32),
+        DexValue::Float(v) => Some(*v as i32),
+        DexValue::String(text) => parse_java_finite_f64(text).map(|v| v as i32),
+        DexValue::Reference(reference) => {
+            if let Some(s) = reference.strip_prefix("Ljava/lang/Integer;:") {
+                return s.parse::<i32>().ok();
+            }
+            if let Some(s) = reference.strip_prefix("Ljava/lang/Long;:") {
+                return s.parse::<i64>().ok().map(|n| n as i32);
+            }
+            if let Some(s) = reference.strip_prefix("Ljava/lang/Short;:") {
+                return s.parse::<i16>().ok().map(i32::from);
+            }
+            if let Some(s) = reference.strip_prefix("Ljava/lang/Byte;:") {
+                return s.parse::<i8>().ok().map(i32::from);
+            }
+            json_reference_number_f64(reference).map(|v| v as i32)
+        }
+        DexValue::Object(obj) => match obj.class_descriptor.as_ref() {
+            "Ljava/lang/Integer;" => call
+                .vm()
+                .read_stored_instance_field(
+                    value,
+                    &DexFieldId {
+                        class_descriptor: "Ljava/lang/Integer;".to_owned(),
+                        name: "value".to_owned(),
+                        type_descriptor: "I".to_owned(),
+                    },
+                )
+                .and_then(|v| match v {
+                    DexValue::Int(n) => Some(n),
+                    _ => None,
+                }),
+            "Ljava/lang/Long;" => call
+                .vm()
+                .read_stored_instance_field(
+                    value,
+                    &DexFieldId {
+                        class_descriptor: "Ljava/lang/Long;".to_owned(),
+                        name: "value".to_owned(),
+                        type_descriptor: "J".to_owned(),
+                    },
+                )
+                .and_then(|v| match v {
+                    DexValue::Long(n) => Some(n as i32),
+                    _ => None,
+                }),
+            "Ljava/lang/Float;" => call
+                .vm()
+                .read_stored_instance_field(
+                    value,
+                    &DexFieldId {
+                        class_descriptor: "Ljava/lang/Float;".to_owned(),
+                        name: "value".to_owned(),
+                        type_descriptor: "F".to_owned(),
+                    },
+                )
+                .and_then(|v| match v {
+                    DexValue::Float(n) => Some(n as i32),
+                    _ => None,
+                }),
+            "Ljava/lang/Double;" => call
+                .vm()
+                .read_stored_instance_field(
+                    value,
+                    &DexFieldId {
+                        class_descriptor: "Ljava/lang/Double;".to_owned(),
+                        name: "value".to_owned(),
+                        type_descriptor: "D".to_owned(),
+                    },
+                )
+                .and_then(|v| match v {
+                    DexValue::Long(bits) => Some(f64::from_bits(bits as u64) as i32),
+                    _ => None,
+                }),
+            _ => None,
+        },
+        DexValue::Null | DexValue::Uninitialized => None,
+    }
+}
+
+// cite: libcore JSON.java#toLong
+fn json_coerce_to_i64(call: &FrameworkCall<'_>, value: &DexValue) -> Option<i64> {
+    match value {
+        DexValue::Long(v) => Some(*v),
+        DexValue::Int(v) => Some(i64::from(*v)),
+        DexValue::Float(v) => Some(*v as i64),
+        DexValue::String(text) => parse_java_finite_f64(text).map(|v| v as i64),
+        DexValue::Reference(reference) => {
+            if let Some(s) = reference.strip_prefix("Ljava/lang/Long;:") {
+                return s.parse::<i64>().ok();
+            }
+            if let Some(s) = reference.strip_prefix("Ljava/lang/Integer;:") {
+                return s.parse::<i32>().ok().map(i64::from);
+            }
+            if let Some(s) = reference.strip_prefix("Ljava/lang/Short;:") {
+                return s.parse::<i16>().ok().map(i64::from);
+            }
+            if let Some(s) = reference.strip_prefix("Ljava/lang/Byte;:") {
+                return s.parse::<i8>().ok().map(i64::from);
+            }
+            json_reference_number_f64(reference).map(|v| v as i64)
+        }
+        DexValue::Object(obj) => match obj.class_descriptor.as_ref() {
+            "Ljava/lang/Long;" => call
+                .vm()
+                .read_stored_instance_field(
+                    value,
+                    &DexFieldId {
+                        class_descriptor: "Ljava/lang/Long;".to_owned(),
+                        name: "value".to_owned(),
+                        type_descriptor: "J".to_owned(),
+                    },
+                )
+                .and_then(|v| match v {
+                    DexValue::Long(n) => Some(n),
+                    _ => None,
+                }),
+            "Ljava/lang/Integer;" => call
+                .vm()
+                .read_stored_instance_field(
+                    value,
+                    &DexFieldId {
+                        class_descriptor: "Ljava/lang/Integer;".to_owned(),
+                        name: "value".to_owned(),
+                        type_descriptor: "I".to_owned(),
+                    },
+                )
+                .and_then(|v| match v {
+                    DexValue::Int(n) => Some(i64::from(n)),
+                    _ => None,
+                }),
+            "Ljava/lang/Float;" => call
+                .vm()
+                .read_stored_instance_field(
+                    value,
+                    &DexFieldId {
+                        class_descriptor: "Ljava/lang/Float;".to_owned(),
+                        name: "value".to_owned(),
+                        type_descriptor: "F".to_owned(),
+                    },
+                )
+                .and_then(|v| match v {
+                    DexValue::Float(n) => Some(n as i64),
+                    _ => None,
+                }),
+            "Ljava/lang/Double;" => call
+                .vm()
+                .read_stored_instance_field(
+                    value,
+                    &DexFieldId {
+                        class_descriptor: "Ljava/lang/Double;".to_owned(),
+                        name: "value".to_owned(),
+                        type_descriptor: "D".to_owned(),
+                    },
+                )
+                .and_then(|v| match v {
+                    DexValue::Long(bits) => Some(f64::from_bits(bits as u64) as i64),
+                    _ => None,
+                }),
+            _ => None,
+        },
+        DexValue::Null | DexValue::Uninitialized => None,
+    }
+}
+
 fn json_coerce_to_string(value: &DexValue) -> Option<String> {
     match value {
         DexValue::String(text) => Some(text.clone().to_string()),
         DexValue::Int(value) => Some(value.to_string()),
         DexValue::Long(value) => Some(value.to_string()),
         DexValue::Float(value) => Some(value.to_string()),
+        DexValue::Reference(reference) if reference.as_ref() == "Ljava/lang/Boolean;:true" => {
+            Some("true".to_owned())
+        }
+        DexValue::Reference(reference) if reference.as_ref() == "Ljava/lang/Boolean;:false" => {
+            Some("false".to_owned())
+        }
         DexValue::Null | DexValue::Object(_) | DexValue::Reference(_) | DexValue::Uninitialized => {
             None
         }

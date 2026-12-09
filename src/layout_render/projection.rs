@@ -94,6 +94,7 @@ pub(crate) fn collect_text_elements_cached(
             drawable_resource_id: content.drawable_resource_id,
             drawable_padding: content.drawable_padding,
             drawable_tint: content.drawable_tint,
+            drawable_center_inside: content.drawable_center_inside,
             drawable: None,
             text_size: content.text_size,
             text_padding_left: content.text_padding_left,
@@ -504,6 +505,7 @@ fn row_click_target(click_id: u32, frame: LayoutFrame) -> LayoutTextElement {
         drawable_resource_id: None,
         drawable_padding: 0,
         drawable_tint: None,
+        drawable_center_inside: false,
         drawable: None,
         text_size: None,
         text_padding_left: 0,
@@ -530,7 +532,7 @@ fn apply_row_image_intrinsic_sizes(
     table: Option<&resource_table::ResourceTable>,
     config: resource_table::ResourceResolutionConfig,
 ) -> Result<()> {
-    if (node.name.ends_with("ImageView") || node.name.ends_with("ImageButton"))
+    if (node.name.ends_with("ImageView") || is_image_button_node(node))
         && node_intrinsic_image_size(node).is_none()
     {
         if let Some(resource_id) =
@@ -675,6 +677,189 @@ pub(crate) fn apply_runtime_enabled(node: &mut ViewNode, enabled_states: &BTreeM
 
     for child in &mut node.children {
         apply_runtime_enabled(child, enabled_states);
+    }
+}
+
+// cite: frameworks-base AttributeResolution.cpp#GetXmlStyleBag
+pub(crate) fn node_style_resource_id(
+    node: &ViewNode,
+    resources: &[u8],
+    theme: Option<&LayoutTheme>,
+    cache: &mut LayoutResolutionCache,
+) -> Option<u32> {
+    let style_attr = attribute(node, "style")?;
+    match style_attr.typed_value {
+        XmlValue::Reference(id) if id != 0 => Some(id),
+        XmlValue::AttributeReference(attribute_id) => {
+            let theme = theme?;
+            let primitive =
+                resolve_layout_theme_attribute_cached(resources, theme, cache, attribute_id)?;
+            match primitive {
+                resource_table::ResourcePrimitive::Reference(id) if id != 0 => Some(id),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+fn style_attribute_shadowed_by_inline(node: &ViewNode, name: &str) -> bool {
+    if attribute(node, name).is_some() {
+        return true;
+    }
+    match name {
+        "paddingHorizontal" | "paddingVertical" => attribute(node, "padding").is_some(),
+        "paddingLeft" | "paddingRight" | "paddingStart" | "paddingEnd" => {
+            attribute(node, "padding").is_some() || attribute(node, "paddingHorizontal").is_some()
+        }
+        "paddingTop" | "paddingBottom" => {
+            attribute(node, "padding").is_some() || attribute(node, "paddingVertical").is_some()
+        }
+        "layout_marginLeft"
+        | "layout_marginRight"
+        | "layout_marginStart"
+        | "layout_marginEnd"
+        | "layout_marginTop"
+        | "layout_marginBottom" => attribute(node, "layout_margin").is_some(),
+        _ => false,
+    }
+}
+
+// cite: frameworks-base AttributeResolution.cpp#GetXmlStyleBag
+pub(crate) fn apply_style_attributes(
+    node: &mut ViewNode,
+    resources: &[u8],
+    theme: &LayoutTheme,
+    cache: &mut LayoutResolutionCache,
+) {
+    if let Some(style_resource_id) = node_style_resource_id(node, resources, Some(theme), cache) {
+        let mut entries = BTreeMap::new();
+        let mut visited = BTreeSet::new();
+        collect_style_bag_entries(
+            resources,
+            theme,
+            cache,
+            style_resource_id,
+            &mut visited,
+            &mut entries,
+        );
+        for (name, primitive) in entries {
+            if matches!(
+                name.as_str(),
+                "id" | "style" | "text" | "background" | "backgroundTint" | "textColor"
+            ) || style_attribute_shadowed_by_inline(node, &name)
+            {
+                continue;
+            }
+            if let Some((value, typed_value, reference)) =
+                style_primitive_to_view_attribute(&primitive)
+            {
+                node.attributes.push(ViewAttribute {
+                    name,
+                    value,
+                    typed_value,
+                    reference,
+                });
+            }
+        }
+    }
+
+    for child in &mut node.children {
+        apply_style_attributes(child, resources, theme, cache);
+    }
+}
+
+fn collect_style_bag_entries(
+    resources: &[u8],
+    theme: &LayoutTheme,
+    cache: &mut LayoutResolutionCache,
+    style_resource_id: u32,
+    visited: &mut BTreeSet<u32>,
+    entries: &mut BTreeMap<String, resource_table::ResourcePrimitive>,
+) {
+    if !visited.insert(style_resource_id) {
+        return;
+    }
+    let Some(resource) =
+        resolve_layout_resource_value_cached(resources, Some(theme), cache, style_resource_id)
+            .ok()
+            .flatten()
+    else {
+        return;
+    };
+    let resource_table::ResourcePrimitive::Bag(bag) = resource.value else {
+        return;
+    };
+    if let Some(parent) = bag.parent {
+        collect_style_bag_entries(resources, theme, cache, parent, visited, entries);
+    }
+    for entry in bag.entries {
+        let Some(name) = resolve_style_attribute_name(resources, theme, cache, entry.name) else {
+            continue;
+        };
+        entries.insert(name, entry.value);
+    }
+}
+
+fn resolve_style_attribute_name(
+    resources: &[u8],
+    theme: &LayoutTheme,
+    cache: &mut LayoutResolutionCache,
+    attribute_id: u32,
+) -> Option<String> {
+    if let Some(name) = crate::android_framework::framework_layout_attribute_name(attribute_id) {
+        return Some(name.to_owned());
+    }
+    if crate::android_framework::is_framework_package_resource_id(attribute_id) {
+        return None;
+    }
+    resolve_layout_resource_value_cached(resources, Some(theme), cache, attribute_id)
+        .ok()
+        .flatten()
+        .map(|resource| resource.key_name)
+}
+
+fn style_primitive_to_view_attribute(
+    primitive: &resource_table::ResourcePrimitive,
+) -> Option<(String, XmlValue, Option<u32>)> {
+    match primitive {
+        resource_table::ResourcePrimitive::Reference(0) => {
+            Some((String::new(), XmlValue::Null, None))
+        }
+        resource_table::ResourcePrimitive::Reference(id) => {
+            Some((format!("@0x{id:08x}"), XmlValue::Reference(*id), Some(*id)))
+        }
+        resource_table::ResourcePrimitive::Attribute(id) => Some((
+            format!("?0x{id:08x}"),
+            XmlValue::AttributeReference(*id),
+            None,
+        )),
+        resource_table::ResourcePrimitive::Dimension(raw) => Some((
+            format!("dimension:0x{raw:08x}"),
+            XmlValue::Dimension(*raw),
+            None,
+        )),
+        resource_table::ResourcePrimitive::Integer(v) => {
+            Some((v.to_string(), XmlValue::Integer(*v), None))
+        }
+        resource_table::ResourcePrimitive::Hex(v) => {
+            Some((format!("0x{v:08x}"), XmlValue::Hex(*v), None))
+        }
+        resource_table::ResourcePrimitive::Boolean(v) => {
+            Some((v.to_string(), XmlValue::Boolean(*v), None))
+        }
+        resource_table::ResourcePrimitive::Color(v) => {
+            Some((format!("#{v:08x}"), XmlValue::Color(*v), None))
+        }
+        resource_table::ResourcePrimitive::Float(bits) => Some((
+            format!("float-bits:0x{bits:08x}"),
+            XmlValue::Float(*bits),
+            None,
+        )),
+        resource_table::ResourcePrimitive::String(s) => {
+            Some((s.clone(), XmlValue::String(s.clone()), None))
+        }
+        _ => None,
     }
 }
 

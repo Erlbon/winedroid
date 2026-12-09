@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::dex_interpreter::DexValue;
 use crate::framework::model::{DexAdapterRows, DexHostAction, DexPreferenceKind};
@@ -13,15 +13,8 @@ pub(crate) struct AppState {
     pub(crate) component_callbacks: HashMap<String, Vec<DexValue>>,
     pub(crate) intent_extras: HashMap<(String, String), DexValue>,
     pub(crate) intent_filter_actions: HashMap<String, Vec<String>>,
-    pub(crate) pending_fragment: Option<DexValue>,
-    pub(crate) pending_fragment_container_id: Option<i32>,
-    pub(crate) pending_fragment_tag: Option<String>,
-    pub(crate) pending_fragment_back_stack: Option<Option<String>>,
-    pub(crate) next_fragment_back_stack_id: i32,
-    pub(crate) active_container_fragments: HashMap<i32, DexValue>,
-    pub(crate) tagged_fragments: HashMap<String, DexValue>,
-    pub(crate) fragment_back_stack: Vec<FragmentBackStackEntry>,
-    pub(crate) fragment_back_stack_listeners: Vec<DexValue>,
+    pub(crate) fragment_managers: HashMap<String, FragmentManagerState>,
+    pub(crate) open_fragment_transactions: HashMap<String, FragmentTransactionDraft>,
     pub(crate) content_layouts: Vec<i32>,
     pub(crate) inflated_layouts: Vec<i32>,
     pub(crate) dialog_content_layouts: Vec<i32>,
@@ -38,6 +31,19 @@ pub(crate) struct AppState {
     pub(crate) active_dialog_overlays: Vec<RuntimeDialogOverlay>,
     pub(crate) inflated_preferences: Vec<InflatedPreference>,
     pub(crate) host_actions: Vec<DexHostAction>,
+    pub(crate) services: HashMap<String, RuntimeService>,
+    pub(crate) service_bindings: Vec<(String, String)>,
+    pub(crate) next_service_start_id: i32,
+    pub(crate) executor_workers: HashMap<String, Vec<DexValue>>,
+    pub(crate) busy_executor_workers: HashSet<String>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct RuntimeService {
+    pub(crate) instance: DexValue,
+    pub(crate) binder: Option<DexValue>,
+    pub(crate) started: bool,
+    pub(crate) last_start_id: Option<i32>,
 }
 
 impl AppState {
@@ -50,15 +56,8 @@ impl AppState {
             component_callbacks: HashMap::new(),
             intent_extras: HashMap::new(),
             intent_filter_actions: HashMap::new(),
-            pending_fragment: None,
-            pending_fragment_container_id: None,
-            pending_fragment_tag: None,
-            pending_fragment_back_stack: None,
-            next_fragment_back_stack_id: 1,
-            active_container_fragments: HashMap::new(),
-            tagged_fragments: HashMap::new(),
-            fragment_back_stack: Vec::new(),
-            fragment_back_stack_listeners: Vec::new(),
+            fragment_managers: HashMap::new(),
+            open_fragment_transactions: HashMap::new(),
             content_layouts: Vec::new(),
             inflated_layouts: Vec::new(),
             dialog_content_layouts: Vec::new(),
@@ -75,18 +74,106 @@ impl AppState {
             active_dialog_overlays: Vec::new(),
             inflated_preferences: Vec::new(),
             host_actions: Vec::new(),
+            services: HashMap::new(),
+            service_bindings: Vec::new(),
+            next_service_start_id: 1,
+            executor_workers: HashMap::new(),
+            busy_executor_workers: HashSet::new(),
         }
     }
+}
+
+// cite: frameworks-base Fragment.java#INITIALIZING, CREATED, ACTIVITY_CREATED, STOPPED, STARTED, RESUMED
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub(crate) enum FragmentState {
+    #[default]
+    Initializing = 0,
+    Created = 1,
+    ActivityCreated = 2,
+    Stopped = 3,
+    Started = 4,
+    Resumed = 5,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ManagedFragment {
+    pub(crate) key: String,
+    pub(crate) value: DexValue,
+    pub(crate) state: FragmentState,
+    pub(crate) added: bool,
+    pub(crate) container_id: Option<i32>,
+    pub(crate) tag: Option<String>,
+    pub(crate) view: Option<DexValue>,
+    pub(crate) replace_container: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum FragmentOp {
+    Add {
+        container_id: Option<i32>,
+        fragment: DexValue,
+        tag: Option<String>,
+    },
+    Replace {
+        container_id: Option<i32>,
+        fragment: DexValue,
+        tag: Option<String>,
+    },
+    Remove {
+        fragment: DexValue,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct FragmentTransactionDraft {
+    pub(crate) manager_key: String,
+    pub(crate) ops: Vec<FragmentOp>,
+    pub(crate) back_stack_name: Option<Option<String>>,
+    pub(crate) committed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct FragmentTransactionRecord {
+    pub(crate) ops: Vec<FragmentOp>,
+    pub(crate) back_stack_name: Option<Option<String>>,
+    pub(crate) back_stack_id: i32,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum PendingFragmentAction {
+    Commit(FragmentTransactionRecord),
+    PopBackStack {
+        name: Option<String>,
+        id: Option<i32>,
+        flags: i32,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct FragmentBackStackOpUndo {
+    pub(crate) added_fragment_key: Option<String>,
+    pub(crate) container_id: Option<i32>,
+    pub(crate) removed_fragment_keys: Vec<String>,
+    pub(crate) previous_children: Vec<DexValue>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FragmentBackStackEntry {
     pub(crate) id: i32,
     pub(crate) name: Option<String>,
-    pub(crate) container_id: Option<i32>,
-    pub(crate) added_fragment: DexValue,
-    pub(crate) previous_fragment: Option<DexValue>,
-    pub(crate) previous_children: Vec<DexValue>,
+    pub(crate) ops: Vec<FragmentBackStackOpUndo>,
+}
+
+// cite: frameworks-base FragmentManager.java#mCurState, mAdded, mPendingActions, mBackStack
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct FragmentManagerState {
+    pub(crate) cur_state: FragmentState,
+    pub(crate) fragments: Vec<ManagedFragment>,
+    pub(crate) pending_actions: VecDeque<PendingFragmentAction>,
+    pub(crate) back_stack: Vec<FragmentBackStackEntry>,
+    pub(crate) back_stack_listeners: Vec<DexValue>,
+    pub(crate) next_back_stack_id: i32,
+    pub(crate) executing_actions: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -203,6 +290,10 @@ pub(crate) struct RuntimeActivity {
     pub(crate) adapter_rows_snapshot: HashMap<i32, DexAdapterRows>,
     pub(crate) adapter_item_clicks_snapshot: HashMap<i32, AdapterItemClick>,
     pub(crate) content_view_children_snapshot: Vec<DexValue>,
+    pub(crate) fragment_state: FragmentState,
+    pub(crate) fragment_manager: Option<DexValue>,
+    pub(crate) support_fragment_manager: Option<DexValue>,
+    pub(crate) attached_fragment_managers: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

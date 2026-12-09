@@ -21,6 +21,7 @@ pub(crate) struct NodeRenderContent {
     pub(crate) drawable_resource_id: Option<u32>,
     pub(crate) drawable_padding: u32,
     pub(crate) drawable_tint: Option<LayoutDrawableTint>,
+    pub(crate) drawable_center_inside: bool,
     pub(crate) text_size: Option<u32>,
     pub(crate) text_padding_left: u32,
     pub(crate) text_padding_right: u32,
@@ -436,7 +437,10 @@ fn shape_drawable_style(
     resource_id: u32,
     theme: &LayoutTheme,
 ) -> Result<Option<ShapeDrawableStyle>> {
-    // cite: frameworks-base ResourceTypes.cpp#ResTable::getResource
+    // cite: frameworks-base ResourceTypes.cpp#ResTable::resolveReference, ResTable::getResource
+    if resource_id == 0 {
+        return Ok(None);
+    }
     let resource = match apk.resources()? {
         Some(table) if std::ptr::eq(table.bytes(), resources) => {
             table.resolve_value_references_for_config(resource_id, theme.config)?

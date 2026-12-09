@@ -268,6 +268,17 @@ fn project_activity_surface_inner(
         Some(panel) => (panel.width, panel.height),
         None => (window_width, window_height),
     };
+    let action_bar = if floating_panel.is_some() {
+        None
+    } else {
+        build_activity_action_bar(apk, &activity_view_snapshot)?
+    };
+    // cite: frameworks-base PhoneWindow.java#generateLayout
+    let content_height = if action_bar.as_ref().is_some_and(|bar| bar.is_decor) {
+        layout_height.saturating_sub(host_window::ACTION_BAR_HEIGHT)
+    } else {
+        layout_height
+    };
 
     let layout_summary = {
         let _span = trace::span("render", "summarize refreshed activity layouts");
@@ -275,17 +286,17 @@ fn project_activity_surface_inner(
             apk,
             &activity_view_snapshot,
             layout_width,
-            layout_height,
+            content_height,
         )?
     };
-    let mut text_elements = activity_text_elements(&layout_summary, layout_width, layout_height);
+    let mut text_elements = activity_text_elements(&layout_summary, layout_width, content_height);
     refresh_activity_text_elements(activity_runtime, &mut text_elements)?;
     apply_activity_image_resources(apk, &activity_view_snapshot, &mut text_elements)?;
     apply_activity_text_cursors(&activity_view_snapshot, &mut text_elements);
     expand_scrollable_text_elements(
         &mut text_elements,
         &layout_summary.scrollable_view_ids,
-        layout_height,
+        content_height,
     );
     let activity_theme = layout_render::layout_theme_from_snapshot(&activity_view_snapshot);
     append_preference_text_elements(
@@ -294,13 +305,13 @@ fn project_activity_surface_inner(
         Some(apk),
         &activity_theme,
         layout_width,
-        layout_height,
+        content_height,
     )?;
     append_runtime_view_root_elements(
         &mut text_elements,
         &activity_view_snapshot,
         layout_width,
-        layout_height,
+        content_height,
     );
     let dialogs = activity_dialog_overlays(
         apk,
@@ -310,11 +321,6 @@ fn project_activity_surface_inner(
         layout_height,
     )?;
 
-    let action_bar = if floating_panel.is_some() {
-        None
-    } else {
-        build_activity_action_bar(apk, &activity_view_snapshot)?
-    };
     if action_bar.as_ref().is_some_and(|bar| bar.is_decor) {
         inset_elements_below_action_bar(
             &mut text_elements,
@@ -1344,6 +1350,7 @@ pub(super) fn activity_image(
         content: drawable.content.clone(),
         tint_color: drawable.tint_color,
         padding_after,
+        center_inside: drawable.center_inside,
     }
 }
 
@@ -1374,6 +1381,7 @@ fn load_activity_image_resource_with_strict(
                 content: crate::ui::ActivityImageContent::Vector(vector),
                 tint_color: None,
                 padding_after: 0,
+                center_inside: false,
             });
         }
         if strict {
@@ -1403,6 +1411,7 @@ fn missing_framework_drawable_image(resource_id: u32) -> host_window::ActivityIm
         content: crate::ui::ActivityImageContent::MissingFrameworkDrawable,
         tint_color: None,
         padding_after: 0,
+        center_inside: false,
     }
 }
 
@@ -1445,6 +1454,7 @@ mod tests {
             path: "res/drawable-land/icon.xml".to_owned(),
             content: content.clone(),
             tint_color: Some(0xffef_efef),
+            center_inside: false,
         };
 
         let image = activity_image(&drawable, 4);

@@ -38,6 +38,7 @@ pub(crate) const ALL_CLASS_GROUPS: &[&'static [FrameworkClassSpec]] = &[
     util::collections::CLASSES,
     util::concurrent::atomic::CLASSES,
     util::concurrent::blocking_queues::CLASSES,
+    util::concurrent::concurrent_linked_queue::CLASSES,
     util::concurrent::executors::CLASSES,
     util::concurrent::locks::CLASSES,
     util::concurrent::synchronizers::CLASSES,

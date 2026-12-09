@@ -1017,6 +1017,14 @@ impl crate::framework::vm::FrameworkVm for DexProgram {
         DexProgram::future_task_get(self, invocation, depth)
     }
 
+    fn future_task_run(
+        &self,
+        invocation: &DexInvocation,
+        depth: usize,
+    ) -> Result<DexExecutionResult> {
+        DexProgram::future_task_run_invocation(self, invocation, depth)
+    }
+
     fn value_uses_direct_map_key_only(&self, value: &DexValue) -> bool {
         DexProgram::value_uses_direct_map_key_only(self, value)
     }

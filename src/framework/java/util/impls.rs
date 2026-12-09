@@ -463,7 +463,7 @@ impl dyn FrameworkVm + '_ {
         Ok(i32::from(equal))
     }
 
-    fn runtime_values_equal(
+    pub(crate) fn runtime_values_equal(
         &self,
         left: &DexValue,
         right: &DexValue,
@@ -1651,6 +1651,53 @@ impl dyn FrameworkVm + '_ {
         Some(i32::from(size == 0))
     }
 
+    // cite: libcore AbstractCollection.java#isEmpty
+    pub(crate) fn collection_is_empty_result(
+        &self,
+        invocation: Option<&DexInvocation>,
+        depth: usize,
+    ) -> Result<Option<DexExecutionResult>> {
+        if let Some(empty) = self.collection_is_empty(invocation) {
+            return Ok(Some(DexExecutionResult::Int(empty)));
+        }
+
+        let Some(invocation) = invocation else {
+            return Ok(None);
+        };
+        if invocation.arguments.len() != 1 {
+            return Ok(None);
+        }
+        let receiver = &invocation.arguments[0];
+        let Some(class_descriptor) = value_class_descriptor(receiver).map(str::to_owned) else {
+            return Ok(None);
+        };
+        let size_method = DexMethodId {
+            class_descriptor: class_descriptor.clone(),
+            name: "size".to_owned(),
+            proto: crate::dex::DexProto {
+                shorty: "I".to_owned(),
+                return_type: "I".to_owned(),
+                parameters: Vec::new(),
+            },
+        };
+        let Some(resolved_size) =
+            self.resolve_exact_method_in_class_hierarchy(&class_descriptor, &size_method)?
+        else {
+            return Ok(None);
+        };
+        match self.execute_method(None, &resolved_size, Some(&[receiver.clone()]), depth + 1)? {
+            DexExecutionResult::Int(size) => {
+                Ok(Some(DexExecutionResult::Int(i32::from(size == 0))))
+            }
+            DexExecutionResult::Throw(exception) => Ok(Some(DexExecutionResult::Throw(exception))),
+            DexExecutionResult::Parked(execution) => {
+                self.discard_parked_execution(&execution);
+                Ok(None)
+            }
+            _ => Ok(None),
+        }
+    }
+
     pub(crate) fn list_size(&self, invocation: Option<&DexInvocation>) -> Option<i32> {
         let Some(invocation) = invocation else {
             return Some(0);
@@ -2237,7 +2284,7 @@ impl dyn FrameworkVm + '_ {
         self.array_backed_collection_values(value)
     }
 
-    fn collection_values_by_contract(
+    pub(crate) fn collection_values_by_contract(
         &self,
         value: &DexValue,
         depth: usize,
@@ -3961,6 +4008,12 @@ impl dyn FrameworkVm + '_ {
             DexValue::Int(value) => Some(value.to_string()),
             DexValue::Long(value) => Some(value.to_string()),
             DexValue::String(value) => Some(json_quote(value)),
+            DexValue::Reference(reference) if reference.as_ref() == "Ljava/lang/Boolean;:true" => {
+                Some("true".to_owned())
+            }
+            DexValue::Reference(reference) if reference.as_ref() == "Ljava/lang/Boolean;:false" => {
+                Some("false".to_owned())
+            }
             DexValue::Object(object)
                 if object.class_descriptor == std::rc::Rc::from("Lorg/json/JSONObject;") =>
             {
@@ -4046,7 +4099,7 @@ impl dyn FrameworkVm + '_ {
     }
 
     pub(crate) fn json_object_get_value(&self, invocation: &DexInvocation) -> Option<DexValue> {
-        if invocation.arguments.len() != 2 {
+        if invocation.arguments.len() < 2 {
             return None;
         }
 
@@ -6046,8 +6099,12 @@ fn parse_json_literal(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> O
         word.push(chars.next()?);
     }
     match word.as_str() {
-        "true" => Some(DexValue::Int(1)),
-        "false" => Some(DexValue::Int(0)),
+        "true" => Some(DexValue::Reference(std::rc::Rc::from(
+            "Ljava/lang/Boolean;:true",
+        ))),
+        "false" => Some(DexValue::Reference(std::rc::Rc::from(
+            "Ljava/lang/Boolean;:false",
+        ))),
         "null" => Some(DexValue::Null),
         _ => None,
     }
@@ -6059,6 +6116,12 @@ pub(crate) fn json_coerce_to_string(value: &DexValue) -> Option<String> {
         DexValue::Int(value) => Some(value.to_string()),
         DexValue::Long(value) => Some(value.to_string()),
         DexValue::Float(value) => Some(value.to_string()),
+        DexValue::Reference(reference) if reference.as_ref() == "Ljava/lang/Boolean;:true" => {
+            Some("true".to_owned())
+        }
+        DexValue::Reference(reference) if reference.as_ref() == "Ljava/lang/Boolean;:false" => {
+            Some("false".to_owned())
+        }
         DexValue::Null | DexValue::Object(_) | DexValue::Reference(_) | DexValue::Uninitialized => {
             None
         }

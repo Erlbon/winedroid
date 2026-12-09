@@ -159,7 +159,7 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         enum_constants: &[],
         static_fields: &[],
         instance_fields: &[],
-        methods: &[],
+        methods: super::spannable_string::EDITABLE_METHODS,
     },
     FrameworkClassSpec {
         descriptor: "Landroid/text/ParcelableSpan;",
@@ -239,7 +239,7 @@ fn span_matches_type(call: &FrameworkCall<'_>, span: &DexValue, type_arg: &DexVa
     call.vm().descriptor_matches_type(span_desc, target_desc)
 }
 
-fn spanned_length(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+pub(crate) fn spanned_length(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(receiver) = call.arg(0) else {
         return Ok(None);
     };
@@ -249,7 +249,7 @@ fn spanned_length(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRes
     )))
 }
 
-fn spanned_char_at(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+pub(crate) fn spanned_char_at(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(args) = call.args() else {
         return Ok(None);
     };
@@ -267,7 +267,9 @@ fn spanned_char_at(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRe
     Ok(Some(DexExecutionResult::Int(i32::from(ch))))
 }
 
-fn spanned_sub_sequence(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+pub(crate) fn spanned_sub_sequence(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
     let Some(args) = call.args() else {
         return Ok(None);
     };
@@ -291,7 +293,9 @@ fn spanned_sub_sequence(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecut
     ))))
 }
 
-fn spanned_to_string(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+pub(crate) fn spanned_to_string(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
     let Some(receiver) = call.arg(0) else {
         return Ok(None);
     };
@@ -302,7 +306,9 @@ fn spanned_to_string(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecution
 }
 
 // cite: frameworks-base SpannableStringInternal.java#getSpans
-fn spanned_get_spans(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+pub(crate) fn spanned_get_spans(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
     let Some(args) = call.args() else {
         return Ok(None);
     };
@@ -345,7 +351,9 @@ fn spanned_get_spans(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecution
     )))
 }
 
-fn spanned_get_span_start(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+pub(crate) fn spanned_get_span_start(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
     let Some(args) = call.args() else {
         return Ok(None);
     };
@@ -369,7 +377,9 @@ fn spanned_get_span_start(call: &mut FrameworkCall<'_>) -> Result<Option<DexExec
     Ok(Some(DexExecutionResult::Int(start)))
 }
 
-fn spanned_get_span_end(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+pub(crate) fn spanned_get_span_end(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
     let Some(args) = call.args() else {
         return Ok(None);
     };
@@ -393,7 +403,9 @@ fn spanned_get_span_end(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecut
     Ok(Some(DexExecutionResult::Int(end)))
 }
 
-fn spanned_get_span_flags(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+pub(crate) fn spanned_get_span_flags(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
     let Some(args) = call.args() else {
         return Ok(None);
     };
@@ -418,7 +430,7 @@ fn spanned_get_span_flags(call: &mut FrameworkCall<'_>) -> Result<Option<DexExec
 }
 
 // cite: frameworks-base SpannableStringInternal.java#nextSpanTransition
-fn spanned_next_span_transition(
+pub(crate) fn spanned_next_span_transition(
     call: &mut FrameworkCall<'_>,
 ) -> Result<Option<DexExecutionResult>> {
     let Some(args) = call.args() else {

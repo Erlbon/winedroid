@@ -199,6 +199,7 @@ pub struct Provider {
     pub init_order: i32,
     pub exported: Option<bool>,
     pub enabled: Option<bool>,
+    pub grant_uri_permissions: Option<bool>,
     pub meta_data: Vec<MetaDataEntry>,
 }
 
@@ -561,6 +562,7 @@ fn read_provider(manifest: &AndroidManifest, element: &XmlStartElement) -> Optio
         init_order,
         exported: bool_attribute(element, "exported"),
         enabled: bool_attribute(element, "enabled"),
+        grant_uri_permissions: bool_attribute(element, "grantUriPermissions"),
         meta_data: Vec::new(),
     })
 }
@@ -1488,5 +1490,46 @@ mod tests {
         assert_eq!(parsed.services[0].name, "com.example.game.DiscoveryService");
         assert_eq!(parsed.services[0].meta_data.len(), 1);
         assert!(parsed.activities[0].requests_landscape());
+    }
+
+    #[test]
+    fn manifest_parses_provider_grant_uri_permissions_default_and_explicit() {
+        // cite: frameworks-base PackageParser.java#parseProvider
+        // cite: frameworks-base ProviderInfo.java#grantUriPermissions
+        let events = vec![
+            start(
+                "manifest",
+                vec![manifest_attr("package", "com.example.app")],
+            ),
+            start("application", vec![]),
+            start(
+                "provider",
+                vec![
+                    text_attr("name", ".DefaultProvider"),
+                    text_attr("authorities", "com.example.app.default"),
+                    integer_attr("initOrder", 10),
+                ],
+            ),
+            end("provider"),
+            start(
+                "provider",
+                vec![
+                    text_attr("name", ".GrantingProvider"),
+                    text_attr("authorities", "com.example.app.files"),
+                    integer_attr("initOrder", 20),
+                    bool_attr("grantUriPermissions", true),
+                ],
+            ),
+            end("provider"),
+            end("application"),
+            end("manifest"),
+        ];
+
+        let parsed = parse_events(&events).expect("manifest should parse");
+        assert_eq!(parsed.providers.len(), 2);
+        assert_eq!(parsed.providers[0].name, "com.example.app.GrantingProvider");
+        assert_eq!(parsed.providers[0].grant_uri_permissions, Some(true));
+        assert_eq!(parsed.providers[1].name, "com.example.app.DefaultProvider");
+        assert_eq!(parsed.providers[1].grant_uri_permissions, None);
     }
 }

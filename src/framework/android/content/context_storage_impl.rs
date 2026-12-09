@@ -110,6 +110,25 @@ impl dyn FrameworkVm + '_ {
         )
     }
 
+    // cite: frameworks-base ContextImpl.java#checkSelfPermission
+    pub(crate) fn context_check_self_permission(&self, invocation: &DexInvocation) -> Option<i32> {
+        let DexValue::String(permission) = invocation.arguments.get(1)? else {
+            return None;
+        };
+        let storage_permission = self
+            .external_storage_policy()
+            .permission_granted(permission);
+        Some(
+            storage_permission.map_or(ANDROID_PERMISSION_GRANTED, |granted| {
+                if granted {
+                    ANDROID_PERMISSION_GRANTED
+                } else {
+                    ANDROID_PERMISSION_DENIED
+                }
+            }),
+        )
+    }
+
     // cite: frameworks-base ContextImpl.java#getDataDir
     pub(crate) fn context_data_dir_file(&self, invocation: &DexInvocation) -> Option<DexValue> {
         let context = context_receiver(invocation)?;

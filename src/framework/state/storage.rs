@@ -42,14 +42,17 @@ impl StorageState {
     }
 }
 
+// cite: frameworks-base SQLiteConnectionPool.java#mAvailablePrimaryConnection, setMaxConnectionPoolSizeLocked
 pub(crate) struct SqliteSessionPool {
     pub(crate) sessions: RefCell<HashMap<SqliteSessionKey, RuntimeSqliteSession>>,
+    pub(crate) primary_connections: RefCell<HashMap<String, RuntimeSqliteConnection>>,
 }
 
 impl SqliteSessionPool {
     pub(crate) fn new() -> Self {
         Self {
             sessions: RefCell::new(HashMap::new()),
+            primary_connections: RefCell::new(HashMap::new()),
         }
     }
 
@@ -57,6 +60,7 @@ impl SqliteSessionPool {
         self.sessions
             .borrow_mut()
             .retain(|session, _| session.database != database_key);
+        self.primary_connections.borrow_mut().remove(database_key);
     }
 }
 
@@ -67,7 +71,6 @@ pub(crate) struct SqliteSessionKey {
 }
 
 pub(crate) struct RuntimeSqliteSession {
-    pub(crate) connection: RuntimeSqliteConnection,
     pub(crate) transaction: Option<SqliteTransactionState>,
 }
 

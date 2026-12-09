@@ -3235,10 +3235,35 @@ fn builtin_text_view_stores_and_reads_text() {
         ),
         Some(DexExecutionResult::Void)
     );
+    // cite: frameworks-base TextView.java#getText
+    assert_eq!(
+        program.invoke_builtin_method(&get_text, Some(&test_invocation(vec![text_view.clone()]))),
+        Some(DexExecutionResult::Value(DexValue::String(
+            std::rc::Rc::from("7")
+        )))
+    );
+    // cite: frameworks-base EditText.java#getText
+    let edit_text_value = program
+        .invoke_builtin_method(
+            &edit_text_get_text,
+            Some(&test_invocation(vec![text_view.clone()])),
+        )
+        .expect("EditText.getText should return an Editable");
+    let DexExecutionResult::Value(editable) = edit_text_value else {
+        panic!("EditText.getText should return a Value");
+    };
     assert_eq!(
         program.invoke_builtin_method(
-            &edit_text_get_text,
-            Some(&test_invocation(vec![text_view.clone()]))
+            &DexMethodId {
+                class_descriptor: "Landroid/text/Editable;".to_owned(),
+                name: "toString".to_owned(),
+                proto: crate::dex::DexProto {
+                    shorty: "L".to_owned(),
+                    return_type: "Ljava/lang/String;".to_owned(),
+                    parameters: Vec::new(),
+                },
+            },
+            Some(&test_invocation(vec![editable.clone()])),
         ),
         Some(DexExecutionResult::Value(DexValue::String(
             std::rc::Rc::from("7")
@@ -3246,9 +3271,7 @@ fn builtin_text_view_stores_and_reads_text() {
     );
     assert_eq!(
         program.invoke_builtin_method(&get_text, Some(&test_invocation(vec![text_view]))),
-        Some(DexExecutionResult::Value(DexValue::String(
-            std::rc::Rc::from("7")
-        )))
+        Some(DexExecutionResult::Value(editable))
     );
     let text_view = DexValue::Reference(std::rc::Rc::from("Landroid/view/View;:id/2131296745"));
     assert_eq!(
@@ -3986,4 +4009,290 @@ fn builtin_edge_effect_pull_distance_clamps_and_finishes() {
         program.invoke_builtin_method(&is_finished, Some(&test_invocation(vec![effect]))),
         Some(DexExecutionResult::Int(1))
     );
+}
+
+// cite: frameworks-base EditText.java#getText
+// cite: frameworks-base SpannableStringBuilder.java#SpannableStringBuilder, append, clear
+// cite: frameworks-base DateFormat.java#format
+// cite: frameworks-base AudioRecord.java#startRecording, read
+// cite: frameworks-base MediaCodec.java#queueInputBuffer, dequeueOutputBuffer, release
+// cite: frameworks-base MediaFormat.java#getInteger
+#[test]
+fn edit_text_live_editable_date_format_audio_record_and_media_codec_contracts() {
+    let program = DexProgram::new(Vec::new());
+
+    let edit_text = program.allocate_object("Landroid/widget/EditText;".to_owned());
+    let et_get_text = DexMethodId {
+        class_descriptor: "Landroid/widget/EditText;".to_owned(),
+        name: "getText".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "L".to_owned(),
+            return_type: "Landroid/text/Editable;".to_owned(),
+            parameters: Vec::new(),
+        },
+    };
+    let tv_length = DexMethodId {
+        class_descriptor: "Landroid/widget/TextView;".to_owned(),
+        name: "length".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "I".to_owned(),
+            return_type: "I".to_owned(),
+            parameters: Vec::new(),
+        },
+    };
+    let editable_append = DexMethodId {
+        class_descriptor: "Landroid/text/Editable;".to_owned(),
+        name: "append".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "LL".to_owned(),
+            return_type: "Landroid/text/Editable;".to_owned(),
+            parameters: vec!["Ljava/lang/CharSequence;".to_owned()],
+        },
+    };
+    let editable_clear = DexMethodId {
+        class_descriptor: "Landroid/text/Editable;".to_owned(),
+        name: "clear".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "V".to_owned(),
+            return_type: "V".to_owned(),
+            parameters: Vec::new(),
+        },
+    };
+    let Some(DexExecutionResult::Value(ed1)) = program.invoke_builtin_method(
+        &et_get_text,
+        Some(&test_invocation(vec![edit_text.clone()])),
+    ) else {
+        panic!("EditText.getText should return Editable");
+    };
+    let Some(DexExecutionResult::Value(ed2)) = program.invoke_builtin_method(
+        &et_get_text,
+        Some(&test_invocation(vec![edit_text.clone()])),
+    ) else {
+        panic!("EditText.getText should return Editable");
+    };
+    assert_eq!(ed1, ed2);
+    program.invoke_builtin_method(
+        &editable_append,
+        Some(&test_invocation(vec![
+            ed1.clone(),
+            DexValue::String(std::rc::Rc::from("abc")),
+        ])),
+    );
+    assert_eq!(
+        program.invoke_builtin_method(&tv_length, Some(&test_invocation(vec![edit_text.clone()]))),
+        Some(DexExecutionResult::Int(3))
+    );
+    program.invoke_builtin_method(&editable_clear, Some(&test_invocation(vec![ed1])));
+    assert_eq!(
+        program.invoke_builtin_method(&tv_length, Some(&test_invocation(vec![edit_text]))),
+        Some(DexExecutionResult::Int(0))
+    );
+
+    let date_format = DexMethodId {
+        class_descriptor: "Landroid/text/format/DateFormat;".to_owned(),
+        name: "format".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "LLJ".to_owned(),
+            return_type: "Ljava/lang/CharSequence;".to_owned(),
+            parameters: vec!["Ljava/lang/CharSequence;".to_owned(), "J".to_owned()],
+        },
+    };
+    assert!(matches!(
+        program.invoke_builtin_method(
+            &date_format,
+            Some(&test_invocation(vec![DexValue::Null, DexValue::Long(0)]))
+        ),
+        Some(DexExecutionResult::Throw(_))
+    ));
+    let Some(DexExecutionResult::Value(DexValue::String(formatted))) = program
+        .invoke_builtin_method(
+            &date_format,
+            Some(&test_invocation(vec![
+                DexValue::String(std::rc::Rc::from("yy K")),
+                DexValue::Long(0),
+            ])),
+        )
+    else {
+        panic!("DateFormat.format should return formatted string");
+    };
+    assert_eq!(formatted.len(), 4);
+
+    let audio_record = program.allocate_object("Landroid/media/AudioRecord;".to_owned());
+    let ar_start = DexMethodId {
+        class_descriptor: "Landroid/media/AudioRecord;".to_owned(),
+        name: "startRecording".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "V".to_owned(),
+            return_type: "V".to_owned(),
+            parameters: Vec::new(),
+        },
+    };
+    assert!(matches!(
+        program.invoke_builtin_method(&ar_start, Some(&test_invocation(vec![audio_record]))),
+        Some(DexExecutionResult::Throw(_))
+    ));
+
+    let mf = program.allocate_object("Landroid/media/MediaFormat;".to_owned());
+    let mf_get_int = DexMethodId {
+        class_descriptor: "Landroid/media/MediaFormat;".to_owned(),
+        name: "getInteger".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "IL".to_owned(),
+            return_type: "I".to_owned(),
+            parameters: vec!["Ljava/lang/String;".to_owned()],
+        },
+    };
+    assert!(matches!(
+        program.invoke_builtin_method(
+            &mf_get_int,
+            Some(&test_invocation(vec![
+                mf,
+                DexValue::String(std::rc::Rc::from("missing-key")),
+            ]))
+        ),
+        Some(DexExecutionResult::Throw(_))
+    ));
+
+    let create_encoder = DexMethodId {
+        class_descriptor: "Landroid/media/MediaCodec;".to_owned(),
+        name: "createEncoderByType".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "LL".to_owned(),
+            return_type: "Landroid/media/MediaCodec;".to_owned(),
+            parameters: vec!["Ljava/lang/String;".to_owned()],
+        },
+    };
+    let start_codec = DexMethodId {
+        class_descriptor: "Landroid/media/MediaCodec;".to_owned(),
+        name: "start".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "V".to_owned(),
+            return_type: "V".to_owned(),
+            parameters: Vec::new(),
+        },
+    };
+    let dequeue_in = DexMethodId {
+        class_descriptor: "Landroid/media/MediaCodec;".to_owned(),
+        name: "dequeueInputBuffer".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "IJ".to_owned(),
+            return_type: "I".to_owned(),
+            parameters: vec!["J".to_owned()],
+        },
+    };
+    let queue_in = DexMethodId {
+        class_descriptor: "Landroid/media/MediaCodec;".to_owned(),
+        name: "queueInputBuffer".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "VIIIJI".to_owned(),
+            return_type: "V".to_owned(),
+            parameters: vec![
+                "I".to_owned(),
+                "I".to_owned(),
+                "I".to_owned(),
+                "J".to_owned(),
+                "I".to_owned(),
+            ],
+        },
+    };
+    let dequeue_out = DexMethodId {
+        class_descriptor: "Landroid/media/MediaCodec;".to_owned(),
+        name: "dequeueOutputBuffer".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "ILJ".to_owned(),
+            return_type: "I".to_owned(),
+            parameters: vec![
+                "Landroid/media/MediaCodec$BufferInfo;".to_owned(),
+                "J".to_owned(),
+            ],
+        },
+    };
+    let release_out = DexMethodId {
+        class_descriptor: "Landroid/media/MediaCodec;".to_owned(),
+        name: "releaseOutputBuffer".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "VIZ".to_owned(),
+            return_type: "V".to_owned(),
+            parameters: vec!["I".to_owned(), "Z".to_owned()],
+        },
+    };
+    let Some(DexExecutionResult::Value(codec)) = program.invoke_builtin_method(
+        &create_encoder,
+        Some(&test_invocation(vec![DexValue::String(std::rc::Rc::from(
+            "audio/mp4a-latm",
+        ))])),
+    ) else {
+        panic!("MediaCodec.createEncoderByType should return codec");
+    };
+    assert!(matches!(
+        program.invoke_builtin_method(
+            &dequeue_in,
+            Some(&test_invocation(vec![codec.clone(), DexValue::Long(0)]))
+        ),
+        Some(DexExecutionResult::Throw(_))
+    ));
+    program.invoke_builtin_method(&start_codec, Some(&test_invocation(vec![codec.clone()])));
+    for i in 0..6 {
+        let Some(DexExecutionResult::Int(slot)) = program.invoke_builtin_method(
+            &dequeue_in,
+            Some(&test_invocation(vec![codec.clone(), DexValue::Long(0)])),
+        ) else {
+            panic!("dequeueInputBuffer should return slot");
+        };
+        let flags = if i == 5 { 4 } else { 0 };
+        program.invoke_builtin_method(
+            &queue_in,
+            Some(&test_invocation(vec![
+                codec.clone(),
+                DexValue::Int(slot),
+                DexValue::Int(0),
+                DexValue::Int(16),
+                DexValue::Long(i as i64 * 1000),
+                DexValue::Int(flags),
+            ])),
+        );
+    }
+    let info = program.allocate_object("Landroid/media/MediaCodec$BufferInfo;".to_owned());
+    assert_eq!(
+        program.invoke_builtin_method(
+            &dequeue_out,
+            Some(&test_invocation(vec![
+                codec.clone(),
+                info.clone(),
+                DexValue::Long(0),
+            ])),
+        ),
+        Some(DexExecutionResult::Int(-2))
+    );
+    let mut saw_eos = false;
+    for _ in 0..6 {
+        let Some(DexExecutionResult::Int(out_slot)) = program.invoke_builtin_method(
+            &dequeue_out,
+            Some(&test_invocation(vec![
+                codec.clone(),
+                info.clone(),
+                DexValue::Long(0),
+            ])),
+        ) else {
+            panic!("dequeueOutputBuffer should return output index");
+        };
+        assert!(out_slot >= 0);
+        let flags_field = crate::dex::DexFieldId {
+            class_descriptor: "Landroid/media/MediaCodec$BufferInfo;".to_owned(),
+            name: "flags".to_owned(),
+            type_descriptor: "I".to_owned(),
+        };
+        if let Some(DexValue::Int(4)) = program.read_stored_instance_field(&info, &flags_field) {
+            saw_eos = true;
+        }
+        program.invoke_builtin_method(
+            &release_out,
+            Some(&test_invocation(vec![
+                codec.clone(),
+                DexValue::Int(out_slot),
+                DexValue::Int(0),
+            ])),
+        );
+    }
+    assert!(saw_eos);
 }

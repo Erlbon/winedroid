@@ -139,11 +139,16 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         static_fields: &[],
         instance_fields: &[],
         methods: &[
-            // cite: frameworks-base SystemClock.java#elapsedRealtime, uptimeMillis
+            // cite: frameworks-base SystemClock.java#elapsedRealtime, elapsedRealtimeNanos, uptimeMillis
             MethodSpec {
                 name: "elapsedRealtime",
                 proto: "()J",
                 handler: uptime_millis,
+            },
+            MethodSpec {
+                name: "elapsedRealtimeNanos",
+                proto: "()J",
+                handler: elapsed_realtime_nanos,
             },
             MethodSpec {
                 name: "uptimeMillis",
@@ -503,5 +508,14 @@ fn get_thread(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult
 fn uptime_millis(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     Ok(Some(DexExecutionResult::Value(DexValue::Long(
         call.vm().main_thread_uptime_millis(),
+    ))))
+}
+
+// cite: frameworks-base SystemClock.java#elapsedRealtimeNanos
+fn elapsed_realtime_nanos(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Value(DexValue::Long(
+        call.vm()
+            .main_thread_uptime_millis()
+            .saturating_mul(1_000_000),
     ))))
 }

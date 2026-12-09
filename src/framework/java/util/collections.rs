@@ -645,6 +645,11 @@ const ARRAY_DEQUE_METHODS: &[MethodSpec] = &[
         handler: array_deque_offer_last,
     },
     MethodSpec {
+        name: "offerFirst",
+        proto: "(Ljava/lang/Object;)Z",
+        handler: deque_offer_first,
+    },
+    MethodSpec {
         name: "offerLast",
         proto: "(Ljava/lang/Object;)Z",
         handler: array_deque_offer_last,
@@ -655,9 +660,84 @@ const ARRAY_DEQUE_METHODS: &[MethodSpec] = &[
         handler: array_deque_offer_last,
     },
     MethodSpec {
+        name: "addFirst",
+        proto: "(Ljava/lang/Object;)V",
+        handler: deque_add_first,
+    },
+    MethodSpec {
         name: "addLast",
         proto: "(Ljava/lang/Object;)V",
         handler: array_deque_add_last,
+    },
+    MethodSpec {
+        name: "push",
+        proto: "(Ljava/lang/Object;)V",
+        handler: deque_add_first,
+    },
+    MethodSpec {
+        name: "getFirst",
+        proto: "()Ljava/lang/Object;",
+        handler: deque_get_first,
+    },
+    MethodSpec {
+        name: "getLast",
+        proto: "()Ljava/lang/Object;",
+        handler: deque_get_last,
+    },
+    MethodSpec {
+        name: "peek",
+        proto: "()Ljava/lang/Object;",
+        handler: deque_peek_first,
+    },
+    MethodSpec {
+        name: "peekFirst",
+        proto: "()Ljava/lang/Object;",
+        handler: deque_peek_first,
+    },
+    MethodSpec {
+        name: "peekLast",
+        proto: "()Ljava/lang/Object;",
+        handler: deque_peek_last,
+    },
+    MethodSpec {
+        name: "element",
+        proto: "()Ljava/lang/Object;",
+        handler: deque_get_first,
+    },
+    MethodSpec {
+        name: "poll",
+        proto: "()Ljava/lang/Object;",
+        handler: deque_poll_first,
+    },
+    MethodSpec {
+        name: "pollFirst",
+        proto: "()Ljava/lang/Object;",
+        handler: deque_poll_first,
+    },
+    MethodSpec {
+        name: "pollLast",
+        proto: "()Ljava/lang/Object;",
+        handler: deque_poll_last,
+    },
+    MethodSpec {
+        name: "pop",
+        proto: "()Ljava/lang/Object;",
+        handler: deque_remove_first,
+    },
+    MethodSpec {
+        name: "remove",
+        proto: "()Ljava/lang/Object;",
+        handler: deque_remove_first,
+    },
+    MethodSpec {
+        name: "removeFirst",
+        proto: "()Ljava/lang/Object;",
+        handler: deque_remove_first,
+    },
+    MethodSpec {
+        name: "removeLast",
+        proto: "()Ljava/lang/Object;",
+        handler: deque_remove_last,
     },
     // cite: libcore ArrayDeque.java#iterator, descendingIterator
     MethodSpec {
@@ -1104,6 +1184,140 @@ const LINKED_LIST_METHODS: &[MethodSpec] = &[
 // cite: libcore Queue.java#Queue
 // cite: libcore AbstractQueue.java#AbstractQueue
 // cite: libcore Deque.java#Deque
+const DEQUE_METHODS: &[MethodSpec] = &[
+    MethodSpec {
+        name: "add",
+        proto: "(Ljava/lang/Object;)Z",
+        handler: deque_offer_last,
+    },
+    MethodSpec {
+        name: "addFirst",
+        proto: "(Ljava/lang/Object;)V",
+        handler: deque_add_first,
+    },
+    MethodSpec {
+        name: "addLast",
+        proto: "(Ljava/lang/Object;)V",
+        handler: deque_add_last,
+    },
+    MethodSpec {
+        name: "offer",
+        proto: "(Ljava/lang/Object;)Z",
+        handler: deque_offer_last,
+    },
+    MethodSpec {
+        name: "offerFirst",
+        proto: "(Ljava/lang/Object;)Z",
+        handler: deque_offer_first,
+    },
+    MethodSpec {
+        name: "offerLast",
+        proto: "(Ljava/lang/Object;)Z",
+        handler: deque_offer_last,
+    },
+    MethodSpec {
+        name: "push",
+        proto: "(Ljava/lang/Object;)V",
+        handler: deque_add_first,
+    },
+    MethodSpec {
+        name: "getFirst",
+        proto: "()Ljava/lang/Object;",
+        handler: deque_get_first,
+    },
+    MethodSpec {
+        name: "getLast",
+        proto: "()Ljava/lang/Object;",
+        handler: deque_get_last,
+    },
+    MethodSpec {
+        name: "peek",
+        proto: "()Ljava/lang/Object;",
+        handler: deque_peek_first,
+    },
+    MethodSpec {
+        name: "peekFirst",
+        proto: "()Ljava/lang/Object;",
+        handler: deque_peek_first,
+    },
+    MethodSpec {
+        name: "peekLast",
+        proto: "()Ljava/lang/Object;",
+        handler: deque_peek_last,
+    },
+    MethodSpec {
+        name: "element",
+        proto: "()Ljava/lang/Object;",
+        handler: deque_get_first,
+    },
+    MethodSpec {
+        name: "poll",
+        proto: "()Ljava/lang/Object;",
+        handler: deque_poll_first,
+    },
+    MethodSpec {
+        name: "pollFirst",
+        proto: "()Ljava/lang/Object;",
+        handler: deque_poll_first,
+    },
+    MethodSpec {
+        name: "pollLast",
+        proto: "()Ljava/lang/Object;",
+        handler: deque_poll_last,
+    },
+    MethodSpec {
+        name: "pop",
+        proto: "()Ljava/lang/Object;",
+        handler: deque_remove_first,
+    },
+    MethodSpec {
+        name: "remove",
+        proto: "()Ljava/lang/Object;",
+        handler: deque_remove_first,
+    },
+    MethodSpec {
+        name: "removeFirst",
+        proto: "()Ljava/lang/Object;",
+        handler: deque_remove_first,
+    },
+    MethodSpec {
+        name: "removeLast",
+        proto: "()Ljava/lang/Object;",
+        handler: deque_remove_last,
+    },
+    MethodSpec {
+        name: "remove",
+        proto: "(Ljava/lang/Object;)Z",
+        handler: collection_remove,
+    },
+    MethodSpec {
+        name: "size",
+        proto: "()I",
+        handler: list_size,
+    },
+    MethodSpec {
+        name: "isEmpty",
+        proto: "()Z",
+        handler: list_is_empty,
+    },
+    MethodSpec {
+        name: "clear",
+        proto: "()V",
+        handler: list_clear,
+    },
+    MethodSpec {
+        name: "iterator",
+        proto: "()Ljava/util/Iterator;",
+        handler: list_iterator,
+    },
+    MethodSpec {
+        name: "descendingIterator",
+        proto: "()Ljava/util/Iterator;",
+        handler: array_deque_descending_iterator,
+    },
+];
+
+// cite: libcore Deque.java#Deque
 // cite: libcore ArrayDeque.java#ArrayDeque
 // cite: libcore PriorityQueue.java#PriorityQueue
 pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
@@ -1443,7 +1657,7 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         enum_constants: &[],
         static_fields: &[],
         instance_fields: &[],
-        methods: &[],
+        methods: DEQUE_METHODS,
     },
     FrameworkClassSpec {
         descriptor: "Ljava/util/ArrayDeque;",
@@ -1536,10 +1750,9 @@ fn collection_add(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRes
 }
 
 fn collection_is_empty(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    Ok(call
-        .vm()
-        .collection_is_empty(call.invocation())
-        .map(DexExecutionResult::Int))
+    // cite: libcore AbstractCollection.java#isEmpty
+    call.vm()
+        .collection_is_empty_result(call.invocation(), call.depth())
 }
 
 fn collection_iterator(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
@@ -1888,24 +2101,12 @@ fn init_array_deque(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionR
 
 fn array_deque_offer_last(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     // cite: libcore ArrayDeque.java#offer, offerLast, add, addLast
-    let Some(invocation) = call.invocation() else {
-        return Ok(None);
-    };
-    let Some(()) = call.vm().array_deque_add_last(invocation).ok().flatten() else {
-        return Ok(None);
-    };
-    Ok(Some(DexExecutionResult::Int(1)))
+    deque_offer_last(call)
 }
 
 fn array_deque_add_last(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     // cite: libcore ArrayDeque.java#addLast
-    let Some(invocation) = call.invocation() else {
-        return Ok(None);
-    };
-    let Some(()) = call.vm().array_deque_add_last(invocation).ok().flatten() else {
-        return Ok(None);
-    };
-    Ok(Some(DexExecutionResult::Void))
+    deque_add_last(call)
 }
 
 fn array_deque_descending_iterator(
@@ -2090,13 +2291,25 @@ fn list_to_object_array(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecut
     )))
 }
 
+fn deque_forbids_null(call: &FrameworkCall<'_>, receiver: &DexValue) -> bool {
+    call.value_class_descriptor(receiver).is_some_and(|desc| {
+        call.vm()
+            .descriptor_matches_type(desc, "Ljava/util/ArrayDeque;")
+    })
+}
+
 // cite: libcore LinkedList.java#addFirst, push
+// cite: libcore ArrayDeque.java#addFirst, push
 fn deque_add_first(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some([receiver, value]) = call.args() else {
         return Ok(None);
     };
     if !call.value_is_object_like(receiver) {
         return Ok(None);
+    }
+    if matches!(value, DexValue::Null) && deque_forbids_null(call, receiver) {
+        let ex = call.alloc_object("Ljava/lang/NullPointerException;");
+        return Ok(Some(DexExecutionResult::Throw(ex)));
     }
     let key = call.value_identity_key(receiver);
     call.collections_mut()
@@ -2108,6 +2321,7 @@ fn deque_add_first(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRe
 }
 
 // cite: libcore LinkedList.java#offerFirst
+// cite: libcore ArrayDeque.java#offerFirst
 fn deque_offer_first(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some([receiver, value]) = call.args() else {
         return Ok(None);
@@ -2115,12 +2329,60 @@ fn deque_offer_first(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecution
     if !call.value_is_object_like(receiver) {
         return Ok(None);
     }
+    if matches!(value, DexValue::Null) && deque_forbids_null(call, receiver) {
+        let ex = call.alloc_object("Ljava/lang/NullPointerException;");
+        return Ok(Some(DexExecutionResult::Throw(ex)));
+    }
     let key = call.value_identity_key(receiver);
     call.collections_mut()
         .list_entries
         .entry(key)
         .or_default()
         .insert(0, value.clone());
+    Ok(Some(DexExecutionResult::Int(1)))
+}
+
+// cite: libcore LinkedList.java#addLast
+// cite: libcore ArrayDeque.java#addLast
+fn deque_add_last(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, value]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    if matches!(value, DexValue::Null) && deque_forbids_null(call, receiver) {
+        let ex = call.alloc_object("Ljava/lang/NullPointerException;");
+        return Ok(Some(DexExecutionResult::Throw(ex)));
+    }
+    let key = call.value_identity_key(receiver);
+    call.collections_mut()
+        .list_entries
+        .entry(key)
+        .or_default()
+        .push(value.clone());
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: libcore LinkedList.java#offer, offerLast
+// cite: libcore ArrayDeque.java#offer, offerLast
+fn deque_offer_last(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, value]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    if matches!(value, DexValue::Null) && deque_forbids_null(call, receiver) {
+        let ex = call.alloc_object("Ljava/lang/NullPointerException;");
+        return Ok(Some(DexExecutionResult::Throw(ex)));
+    }
+    let key = call.value_identity_key(receiver);
+    call.collections_mut()
+        .list_entries
+        .entry(key)
+        .or_default()
+        .push(value.clone());
     Ok(Some(DexExecutionResult::Int(1)))
 }
 

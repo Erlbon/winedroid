@@ -1316,6 +1316,7 @@ fn callback_on_create_panel_menu(
     Ok(Some(DexExecutionResult::Int(1)))
 }
 
+// cite: frameworks-base Activity.java#onPreparePanel
 fn callback_on_prepare_panel(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(args) = call.args() else {
         return Ok(None);
@@ -1323,7 +1324,7 @@ fn callback_on_prepare_panel(call: &mut FrameworkCall<'_>) -> Result<Option<DexE
     if args.len() != 4
         || !call.value_is_object_like(&args[0])
         || !(matches!(args[2], DexValue::Null) || call.value_is_object_like(&args[2]))
-        || !call.value_is_object_like(&args[3])
+        || !(matches!(args[3], DexValue::Null) || call.value_is_object_like(&args[3]))
     {
         return Ok(None);
     }

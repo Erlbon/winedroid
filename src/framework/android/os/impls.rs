@@ -1154,10 +1154,18 @@ impl dyn FrameworkVm + '_ {
     pub(crate) fn executor_execute(&self, invocation: &DexInvocation) -> Option<()> {
         // cite: frameworks-base HandlerExecutor.java#execute
         // cite: libcore ThreadPoolExecutor.java#execute
-        let known_executor = match invocation.arguments.first()? {
+        let is_main_executor = matches!(
+            invocation.arguments.first()?,
+            DexValue::Reference(executor)
+                if executor.as_ref() == "Ljava/util/concurrent/Executor;.main"
+        );
+        if is_main_executor {
+            return self.post_handler_runnable(invocation);
+        }
+
+        let is_pool_executor = match invocation.arguments.first()? {
             DexValue::Reference(executor) => {
-                executor.as_ref() == "Ljava/util/concurrent/Executor;.main"
-                    || executor.as_ref() == "Ljava/util/concurrent/ExecutorService;.single"
+                executor.as_ref() == "Ljava/util/concurrent/ExecutorService;.single"
                     || executor.as_ref() == "Ljava/util/concurrent/ExecutorService;.cached"
                     || executor.as_ref() == "Ljava/util/concurrent/ScheduledExecutorService;.single"
                     || executor.starts_with("Ljava/util/concurrent/ExecutorService;.fixed/")
@@ -1181,11 +1189,60 @@ impl dyn FrameworkVm + '_ {
             }
             _ => false,
         };
-        if !known_executor {
+        if !is_pool_executor {
+            return None;
+        }
+        if invocation.arguments.len() != 2 || !dex_value_is_object_like(&invocation.arguments[1]) {
             return None;
         }
 
-        self.post_handler_runnable(invocation)
+        let executor_key = map_identity_key(&invocation.arguments[0]);
+        let worker = {
+            let mut app = self.framework().app.borrow_mut();
+            let existing = app
+                .executor_workers
+                .get(&executor_key)
+                .and_then(|workers| {
+                    workers
+                        .iter()
+                        .find(|w| !app.busy_executor_workers.contains(&map_identity_key(w)))
+                })
+                .cloned();
+            if let Some(worker) = existing {
+                app.busy_executor_workers.insert(map_identity_key(&worker));
+                worker
+            } else {
+                drop(app);
+                let worker = self.allocate_object("Ljava/lang/Thread;".to_owned());
+                let mut app = self.framework().app.borrow_mut();
+                app.busy_executor_workers.insert(map_identity_key(&worker));
+                app.executor_workers
+                    .entry(executor_key)
+                    .or_default()
+                    .push(worker.clone());
+                worker
+            }
+        };
+        self.write_stored_instance_field(
+            &worker,
+            &DexFieldId {
+                class_descriptor: "Ljava/lang/Thread;".to_owned(),
+                name: "target".to_owned(),
+                type_descriptor: "Ljava/lang/Runnable;".to_owned(),
+            },
+            invocation.arguments[1].clone(),
+        );
+        self.write_stored_instance_field(
+            &worker,
+            &DexFieldId {
+                class_descriptor: "Ljava/lang/Thread;".to_owned(),
+                name: "started".to_owned(),
+                type_descriptor: "Z".to_owned(),
+            },
+            DexValue::Int(1),
+        );
+        self.post_main_thread_start_thread(worker);
+        Some(())
     }
 
     // cite: libcore FutureTask.java#FutureTask

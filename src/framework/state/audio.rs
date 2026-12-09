@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use crate::audio::{shared_audio_engine, DecodedClip, ProbedAudioStream};
 use crate::dex_interpreter::DexValue;
@@ -147,6 +147,25 @@ impl Default for MediaPlayerEntry {
     }
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct MediaCodecQueuedOutput {
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) presentation_time_us: i64,
+    pub(crate) flags: i32,
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct MediaCodecEntry {
+    pub(crate) format: Option<DexValue>,
+    pub(crate) started: bool,
+    pub(crate) output_format_emitted: bool,
+    pub(crate) input_buffers: Vec<DexValue>,
+    pub(crate) output_buffers: Vec<DexValue>,
+    pub(crate) free_input_slots: VecDeque<usize>,
+    pub(crate) free_output_slots: VecDeque<usize>,
+    pub(crate) queued_outputs: VecDeque<MediaCodecQueuedOutput>,
+}
+
 pub(crate) struct AudioState {
     pub(crate) attributes_streams: HashMap<String, i32>,
     pub(crate) formats: HashMap<String, AudioFormatConfig>,
@@ -155,6 +174,8 @@ pub(crate) struct AudioState {
     pub(crate) sound_pool_builders: HashMap<String, SoundPoolBuilderConfig>,
     pub(crate) sound_pools: HashMap<String, SoundPoolEntry>,
     pub(crate) media_players: HashMap<String, MediaPlayerEntry>,
+    pub(crate) media_formats: HashMap<String, HashMap<String, DexValue>>,
+    pub(crate) media_codecs: HashMap<String, MediaCodecEntry>,
     pub(crate) stream_volumes: HashMap<i32, i32>,
 }
 
@@ -168,6 +189,8 @@ impl AudioState {
             sound_pool_builders: HashMap::new(),
             sound_pools: HashMap::new(),
             media_players: HashMap::new(),
+            media_formats: HashMap::new(),
+            media_codecs: HashMap::new(),
             stream_volumes: HashMap::new(),
         }
     }

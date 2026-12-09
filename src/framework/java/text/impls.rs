@@ -2966,6 +2966,10 @@ impl dyn FrameworkVm + '_ {
             }
         }
 
+        if let Some(value) = self.framework().text.borrow().string_values.get(&key) {
+            return Some(value.clone());
+        }
+
         let class_name =
             descriptor_to_java_name(descriptor).unwrap_or_else(|| descriptor.to_owned());
         let identity_hash = stable_hash_i32(&key);

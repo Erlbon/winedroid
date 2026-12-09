@@ -721,6 +721,16 @@ impl DexRuntimeState {
         if self.has_traversal_request() {
             return true;
         }
+        if self
+            .framework
+            .app
+            .borrow()
+            .fragment_managers
+            .values()
+            .any(|fm| !fm.pending_actions.is_empty())
+        {
+            return true;
+        }
         let vm = self.vm.borrow();
         let horizon = vm
             .main_thread_uptime_millis

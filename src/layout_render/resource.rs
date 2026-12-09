@@ -113,6 +113,7 @@ pub fn summarize_activity_layouts(
         apply_runtime_visibility(&mut tree, &runtime_visibility_by_id);
         apply_runtime_enabled(&mut tree, &runtime_enabled_by_id);
         apply_runtime_texts(&mut tree, &runtime_texts_by_id);
+        apply_style_attributes(&mut tree, resources, &theme, &mut cache);
         apply_theme_attribute_dimensions(&mut tree, resources, &theme, &mut cache);
 
         lines.push(format_layout_summary(&resource, &events));
@@ -284,6 +285,7 @@ fn load_adapter_rows_render(
         )?;
         {
             let mut cache = LayoutResolutionCache::with_table(std::sync::Arc::clone(table));
+            apply_style_attributes(&mut item_tree, resources, theme, &mut cache);
             apply_theme_attribute_dimensions(&mut item_tree, resources, theme, &mut cache);
         }
 
@@ -825,6 +827,7 @@ fn attach_drawables_cached(
             cache,
             element.drawable_tint,
         )?;
+        drawable.center_inside = element.drawable_center_inside;
         element.drawable = Some(drawable);
     }
 
@@ -850,7 +853,7 @@ fn attach_image_intrinsic_sizes_with_table(
     theme: &LayoutTheme,
     node: &mut ViewNode,
 ) -> Result<()> {
-    if node.name.ends_with("ImageView") || node.name.ends_with("ImageButton") {
+    if node.name.ends_with("ImageView") || is_image_button_node(node) {
         if node_intrinsic_image_size(node).is_none() {
             if let Some(resource_id) =
                 image_drawable_resource_id_with_table(node, Some(resources), table, theme.config)?
@@ -910,8 +913,79 @@ fn drawable_intrinsic_pixel_size(
             resource.type_name
         )));
     }
+    if resource.path.ends_with(".xml") {
+        // cite: frameworks-base VectorDrawable.java#getIntrinsicWidth, getIntrinsicHeight
+        return Ok(vector_drawable_intrinsic_size(
+            apk,
+            resources,
+            theme,
+            &resource.path,
+        ));
+    }
     let data = apk.read_required_file(&resource.path)?;
     Ok(png_pixel_size(&data))
+}
+
+// cite: frameworks-base VectorDrawable.java#getIntrinsicWidth, getIntrinsicHeight
+fn vector_drawable_intrinsic_size(
+    apk: &CachedApk,
+    resources: &[u8],
+    theme: &LayoutTheme,
+    path: &str,
+) -> Option<(u32, u32)> {
+    let events = apk.read_xml_events(path).ok()?;
+    let root = events.iter().find_map(|event| match event {
+        XmlEvent::Start(element) => Some(element),
+        XmlEvent::End(_) => None,
+    })?;
+    if root.name != "vector" {
+        return None;
+    }
+    let table = apk
+        .resources()
+        .ok()
+        .flatten()
+        .filter(|table| std::ptr::eq(table.bytes(), resources));
+    let mut cache = match table {
+        Some(table) => LayoutResolutionCache::with_table(table),
+        None => LayoutResolutionCache::default(),
+    };
+    let width = vector_axis_intrinsic_px(root, "width", resources, theme, &mut cache)?;
+    let height = vector_axis_intrinsic_px(root, "height", resources, theme, &mut cache)?;
+    (width > 0 && height > 0).then_some((width, height))
+}
+
+fn vector_axis_intrinsic_px(
+    element: &crate::binary_xml::XmlStartElement,
+    dim_name: &str,
+    resources: &[u8],
+    theme: &LayoutTheme,
+    cache: &mut LayoutResolutionCache,
+) -> Option<u32> {
+    let attr = element.attribute(dim_name)?;
+    match attr.value {
+        XmlValue::Dimension(raw) => {
+            let px = complex_dimension_to_px(raw);
+            (px > 0).then_some(px as u32)
+        }
+        XmlValue::Integer(px) if px > 0 => Some(px as u32),
+        XmlValue::Reference(id) if id != 0 => {
+            let px =
+                resolve_layout_dimension_resource_inner(resources, Some(theme), cache, id).ok()?;
+            (px > 0).then_some(px as u32)
+        }
+        XmlValue::AttributeReference(attribute_id) => {
+            let px = resolve_layout_theme_dimension_attribute_cached(
+                resources,
+                Some(theme),
+                cache,
+                attribute_id,
+            )
+            .ok()?;
+            (px > 0).then_some(px as u32)
+        }
+        _ => None,
+    }
 }
 
 fn png_pixel_size(data: &[u8]) -> Option<(u32, u32)> {
@@ -930,6 +1004,21 @@ pub(crate) fn load_drawable_resource_from_apk(
     resource_id: u32,
     theme: &LayoutTheme,
 ) -> Result<LayoutDrawable> {
+    load_drawable_resource_from_apk_inner(apk, resources, resource_id, theme, 0)
+}
+
+fn load_drawable_resource_from_apk_inner(
+    apk: &CachedApk,
+    resources: &[u8],
+    resource_id: u32,
+    theme: &LayoutTheme,
+    depth: usize,
+) -> Result<LayoutDrawable> {
+    if depth >= 8 {
+        return Err(WinedroidError::new(format!(
+            "drawable resource 0x{resource_id:08x} exceeded container resolution depth"
+        )));
+    }
     let table = match apk.resources()? {
         Some(table) if std::ptr::eq(table.bytes(), resources) => Some(table),
         _ => None,
@@ -959,7 +1048,39 @@ pub(crate) fn load_drawable_resource_from_apk(
                 error,
             )
         })?;
-        drawable::resolve_xml_drawable(&resource.path, &events, resources, table.as_ref(), theme)?
+        // cite: frameworks-base LayerDrawable.java#inflateLayers
+        // cite: frameworks-base RippleDrawable.java#findDrawableByLayerId
+        // cite: frameworks-base StateListDrawable.java#inflateChildElements, indexOfStateSet
+        // cite: frameworks-base InsetDrawable.java#inflate
+        match unwrap_xml_drawable_container(&events) {
+            Some(XmlDrawableContainerTarget::Reference(child_id)) => {
+                let mut unwrapped = load_drawable_resource_from_apk_inner(
+                    apk,
+                    resources,
+                    child_id,
+                    theme,
+                    depth + 1,
+                )?;
+                unwrapped.resource_id = resource_id;
+                return Ok(unwrapped);
+            }
+            Some(XmlDrawableContainerTarget::Inline(inline_events)) => {
+                drawable::resolve_xml_drawable(
+                    &resource.path,
+                    inline_events,
+                    resources,
+                    table.as_ref(),
+                    theme,
+                )?
+            }
+            None => drawable::resolve_xml_drawable(
+                &resource.path,
+                &events,
+                resources,
+                table.as_ref(),
+                theme,
+            )?,
+        }
     } else {
         crate::ui::ActivityImageContent::Raster(apk.read_required_file(&resource.path)?)
     };
@@ -969,7 +1090,167 @@ pub(crate) fn load_drawable_resource_from_apk(
         path: resource.path,
         content,
         tint_color: None,
+        center_inside: false,
     })
+}
+
+pub(crate) enum XmlDrawableContainerTarget<'a> {
+    Reference(u32),
+    Inline(&'a [XmlEvent]),
+}
+
+// cite: frameworks-base LayerDrawable.java#inflateLayers
+// cite: frameworks-base RippleDrawable.java#findDrawableByLayerId
+// cite: frameworks-base StateListDrawable.java#inflateChildElements, indexOfStateSet
+// cite: frameworks-base StateSet.java#stateSetMatches
+pub(crate) fn unwrap_xml_drawable_container(
+    events: &[XmlEvent],
+) -> Option<XmlDrawableContainerTarget<'_>> {
+    const ANDROID_ID_MASK: u32 = 0x0102_002e;
+    let (root_idx, root) = events
+        .iter()
+        .enumerate()
+        .find_map(|(idx, event)| match event {
+            XmlEvent::Start(element) => Some((idx, element)),
+            XmlEvent::End(_) => None,
+        })?;
+    match root.name.as_str() {
+        "inset" | "animated-vector" | "rotate" | "scale" | "clip" => {
+            if let Some(attr) = root.attribute("drawable") {
+                if let XmlValue::Reference(id) = attr.value {
+                    if id != 0 {
+                        return Some(XmlDrawableContainerTarget::Reference(id));
+                    }
+                }
+            }
+            find_inline_drawable_slice(&events[root_idx + 1..])
+                .map(XmlDrawableContainerTarget::Inline)
+        }
+        "layer-list" | "ripple" => {
+            let is_ripple = root.name == "ripple";
+            let mut chosen = None;
+            for (item_element, item_slice) in direct_child_elements(events, root_idx) {
+                if item_element.name != "item" {
+                    continue;
+                }
+                if is_ripple
+                    && item_element
+                        .attribute("id")
+                        .is_some_and(|attr| matches!(attr.value, XmlValue::Reference(id) if id == ANDROID_ID_MASK))
+                {
+                    continue;
+                }
+                if let Some(target) = item_drawable_target(item_element, item_slice) {
+                    chosen = Some(target);
+                }
+            }
+            chosen
+        }
+        "selector" => {
+            let mut fallback = None;
+            for (item_element, item_slice) in direct_child_elements(events, root_idx) {
+                if item_element.name != "item" {
+                    continue;
+                }
+                let Some(target) = item_drawable_target(item_element, item_slice) else {
+                    continue;
+                };
+                if selector_item_matches_default_state(item_element) {
+                    return Some(target);
+                }
+                if fallback.is_none() {
+                    fallback = Some(target);
+                }
+            }
+            fallback
+        }
+        _ => None,
+    }
+}
+
+fn direct_child_elements(
+    events: &[XmlEvent],
+    parent_idx: usize,
+) -> Vec<(&crate::binary_xml::XmlStartElement, &[XmlEvent])> {
+    let mut result = Vec::new();
+    let mut depth = 0usize;
+    let mut child_start: Option<(usize, &crate::binary_xml::XmlStartElement)> = None;
+    for (offset, event) in events[parent_idx..].iter().enumerate() {
+        match event {
+            XmlEvent::Start(element) => {
+                if depth == 1 {
+                    child_start = Some((parent_idx + offset, element));
+                }
+                depth += 1;
+            }
+            XmlEvent::End(_) => {
+                depth -= 1;
+                if depth == 1 {
+                    if let Some((start_idx, element)) = child_start.take() {
+                        result.push((element, &events[start_idx..=parent_idx + offset]));
+                    }
+                } else if depth == 0 {
+                    break;
+                }
+            }
+        }
+    }
+    result
+}
+
+fn item_drawable_target<'a>(
+    item_element: &crate::binary_xml::XmlStartElement,
+    item_slice: &'a [XmlEvent],
+) -> Option<XmlDrawableContainerTarget<'a>> {
+    if let Some(attr) = item_element.attribute("drawable") {
+        if let XmlValue::Reference(id) = attr.value {
+            if id != 0 {
+                return Some(XmlDrawableContainerTarget::Reference(id));
+            }
+        }
+    }
+    find_inline_drawable_slice(item_slice.get(1..)?).map(XmlDrawableContainerTarget::Inline)
+}
+
+fn find_inline_drawable_slice(events: &[XmlEvent]) -> Option<&[XmlEvent]> {
+    for (idx, event) in events.iter().enumerate() {
+        if let XmlEvent::Start(element) = event {
+            if matches!(element.name.as_str(), "vector" | "shape") {
+                let mut depth = 0usize;
+                for (end_idx, inner) in events[idx..].iter().enumerate() {
+                    match inner {
+                        XmlEvent::Start(_) => depth += 1,
+                        XmlEvent::End(_) => {
+                            depth -= 1;
+                            if depth == 0 {
+                                return Some(&events[idx..=idx + end_idx]);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+// cite: frameworks-base StateSet.java#stateSetMatches
+fn selector_item_matches_default_state(element: &crate::binary_xml::XmlStartElement) -> bool {
+    for attr in &element.attributes {
+        if !attr.name.starts_with("state_") {
+            continue;
+        }
+        let required = match attr.value {
+            XmlValue::Boolean(value) => value,
+            XmlValue::Integer(value) => value != 0,
+            _ => continue,
+        };
+        let active_in_default = attr.name == "state_enabled";
+        if required != active_in_default {
+            return false;
+        }
+    }
+    true
 }
 
 fn resolve_layout_drawable_tint_cached(
@@ -984,6 +1265,7 @@ fn resolve_layout_drawable_tint_cached(
 
     match tint {
         LayoutDrawableTint::Color(value) => Ok(Some(value)),
+        LayoutDrawableTint::Resource(0) => Ok(None),
         LayoutDrawableTint::Resource(resource_id) => {
             resolve_layout_color_resource_cached(resources, theme, cache, resource_id).map(Some)
         }
@@ -1248,13 +1530,9 @@ pub(crate) fn resolve_layout_theme_color_attribute_cached(
     }
 
     // cite: frameworks-base themes_material.xml#textColorPrimary, textColorSecondary, windowBackground
-    if let Some(color) = theme.styles.iter().find_map(|style| {
-        theme_parent_chain(resources, theme, cache, style.resource_id)
-            .into_iter()
-            .find_map(|parent_id| {
-                android_framework::framework_theme_color_attribute(parent_id, attribute_id)
-            })
-    }) {
+    if let Some(color) =
+        resolve_framework_theme_color_attribute_layout(resources, theme, cache, attribute_id)
+    {
         return Ok(color);
     }
 
@@ -1286,25 +1564,53 @@ pub(crate) fn resolve_layout_color_primitive_cached(
             resolve_layout_color_resource_inner(resources, Some(theme), cache, resource_id)
         }
         resource_table::ResourcePrimitive::Attribute(next_attribute_id) => {
-            let value = resolve_layout_theme_attribute_cached(resources, theme, cache, next_attribute_id)
-                .ok_or_else(|| {
-                    WinedroidError::new(format!(
-                        "layout color attribute 0x{attribute_id:08x} references missing attribute 0x{next_attribute_id:08x}"
-                    ))
-                })?;
-            resolve_layout_color_primitive_cached(
+            if let Some(value) =
+                resolve_layout_theme_attribute_cached(resources, theme, cache, next_attribute_id)
+            {
+                return resolve_layout_color_primitive_cached(
+                    resources,
+                    theme,
+                    cache,
+                    next_attribute_id,
+                    value,
+                    depth + 1,
+                );
+            }
+            // cite: frameworks-base themes_material.xml#textColorPrimary, textColorSecondary, windowBackground
+            if let Some(color) = resolve_framework_theme_color_attribute_layout(
                 resources,
                 theme,
                 cache,
                 next_attribute_id,
-                value,
-                depth + 1,
-            )
+            ) {
+                return Ok(color);
+            }
+            Err(WinedroidError::new(format!(
+                "layout color attribute 0x{attribute_id:08x} references missing attribute 0x{next_attribute_id:08x}"
+            )))
         }
         value => Err(WinedroidError::new(format!(
             "layout color attribute 0x{attribute_id:08x} has unsupported value {value:?}"
         ))),
     }
+}
+
+fn resolve_framework_theme_color_attribute_layout(
+    resources: &[u8],
+    theme: &LayoutTheme,
+    cache: &LayoutResolutionCache,
+    attribute_id: u32,
+) -> Option<u32> {
+    let mut theme_cache = match cache.table.as_ref() {
+        Some(table) => crate::theme::ThemeResolutionCache::with_table(std::sync::Arc::clone(table)),
+        None => crate::theme::ThemeResolutionCache::default(),
+    };
+    crate::theme::resolve_framework_theme_color_attribute(
+        resources,
+        theme,
+        &mut theme_cache,
+        attribute_id,
+    )
 }
 
 fn resolve_layout_color_resource_primitive(
@@ -1555,6 +1861,10 @@ fn primitive_is_drawable_reference_inner(
     let resource_id = match primitive {
         resource_table::ResourcePrimitive::Reference(resource_id) => *resource_id,
         resource_table::ResourcePrimitive::Attribute(attribute_id) => {
+            // cite: frameworks-base themes_material.xml#selectableItemBackground, selectableItemBackgroundBorderless
+            if crate::android_framework::is_framework_drawable_theme_attribute(*attribute_id) {
+                return Ok(true);
+            }
             if !visited_attributes.insert(*attribute_id) {
                 return Ok(false);
             }
@@ -1601,6 +1911,7 @@ pub(crate) fn resolve_xml_color_value_cached(
     match value {
         XmlValue::Color(value) | XmlValue::Hex(value) => Ok(Some(*value)),
         XmlValue::Integer(value) => Ok(Some(*value as u32)),
+        XmlValue::Reference(0) => Ok(None),
         XmlValue::Reference(resource_id) => {
             resolve_layout_color_resource_cached(resources, theme, cache, *resource_id).map(Some)
         }

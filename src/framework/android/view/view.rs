@@ -293,9 +293,19 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(Landroid/graphics/Canvas;)V",
                 handler: noop_void,
             },
-            // cite: frameworks-base View.java#invalidate
+            // cite: frameworks-base View.java#invalidate, postInvalidate, postInvalidateOnAnimation
             MethodSpec {
                 name: "invalidate",
+                proto: "()V",
+                handler: invalidate,
+            },
+            MethodSpec {
+                name: "postInvalidate",
+                proto: "()V",
+                handler: invalidate,
+            },
+            MethodSpec {
+                name: "postInvalidateOnAnimation",
                 proto: "()V",
                 handler: invalidate,
             },
@@ -930,7 +940,7 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(F)V",
                 handler: set_requested_frame_rate,
             },
-            // cite: frameworks-base View.java#setAlpha, getAlpha, setElevation, getElevation
+            // cite: frameworks-base View.java#setAlpha, getAlpha, setElevation, getElevation, getFitsSystemWindows, setFitsSystemWindows, setStateListAnimator, getStateListAnimator
             MethodSpec {
                 name: "setAlpha",
                 proto: "(F)V",
@@ -950,6 +960,37 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 name: "getElevation",
                 proto: "()F",
                 handler: get_elevation,
+            },
+            // cite: frameworks-base View.java#setRotation, getRotation
+            MethodSpec {
+                name: "setRotation",
+                proto: "(F)V",
+                handler: set_rotation,
+            },
+            MethodSpec {
+                name: "getRotation",
+                proto: "()F",
+                handler: get_rotation,
+            },
+            MethodSpec {
+                name: "getFitsSystemWindows",
+                proto: "()Z",
+                handler: get_fits_system_windows,
+            },
+            MethodSpec {
+                name: "setFitsSystemWindows",
+                proto: "(Z)V",
+                handler: set_fits_system_windows,
+            },
+            MethodSpec {
+                name: "setStateListAnimator",
+                proto: "(Landroid/animation/StateListAnimator;)V",
+                handler: set_state_list_animator,
+            },
+            MethodSpec {
+                name: "getStateListAnimator",
+                proto: "()Landroid/animation/StateListAnimator;",
+                handler: get_state_list_animator,
             },
             // cite: frameworks-base View.java#setImportantForAccessibility, getImportantForAccessibility, setImportantForAutofill, getImportantForAutofill, setImportantForContentCapture, getImportantForContentCapture, getContentCaptureSession
             MethodSpec {
@@ -2495,6 +2536,95 @@ fn get_elevation(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResu
         .vm()
         .read_view_float_field(invocation, &view_field("F", "elevation"), 0.0)
         .map(|v| DexExecutionResult::Value(DexValue::Float(v))))
+}
+
+// cite: frameworks-base View.java#setRotation
+fn set_rotation(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .vm()
+        .write_view_render_node_float_property(
+            invocation,
+            &view_field("F", "rotation"),
+            &render_node_field("F", "rotationZ"),
+            0.0,
+        )
+        .map(|()| DexExecutionResult::Void))
+}
+
+// cite: frameworks-base View.java#getRotation
+fn get_rotation(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .vm()
+        .read_view_float_field(invocation, &view_field("F", "rotation"), 0.0)
+        .map(|v| DexExecutionResult::Value(DexValue::Float(v))))
+}
+
+// cite: frameworks-base View.java#getFitsSystemWindows
+fn get_fits_system_windows(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let value = match call.read_field(receiver, &view_field("Z", "fitsSystemWindows")) {
+        Some(DexValue::Int(v)) => i32::from(v != 0),
+        _ => 0,
+    };
+    Ok(Some(DexExecutionResult::Int(value)))
+}
+
+// cite: frameworks-base View.java#setFitsSystemWindows
+fn set_fits_system_windows(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, DexValue::Int(fits)]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let fits = i32::from(*fits != 0);
+    call.write_field(
+        &receiver,
+        &view_field("Z", "fitsSystemWindows"),
+        DexValue::Int(fits),
+    );
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base View.java#setStateListAnimator
+fn set_state_list_animator(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, animator]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let animator = animator.clone();
+    call.write_field(
+        &receiver,
+        &view_field(
+            "Landroid/animation/StateListAnimator;",
+            "mStateListAnimator",
+        ),
+        animator,
+    );
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base View.java#getStateListAnimator
+fn get_state_list_animator(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let value = call
+        .read_field(
+            receiver,
+            &view_field(
+                "Landroid/animation/StateListAnimator;",
+                "mStateListAnimator",
+            ),
+        )
+        .unwrap_or(DexValue::Null);
+    Ok(Some(DexExecutionResult::Value(value)))
 }
 
 fn set_important_for_accessibility(

@@ -32,6 +32,29 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         methods: &[],
     },
     FrameworkClassSpec {
+        descriptor: "Landroid/media/AudioManager$AudioRecordingCallback;",
+        superclass: Some("Ljava/lang/Object;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC | ACC_STATIC | ACC_ABSTRACT,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[
+            // cite: frameworks-base AudioManager.java#AudioRecordingCallback, onRecordingConfigChanged
+            MethodSpec {
+                name: "<init>",
+                proto: "()V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "onRecordingConfigChanged",
+                proto: "(Ljava/util/List;)V",
+                handler: noop_void,
+            },
+        ],
+    },
+    FrameworkClassSpec {
         descriptor: "Landroid/media/AudioManager;",
         superclass: Some("Ljava/lang/Object;"),
         interfaces: &[],
@@ -89,6 +112,17 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 name: "getRingerMode",
                 proto: "()I",
                 handler: get_ringer_mode,
+            },
+            // cite: frameworks-base AudioManager.java#registerAudioRecordingCallback, unregisterAudioRecordingCallback
+            MethodSpec {
+                name: "registerAudioRecordingCallback",
+                proto: "(Landroid/media/AudioManager$AudioRecordingCallback;Landroid/os/Handler;)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "unregisterAudioRecordingCallback",
+                proto: "(Landroid/media/AudioManager$AudioRecordingCallback;)V",
+                handler: noop_void,
             },
             // cite: frameworks-base AudioManager.java#getMode
             MethodSpec {

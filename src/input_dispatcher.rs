@@ -3071,7 +3071,7 @@ pub(crate) fn dispatch_back_action(
 
 // cite: frameworks-base Activity.java#onBackPressed
 pub(crate) fn default_activity_on_back_pressed(vm: &dyn FrameworkVm, depth: usize) -> Result<i32> {
-    if vm.pop_fragment_back_stack_immediate(depth)? {
+    if vm.pop_active_activity_fragment_back_stack(depth)? {
         return Ok(1);
     }
 

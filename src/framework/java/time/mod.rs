@@ -454,6 +454,17 @@ const LOCAL_TIME_METHODS: &[MethodSpec] = &[
         handler: local_time_of,
     },
     MethodSpec {
+        name: "of",
+        proto: "(IIII)Ljava/time/LocalTime;",
+        handler: local_time_of,
+    },
+    // cite: libcore LocalTime.java#ofNanoOfDay
+    MethodSpec {
+        name: "ofNanoOfDay",
+        proto: "(J)Ljava/time/LocalTime;",
+        handler: local_time_of_nano_of_day,
+    },
+    MethodSpec {
         name: "getHour",
         proto: "()I",
         handler: local_time_component,
@@ -477,6 +488,111 @@ const LOCAL_TIME_METHODS: &[MethodSpec] = &[
         name: "toSecondOfDay",
         proto: "()I",
         handler: local_time_component,
+    },
+    // cite: libcore LocalTime.java#toNanoOfDay
+    MethodSpec {
+        name: "toNanoOfDay",
+        proto: "()J",
+        handler: local_time_to_nano_of_day,
+    },
+    // cite: libcore LocalTime.java#format
+    MethodSpec {
+        name: "format",
+        proto: "(Ljava/time/format/DateTimeFormatter;)Ljava/lang/String;",
+        handler: local_time_format,
+    },
+];
+
+// cite: libcore Duration.java#Duration, ZERO, ofMillis, ofSeconds, ofNanos, toNanos, toMillis, getSeconds, getNano, isZero, isNegative, compareTo
+const DURATION_METHODS: &[MethodSpec] = &[
+    MethodSpec {
+        name: "ofMillis",
+        proto: "(J)Ljava/time/Duration;",
+        handler: duration_of_millis,
+    },
+    MethodSpec {
+        name: "ofSeconds",
+        proto: "(J)Ljava/time/Duration;",
+        handler: duration_of_seconds,
+    },
+    MethodSpec {
+        name: "ofSeconds",
+        proto: "(JJ)Ljava/time/Duration;",
+        handler: duration_of_seconds_nano,
+    },
+    MethodSpec {
+        name: "ofNanos",
+        proto: "(J)Ljava/time/Duration;",
+        handler: duration_of_nanos,
+    },
+    MethodSpec {
+        name: "toNanos",
+        proto: "()J",
+        handler: duration_to_nanos,
+    },
+    MethodSpec {
+        name: "toMillis",
+        proto: "()J",
+        handler: duration_to_millis,
+    },
+    MethodSpec {
+        name: "getSeconds",
+        proto: "()J",
+        handler: duration_get_seconds,
+    },
+    MethodSpec {
+        name: "getNano",
+        proto: "()I",
+        handler: duration_get_nano,
+    },
+    MethodSpec {
+        name: "isZero",
+        proto: "()Z",
+        handler: duration_is_zero,
+    },
+    MethodSpec {
+        name: "isNegative",
+        proto: "()Z",
+        handler: duration_is_negative,
+    },
+    MethodSpec {
+        name: "compareTo",
+        proto: "(Ljava/time/Duration;)I",
+        handler: duration_compare_to,
+    },
+    MethodSpec {
+        name: "compareTo",
+        proto: "(Ljava/lang/Object;)I",
+        handler: duration_compare_to,
+    },
+    MethodSpec {
+        name: "equals",
+        proto: "(Ljava/lang/Object;)Z",
+        handler: duration_equals,
+    },
+];
+
+// cite: libcore DateTimeFormatter.java#DateTimeFormatter, ofPattern, withLocale, format
+const DATE_TIME_FORMATTER_METHODS: &[MethodSpec] = &[
+    MethodSpec {
+        name: "ofPattern",
+        proto: "(Ljava/lang/String;)Ljava/time/format/DateTimeFormatter;",
+        handler: date_time_formatter_of_pattern,
+    },
+    MethodSpec {
+        name: "ofPattern",
+        proto: "(Ljava/lang/String;Ljava/util/Locale;)Ljava/time/format/DateTimeFormatter;",
+        handler: date_time_formatter_of_pattern,
+    },
+    MethodSpec {
+        name: "withLocale",
+        proto: "(Ljava/util/Locale;)Ljava/time/format/DateTimeFormatter;",
+        handler: date_time_formatter_with_locale,
+    },
+    MethodSpec {
+        name: "format",
+        proto: "(Ljava/time/temporal/TemporalAccessor;)Ljava/lang/String;",
+        handler: date_time_formatter_format,
     },
 ];
 
@@ -741,6 +857,72 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         ],
         instance_fields: &[],
         methods: LOCAL_TIME_METHODS,
+    },
+    // cite: libcore DateTimeException.java#DateTimeException
+    // cite: libcore UnsupportedTemporalTypeException.java#UnsupportedTemporalTypeException
+    // cite: libcore TemporalAmount.java#TemporalAmount
+    FrameworkClassSpec {
+        descriptor: "Ljava/time/DateTimeException;",
+        superclass: Some("Ljava/lang/RuntimeException;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[],
+    },
+    FrameworkClassSpec {
+        descriptor: "Ljava/time/temporal/UnsupportedTemporalTypeException;",
+        superclass: Some("Ljava/time/DateTimeException;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[],
+    },
+    FrameworkClassSpec {
+        descriptor: "Ljava/time/temporal/TemporalAmount;",
+        superclass: None,
+        interfaces: &[],
+        modifiers: ACC_PUBLIC | ACC_INTERFACE | ACC_ABSTRACT,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[],
+    },
+    FrameworkClassSpec {
+        descriptor: "Ljava/time/Duration;",
+        superclass: Some("Ljava/lang/Object;"),
+        interfaces: &[
+            "Ljava/time/temporal/TemporalAmount;",
+            "Ljava/lang/Comparable;",
+            "Ljava/io/Serializable;",
+        ],
+        modifiers: ACC_PUBLIC | ACC_FINAL,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[StaticFieldSpec {
+            name: "ZERO",
+            type_descriptor: "Ljava/time/Duration;",
+            value: StaticFieldValue::Dynamic(duration_zero),
+        }],
+        instance_fields: &[],
+        methods: DURATION_METHODS,
+    },
+    FrameworkClassSpec {
+        descriptor: "Ljava/time/format/DateTimeFormatter;",
+        superclass: Some("Ljava/lang/Object;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC | ACC_FINAL,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: DATE_TIME_FORMATTER_METHODS,
     },
     FrameworkClassSpec {
         descriptor: "Ljava/time/temporal/WeekFields;",
@@ -1430,12 +1612,519 @@ fn local_time_of(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResu
         None => 0,
         _ => return Ok(None),
     };
+    let nano = match invocation.arguments.get(3) {
+        Some(DexValue::Int(value)) => *value,
+        None => 0,
+        _ => return Ok(None),
+    };
+    if !(0..=23).contains(&hour)
+        || !(0..=59).contains(&minute)
+        || !(0..=59).contains(&second)
+        || !(0..=999_999_999).contains(&nano)
+    {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/time/DateTimeException;"),
+        )));
+    }
     Ok(Some(DexExecutionResult::Value(DexValue::Reference(
         std::rc::Rc::from(format!(
-            "Ljava/time/LocalTime;:{}:0",
+            "Ljava/time/LocalTime;:{}:{nano}",
             hour * 3600 + minute * 60 + second
         )),
     ))))
+}
+
+// cite: libcore LocalTime.java#ofNanoOfDay
+fn local_time_of_nano_of_day(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    let Some(DexValue::Long(nano_of_day)) = invocation.arguments.first() else {
+        return Ok(None);
+    };
+    let nanos_per_day = 86_400_000_000_000i64;
+    if *nano_of_day < 0 || *nano_of_day >= nanos_per_day {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/time/DateTimeException;"),
+        )));
+    }
+    let second_of_day = (*nano_of_day / 1_000_000_000) as i32;
+    let nano = (*nano_of_day % 1_000_000_000) as i32;
+    Ok(Some(DexExecutionResult::Value(DexValue::Reference(
+        std::rc::Rc::from(format!("Ljava/time/LocalTime;:{second_of_day}:{nano}")),
+    ))))
+}
+
+// cite: libcore LocalTime.java#toNanoOfDay
+fn local_time_to_nano_of_day(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(first) = call.arg(0) else {
+        return Ok(None);
+    };
+    let Some((second_of_day, nano)) = java_core::local_time_parts(first) else {
+        return Ok(None);
+    };
+    let total = i64::from(second_of_day) * 1_000_000_000 + i64::from(nano);
+    Ok(Some(DexExecutionResult::Value(DexValue::Long(total))))
+}
+
+// cite: libcore LocalTime.java#format
+fn local_time_format(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([time_val, formatter_val]) = call.args() else {
+        return Ok(None);
+    };
+    if matches!(formatter_val, DexValue::Null) {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/NullPointerException;"),
+        )));
+    }
+    let Some(pattern) = date_time_formatter_pattern(formatter_val) else {
+        return Ok(None);
+    };
+    match format_temporal_with_pattern(time_val, pattern) {
+        PatternFormatResult::Ok(formatted) => Ok(Some(DexExecutionResult::Value(
+            DexValue::String(std::rc::Rc::from(formatted)),
+        ))),
+        PatternFormatResult::UnsupportedField => Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/time/temporal/UnsupportedTemporalTypeException;"),
+        ))),
+        PatternFormatResult::UnsupportedTemporal => Ok(None),
+    }
+}
+
+fn duration_zero(_ctx: &FrameworkFieldContext<'_>) -> Option<DexValue> {
+    Some(duration_reference(0, 0))
+}
+
+fn duration_reference(seconds: i64, nanos: i32) -> DexValue {
+    DexValue::Reference(std::rc::Rc::from(format!(
+        "Ljava/time/Duration;:{seconds}:{nanos}"
+    )))
+}
+
+fn duration_parts(value: &DexValue) -> Option<(i64, i32)> {
+    let DexValue::Reference(reference) = value else {
+        return None;
+    };
+    let payload = reference.strip_prefix("Ljava/time/Duration;:")?;
+    let (seconds, nanos) = payload.split_once(':')?;
+    Some((seconds.parse().ok()?, nanos.parse().ok()?))
+}
+
+fn normalize_duration(seconds: i64, nano_adjustment: i64) -> Option<(i64, i32)> {
+    let nanos_per_sec = 1_000_000_000i64;
+    let secs = seconds.checked_add(nano_adjustment.div_euclid(nanos_per_sec))?;
+    let nanos = nano_adjustment.rem_euclid(nanos_per_sec) as i32;
+    Some((secs, nanos))
+}
+
+// cite: libcore Duration.java#ofMillis
+fn duration_of_millis(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(DexValue::Long(millis)) = call.arg(0) else {
+        return Ok(None);
+    };
+    let secs = millis.div_euclid(1000);
+    let nanos = (millis.rem_euclid(1000) * 1_000_000) as i32;
+    Ok(Some(DexExecutionResult::Value(duration_reference(
+        secs, nanos,
+    ))))
+}
+
+// cite: libcore Duration.java#ofSeconds
+fn duration_of_seconds(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(DexValue::Long(seconds)) = call.arg(0) else {
+        return Ok(None);
+    };
+    Ok(Some(DexExecutionResult::Value(duration_reference(
+        *seconds, 0,
+    ))))
+}
+
+// cite: libcore Duration.java#ofSeconds
+fn duration_of_seconds_nano(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    let (seconds, nano_adj) = match args {
+        [DexValue::Long(s), DexValue::Long(n)] => (*s, *n),
+        [DexValue::Long(s), DexValue::Long(_), DexValue::Long(n), DexValue::Long(_)] => (*s, *n),
+        _ => return Ok(None),
+    };
+    let Some((secs, nanos)) = normalize_duration(seconds, nano_adj) else {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/ArithmeticException;"),
+        )));
+    };
+    Ok(Some(DexExecutionResult::Value(duration_reference(
+        secs, nanos,
+    ))))
+}
+
+// cite: libcore Duration.java#ofNanos
+fn duration_of_nanos(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(DexValue::Long(nanos)) = call.arg(0) else {
+        return Ok(None);
+    };
+    let Some((secs, rem_nanos)) = normalize_duration(0, *nanos) else {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/ArithmeticException;"),
+        )));
+    };
+    Ok(Some(DexExecutionResult::Value(duration_reference(
+        secs, rem_nanos,
+    ))))
+}
+
+// cite: libcore Duration.java#toNanos
+fn duration_to_nanos(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some((secs, nanos)) = call.arg(0).and_then(duration_parts) else {
+        return Ok(None);
+    };
+    let mut temp_seconds = secs;
+    let mut temp_nanos = i64::from(nanos);
+    if temp_seconds < 0 {
+        temp_seconds += 1;
+        temp_nanos -= 1_000_000_000;
+    }
+    let Some(total) = temp_seconds
+        .checked_mul(1_000_000_000)
+        .and_then(|v| v.checked_add(temp_nanos))
+    else {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/ArithmeticException;"),
+        )));
+    };
+    Ok(Some(DexExecutionResult::Value(DexValue::Long(total))))
+}
+
+// cite: libcore Duration.java#toMillis
+fn duration_to_millis(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some((secs, nanos)) = call.arg(0).and_then(duration_parts) else {
+        return Ok(None);
+    };
+    let mut temp_seconds = secs;
+    let mut temp_nanos = i64::from(nanos);
+    if temp_seconds < 0 {
+        temp_seconds += 1;
+        temp_nanos -= 1_000_000_000;
+    }
+    let Some(total) = temp_seconds
+        .checked_mul(1000)
+        .and_then(|v| v.checked_add(temp_nanos / 1_000_000))
+    else {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/ArithmeticException;"),
+        )));
+    };
+    Ok(Some(DexExecutionResult::Value(DexValue::Long(total))))
+}
+
+// cite: libcore Duration.java#getSeconds
+fn duration_get_seconds(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some((secs, _)) = call.arg(0).and_then(duration_parts) else {
+        return Ok(None);
+    };
+    Ok(Some(DexExecutionResult::Value(DexValue::Long(secs))))
+}
+
+// cite: libcore Duration.java#getNano
+fn duration_get_nano(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some((_, nanos)) = call.arg(0).and_then(duration_parts) else {
+        return Ok(None);
+    };
+    Ok(Some(DexExecutionResult::Int(nanos)))
+}
+
+// cite: libcore Duration.java#isZero
+fn duration_is_zero(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some((secs, nanos)) = call.arg(0).and_then(duration_parts) else {
+        return Ok(None);
+    };
+    Ok(Some(DexExecutionResult::Int(i32::from(
+        secs == 0 && nanos == 0,
+    ))))
+}
+
+// cite: libcore Duration.java#isNegative
+fn duration_is_negative(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some((secs, _)) = call.arg(0).and_then(duration_parts) else {
+        return Ok(None);
+    };
+    Ok(Some(DexExecutionResult::Int(i32::from(secs < 0))))
+}
+
+// cite: libcore Duration.java#compareTo
+fn duration_compare_to(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([left, right]) = call.args() else {
+        return Ok(None);
+    };
+    if matches!(right, DexValue::Null) {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/NullPointerException;"),
+        )));
+    }
+    let Some(l) = duration_parts(left) else {
+        return Ok(None);
+    };
+    let Some(r) = duration_parts(right) else {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/ClassCastException;"),
+        )));
+    };
+    let cmp = match l.cmp(&r) {
+        std::cmp::Ordering::Less => -1,
+        std::cmp::Ordering::Equal => 0,
+        std::cmp::Ordering::Greater => 1,
+    };
+    Ok(Some(DexExecutionResult::Int(cmp)))
+}
+
+// cite: libcore Duration.java#equals
+fn duration_equals(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([left, right]) = call.args() else {
+        return Ok(None);
+    };
+    let eq = match (duration_parts(left), duration_parts(right)) {
+        (Some(l), Some(r)) => l == r,
+        _ => false,
+    };
+    Ok(Some(DexExecutionResult::Int(i32::from(eq))))
+}
+
+fn date_time_formatter_pattern(value: &DexValue) -> Option<&str> {
+    let DexValue::Reference(reference) = value else {
+        return None;
+    };
+    reference.strip_prefix("Ljava/time/format/DateTimeFormatter;:")
+}
+
+fn is_valid_date_time_pattern_letter(ch: char) -> bool {
+    matches!(
+        ch,
+        'G' | 'u'
+            | 'y'
+            | 'D'
+            | 'M'
+            | 'L'
+            | 'd'
+            | 'Q'
+            | 'q'
+            | 'Y'
+            | 'w'
+            | 'W'
+            | 'E'
+            | 'e'
+            | 'c'
+            | 'F'
+            | 'a'
+            | 'h'
+            | 'K'
+            | 'k'
+            | 'H'
+            | 'm'
+            | 's'
+            | 'S'
+            | 'A'
+            | 'n'
+            | 'N'
+            | 'V'
+            | 'z'
+            | 'O'
+            | 'X'
+            | 'x'
+            | 'Z'
+            | 'p'
+    )
+}
+
+fn validate_date_time_pattern(pattern: &str) -> bool {
+    let chars: Vec<char> = pattern.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let ch = chars[i];
+        if ch == '\'' {
+            i += 1;
+            if i < chars.len() && chars[i] == '\'' {
+                i += 1;
+                continue;
+            }
+            let mut closed = false;
+            while i < chars.len() {
+                if chars[i] == '\'' {
+                    if i + 1 < chars.len() && chars[i + 1] == '\'' {
+                        i += 2;
+                    } else {
+                        i += 1;
+                        closed = true;
+                        break;
+                    }
+                } else {
+                    i += 1;
+                }
+            }
+            if !closed {
+                return false;
+            }
+        } else if ch.is_ascii_alphabetic() {
+            if !is_valid_date_time_pattern_letter(ch) {
+                return false;
+            }
+            while i < chars.len() && chars[i] == ch {
+                i += 1;
+            }
+        } else {
+            i += 1;
+        }
+    }
+    true
+}
+
+// cite: libcore DateTimeFormatter.java#ofPattern
+fn date_time_formatter_of_pattern(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(arg) = call.arg(0) else {
+        return Ok(None);
+    };
+    let pattern = match arg {
+        DexValue::Null => {
+            return Ok(Some(DexExecutionResult::Throw(
+                call.alloc_object("Ljava/lang/NullPointerException;"),
+            )));
+        }
+        DexValue::String(s) => s.clone(),
+        _ => return Ok(None),
+    };
+    if !validate_date_time_pattern(&pattern) {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/IllegalArgumentException;"),
+        )));
+    }
+    Ok(Some(DexExecutionResult::Value(DexValue::Reference(
+        std::rc::Rc::from(format!("Ljava/time/format/DateTimeFormatter;:{pattern}")),
+    ))))
+}
+
+// cite: libcore DateTimeFormatter.java#withLocale
+fn date_time_formatter_with_locale(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, locale]) = call.args() else {
+        return Ok(None);
+    };
+    if matches!(locale, DexValue::Null) {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/NullPointerException;"),
+        )));
+    }
+    let receiver = receiver.clone();
+    if date_time_formatter_pattern(&receiver).is_none() {
+        return Ok(None);
+    }
+    Ok(Some(DexExecutionResult::Value(receiver)))
+}
+
+// cite: libcore DateTimeFormatter.java#format
+fn date_time_formatter_format(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([formatter_val, temporal_val]) = call.args() else {
+        return Ok(None);
+    };
+    if matches!(temporal_val, DexValue::Null) {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/NullPointerException;"),
+        )));
+    }
+    let Some(pattern) = date_time_formatter_pattern(formatter_val) else {
+        return Ok(None);
+    };
+    match format_temporal_with_pattern(temporal_val, pattern) {
+        PatternFormatResult::Ok(formatted) => Ok(Some(DexExecutionResult::Value(
+            DexValue::String(std::rc::Rc::from(formatted)),
+        ))),
+        PatternFormatResult::UnsupportedField => Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/time/temporal/UnsupportedTemporalTypeException;"),
+        ))),
+        PatternFormatResult::UnsupportedTemporal => Ok(None),
+    }
+}
+
+enum PatternFormatResult {
+    Ok(String),
+    UnsupportedField,
+    UnsupportedTemporal,
+}
+
+// cite: libcore DateTimeFormatterBuilder.java#appendPattern
+fn format_temporal_with_pattern(temporal: &DexValue, pattern: &str) -> PatternFormatResult {
+    let Some((second_of_day, nano)) = java_core::local_time_parts(temporal) else {
+        return PatternFormatResult::UnsupportedTemporal;
+    };
+    let hour24 = second_of_day / 3600;
+    let minute = (second_of_day / 60) % 60;
+    let second = second_of_day % 60;
+    let hour12 = match hour24 % 12 {
+        0 => 12,
+        h => h,
+    };
+
+    let mut out = String::new();
+    let chars: Vec<char> = pattern.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let ch = chars[i];
+        if ch == '\'' {
+            i += 1;
+            if i < chars.len() && chars[i] == '\'' {
+                out.push('\'');
+                i += 1;
+                continue;
+            }
+            while i < chars.len() {
+                if chars[i] == '\'' {
+                    if i + 1 < chars.len() && chars[i + 1] == '\'' {
+                        out.push('\'');
+                        i += 2;
+                    } else {
+                        i += 1;
+                        break;
+                    }
+                } else {
+                    out.push(chars[i]);
+                    i += 1;
+                }
+            }
+            continue;
+        }
+        if ch.is_ascii_alphabetic() {
+            let start = i;
+            while i < chars.len() && chars[i] == ch {
+                i += 1;
+            }
+            let count = i - start;
+            match ch {
+                'H' => out.push_str(&format!("{hour24:0width$}", width = count)),
+                'h' => out.push_str(&format!("{hour12:0width$}", width = count)),
+                'K' => out.push_str(&format!("{:0width$}", hour24 % 12, width = count)),
+                'k' => out.push_str(&format!(
+                    "{:0width$}",
+                    if hour24 == 0 { 24 } else { hour24 },
+                    width = count
+                )),
+                'm' => out.push_str(&format!("{minute:0width$}", width = count)),
+                's' => out.push_str(&format!("{second:0width$}", width = count)),
+                'S' => {
+                    let nanos_str = format!("{nano:09}");
+                    let take = count.min(9);
+                    out.push_str(&nanos_str[..take]);
+                }
+                'a' => out.push_str(if hour24 < 12 { "AM" } else { "PM" }),
+                _ => return PatternFormatResult::UnsupportedField,
+            }
+        } else {
+            out.push(ch);
+            i += 1;
+        }
+    }
+    PatternFormatResult::Ok(out)
 }
 
 fn local_time_component(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

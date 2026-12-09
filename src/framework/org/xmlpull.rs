@@ -55,7 +55,7 @@ fn set_input(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>>
         .map(|()| DexExecutionResult::Void))
 }
 
-fn get_event_type(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+pub(crate) fn get_event_type(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
@@ -65,7 +65,7 @@ fn get_event_type(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRes
         .map(DexExecutionResult::Int))
 }
 
-fn next(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+pub(crate) fn next(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
@@ -75,7 +75,7 @@ fn next(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
         .map(DexExecutionResult::Int))
 }
 
-fn get_name(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+pub(crate) fn get_name(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
@@ -85,7 +85,7 @@ fn get_name(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> 
         .map(DexExecutionResult::Value))
 }
 
-fn get_depth(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+pub(crate) fn get_depth(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
@@ -95,7 +95,9 @@ fn get_depth(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>>
         .map(DexExecutionResult::Int))
 }
 
-fn get_attribute_value(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+pub(crate) fn get_attribute_value(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };

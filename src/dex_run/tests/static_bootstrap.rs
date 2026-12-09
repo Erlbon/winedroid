@@ -88,9 +88,13 @@ fn builtin_fragment_manager_find_fragment_by_tag_returns_null() {
     );
 }
 
+// cite: frameworks-base FragmentManager.java#beginTransaction, executePendingTransactions
+// cite: frameworks-base BackStackRecord.java#commitInternal
 #[test]
 fn builtin_fragment_transaction_flow_returns_expected_values() {
     let program = DexProgram::new(Vec::new());
+    let fm = DexValue::Reference(std::rc::Rc::from("Landroid/app/FragmentManager;:test"));
+    let frag = DexValue::Reference(std::rc::Rc::from("Landroid/app/Fragment;:test"));
     let begin = DexMethodId {
         class_descriptor: "Landroid/app/FragmentManager;".to_owned(),
         name: "beginTransaction".to_owned(),
@@ -131,25 +135,32 @@ fn builtin_fragment_transaction_flow_returns_expected_values() {
         },
     };
 
+    let tx = match program.invoke_builtin_method(&begin, Some(&test_invocation(vec![fm.clone()]))) {
+        Some(DexExecutionResult::Value(v)) => v,
+        other => panic!("expected FragmentTransaction object, got {other:?}"),
+    };
     assert_eq!(
-        program.invoke_builtin_method(&begin, None),
-        Some(DexExecutionResult::Value(DexValue::Reference(
-            std::rc::Rc::from("Landroid/app/FragmentTransaction;")
-        )))
+        program.invoke_builtin_method(
+            &add,
+            Some(&test_invocation(vec![
+                tx.clone(),
+                frag,
+                DexValue::String(std::rc::Rc::from("tag")),
+            ])),
+        ),
+        Some(DexExecutionResult::Value(tx.clone()))
     );
     assert_eq!(
-        program.invoke_builtin_method(&add, None),
-        Some(DexExecutionResult::Value(DexValue::Reference(
-            std::rc::Rc::from("Landroid/app/FragmentTransaction;")
-        )))
+        program.invoke_builtin_method(&commit, Some(&test_invocation(vec![tx]))),
+        Some(DexExecutionResult::Int(-1))
     );
     assert_eq!(
-        program.invoke_builtin_method(&commit, None),
-        Some(DexExecutionResult::Int(0))
-    );
-    assert_eq!(
-        program.invoke_builtin_method(&execute, None),
+        program.invoke_builtin_method(&execute, Some(&test_invocation(vec![fm.clone()]))),
         Some(DexExecutionResult::Int(1))
+    );
+    assert_eq!(
+        program.invoke_builtin_method(&execute, Some(&test_invocation(vec![fm]))),
+        Some(DexExecutionResult::Int(0))
     );
 }
 

@@ -181,14 +181,52 @@ pub(crate) fn resolve_layout_theme_color_attribute_cached(
             "layout color attribute 0x{attribute_id:08x} needs an active theme"
         )));
     };
-    let primitive = resolve_layout_theme_attribute_cached(resources, theme, cache, attribute_id)
-        .ok_or_else(|| {
-            WinedroidError::new(format!(
-                "layout color attribute 0x{attribute_id:08x} was not found in active theme"
-            ))
-        })?;
+    if let Some(primitive) =
+        resolve_layout_theme_attribute_cached(resources, theme, cache, attribute_id)
+    {
+        return resolve_layout_color_primitive_cached(
+            resources,
+            theme,
+            cache,
+            attribute_id,
+            primitive,
+            0,
+        );
+    }
+    if let Some(color) =
+        resolve_framework_theme_color_attribute(resources, theme, cache, attribute_id)
+    {
+        return Ok(color);
+    }
 
-    resolve_layout_color_primitive_cached(resources, theme, cache, attribute_id, primitive, 0)
+    Err(WinedroidError::new(format!(
+        "layout color attribute 0x{attribute_id:08x} was not found in active theme"
+    )))
+}
+
+// cite: frameworks-base themes_material.xml#textColorPrimary, textColorSecondary, windowBackground
+// cite: frameworks-base AssetManager2.cpp#Theme::ApplyStyle
+pub(crate) fn resolve_framework_theme_color_attribute(
+    resources: &[u8],
+    theme: &LayoutTheme,
+    cache: &mut ThemeResolutionCache,
+    attribute_id: u32,
+) -> Option<u32> {
+    let mut resolved = None;
+    for style in &theme.styles {
+        if resolved.is_some() && !style.force {
+            continue;
+        }
+        let color = theme_parent_chain(resources, theme, cache, style.resource_id)
+            .into_iter()
+            .find_map(|parent_id| {
+                crate::android_framework::framework_theme_color_attribute(parent_id, attribute_id)
+            });
+        if color.is_some() {
+            resolved = color;
+        }
+    }
+    resolved
 }
 
 pub(crate) fn resolve_layout_color_primitive_cached(
@@ -214,20 +252,26 @@ pub(crate) fn resolve_layout_color_primitive_cached(
             resolve_layout_color_resource_inner(resources, Some(theme), cache, resource_id)
         }
         resource_table::ResourcePrimitive::Attribute(next_attribute_id) => {
-            let value = resolve_layout_theme_attribute_cached(resources, theme, cache, next_attribute_id)
-                .ok_or_else(|| {
-                    WinedroidError::new(format!(
-                        "layout color attribute 0x{attribute_id:08x} references missing attribute 0x{next_attribute_id:08x}"
-                    ))
-                })?;
-            resolve_layout_color_primitive_cached(
-                resources,
-                theme,
-                cache,
-                next_attribute_id,
-                value,
-                depth + 1,
-            )
+            if let Some(value) =
+                resolve_layout_theme_attribute_cached(resources, theme, cache, next_attribute_id)
+            {
+                return resolve_layout_color_primitive_cached(
+                    resources,
+                    theme,
+                    cache,
+                    next_attribute_id,
+                    value,
+                    depth + 1,
+                );
+            }
+            if let Some(color) =
+                resolve_framework_theme_color_attribute(resources, theme, cache, next_attribute_id)
+            {
+                return Ok(color);
+            }
+            Err(WinedroidError::new(format!(
+                "layout color attribute 0x{attribute_id:08x} references missing attribute 0x{next_attribute_id:08x}"
+            )))
         }
         value => Err(WinedroidError::new(format!(
             "layout color attribute 0x{attribute_id:08x} has unsupported value {value:?}"

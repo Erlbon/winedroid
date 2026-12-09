@@ -1,3 +1,4 @@
+use crate::dex::DexFieldId;
 use crate::dex_interpreter::{DexExecutionResult, DexValue};
 use crate::error::Result;
 use crate::framework::{
@@ -5,10 +6,25 @@ use crate::framework::{
     ACC_INTERFACE, ACC_PUBLIC,
 };
 
+// cite: frameworks-base TimeInterpolator.java#TimeInterpolator, getInterpolation
 // cite: frameworks-base Animator.java#Animator, AnimatorListener, AnimatorPauseListener
 // cite: frameworks-base AnimatorListenerAdapter.java#AnimatorListenerAdapter
 // cite: frameworks-base LayoutTransition.java#LayoutTransition
+// cite: frameworks-base ValueAnimator.java#ValueAnimator, setDuration, getDuration
+// cite: frameworks-base ObjectAnimator.java#ObjectAnimator, ofFloat, ofInt, setDuration
+// cite: frameworks-base StateListAnimator.java#StateListAnimator, addState
 pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
+    FrameworkClassSpec {
+        descriptor: "Landroid/animation/TimeInterpolator;",
+        superclass: None,
+        interfaces: &[],
+        modifiers: ACC_PUBLIC | ACC_INTERFACE | ACC_ABSTRACT,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[],
+    },
     FrameworkClassSpec {
         descriptor: "Landroid/animation/Animator;",
         superclass: Some("Ljava/lang/Object;"),
@@ -18,7 +34,165 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         enum_constants: &[],
         static_fields: &[],
         instance_fields: &[],
+        methods: &[
+            // cite: frameworks-base Animator.java#start, cancel, end, addListener, setInterpolator
+            MethodSpec {
+                name: "<init>",
+                proto: "()V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "start",
+                proto: "()V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "cancel",
+                proto: "()V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "end",
+                proto: "()V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "addListener",
+                proto: "(Landroid/animation/Animator$AnimatorListener;)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "setInterpolator",
+                proto: "(Landroid/animation/TimeInterpolator;)V",
+                handler: noop_void,
+            },
+        ],
+    },
+    FrameworkClassSpec {
+        descriptor: "Landroid/animation/ValueAnimator;",
+        superclass: Some("Landroid/animation/Animator;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC,
+        new_instance: Some(FrameworkNewInstanceKind::PublicZeroArgumentConstructor),
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[
+            // cite: frameworks-base ValueAnimator.java#ValueAnimator, setDuration, getDuration, setFloatValues, setIntValues, addUpdateListener
+            MethodSpec {
+                name: "<init>",
+                proto: "()V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "setDuration",
+                proto: "(J)Landroid/animation/ValueAnimator;",
+                handler: animator_set_duration,
+            },
+            MethodSpec {
+                name: "setDuration",
+                proto: "(J)Landroid/animation/Animator;",
+                handler: animator_set_duration,
+            },
+            MethodSpec {
+                name: "getDuration",
+                proto: "()J",
+                handler: animator_get_duration,
+            },
+            MethodSpec {
+                name: "setFloatValues",
+                proto: "([F)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "setIntValues",
+                proto: "([I)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "addUpdateListener",
+                proto: "(Landroid/animation/ValueAnimator$AnimatorUpdateListener;)V",
+                handler: noop_void,
+            },
+        ],
+    },
+    // cite: frameworks-base ValueAnimator.java#AnimatorUpdateListener
+    FrameworkClassSpec {
+        descriptor: "Landroid/animation/ValueAnimator$AnimatorUpdateListener;",
+        superclass: None,
+        interfaces: &[],
+        modifiers: ACC_PUBLIC | ACC_INTERFACE | ACC_ABSTRACT,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
         methods: &[],
+    },
+    FrameworkClassSpec {
+        descriptor: "Landroid/animation/ObjectAnimator;",
+        superclass: Some("Landroid/animation/ValueAnimator;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC,
+        new_instance: Some(FrameworkNewInstanceKind::PublicZeroArgumentConstructor),
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[
+            // cite: frameworks-base ObjectAnimator.java#ObjectAnimator, ofFloat, ofInt, setDuration
+            MethodSpec {
+                name: "<init>",
+                proto: "()V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "ofFloat",
+                proto: "(Ljava/lang/Object;Ljava/lang/String;[F)Landroid/animation/ObjectAnimator;",
+                handler: object_animator_of_values,
+            },
+            MethodSpec {
+                name: "ofInt",
+                proto: "(Ljava/lang/Object;Ljava/lang/String;[I)Landroid/animation/ObjectAnimator;",
+                handler: object_animator_of_values,
+            },
+            MethodSpec {
+                name: "setDuration",
+                proto: "(J)Landroid/animation/ObjectAnimator;",
+                handler: animator_set_duration,
+            },
+            MethodSpec {
+                name: "setDuration",
+                proto: "(J)Landroid/animation/ValueAnimator;",
+                handler: animator_set_duration,
+            },
+            MethodSpec {
+                name: "setDuration",
+                proto: "(J)Landroid/animation/Animator;",
+                handler: animator_set_duration,
+            },
+        ],
+    },
+    FrameworkClassSpec {
+        descriptor: "Landroid/animation/StateListAnimator;",
+        superclass: Some("Ljava/lang/Object;"),
+        interfaces: &["Ljava/lang/Cloneable;"],
+        modifiers: ACC_PUBLIC,
+        new_instance: Some(FrameworkNewInstanceKind::PublicZeroArgumentConstructor),
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[
+            // cite: frameworks-base StateListAnimator.java#StateListAnimator, addState
+            MethodSpec {
+                name: "<init>",
+                proto: "()V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "addState",
+                proto: "([ILandroid/animation/Animator;)V",
+                handler: noop_void,
+            },
+        ],
     },
     FrameworkClassSpec {
         descriptor: "Landroid/animation/Animator$AnimatorListener;",
@@ -89,8 +263,76 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
     },
 ];
 
+fn duration_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Landroid/animation/ValueAnimator;".to_owned(),
+        name: "mDuration".to_owned(),
+        type_descriptor: "J".to_owned(),
+    }
+}
+
+fn target_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Landroid/animation/ObjectAnimator;".to_owned(),
+        name: "mTarget".to_owned(),
+        type_descriptor: "Ljava/lang/Object;".to_owned(),
+    }
+}
+
+fn property_name_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Landroid/animation/ObjectAnimator;".to_owned(),
+        name: "mPropertyName".to_owned(),
+        type_descriptor: "Ljava/lang/String;".to_owned(),
+    }
+}
+
 fn noop_void(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base ObjectAnimator.java#ofFloat, ofInt
+fn object_animator_of_values(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([target, property_name, _values]) = call.args() else {
+        return Ok(None);
+    };
+    let target = target.clone();
+    let property_name = property_name.clone();
+    let anim = call.alloc_object("Landroid/animation/ObjectAnimator;");
+    call.write_field(&anim, &target_field(), target);
+    call.write_field(&anim, &property_name_field(), property_name);
+    call.write_field(&anim, &duration_field(), DexValue::Long(300));
+    Ok(Some(DexExecutionResult::Value(anim)))
+}
+
+// cite: frameworks-base ValueAnimator.java#setDuration
+fn animator_set_duration(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    let (receiver, duration) = match args {
+        [receiver, DexValue::Long(duration)] => (receiver.clone(), *duration),
+        [receiver, DexValue::Long(lo), DexValue::Long(hi)] if lo == hi => (receiver.clone(), *lo),
+        _ => return Ok(None),
+    };
+    if duration < 0 {
+        let ex = call.alloc_object("Ljava/lang/IllegalArgumentException;");
+        return Ok(Some(DexExecutionResult::Throw(ex)));
+    }
+    call.write_field(&receiver, &duration_field(), DexValue::Long(duration));
+    Ok(Some(DexExecutionResult::Value(receiver)))
+}
+
+// cite: frameworks-base ValueAnimator.java#getDuration
+fn animator_get_duration(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let duration = match call.read_field(receiver, &duration_field()) {
+        Some(DexValue::Long(v)) => v,
+        _ => 300,
+    };
+    Ok(Some(DexExecutionResult::Value(DexValue::Long(duration))))
 }
 
 fn disable_transition_type(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

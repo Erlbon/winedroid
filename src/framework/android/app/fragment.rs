@@ -1,8 +1,9 @@
 use std::rc::Rc;
 
+use crate::dex::{DexMethodId, DexProto};
 use crate::dex_interpreter::{DexExecutionResult, DexValue};
 use crate::error::Result;
-use crate::framework::helpers::map_identity_key;
+use crate::framework::state::FragmentOp;
 use crate::framework::{
     FrameworkCall, FrameworkClassSpec, FrameworkNewInstanceKind, MethodSpec, StaticFieldSpec,
     StaticFieldValue, ACC_ABSTRACT, ACC_INTERFACE, ACC_PUBLIC,
@@ -43,7 +44,7 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
             MethodSpec {
                 name: "onAttach",
                 proto: "(Landroid/content/Context;)V",
-                handler: noop_void,
+                handler: fragment_on_attach_context,
             },
             MethodSpec {
                 name: "onAttach",
@@ -155,7 +156,7 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
             MethodSpec {
                 name: "executePendingTransactions",
                 proto: "()Z",
-                handler: return_one,
+                handler: fm_execute_pending_transactions,
             },
             // cite: frameworks-base FragmentManager.java#popBackStack, popBackStackImmediate, getBackStackEntryCount, addOnBackStackChangedListener, removeOnBackStackChangedListener
             MethodSpec {
@@ -236,13 +237,13 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
             MethodSpec {
                 name: "add",
                 proto: "(ILandroid/app/Fragment;)Landroid/app/FragmentTransaction;",
-                handler: transaction_replace,
+                handler: transaction_add_container,
             },
             MethodSpec {
                 name: "add",
                 proto:
                     "(ILandroid/app/Fragment;Ljava/lang/String;)Landroid/app/FragmentTransaction;",
-                handler: transaction_replace,
+                handler: transaction_add_container,
             },
             // cite: frameworks-base FragmentTransaction.java#replace
             MethodSpec {
@@ -255,6 +256,12 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto:
                     "(ILandroid/app/Fragment;Ljava/lang/String;)Landroid/app/FragmentTransaction;",
                 handler: transaction_replace,
+            },
+            // cite: frameworks-base FragmentTransaction.java#remove
+            MethodSpec {
+                name: "remove",
+                proto: "(Landroid/app/Fragment;)Landroid/app/FragmentTransaction;",
+                handler: transaction_remove,
             },
             // cite: frameworks-base FragmentTransaction.java#addToBackStack
             MethodSpec {
@@ -276,27 +283,62 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
             MethodSpec {
                 name: "commitNow",
                 proto: "()V",
-                handler: transaction_commit_void,
+                handler: transaction_commit_now,
             },
             MethodSpec {
                 name: "commitNowAllowingStateLoss",
                 proto: "()V",
-                handler: transaction_commit_void,
+                handler: transaction_commit_now,
             },
         ],
     },
 ];
 
-fn noop_void(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+pub(crate) fn noop_void(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     Ok(Some(DexExecutionResult::Void))
 }
 
-fn return_one(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    Ok(Some(DexExecutionResult::Int(1)))
+pub(crate) fn return_null(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Value(DexValue::Null)))
 }
 
-fn return_null(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    Ok(Some(DexExecutionResult::Value(DexValue::Null)))
+// cite: frameworks-base Fragment.java#onAttach
+pub(crate) fn fragment_on_attach_context(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(fragment) = call.arg(0).cloned() else {
+        return Ok(Some(DexExecutionResult::Void));
+    };
+    let Some(activity) = call.vm().active_activity_receiver() else {
+        return Ok(Some(DexExecutionResult::Void));
+    };
+    let Some(class_descriptor) = call.value_class_descriptor(&fragment).map(str::to_owned) else {
+        return Ok(Some(DexExecutionResult::Void));
+    };
+    let method = DexMethodId {
+        class_descriptor: class_descriptor.clone(),
+        name: "onAttach".to_owned(),
+        proto: DexProto {
+            shorty: "VL".to_owned(),
+            return_type: "V".to_owned(),
+            parameters: vec!["Landroid/app/Activity;".to_owned()],
+        },
+    };
+    if let Some(resolved) = call
+        .vm()
+        .resolve_exact_method_in_class_hierarchy(&class_descriptor, &method)?
+    {
+        if resolved.class_descriptor != "Landroid/app/Fragment;" {
+            let result = call.vm().execute_method(
+                None,
+                &resolved,
+                Some(&[fragment, activity]),
+                call.depth() + 1,
+            )?;
+            return Ok(Some(result));
+        }
+    }
+    Ok(Some(DexExecutionResult::Void))
 }
 
 pub(crate) fn fragment_get_activity(
@@ -308,25 +350,30 @@ pub(crate) fn fragment_get_activity(
         .map(DexExecutionResult::Value))
 }
 
-fn begin_transaction(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    Ok(Some(DexExecutionResult::Value(DexValue::Reference(
-        Rc::from("Landroid/app/FragmentTransaction;"),
-    ))))
+fn begin_transaction(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let tx = call
+        .vm()
+        .begin_fragment_transaction(call.arg(0), "Landroid/app/FragmentTransaction;");
+    Ok(Some(DexExecutionResult::Value(tx)))
+}
+
+pub(crate) fn fm_execute_pending_transactions(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let executed = call
+        .vm()
+        .exec_pending_fragment_transactions(call.arg(0), call.depth())?;
+    Ok(Some(DexExecutionResult::Int(i32::from(executed))))
 }
 
 pub(crate) fn find_fragment_by_tag(
     call: &mut FrameworkCall<'_>,
 ) -> Result<Option<DexExecutionResult>> {
     let tag = match call.args().and_then(|a| a.get(1)) {
-        Some(DexValue::String(s)) => s.to_string(),
+        Some(DexValue::String(s)) => s.as_ref(),
         _ => return Ok(Some(DexExecutionResult::Value(DexValue::Null))),
     };
-    let found = call
-        .app()
-        .tagged_fragments
-        .get(&tag)
-        .cloned()
-        .unwrap_or(DexValue::Null);
+    let found = call.vm().find_managed_fragment_by_tag(call.arg(0), tag);
     Ok(Some(DexExecutionResult::Value(found)))
 }
 
@@ -337,26 +384,28 @@ pub(crate) fn find_fragment_by_id(
         Some(DexValue::Int(id)) => *id,
         _ => return Ok(Some(DexExecutionResult::Value(DexValue::Null))),
     };
-    let found = call
-        .app()
-        .active_container_fragments
-        .get(&id)
-        .cloned()
-        .unwrap_or(DexValue::Null);
+    let found = call.vm().find_managed_fragment_by_id(call.arg(0), id);
     Ok(Some(DexExecutionResult::Value(found)))
 }
 
-fn transaction_add_tag(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+pub(crate) fn transaction_add_tag(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
     if let Some(args) = call.args() {
-        if let Some(fragment) = args.get(1) {
+        if let (Some(tx), Some(fragment)) = (args.first(), args.get(1)) {
             if matches!(fragment, DexValue::Object(_) | DexValue::Reference(_)) {
-                let mut app = call.app_mut();
-                app.pending_fragment = Some(fragment.clone());
-                app.pending_fragment_container_id = None;
-                app.pending_fragment_tag = match args.get(2) {
+                let tag = match args.get(2) {
                     Some(DexValue::String(s)) => Some(s.to_string()),
                     _ => None,
                 };
+                call.vm().record_fragment_transaction_op(
+                    tx,
+                    FragmentOp::Add {
+                        container_id: None,
+                        fragment: fragment.clone(),
+                        tag,
+                    },
+                );
             }
         }
         return Ok(args.first().cloned().map(DexExecutionResult::Value));
@@ -366,6 +415,41 @@ fn transaction_add_tag(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecuti
     ))))
 }
 
+pub(crate) fn transaction_add_container(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    let container_id = match args.get(1) {
+        Some(DexValue::Int(-1)) => {
+            return Ok(Some(DexExecutionResult::Throw(
+                call.alloc_object("Ljava/lang/IllegalArgumentException;"),
+            )));
+        }
+        Some(DexValue::Int(0)) => None,
+        Some(DexValue::Int(id)) => Some(*id),
+        _ => None,
+    };
+    if let (Some(tx), Some(fragment)) = (args.first(), args.get(2)) {
+        if matches!(fragment, DexValue::Object(_) | DexValue::Reference(_)) {
+            let tag = match args.get(3) {
+                Some(DexValue::String(s)) => Some(s.to_string()),
+                _ => None,
+            };
+            call.vm().record_fragment_transaction_op(
+                tx,
+                FragmentOp::Add {
+                    container_id,
+                    fragment: fragment.clone(),
+                    tag,
+                },
+            );
+        }
+    }
+    Ok(args.first().cloned().map(DexExecutionResult::Value))
+}
+
 pub(crate) fn transaction_replace(
     call: &mut FrameworkCall<'_>,
 ) -> Result<Option<DexExecutionResult>> {
@@ -373,18 +457,47 @@ pub(crate) fn transaction_replace(
         return Ok(None);
     };
     let container_id = match args.get(1) {
-        Some(DexValue::Int(id)) if *id > 0 => Some(*id),
+        Some(DexValue::Int(0 | -1)) => {
+            return Ok(Some(DexExecutionResult::Throw(
+                call.alloc_object("Ljava/lang/IllegalArgumentException;"),
+            )));
+        }
+        Some(DexValue::Int(id)) => Some(*id),
         _ => None,
     };
-    if let Some(fragment) = args.get(2) {
+    if let (Some(tx), Some(fragment)) = (args.first(), args.get(2)) {
         if matches!(fragment, DexValue::Object(_) | DexValue::Reference(_)) {
-            let mut app = call.app_mut();
-            app.pending_fragment = Some(fragment.clone());
-            app.pending_fragment_container_id = container_id;
-            app.pending_fragment_tag = match args.get(3) {
+            let tag = match args.get(3) {
                 Some(DexValue::String(s)) => Some(s.to_string()),
                 _ => None,
             };
+            call.vm().record_fragment_transaction_op(
+                tx,
+                FragmentOp::Replace {
+                    container_id,
+                    fragment: fragment.clone(),
+                    tag,
+                },
+            );
+        }
+    }
+    Ok(args.first().cloned().map(DexExecutionResult::Value))
+}
+
+pub(crate) fn transaction_remove(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if let (Some(tx), Some(fragment)) = (args.first(), args.get(1)) {
+        if matches!(fragment, DexValue::Object(_) | DexValue::Reference(_)) {
+            call.vm().record_fragment_transaction_op(
+                tx,
+                FragmentOp::Remove {
+                    fragment: fragment.clone(),
+                },
+            );
         }
     }
     Ok(args.first().cloned().map(DexExecutionResult::Value))
@@ -400,28 +513,41 @@ pub(crate) fn transaction_add_to_back_stack(
         Some(DexValue::String(s)) => Some(s.to_string()),
         _ => None,
     };
-    call.app_mut().pending_fragment_back_stack = Some(name);
+    if let Some(tx) = args.first() {
+        call.vm().set_fragment_transaction_back_stack(tx, name);
+    }
     Ok(args.first().cloned().map(DexExecutionResult::Value))
 }
 
 pub(crate) fn transaction_commit(
     call: &mut FrameworkCall<'_>,
 ) -> Result<Option<DexExecutionResult>> {
-    let id = call.vm().run_pending_fragment(call.depth())?;
-    Ok(Some(DexExecutionResult::Int(id)))
+    match call
+        .vm()
+        .commit_fragment_transaction(call.arg(0), false, call.depth())?
+    {
+        Ok(id) => Ok(Some(DexExecutionResult::Int(id))),
+        Err(ex_desc) => Ok(Some(DexExecutionResult::Throw(call.alloc_object(ex_desc)))),
+    }
 }
 
-pub(crate) fn transaction_commit_void(
+pub(crate) fn transaction_commit_now(
     call: &mut FrameworkCall<'_>,
 ) -> Result<Option<DexExecutionResult>> {
-    let _ = call.vm().run_pending_fragment(call.depth())?;
-    Ok(Some(DexExecutionResult::Void))
+    match call
+        .vm()
+        .commit_fragment_transaction(call.arg(0), true, call.depth())?
+    {
+        Ok(_) => Ok(Some(DexExecutionResult::Void)),
+        Err(ex_desc) => Ok(Some(DexExecutionResult::Throw(call.alloc_object(ex_desc)))),
+    }
 }
 
 pub(crate) fn fm_pop_back_stack_void(
     call: &mut FrameworkCall<'_>,
 ) -> Result<Option<DexExecutionResult>> {
-    let _ = call.vm().pop_fragment_back_stack_immediate(call.depth())?;
+    call.vm()
+        .enqueue_pop_fragment_back_stack(call.arg(0), None, None, 0);
     Ok(Some(DexExecutionResult::Void))
 }
 
@@ -436,9 +562,8 @@ pub(crate) fn fm_pop_back_stack_name_void(
         Some(DexValue::Int(f)) => *f,
         _ => 0,
     };
-    let _ = call
-        .vm()
-        .pop_fragment_back_stack_by_name(name.as_deref(), flags, call.depth())?;
+    call.vm()
+        .enqueue_pop_fragment_back_stack(call.arg(0), name, None, flags);
     Ok(Some(DexExecutionResult::Void))
 }
 
@@ -453,16 +578,17 @@ pub(crate) fn fm_pop_back_stack_id_void(
         Some(DexValue::Int(f)) => *f,
         _ => 0,
     };
-    let _ = call
-        .vm()
-        .pop_fragment_back_stack_by_id(id, flags, call.depth())?;
+    call.vm()
+        .enqueue_pop_fragment_back_stack(call.arg(0), None, Some(id), flags);
     Ok(Some(DexExecutionResult::Void))
 }
 
 pub(crate) fn fm_pop_back_stack_immediate(
     call: &mut FrameworkCall<'_>,
 ) -> Result<Option<DexExecutionResult>> {
-    let popped = call.vm().pop_fragment_back_stack_immediate(call.depth())?;
+    let popped =
+        call.vm()
+            .pop_fragment_back_stack_immediate(call.arg(0), None, None, 0, call.depth())?;
     Ok(Some(DexExecutionResult::Int(i32::from(popped))))
 }
 
@@ -477,9 +603,13 @@ pub(crate) fn fm_pop_back_stack_name_immediate(
         Some(DexValue::Int(f)) => *f,
         _ => 0,
     };
-    let popped = call
-        .vm()
-        .pop_fragment_back_stack_by_name(name.as_deref(), flags, call.depth())?;
+    let popped = call.vm().pop_fragment_back_stack_immediate(
+        call.arg(0),
+        name.as_deref(),
+        None,
+        flags,
+        call.depth(),
+    )?;
     Ok(Some(DexExecutionResult::Int(i32::from(popped))))
 }
 
@@ -494,35 +624,32 @@ pub(crate) fn fm_pop_back_stack_id_immediate(
         Some(DexValue::Int(f)) => *f,
         _ => 0,
     };
-    let popped = call
-        .vm()
-        .pop_fragment_back_stack_by_id(id, flags, call.depth())?;
+    let popped = call.vm().pop_fragment_back_stack_immediate(
+        call.arg(0),
+        None,
+        Some(id),
+        flags,
+        call.depth(),
+    )?;
     Ok(Some(DexExecutionResult::Int(i32::from(popped))))
 }
 
 pub(crate) fn fm_get_back_stack_entry_count(
     call: &mut FrameworkCall<'_>,
 ) -> Result<Option<DexExecutionResult>> {
-    let count = call.app().fragment_back_stack.len() as i32;
+    let count = call.vm().fragment_back_stack_entry_count(call.arg(0));
     Ok(Some(DexExecutionResult::Int(count)))
 }
 
 pub(crate) fn fm_add_back_stack_listener(
     call: &mut FrameworkCall<'_>,
 ) -> Result<Option<DexExecutionResult>> {
-    let Some(listener) = call.args().and_then(|a| a.get(1)) else {
+    let Some(listener) = call.args().and_then(|a| a.get(1)).cloned() else {
         return Ok(Some(DexExecutionResult::Void));
     };
-    if call.value_is_object_like(listener) {
-        let key = map_identity_key(listener);
-        let mut app = call.app_mut();
-        if !app
-            .fragment_back_stack_listeners
-            .iter()
-            .any(|l| map_identity_key(l) == key)
-        {
-            app.fragment_back_stack_listeners.push(listener.clone());
-        }
+    if call.value_is_object_like(&listener) {
+        call.vm()
+            .add_fragment_back_stack_listener(call.arg(0), listener);
     }
     Ok(Some(DexExecutionResult::Void))
 }
@@ -534,10 +661,8 @@ pub(crate) fn fm_remove_back_stack_listener(
         return Ok(Some(DexExecutionResult::Void));
     };
     if call.value_is_object_like(listener) {
-        let key = map_identity_key(listener);
-        call.app_mut()
-            .fragment_back_stack_listeners
-            .retain(|l| map_identity_key(l) != key);
+        call.vm()
+            .remove_fragment_back_stack_listener(call.arg(0), listener);
     }
     Ok(Some(DexExecutionResult::Void))
 }

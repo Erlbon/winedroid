@@ -2215,3 +2215,769 @@ fn display_and_window_metrics_share_configured_non_default_dimensions() {
         );
     }
 }
+
+// cite: frameworks-base Activity.java#onCreate, performCreate, performStart, performResume
+// cite: frameworks-base Fragment.java#INITIALIZING, CREATED, ACTIVITY_CREATED, STARTED, RESUMED
+// cite: frameworks-base FragmentManager.java#moveToState, dispatchCreate, dispatchActivityCreated, dispatchStart, dispatchResume, execPendingActions
+#[test]
+fn fragment_committed_during_activity_on_create_stops_at_created_until_activity_advances() {
+    let program = DexProgram::new(Vec::new());
+    let invoke = |class_descriptor: &str,
+                  name: &str,
+                  return_type: &str,
+                  parameters: Vec<&str>,
+                  args: Vec<DexValue>| {
+        let mut shorty = String::new();
+        shorty.push(return_type.chars().next().unwrap_or('V'));
+        for p in &parameters {
+            shorty.push(p.chars().next().unwrap_or('L'));
+        }
+        let method = DexMethodId {
+            class_descriptor: class_descriptor.to_owned(),
+            name: name.to_owned(),
+            proto: crate::dex::DexProto {
+                shorty,
+                return_type: return_type.to_owned(),
+                parameters: parameters.into_iter().map(str::to_owned).collect(),
+            },
+        };
+        program.invoke_builtin_method(&method, Some(&test_invocation(args)))
+    };
+
+    let activity = program.allocate_object("Landroid/app/Activity;".to_owned());
+    program.fw().push_activity(
+        "Landroid/app/Activity;".to_owned(),
+        activity.clone(),
+        "onCreate(Landroid/os/Bundle;)V".to_owned(),
+    );
+
+    assert_eq!(
+        invoke(
+            "Landroid/app/Activity;",
+            "onCreate",
+            "V",
+            vec!["Landroid/os/Bundle;"],
+            vec![activity.clone(), DexValue::Null],
+        ),
+        Some(DexExecutionResult::Void)
+    );
+
+    let fm = match invoke(
+        "Landroid/app/Activity;",
+        "getFragmentManager",
+        "Landroid/app/FragmentManager;",
+        vec![],
+        vec![activity.clone()],
+    ) {
+        Some(DexExecutionResult::Value(v)) => v,
+        other => panic!("expected FragmentManager, got {other:?}"),
+    };
+    let fm_key = crate::framework::helpers::map_identity_key(&fm);
+
+    let report_frag = program.allocate_object("Landroid/app/Fragment;".to_owned());
+    let report_key = crate::framework::helpers::map_identity_key(&report_frag);
+
+    let tx = match invoke(
+        "Landroid/app/FragmentManager;",
+        "beginTransaction",
+        "Landroid/app/FragmentTransaction;",
+        vec![],
+        vec![fm.clone()],
+    ) {
+        Some(DexExecutionResult::Value(v)) => v,
+        other => panic!("expected FragmentTransaction, got {other:?}"),
+    };
+    invoke(
+        "Landroid/app/FragmentTransaction;",
+        "add",
+        "Landroid/app/FragmentTransaction;",
+        vec!["Landroid/app/Fragment;", "Ljava/lang/String;"],
+        vec![
+            tx.clone(),
+            report_frag.clone(),
+            DexValue::String(std::rc::Rc::from("report_tag")),
+        ],
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/app/FragmentTransaction;",
+            "commit",
+            "I",
+            vec![],
+            vec![tx],
+        ),
+        Some(DexExecutionResult::Int(-1))
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/app/FragmentManager;",
+            "findFragmentByTag",
+            "Landroid/app/Fragment;",
+            vec!["Ljava/lang/String;"],
+            vec![
+                fm.clone(),
+                DexValue::String(std::rc::Rc::from("report_tag"))
+            ],
+        ),
+        Some(DexExecutionResult::Value(DexValue::Null))
+    );
+
+    assert_eq!(
+        invoke(
+            "Landroid/app/FragmentManager;",
+            "executePendingTransactions",
+            "Z",
+            vec![],
+            vec![fm.clone()],
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/app/FragmentManager;",
+            "executePendingTransactions",
+            "Z",
+            vec![],
+            vec![fm.clone()],
+        ),
+        Some(DexExecutionResult::Int(0))
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/app/FragmentManager;",
+            "findFragmentByTag",
+            "Landroid/app/Fragment;",
+            vec!["Ljava/lang/String;"],
+            vec![
+                fm.clone(),
+                DexValue::String(std::rc::Rc::from("report_tag"))
+            ],
+        ),
+        Some(DexExecutionResult::Value(report_frag))
+    );
+
+    let fragment_state = |expected: crate::framework::state::FragmentState| {
+        let app = program.runtime.framework.app.borrow();
+        let state = app
+            .fragment_managers
+            .get(&fm_key)
+            .and_then(|mgr| mgr.fragments.iter().find(|f| f.key == report_key))
+            .map(|f| f.state);
+        assert_eq!(state, Some(expected));
+    };
+
+    fragment_state(crate::framework::state::FragmentState::Created);
+
+    program
+        .fw()
+        .dispatch_activity_fragments_state(
+            &activity,
+            crate::framework::state::FragmentState::ActivityCreated,
+            0,
+        )
+        .expect("dispatchActivityCreated should succeed");
+    fragment_state(crate::framework::state::FragmentState::ActivityCreated);
+
+    program
+        .fw()
+        .dispatch_activity_fragments_state(
+            &activity,
+            crate::framework::state::FragmentState::Started,
+            0,
+        )
+        .expect("dispatchStart should succeed");
+    fragment_state(crate::framework::state::FragmentState::Started);
+
+    program
+        .fw()
+        .dispatch_activity_fragments_state(
+            &activity,
+            crate::framework::state::FragmentState::Resumed,
+            0,
+        )
+        .expect("dispatchResume should succeed");
+    fragment_state(crate::framework::state::FragmentState::Resumed);
+}
+
+// cite: frameworks-base FragmentManager.java#enqueueAction, execSingleAction, execPendingActions, moveToState
+// cite: frameworks-base BackStackRecord.java#commitInternal, commitNow, executePopOps
+#[test]
+fn fragment_manager_resumed_transactions_concurrent_drafts_back_stack_and_finish_match_aosp() {
+    let program = DexProgram::new(Vec::new());
+    let invoke = |class_descriptor: &str,
+                  name: &str,
+                  return_type: &str,
+                  parameters: Vec<&str>,
+                  args: Vec<DexValue>| {
+        let mut shorty = String::new();
+        shorty.push(return_type.chars().next().unwrap_or('V'));
+        for p in &parameters {
+            shorty.push(p.chars().next().unwrap_or('L'));
+        }
+        let method = DexMethodId {
+            class_descriptor: class_descriptor.to_owned(),
+            name: name.to_owned(),
+            proto: crate::dex::DexProto {
+                shorty,
+                return_type: return_type.to_owned(),
+                parameters: parameters.into_iter().map(str::to_owned).collect(),
+            },
+        };
+        program.invoke_builtin_method(&method, Some(&test_invocation(args)))
+    };
+
+    let activity = program.allocate_object("Landroid/app/Activity;".to_owned());
+    program.fw().push_activity(
+        "Landroid/app/Activity;".to_owned(),
+        activity.clone(),
+        "onCreate(Landroid/os/Bundle;)V".to_owned(),
+    );
+    program
+        .fw()
+        .dispatch_activity_fragments_state(
+            &activity,
+            crate::framework::state::FragmentState::Resumed,
+            0,
+        )
+        .expect("dispatchResume should succeed");
+
+    let fm = match invoke(
+        "Landroid/app/Activity;",
+        "getFragmentManager",
+        "Landroid/app/FragmentManager;",
+        vec![],
+        vec![activity.clone()],
+    ) {
+        Some(DexExecutionResult::Value(v)) => v,
+        other => panic!("expected FragmentManager, got {other:?}"),
+    };
+    let fm_key = crate::framework::helpers::map_identity_key(&fm);
+
+    let frag1 = program.allocate_object("Landroid/app/Fragment;".to_owned());
+    let frag2 = program.allocate_object("Landroid/app/Fragment;".to_owned());
+    let frag1_key = crate::framework::helpers::map_identity_key(&frag1);
+    let frag2_key = crate::framework::helpers::map_identity_key(&frag2);
+
+    let tx1 = match invoke(
+        "Landroid/app/FragmentManager;",
+        "beginTransaction",
+        "Landroid/app/FragmentTransaction;",
+        vec![],
+        vec![fm.clone()],
+    ) {
+        Some(DexExecutionResult::Value(v)) => v,
+        other => panic!("expected tx1, got {other:?}"),
+    };
+    let tx2 = match invoke(
+        "Landroid/app/FragmentManager;",
+        "beginTransaction",
+        "Landroid/app/FragmentTransaction;",
+        vec![],
+        vec![fm.clone()],
+    ) {
+        Some(DexExecutionResult::Value(v)) => v,
+        other => panic!("expected tx2, got {other:?}"),
+    };
+
+    invoke(
+        "Landroid/app/FragmentTransaction;",
+        "add",
+        "Landroid/app/FragmentTransaction;",
+        vec!["I", "Landroid/app/Fragment;", "Ljava/lang/String;"],
+        vec![
+            tx1.clone(),
+            DexValue::Int(0x7f08_0100),
+            frag1.clone(),
+            DexValue::String(std::rc::Rc::from("first")),
+        ],
+    );
+    invoke(
+        "Landroid/app/FragmentTransaction;",
+        "replace",
+        "Landroid/app/FragmentTransaction;",
+        vec!["I", "Landroid/app/Fragment;", "Ljava/lang/String;"],
+        vec![
+            tx2.clone(),
+            DexValue::Int(0x7f08_0100),
+            frag2.clone(),
+            DexValue::String(std::rc::Rc::from("second")),
+        ],
+    );
+    invoke(
+        "Landroid/app/FragmentTransaction;",
+        "addToBackStack",
+        "Landroid/app/FragmentTransaction;",
+        vec!["Ljava/lang/String;"],
+        vec![
+            tx2.clone(),
+            DexValue::String(std::rc::Rc::from("to_second")),
+        ],
+    );
+
+    assert_eq!(
+        invoke(
+            "Landroid/app/FragmentTransaction;",
+            "commitNow",
+            "V",
+            vec![],
+            vec![tx1],
+        ),
+        Some(DexExecutionResult::Void)
+    );
+    {
+        let app = program.runtime.framework.app.borrow();
+        let f1 = app
+            .fragment_managers
+            .get(&fm_key)
+            .and_then(|mgr| mgr.fragments.iter().find(|f| f.key == frag1_key))
+            .expect("frag1 should be present after commitNow");
+        assert_eq!(f1.state, crate::framework::state::FragmentState::Resumed);
+        assert!(f1.added);
+    }
+
+    assert_eq!(
+        invoke(
+            "Landroid/app/FragmentTransaction;",
+            "commit",
+            "I",
+            vec![],
+            vec![tx2],
+        ),
+        Some(DexExecutionResult::Int(0))
+    );
+    assert!(program
+        .fw()
+        .exec_all_pending_fragment_transactions(0)
+        .expect("main looper drain should execute queued commit"));
+
+    {
+        let app = program.runtime.framework.app.borrow();
+        let mgr = app
+            .fragment_managers
+            .get(&fm_key)
+            .expect("manager should exist");
+        let f1 = mgr
+            .fragments
+            .iter()
+            .find(|f| f.key == frag1_key)
+            .expect("replaced back-stack fragment should remain active");
+        let f2 = mgr
+            .fragments
+            .iter()
+            .find(|f| f.key == frag2_key)
+            .expect("replacement fragment should be active");
+        assert!(!f1.added);
+        assert_eq!(f1.state, crate::framework::state::FragmentState::Created);
+        assert!(f2.added);
+        assert_eq!(f2.state, crate::framework::state::FragmentState::Resumed);
+    }
+
+    assert_eq!(
+        invoke(
+            "Landroid/app/FragmentManager;",
+            "popBackStackImmediate",
+            "Z",
+            vec![],
+            vec![fm.clone()],
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    {
+        let app = program.runtime.framework.app.borrow();
+        let mgr = app
+            .fragment_managers
+            .get(&fm_key)
+            .expect("manager should exist");
+        assert!(mgr.fragments.iter().all(|f| f.key != frag2_key));
+        let f1 = mgr
+            .fragments
+            .iter()
+            .find(|f| f.key == frag1_key)
+            .expect("frag1 should be restored");
+        assert!(f1.added);
+        assert_eq!(f1.state, crate::framework::state::FragmentState::Resumed);
+    }
+
+    program
+        .fw()
+        .finish_activity(&test_invocation(vec![activity]), 0)
+        .expect("finish_activity should destroy fragments cleanly");
+    assert!(!program
+        .runtime
+        .framework
+        .app
+        .borrow()
+        .fragment_managers
+        .contains_key(&fm_key));
+}
+
+// cite: frameworks-base ProviderInfo.java#grantUriPermissions
+#[test]
+fn provider_info_populates_grant_uri_permissions_from_manifest() {
+    let program = DexProgram::new(Vec::new());
+    let grant_field = DexFieldId {
+        class_descriptor: "Landroid/content/pm/ProviderInfo;".to_owned(),
+        name: "grantUriPermissions".to_owned(),
+        type_descriptor: "Z".to_owned(),
+    };
+
+    let granting = crate::manifest::Provider {
+        name: "com.example.AudioFileProvider".to_owned(),
+        authorities: Some("com.example.files".to_owned()),
+        init_order: 0,
+        exported: Some(false),
+        enabled: Some(true),
+        grant_uri_permissions: Some(true),
+        meta_data: Vec::new(),
+    };
+    let default_provider = crate::manifest::Provider {
+        name: "com.example.DefaultProvider".to_owned(),
+        authorities: Some("com.example.default".to_owned()),
+        init_order: 0,
+        exported: Some(false),
+        enabled: Some(true),
+        grant_uri_permissions: None,
+        meta_data: Vec::new(),
+    };
+
+    let granting_info =
+        crate::framework::android::content::pm::build_provider_info(program.fw(), &granting);
+    let default_info = crate::framework::android::content::pm::build_provider_info(
+        program.fw(),
+        &default_provider,
+    );
+
+    assert_eq!(
+        program.read_stored_instance_field(&granting_info, &grant_field),
+        Some(DexValue::Int(1))
+    );
+    assert_eq!(
+        program.read_stored_instance_field(&default_info, &grant_field),
+        Some(DexValue::Int(0))
+    );
+}
+
+// cite: frameworks-base Context.java#getSystemService, ACTIVITY_SERVICE
+// cite: frameworks-base ActivityManager.java#isLowRamDevice, getMemoryClass, getLargeMemoryClass
+#[test]
+fn context_get_system_service_activity_returns_activity_manager_per_aosp() {
+    let program = DexProgram::new(Vec::new());
+    let invoke = |class_descriptor: &str,
+                  name: &str,
+                  return_type: &str,
+                  parameters: Vec<&str>,
+                  args: Vec<DexValue>| {
+        let mut shorty = String::new();
+        shorty.push(return_type.chars().next().unwrap_or('V'));
+        for p in &parameters {
+            shorty.push(p.chars().next().unwrap_or('L'));
+        }
+        let method = DexMethodId {
+            class_descriptor: class_descriptor.to_owned(),
+            name: name.to_owned(),
+            proto: crate::dex::DexProto {
+                shorty,
+                return_type: return_type.to_owned(),
+                parameters: parameters.into_iter().map(str::to_owned).collect(),
+            },
+        };
+        program.invoke_builtin_method(&method, Some(&test_invocation(args)))
+    };
+
+    let ctx = DexValue::Reference(std::rc::Rc::from("Landroid/app/Activity;:ctx"));
+    let svc_by_name = match invoke(
+        "Landroid/content/Context;",
+        "getSystemService",
+        "Ljava/lang/Object;",
+        vec!["Ljava/lang/String;"],
+        vec![ctx.clone(), DexValue::String(std::rc::Rc::from("activity"))],
+    ) {
+        Some(DexExecutionResult::Value(v)) => v,
+        other => panic!("expected ActivityManager service, got {other:?}"),
+    };
+    let svc_by_class = match invoke(
+        "Landroid/content/Context;",
+        "getSystemService",
+        "Ljava/lang/Object;",
+        vec!["Ljava/lang/Class;"],
+        vec![
+            ctx,
+            DexValue::Reference(std::rc::Rc::from(
+                "Ljava/lang/Class;:Landroid/app/ActivityManager;",
+            )),
+        ],
+    ) {
+        Some(DexExecutionResult::Value(v)) => v,
+        other => panic!("expected ActivityManager service by class, got {other:?}"),
+    };
+
+    for svc in [svc_by_name, svc_by_class] {
+        assert_eq!(
+            invoke(
+                "Ljava/lang/Class;",
+                "isInstance",
+                "Z",
+                vec!["Ljava/lang/Object;"],
+                vec![
+                    DexValue::Reference(std::rc::Rc::from(
+                        "Ljava/lang/Class;:Landroid/app/ActivityManager;",
+                    )),
+                    svc.clone(),
+                ],
+            ),
+            Some(DexExecutionResult::Int(1))
+        );
+        assert_eq!(
+            invoke(
+                "Landroid/app/ActivityManager;",
+                "isLowRamDevice",
+                "Z",
+                vec![],
+                vec![svc.clone()],
+            ),
+            Some(DexExecutionResult::Int(0))
+        );
+        assert_eq!(
+            invoke(
+                "Landroid/app/ActivityManager;",
+                "getMemoryClass",
+                "I",
+                vec![],
+                vec![svc.clone()],
+            ),
+            Some(DexExecutionResult::Int(256))
+        );
+        assert_eq!(
+            invoke(
+                "Landroid/app/ActivityManager;",
+                "getLargeMemoryClass",
+                "I",
+                vec![],
+                vec![svc],
+            ),
+            Some(DexExecutionResult::Int(512))
+        );
+    }
+}
+
+// cite: frameworks-base PackageManager.java#resolveContentProvider, GET_META_DATA
+#[test]
+fn package_manager_resolve_content_provider_matches_authorities_and_metadata_flag() {
+    let mut program = DexProgram::new(Vec::new());
+    program.manifest_providers = vec![crate::manifest::Provider {
+        name: "com.example.AudioFileProvider".to_owned(),
+        authorities: Some("com.example.audio;com.example.files".to_owned()),
+        init_order: 0,
+        exported: Some(false),
+        enabled: Some(true),
+        grant_uri_permissions: Some(true),
+        meta_data: vec![crate::manifest::MetaDataEntry {
+            name: "android.support.FILE_PROVIDER_PATHS".to_owned(),
+            value: crate::manifest::MetaDataValue::ResourceId(0x7f13_0001),
+        }],
+    }];
+
+    let invoke = |name: &str, args: Vec<DexValue>| {
+        let method = DexMethodId {
+            class_descriptor: "Landroid/content/pm/PackageManager;".to_owned(),
+            name: name.to_owned(),
+            proto: crate::dex::DexProto {
+                shorty: "LLI".to_owned(),
+                return_type: "Landroid/content/pm/ProviderInfo;".to_owned(),
+                parameters: vec!["Ljava/lang/String;".to_owned(), "I".to_owned()],
+            },
+        };
+        program.invoke_builtin_method(&method, Some(&test_invocation(args)))
+    };
+    let pm = DexValue::Reference(std::rc::Rc::from("Landroid/content/pm/PackageManager;:pm"));
+
+    let resolved = match invoke(
+        "resolveContentProvider",
+        vec![
+            pm.clone(),
+            DexValue::String(std::rc::Rc::from("com.example.files")),
+            DexValue::Int(128),
+        ],
+    ) {
+        Some(DexExecutionResult::Value(v)) => v,
+        other => panic!("expected ProviderInfo, got {other:?}"),
+    };
+    let meta_field = DexFieldId {
+        class_descriptor: "Landroid/content/pm/PackageItemInfo;".to_owned(),
+        name: "metaData".to_owned(),
+        type_descriptor: "Landroid/os/Bundle;".to_owned(),
+    };
+    assert!(matches!(
+        program.read_stored_instance_field(&resolved, &meta_field),
+        Some(DexValue::Object(_))
+    ));
+
+    let without_meta = match invoke(
+        "resolveContentProvider",
+        vec![
+            pm.clone(),
+            DexValue::String(std::rc::Rc::from("com.example.audio")),
+            DexValue::Int(0),
+        ],
+    ) {
+        Some(DexExecutionResult::Value(v)) => v,
+        other => panic!("expected ProviderInfo without metaData, got {other:?}"),
+    };
+    assert_eq!(
+        program.read_stored_instance_field(&without_meta, &meta_field),
+        Some(DexValue::Null)
+    );
+
+    assert_eq!(
+        invoke(
+            "resolveContentProvider",
+            vec![
+                pm,
+                DexValue::String(std::rc::Rc::from("com.example.unknown")),
+                DexValue::Int(0),
+            ],
+        ),
+        Some(DexExecutionResult::Value(DexValue::Null))
+    );
+}
+
+// cite: frameworks-base Resources.java#getInteger
+// cite: frameworks-base ObjectAnimator.java#ofFloat, setDuration
+// cite: frameworks-base View.java#getFitsSystemWindows, setFitsSystemWindows, setStateListAnimator, getStateListAnimator
+#[test]
+fn resources_get_integer_animators_and_view_properties_match_aosp() {
+    let program = DexProgram::new(Vec::new());
+    let invoke = |class_descriptor: &str,
+                  name: &str,
+                  return_type: &str,
+                  parameters: Vec<&str>,
+                  args: Vec<DexValue>| {
+        let mut shorty = String::new();
+        shorty.push(return_type.chars().next().unwrap_or('V'));
+        for p in &parameters {
+            shorty.push(p.chars().next().unwrap_or('L'));
+        }
+        let method = DexMethodId {
+            class_descriptor: class_descriptor.to_owned(),
+            name: name.to_owned(),
+            proto: crate::dex::DexProto {
+                shorty,
+                return_type: return_type.to_owned(),
+                parameters: parameters.into_iter().map(str::to_owned).collect(),
+            },
+        };
+        program.invoke_builtin_method(&method, Some(&test_invocation(args)))
+    };
+
+    let res = DexValue::Reference(std::rc::Rc::from(
+        "Landroid/content/res/Resources;.bootstrap",
+    ));
+    assert_eq!(
+        invoke(
+            "Landroid/content/res/Resources;",
+            "getInteger",
+            "I",
+            vec!["I"],
+            vec![res.clone(), DexValue::Int(0x010e_0000)],
+        ),
+        Some(DexExecutionResult::Int(200))
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/content/res/Resources;",
+            "getInteger",
+            "I",
+            vec!["I"],
+            vec![res, DexValue::Int(0x010e_0001)],
+        ),
+        Some(DexExecutionResult::Int(400))
+    );
+
+    let view = program.allocate_object("Landroid/view/View;".to_owned());
+    let anim = match invoke(
+        "Landroid/animation/ObjectAnimator;",
+        "ofFloat",
+        "Landroid/animation/ObjectAnimator;",
+        vec!["Ljava/lang/Object;", "Ljava/lang/String;", "[F"],
+        vec![
+            view.clone(),
+            DexValue::String(std::rc::Rc::from("elevation")),
+            DexValue::Null,
+        ],
+    ) {
+        Some(DexExecutionResult::Value(v)) => v,
+        other => panic!("expected ObjectAnimator, got {other:?}"),
+    };
+    assert_eq!(
+        invoke(
+            "Landroid/animation/ObjectAnimator;",
+            "setDuration",
+            "Landroid/animation/ObjectAnimator;",
+            vec!["J"],
+            vec![anim.clone(), DexValue::Long(150), DexValue::Long(150)],
+        ),
+        Some(DexExecutionResult::Value(anim.clone()))
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/animation/ValueAnimator;",
+            "getDuration",
+            "J",
+            vec![],
+            vec![anim],
+        ),
+        Some(DexExecutionResult::Value(DexValue::Long(150)))
+    );
+
+    let sla = program.allocate_object("Landroid/animation/StateListAnimator;".to_owned());
+    assert_eq!(
+        invoke(
+            "Landroid/view/View;",
+            "getFitsSystemWindows",
+            "Z",
+            vec![],
+            vec![view.clone()],
+        ),
+        Some(DexExecutionResult::Int(0))
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/view/View;",
+            "setFitsSystemWindows",
+            "V",
+            vec!["Z"],
+            vec![view.clone(), DexValue::Int(1)],
+        ),
+        Some(DexExecutionResult::Void)
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/view/View;",
+            "getFitsSystemWindows",
+            "Z",
+            vec![],
+            vec![view.clone()],
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/view/View;",
+            "setStateListAnimator",
+            "V",
+            vec!["Landroid/animation/StateListAnimator;"],
+            vec![view.clone(), sla.clone()],
+        ),
+        Some(DexExecutionResult::Void)
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/view/View;",
+            "getStateListAnimator",
+            "Landroid/animation/StateListAnimator;",
+            vec![],
+            vec![view],
+        ),
+        Some(DexExecutionResult::Value(sla))
+    );
+}

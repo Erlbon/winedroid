@@ -59,14 +59,32 @@ fn noop_void(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>
     Ok(Some(DexExecutionResult::Void))
 }
 
+// cite: frameworks-base EditText.java#getText
 fn get_text(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
-    Ok(call
+    let Some(receiver) = invocation.arguments.first().cloned() else {
+        return Ok(None);
+    };
+    let Some(raw) = call.vm().read_text_view_text(invocation) else {
+        return Ok(None);
+    };
+    if call.value_class_descriptor(&raw) == Some("Landroid/text/SpannableStringBuilder;") {
+        return Ok(Some(DexExecutionResult::Value(raw)));
+    }
+    let text = call.char_sequence_text(&raw).unwrap_or_default();
+    let editable = call
         .vm()
-        .read_text_view_text(invocation)
-        .map(DexExecutionResult::Value))
+        .allocate_object("Landroid/text/SpannableStringBuilder;".to_owned());
+    let key = call.value_identity_key(&editable);
+    call.text_mut().string_values.insert(key, text);
+    let _ = call.vm().write_stored_instance_field(
+        &receiver,
+        &crate::framework::android::view::impls::helpers::text_view_text_field(),
+        editable.clone(),
+    );
+    Ok(Some(DexExecutionResult::Value(editable)))
 }
 
 fn set_selection(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

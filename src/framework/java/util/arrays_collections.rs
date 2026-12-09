@@ -198,6 +198,12 @@ const UUID_METHODS: &[MethodSpec] = &[
         proto: "()Ljava/util/UUID;",
         handler: uuid_random,
     },
+    // cite: libcore UUID.java#fromString
+    MethodSpec {
+        name: "fromString",
+        proto: "(Ljava/lang/String;)Ljava/util/UUID;",
+        handler: uuid_from_string,
+    },
     MethodSpec {
         name: "toString",
         proto: "()Ljava/lang/String;",
@@ -648,6 +654,56 @@ fn uuid_random(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResul
     };
     Ok(Some(DexExecutionResult::Value(DexValue::Reference(
         std::rc::Rc::from(format!("Ljava/util/UUID;:{value}")),
+    ))))
+}
+
+// cite: libcore UUID.java#fromString, fromStringJava8, toString
+fn uuid_from_string(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(arg) = call.arg(0) else {
+        return Ok(None);
+    };
+    let name = match arg {
+        DexValue::Null => {
+            let ex = call.alloc_object("Ljava/lang/NullPointerException;");
+            return Ok(Some(DexExecutionResult::Throw(ex)));
+        }
+        DexValue::String(s) => s.as_ref(),
+        _ => return Ok(None),
+    };
+    let parts: Vec<&str> = name.split('-').collect();
+    if parts.len() != 5
+        || parts
+            .iter()
+            .any(|p| p.is_empty() || !p.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        let ex = call.alloc_object("Ljava/lang/IllegalArgumentException;");
+        return Ok(Some(DexExecutionResult::Throw(ex)));
+    }
+    let parsed: Option<[u64; 5]> = (|| {
+        Some([
+            u64::from_str_radix(parts[0], 16).ok()?,
+            u64::from_str_radix(parts[1], 16).ok()?,
+            u64::from_str_radix(parts[2], 16).ok()?,
+            u64::from_str_radix(parts[3], 16).ok()?,
+            u64::from_str_radix(parts[4], 16).ok()?,
+        ])
+    })();
+    let Some([p0, p1, p2, p3, p4]) = parsed else {
+        let ex = call.alloc_object("Ljava/lang/IllegalArgumentException;");
+        return Ok(Some(DexExecutionResult::Throw(ex)));
+    };
+    let msb = ((p0 & 0xffff_ffff) << 32) | ((p1 & 0xffff) << 16) | (p2 & 0xffff);
+    let lsb = ((p3 & 0xffff) << 48) | (p4 & 0xffff_ffff_ffff);
+    let canonical = format!(
+        "{:08x}-{:04x}-{:04x}-{:04x}-{:012x}",
+        (msb >> 32) as u32,
+        ((msb >> 16) & 0xffff) as u16,
+        (msb & 0xffff) as u16,
+        ((lsb >> 48) & 0xffff) as u16,
+        lsb & 0xffff_ffff_ffff,
+    );
+    Ok(Some(DexExecutionResult::Value(DexValue::Reference(
+        std::rc::Rc::from(format!("Ljava/util/UUID;:{canonical}")),
     ))))
 }
 

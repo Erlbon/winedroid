@@ -74,6 +74,12 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(Landroid/content/ComponentName;I)Landroid/content/pm/ProviderInfo;",
                 handler: get_provider_info,
             },
+            // cite: frameworks-base PackageManager.java#resolveContentProvider
+            MethodSpec {
+                name: "resolveContentProvider",
+                proto: "(Ljava/lang/String;I)Landroid/content/pm/ProviderInfo;",
+                handler: resolve_content_provider,
+            },
             // cite: frameworks-base PackageManager.java#getApplicationInfo
             MethodSpec {
                 name: "getApplicationInfo",
@@ -211,7 +217,7 @@ fn get_provider_info(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecution
     let Some([_pm, component, DexValue::Int(flags)]) = call.args() else {
         return Ok(None);
     };
-    let include_meta_data = (*flags & 128) != 0;
+    let flags = *flags;
     let class_name = call
         .read_field(component, &component_name_class_field())
         .and_then(|value| call.vm().string_text(&value));
@@ -229,9 +235,53 @@ fn get_provider_info(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecution
         let ex = call.alloc_object("Landroid/content/pm/PackageManager$NameNotFoundException;");
         return Ok(Some(DexExecutionResult::Throw(ex)));
     };
-    let info = build_provider_info(call.vm(), &provider);
-    if !include_meta_data {
-        call.vm().write_stored_instance_field(
+    Ok(Some(DexExecutionResult::Value(provider_info_with_flags(
+        call.vm(),
+        &provider,
+        flags,
+    ))))
+}
+
+// cite: frameworks-base PackageManager.java#resolveContentProvider, GET_META_DATA
+fn resolve_content_provider(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([_pm, authority_arg, DexValue::Int(flags)]) = call.args() else {
+        return Ok(None);
+    };
+    let flags = *flags;
+    let Some(authority) = call.vm().string_text(authority_arg) else {
+        return Ok(Some(DexExecutionResult::Value(DexValue::Null)));
+    };
+    let match_disabled = (flags & 0x200) != 0;
+    let matched = call
+        .vm()
+        .manifest_providers()
+        .iter()
+        .find(|provider| {
+            (match_disabled || provider.is_enabled())
+                && provider
+                    .authorities
+                    .as_deref()
+                    .is_some_and(|auths| auths.split(';').any(|entry| entry == authority))
+        })
+        .cloned();
+    let Some(provider) = matched else {
+        return Ok(Some(DexExecutionResult::Value(DexValue::Null)));
+    };
+    Ok(Some(DexExecutionResult::Value(provider_info_with_flags(
+        call.vm(),
+        &provider,
+        flags,
+    ))))
+}
+
+fn provider_info_with_flags(
+    vm: &dyn crate::framework::vm::FrameworkVm,
+    provider: &crate::manifest::Provider,
+    flags: i32,
+) -> DexValue {
+    let info = build_provider_info(vm, provider);
+    if (flags & 128) == 0 {
+        vm.write_stored_instance_field(
             &info,
             &DexFieldId {
                 class_descriptor: "Landroid/content/pm/PackageItemInfo;".to_owned(),
@@ -241,7 +291,7 @@ fn get_provider_info(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecution
             DexValue::Null,
         );
     }
-    Ok(Some(DexExecutionResult::Value(info)))
+    info
 }
 
 // cite: frameworks-base PackageManager.java#getApplicationInfo, GET_META_DATA

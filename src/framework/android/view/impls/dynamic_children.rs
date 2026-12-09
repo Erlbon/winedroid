@@ -125,10 +125,9 @@ impl dyn FrameworkVm + '_ {
         let class_descriptor = value_class_descriptor(view)?;
         let tag_name = self.widget_tag_name_for_class_descriptor(class_descriptor);
 
-        let text = match self.read_stored_instance_field(view, &text_view_text_field()) {
-            Some(DexValue::String(text)) => Some(text.to_string()),
-            _ => None,
-        };
+        let text = self
+            .read_stored_instance_field(view, &text_view_text_field())
+            .and_then(|value| self.char_sequence_text(&value));
         let background_color = self
             .read_stored_instance_field(view, &view_background_field())
             .and_then(|drawable| {

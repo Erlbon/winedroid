@@ -1,14 +1,13 @@
-use std::rc::Rc;
-
-use crate::dex_interpreter::{DexExecutionResult, DexValue};
+use crate::dex_interpreter::DexExecutionResult;
 use crate::error::Result;
 use crate::framework::android::app::fragment::{
     find_fragment_by_id, find_fragment_by_tag, fm_add_back_stack_listener,
-    fm_get_back_stack_entry_count, fm_pop_back_stack_id_immediate, fm_pop_back_stack_id_void,
-    fm_pop_back_stack_immediate, fm_pop_back_stack_name_immediate, fm_pop_back_stack_name_void,
-    fm_pop_back_stack_void, fm_remove_back_stack_listener, fragment_get_activity,
-    transaction_add_to_back_stack, transaction_commit, transaction_commit_void,
-    transaction_replace,
+    fm_execute_pending_transactions, fm_get_back_stack_entry_count, fm_pop_back_stack_id_immediate,
+    fm_pop_back_stack_id_void, fm_pop_back_stack_immediate, fm_pop_back_stack_name_immediate,
+    fm_pop_back_stack_name_void, fm_pop_back_stack_void, fm_remove_back_stack_listener,
+    fragment_get_activity, fragment_on_attach_context, return_null, transaction_add_container,
+    transaction_add_tag, transaction_add_to_back_stack, transaction_commit, transaction_commit_now,
+    transaction_remove, transaction_replace,
 };
 use crate::framework::{
     FrameworkCall, FrameworkClassSpec, FrameworkNewInstanceKind, MethodSpec, StaticFieldSpec,
@@ -46,6 +45,82 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "()Landroid/content/Context;",
                 handler: fragment_get_activity,
             },
+            // cite: androidx Fragment.java#onAttach, onCreate, onCreateView, onViewCreated, onActivityCreated, onViewStateRestored, onStart, onResume, onSaveInstanceState, onPause, onStop, onDestroyView, onDestroy, onDetach
+            MethodSpec {
+                name: "onAttach",
+                proto: "(Landroid/content/Context;)V",
+                handler: fragment_on_attach_context,
+            },
+            MethodSpec {
+                name: "onAttach",
+                proto: "(Landroid/app/Activity;)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "onCreate",
+                proto: "(Landroid/os/Bundle;)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "onCreateView",
+                proto: "(Landroid/view/LayoutInflater;Landroid/view/ViewGroup;Landroid/os/Bundle;)Landroid/view/View;",
+                handler: return_null,
+            },
+            MethodSpec {
+                name: "onViewCreated",
+                proto: "(Landroid/view/View;Landroid/os/Bundle;)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "onActivityCreated",
+                proto: "(Landroid/os/Bundle;)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "onViewStateRestored",
+                proto: "(Landroid/os/Bundle;)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "onStart",
+                proto: "()V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "onResume",
+                proto: "()V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "onSaveInstanceState",
+                proto: "(Landroid/os/Bundle;)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "onPause",
+                proto: "()V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "onStop",
+                proto: "()V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "onDestroyView",
+                proto: "()V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "onDestroy",
+                proto: "()V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "onDetach",
+                proto: "()V",
+                handler: noop_void,
+            },
         ],
     },
     FrameworkClassSpec {
@@ -74,7 +149,7 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
             MethodSpec {
                 name: "executePendingTransactions",
                 proto: "()Z",
-                handler: return_one,
+                handler: fm_execute_pending_transactions,
             },
             MethodSpec {
                 name: "findFragmentByTag",
@@ -154,16 +229,21 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         static_fields: &[],
         instance_fields: &[],
         methods: &[
-            // cite: androidx FragmentTransaction.java#add, replace, addToBackStack
+            // cite: androidx FragmentTransaction.java#add, replace, remove, addToBackStack
+            MethodSpec {
+                name: "add",
+                proto: "(Landroidx/fragment/app/Fragment;Ljava/lang/String;)Landroidx/fragment/app/FragmentTransaction;",
+                handler: transaction_add_tag,
+            },
             MethodSpec {
                 name: "add",
                 proto: "(ILandroidx/fragment/app/Fragment;)Landroidx/fragment/app/FragmentTransaction;",
-                handler: transaction_replace,
+                handler: transaction_add_container,
             },
             MethodSpec {
                 name: "add",
                 proto: "(ILandroidx/fragment/app/Fragment;Ljava/lang/String;)Landroidx/fragment/app/FragmentTransaction;",
-                handler: transaction_replace,
+                handler: transaction_add_container,
             },
             MethodSpec {
                 name: "replace",
@@ -174,6 +254,11 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 name: "replace",
                 proto: "(ILandroidx/fragment/app/Fragment;Ljava/lang/String;)Landroidx/fragment/app/FragmentTransaction;",
                 handler: transaction_replace,
+            },
+            MethodSpec {
+                name: "remove",
+                proto: "(Landroidx/fragment/app/Fragment;)Landroidx/fragment/app/FragmentTransaction;",
+                handler: transaction_remove,
             },
             MethodSpec {
                 name: "addToBackStack",
@@ -194,12 +279,12 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
             MethodSpec {
                 name: "commitNow",
                 proto: "()V",
-                handler: transaction_commit_void,
+                handler: transaction_commit_now,
             },
             MethodSpec {
                 name: "commitNowAllowingStateLoss",
                 proto: "()V",
-                handler: transaction_commit_void,
+                handler: transaction_commit_now,
             },
         ],
     },
@@ -227,12 +312,9 @@ fn noop_void(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>
     Ok(Some(DexExecutionResult::Void))
 }
 
-fn return_one(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    Ok(Some(DexExecutionResult::Int(1)))
-}
-
-fn androidx_begin_transaction(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    Ok(Some(DexExecutionResult::Value(DexValue::Reference(
-        Rc::from("Landroidx/fragment/app/FragmentTransaction;"),
-    ))))
+fn androidx_begin_transaction(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let tx = call
+        .vm()
+        .begin_fragment_transaction(call.arg(0), "Landroidx/fragment/app/FragmentTransaction;");
+    Ok(Some(DexExecutionResult::Value(tx)))
 }

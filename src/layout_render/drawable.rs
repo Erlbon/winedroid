@@ -70,6 +70,8 @@ fn parse_android_vector_drawable(
 ) -> Result<ResolvedVectorDrawable> {
     let mut viewport_width = None;
     let mut viewport_height = None;
+    let mut intrinsic_width = None;
+    let mut intrinsic_height = None;
     let mut tint_color = None;
     let mut groups = Vec::new();
     let mut paths = Vec::new();
@@ -81,6 +83,8 @@ fn parse_android_vector_drawable(
                 root_seen = true;
                 viewport_width = Some(required_vector_float(element, "viewportWidth", context)?);
                 viewport_height = Some(required_vector_float(element, "viewportHeight", context)?);
+                intrinsic_width = optional_vector_dimension_px(element, "width", context);
+                intrinsic_height = optional_vector_dimension_px(element, "height", context);
                 tint_color = optional_vector_color(element, "tint", context)?;
             }
             XmlEvent::Start(element) if element.name == "group" => {
@@ -115,9 +119,51 @@ fn parse_android_vector_drawable(
     Ok(ResolvedVectorDrawable {
         viewport_width,
         viewport_height,
+        intrinsic_width,
+        intrinsic_height,
         tint_color,
         paths,
     })
+}
+
+fn optional_vector_dimension_px(
+    element: &XmlStartElement,
+    name: &str,
+    context: &DrawableResolutionContext<'_>,
+) -> Option<f32> {
+    let attr = element.attribute(name)?;
+    match attr.value {
+        XmlValue::Dimension(raw) => {
+            let px = crate::layout_render::complex_dimension_to_px(raw);
+            (px > 0).then_some(px as f32)
+        }
+        XmlValue::Integer(px) if px > 0 => Some(px as f32),
+        XmlValue::Reference(id) if id != 0 => {
+            let resource = if let Some(table) = context.table {
+                table
+                    .resolve_value_references_for_config(id, context.theme.config)
+                    .ok()
+                    .flatten()
+            } else {
+                resource_table::resolve_resource_value_references_for_config(
+                    context.resources,
+                    id,
+                    context.theme.config,
+                )
+                .ok()
+                .flatten()
+            }?;
+            match resource.value {
+                ResourcePrimitive::Dimension(raw) => {
+                    let px = crate::layout_render::complex_dimension_to_px(raw);
+                    (px > 0).then_some(px as f32)
+                }
+                ResourcePrimitive::Integer(px) if px > 0 => Some(px as f32),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
 }
 
 // cite: frameworks-base GradientDrawable.java#updateGradientDrawableSolid

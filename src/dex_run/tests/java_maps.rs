@@ -963,3 +963,125 @@ fn builtin_collections_empty_map_returns_empty_map() {
         Some(DexExecutionResult::Int(0))
     );
 }
+
+// cite: libcore TreeMap.java#ceilingEntry, floorEntry, higherEntry, lowerEntry, firstEntry, lastEntry, ceilingKey, floorKey, higherKey, lowerKey
+#[test]
+fn tree_map_navigable_entries_and_keys_match_libcore() {
+    let program = DexProgram::new(Vec::new());
+    let invoke = |class_descriptor: &str,
+                  name: &str,
+                  return_type: &str,
+                  parameters: Vec<&str>,
+                  args: Vec<DexValue>| {
+        let mut shorty = String::new();
+        shorty.push(return_type.chars().next().unwrap_or('V'));
+        for p in &parameters {
+            shorty.push(p.chars().next().unwrap_or('L'));
+        }
+        let method = DexMethodId {
+            class_descriptor: class_descriptor.to_owned(),
+            name: name.to_owned(),
+            proto: crate::dex::DexProto {
+                shorty,
+                return_type: return_type.to_owned(),
+                parameters: parameters.into_iter().map(str::to_owned).collect(),
+            },
+        };
+        program.invoke_builtin_method(&method, Some(&test_invocation(args)))
+    };
+
+    let map = program.allocate_object("Ljava/util/TreeMap;".to_owned());
+    let k10 = DexValue::Reference(std::rc::Rc::from("Ljava/lang/Integer;:10"));
+    let k20 = DexValue::Reference(std::rc::Rc::from("Ljava/lang/Integer;:20"));
+    let k30 = DexValue::Reference(std::rc::Rc::from("Ljava/lang/Integer;:30"));
+    let k15 = DexValue::Reference(std::rc::Rc::from("Ljava/lang/Integer;:15"));
+    let v10 = DexValue::String(std::rc::Rc::from("ten"));
+    let v20 = DexValue::String(std::rc::Rc::from("twenty"));
+    let v30 = DexValue::String(std::rc::Rc::from("thirty"));
+
+    for (k, v) in [
+        (k30.clone(), v30.clone()),
+        (k10.clone(), v10.clone()),
+        (k20.clone(), v20.clone()),
+    ] {
+        invoke(
+            "Ljava/util/TreeMap;",
+            "put",
+            "Ljava/lang/Object;",
+            vec!["Ljava/lang/Object;", "Ljava/lang/Object;"],
+            vec![map.clone(), k, v],
+        );
+    }
+
+    let entry = match invoke(
+        "Ljava/util/TreeMap;",
+        "ceilingEntry",
+        "Ljava/util/Map$Entry;",
+        vec!["Ljava/lang/Object;"],
+        vec![map.clone(), k15.clone()],
+    ) {
+        Some(DexExecutionResult::Value(v)) => v,
+        other => panic!("expected ceilingEntry, got {other:?}"),
+    };
+    assert_eq!(
+        invoke(
+            "Ljava/util/Map$Entry;",
+            "getKey",
+            "Ljava/lang/Object;",
+            vec![],
+            vec![entry.clone()],
+        ),
+        Some(DexExecutionResult::Value(k20.clone()))
+    );
+    assert_eq!(
+        invoke(
+            "Ljava/util/Map$Entry;",
+            "getValue",
+            "Ljava/lang/Object;",
+            vec![],
+            vec![entry],
+        ),
+        Some(DexExecutionResult::Value(v20))
+    );
+
+    assert_eq!(
+        invoke(
+            "Ljava/util/TreeMap;",
+            "floorKey",
+            "Ljava/lang/Object;",
+            vec!["Ljava/lang/Object;"],
+            vec![map.clone(), k15.clone()],
+        ),
+        Some(DexExecutionResult::Value(k10.clone()))
+    );
+    assert_eq!(
+        invoke(
+            "Ljava/util/TreeMap;",
+            "higherKey",
+            "Ljava/lang/Object;",
+            vec!["Ljava/lang/Object;"],
+            vec![map.clone(), k20.clone()],
+        ),
+        Some(DexExecutionResult::Value(k30.clone()))
+    );
+    assert_eq!(
+        invoke(
+            "Ljava/util/TreeMap;",
+            "lowerKey",
+            "Ljava/lang/Object;",
+            vec!["Ljava/lang/Object;"],
+            vec![map.clone(), k20],
+        ),
+        Some(DexExecutionResult::Value(k10))
+    );
+    assert_eq!(
+        invoke(
+            "Ljava/util/TreeMap;",
+            "higherEntry",
+            "Ljava/util/Map$Entry;",
+            vec!["Ljava/lang/Object;"],
+            vec![map, k30],
+        ),
+        Some(DexExecutionResult::Value(DexValue::Null))
+    );
+}

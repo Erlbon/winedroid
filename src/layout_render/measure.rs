@@ -522,7 +522,15 @@ pub(crate) fn measure_vertical_linear_children(
     }
     let remaining = content.height.saturating_sub(total_used);
 
+    // cite: frameworks-base LinearLayout.java#layoutVertical
     let mut cursor_y = content.y;
+    if total_weight == 0.0 {
+        match parent_gravity & 0x0000_0070 {
+            0x0000_0050 => cursor_y = content.y.saturating_add(remaining),
+            0x0000_0010 => cursor_y = content.y.saturating_add(remaining / 2),
+            _ => {}
+        }
+    }
     let mut result = Vec::with_capacity(children.len());
     for (child, (width, natural, margins, share)) in children.into_iter().zip(measured) {
         let extra = if total_weight > 0.0 && remaining > 0 {
@@ -632,6 +640,7 @@ pub(crate) fn measure_relative_children(
     let mut children = Vec::new();
 
     let parent_is_horizontal_scroll = parent.name.ends_with("HorizontalScrollView");
+    let parent_is_toolbar = is_toolbar(parent);
     for child in visible_children(parent) {
         let mut child_frame = measure_relative_child(child, content, &id_frames);
         if parent_is_horizontal_scroll && child_frame.width < content.width {
@@ -645,6 +654,34 @@ pub(crate) fn measure_relative_children(
                     .saturating_add(content.width)
                     .saturating_sub(margins.right)
                     .saturating_sub(child_frame.width);
+            }
+        }
+        // cite: androidx Toolbar.java#onLayout, getChildTop, getChildVerticalGravity, mGravity
+        if parent_is_toolbar && child_frame.height < content.height {
+            let child_vgrav = int_attribute(child, "layout_gravity").unwrap_or(0) & 0x0000_0070;
+            if child_vgrav == 0 {
+                let toolbar_vgrav =
+                    int_attribute(parent, "gravity").unwrap_or(0x0000_0010) & 0x0000_0070;
+                let margins = margin_edges(child);
+                match toolbar_vgrav {
+                    0x0000_0030 => {}
+                    0x0000_0050 => {
+                        child_frame.y = content
+                            .y
+                            .saturating_add(content.height)
+                            .saturating_sub(margins.bottom)
+                            .saturating_sub(child_frame.height);
+                    }
+                    _ => {
+                        child_frame.y = centered_position(
+                            content.y,
+                            content.height,
+                            child_frame.height,
+                            margins.top,
+                            margins.bottom,
+                        );
+                    }
+                }
             }
         }
 
@@ -996,7 +1033,26 @@ enum LinearOrientation {
     Vertical,
 }
 
+fn is_toolbar(node: &ViewNode) -> bool {
+    node.name.ends_with("Toolbar")
+}
+
+pub(crate) fn floating_action_button_size(node: &ViewNode) -> u32 {
+    if let Some(custom) = dimension_attribute(node, "fabCustomSize") {
+        if custom > 0 {
+            return custom;
+        }
+    }
+    if int_attribute(node, "fabSize") == Some(1) {
+        return 40;
+    }
+    56
+}
+
 fn linear_layout_orientation(node: &ViewNode) -> Option<LinearOrientation> {
+    if node.name.ends_with("AppBarLayout") {
+        return Some(LinearOrientation::Vertical);
+    }
     if !node.name.ends_with("LinearLayout") {
         return None;
     }
@@ -1104,15 +1160,69 @@ pub(crate) fn measured_height(node: &ViewNode, available_height: u32, measured_w
 }
 
 pub(crate) fn wrap_content_width(node: &ViewNode, available_width: u32) -> u32 {
+    if is_floating_action_button_node(node) {
+        return floating_action_button_size(node).min(available_width);
+    }
+
+    // cite: frameworks-base ImageView.java#onMeasure, getSuggestedMinimumWidth
     if is_renderable_image(node) && image_resource_id_without_type_check(node).is_some() {
-        if let Some((intrinsic_width, _)) = node_intrinsic_image_size(node) {
-            return intrinsic_width.min(available_width);
-        }
-        return DEFAULT_VIEW_HEIGHT.min(available_width);
+        let padding = padding_edges(node);
+        let min_width = dimension_attribute(node, "minWidth").unwrap_or(0);
+        let width = if let Some((intrinsic_width, _)) = node_intrinsic_image_size(node) {
+            intrinsic_width.saturating_add(padding.horizontal())
+        } else {
+            DEFAULT_VIEW_HEIGHT.max(padding.horizontal())
+        };
+        return width.max(min_width).min(available_width);
     }
 
     if let Some(content) = node_render_content(node, None, None).ok().flatten() {
         return measured_text_width(node, &content.text).min(available_width);
+    }
+
+    // cite: frameworks-base LinearLayout.java#measureHorizontal, measureVertical
+    match linear_layout_orientation(node) {
+        Some(LinearOrientation::Horizontal) => {
+            let padding = padding_edges(node);
+            let min_width = dimension_attribute(node, "minWidth").unwrap_or(0);
+            let content_width = available_width.saturating_sub(padding.horizontal());
+            let mut total = 0u32;
+            for child in visible_children(node) {
+                let margins = margin_edges(child);
+                let child_width =
+                    measured_width(child, content_width.saturating_sub(margins.horizontal()));
+                total = total
+                    .saturating_add(child_width)
+                    .saturating_add(margins.horizontal());
+            }
+            return total
+                .saturating_add(padding.horizontal())
+                .max(min_width)
+                .min(available_width);
+        }
+        Some(LinearOrientation::Vertical) => {
+            let padding = padding_edges(node);
+            let min_width = dimension_attribute(node, "minWidth").unwrap_or(0);
+            let content_width = available_width.saturating_sub(padding.horizontal());
+            let mut max_non_match = None;
+            let mut max_all = 0u32;
+            for child in visible_children(node) {
+                let margins = margin_edges(child);
+                let width =
+                    measured_width(child, content_width.saturating_sub(margins.horizontal()))
+                        .saturating_add(margins.horizontal());
+                max_all = max_all.max(width);
+                if signed_dimension_attribute(child, "layout_width") != Some(MATCH_PARENT) {
+                    max_non_match = Some(max_non_match.unwrap_or(0u32).max(width));
+                }
+            }
+            let content_max = max_non_match.unwrap_or(max_all);
+            return content_max
+                .saturating_add(padding.horizontal())
+                .max(min_width)
+                .min(available_width);
+        }
+        None => {}
     }
 
     available_width
@@ -1123,20 +1233,34 @@ pub(crate) fn wrap_content_height(
     available_height: u32,
     measured_width: u32,
 ) -> u32 {
+    if is_floating_action_button_node(node) {
+        return floating_action_button_size(node).min(available_height);
+    }
+
     if node_text(node).is_some() {
         return text_height(node).min(available_height);
     }
 
-    if node.name.ends_with("ImageView") {
-        if let Some((intrinsic_width, intrinsic_height)) = node_intrinsic_image_size(node) {
-            if intrinsic_width > 0 && measured_width < intrinsic_width {
-                let scaled = (u64::from(intrinsic_height) * u64::from(measured_width)
-                    / u64::from(intrinsic_width)) as u32;
-                return scaled.min(available_height);
-            }
-            return intrinsic_height.min(available_height);
-        }
-        return DEFAULT_IMAGE_HEIGHT.min(available_height);
+    // cite: frameworks-base ImageView.java#onMeasure, getSuggestedMinimumWidth
+    if node.name.ends_with("ImageView") || is_image_button_node(node) {
+        let padding = padding_edges(node);
+        let min_height = dimension_attribute(node, "minHeight").unwrap_or(0);
+        let height =
+            if let Some((intrinsic_width, intrinsic_height)) = node_intrinsic_image_size(node) {
+                let inner_width = measured_width.saturating_sub(padding.horizontal());
+                let content_height = if intrinsic_width > 0 && inner_width < intrinsic_width {
+                    (u64::from(intrinsic_height) * u64::from(inner_width)
+                        / u64::from(intrinsic_width)) as u32
+                } else {
+                    intrinsic_height
+                };
+                content_height.saturating_add(padding.vertical())
+            } else if is_image_button_node(node) {
+                DEFAULT_VIEW_HEIGHT.max(padding.vertical())
+            } else {
+                DEFAULT_IMAGE_HEIGHT.max(padding.vertical())
+            };
+        return height.max(min_height).min(available_height);
     }
 
     if node.name.ends_with("ProgressBar") {
@@ -1159,6 +1283,32 @@ pub(crate) fn wrap_content_height(
 
     if node.name.ends_with("RelativeLayout") {
         return relative_wrap_content_height(node, available_height, measured_width);
+    }
+
+    // cite: androidx Toolbar.java#onMeasure
+    // cite: androidx styles_base.xml#Base.Widget.AppCompat.Toolbar
+    // cite: frameworks-base dimens_material.xml#action_bar_default_height_material
+    if is_toolbar(node) {
+        let padding = padding_edges(node);
+        let content_width = measured_width.saturating_sub(padding.horizontal());
+        let child_max = visible_children(node)
+            .filter(|child| {
+                signed_dimension_attribute(child, "layout_height") != Some(MATCH_PARENT)
+            })
+            .map(|child| {
+                let margins = margin_edges(child);
+                let child_width =
+                    self::measured_width(child, content_width.saturating_sub(margins.horizontal()));
+                measured_height(child, available_height, child_width)
+                    .saturating_add(margins.vertical())
+            })
+            .max()
+            .unwrap_or(0);
+        let min_height = dimension_attribute(node, "minHeight").unwrap_or(56);
+        return child_max
+            .saturating_add(padding.vertical())
+            .max(min_height)
+            .min(available_height);
     }
 
     DEFAULT_VIEW_HEIGHT.min(available_height)

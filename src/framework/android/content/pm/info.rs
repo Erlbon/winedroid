@@ -1,10 +1,12 @@
 use std::rc::Rc;
 
 use crate::dex::DexFieldId;
-use crate::dex_interpreter::DexValue;
+use crate::dex_interpreter::{DexExecutionResult, DexValue};
+use crate::error::Result;
 use crate::framework::vm::FrameworkVm;
 use crate::framework::{
-    FrameworkClassSpec, FrameworkFieldContext, InstanceFieldSpec, ACC_FINAL, ACC_PUBLIC,
+    FrameworkCall, FrameworkClassSpec, FrameworkFieldContext, InstanceFieldSpec, MethodSpec,
+    ACC_FINAL, ACC_PUBLIC,
 };
 
 use super::meta_data::build_meta_data_bundle;
@@ -62,7 +64,14 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 writable: true,
             },
         ],
-        methods: &[],
+        methods: &[
+            // cite: frameworks-base PackageItemInfo.java#loadXmlMetaData
+            MethodSpec {
+                name: "loadXmlMetaData",
+                proto: "(Landroid/content/pm/PackageManager;Ljava/lang/String;)Landroid/content/res/XmlResourceParser;",
+                handler: load_xml_meta_data,
+            },
+        ],
     },
     FrameworkClassSpec {
         descriptor: "Landroid/content/pm/ComponentInfo;",
@@ -197,6 +206,13 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 default: default_zero,
                 writable: true,
             },
+            // cite: frameworks-base ProviderInfo.java#grantUriPermissions
+            InstanceFieldSpec {
+                name: "grantUriPermissions",
+                type_descriptor: "Z",
+                default: default_zero,
+                writable: true,
+            },
         ],
         methods: &[],
     },
@@ -220,6 +236,50 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
 
 fn default_zero(_ctx: &FrameworkFieldContext<'_>, _object: &DexValue) -> Option<DexValue> {
     Some(DexValue::Int(0))
+}
+
+// cite: frameworks-base PackageItemInfo.java#loadXmlMetaData
+fn load_xml_meta_data(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, _pm, name_arg]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let Some(meta_key) = call.vm().string_text(name_arg) else {
+        return Ok(Some(DexExecutionResult::Value(DexValue::Null)));
+    };
+    let meta_field = DexFieldId {
+        class_descriptor: "Landroid/content/pm/PackageItemInfo;".to_owned(),
+        name: "metaData".to_owned(),
+        type_descriptor: "Landroid/os/Bundle;".to_owned(),
+    };
+    let Some(meta_bundle) = call.read_field(&receiver, &meta_field) else {
+        return Ok(Some(DexExecutionResult::Value(DexValue::Null)));
+    };
+    if matches!(meta_bundle, DexValue::Null) {
+        return Ok(Some(DexExecutionResult::Value(DexValue::Null)));
+    }
+    let bundle_key = call.value_identity_key(&meta_bundle);
+    let res_id = match call
+        .collections()
+        .bundle_entries
+        .get(&(bundle_key, meta_key))
+    {
+        Some(DexValue::Int(id)) if *id != 0 => *id,
+        Some(DexValue::Reference(reference)) => reference
+            .strip_prefix("Ljava/lang/Integer;:")
+            .and_then(|s| s.parse::<i32>().ok())
+            .filter(|&id| id != 0)
+            .unwrap_or(0),
+        _ => 0,
+    };
+    if res_id == 0 {
+        return Ok(Some(DexExecutionResult::Value(DexValue::Null)));
+    }
+    let parser = call
+        .vm()
+        .resources_get_xml_by_id(res_id)
+        .unwrap_or(DexValue::Null);
+    Ok(Some(DexExecutionResult::Value(parser)))
 }
 
 fn default_one(_ctx: &FrameworkFieldContext<'_>, _object: &DexValue) -> Option<DexValue> {
@@ -346,7 +406,7 @@ pub(crate) fn build_application_info(vm: &dyn FrameworkVm, include_meta_data: bo
     info
 }
 
-// cite: frameworks-base ProviderInfo.java#ProviderInfo, authority, initOrder
+// cite: frameworks-base ProviderInfo.java#ProviderInfo, authority, initOrder, grantUriPermissions
 pub(crate) fn build_provider_info(
     vm: &dyn FrameworkVm,
     provider: &crate::manifest::Provider,
@@ -403,6 +463,15 @@ pub(crate) fn build_provider_info(
             type_descriptor: "I".to_owned(),
         },
         DexValue::Int(provider.init_order),
+    );
+    vm.write_stored_instance_field(
+        &info,
+        &DexFieldId {
+            class_descriptor: "Landroid/content/pm/ProviderInfo;".to_owned(),
+            name: "grantUriPermissions".to_owned(),
+            type_descriptor: "Z".to_owned(),
+        },
+        DexValue::Int(i32::from(provider.grant_uri_permissions.unwrap_or(false))),
     );
     info
 }

@@ -26,6 +26,12 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         static_fields: &[],
         instance_fields: &[],
         methods: &[
+            // cite: libcore Objects.java#equals
+            MethodSpec {
+                name: "equals",
+                proto: "(Ljava/lang/Object;Ljava/lang/Object;)Z",
+                handler: objects_equals,
+            },
             MethodSpec {
                 name: "toString",
                 proto: "(Ljava/lang/Object;)Ljava/lang/String;",
@@ -221,7 +227,14 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
             },
         ],
         instance_fields: &[],
-        methods: &[],
+        methods: &[
+            // cite: libcore Level.java#intValue
+            MethodSpec {
+                name: "intValue",
+                proto: "()I",
+                handler: level_int_value,
+            },
+        ],
     },
     FrameworkClassSpec {
         descriptor: "Ljava/util/logging/Logger;",
@@ -343,6 +356,74 @@ fn locale_german(_ctx: &FrameworkFieldContext<'_>) -> Option<DexValue> {
     )))
 }
 
+// cite: libcore Objects.java#equals
+fn objects_equals(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    if invocation.arguments.len() != 2 {
+        return Ok(None);
+    }
+    let left = &invocation.arguments[0];
+    let right = &invocation.arguments[1];
+    if left == right {
+        return Ok(Some(DexExecutionResult::Int(1)));
+    }
+    if matches!(left, DexValue::Null) || matches!(right, DexValue::Null) {
+        return Ok(Some(DexExecutionResult::Int(0)));
+    }
+    if let Some(class_descriptor) = call.value_class_descriptor(left).map(str::to_owned) {
+        let equals_method = crate::dex::DexMethodId {
+            class_descriptor: class_descriptor.clone(),
+            name: "equals".to_owned(),
+            proto: crate::dex::DexProto {
+                shorty: "ZL".to_owned(),
+                return_type: "Z".to_owned(),
+                parameters: vec!["Ljava/lang/Object;".to_owned()],
+            },
+        };
+        if let Some(resolved) = call
+            .vm()
+            .resolve_exact_method_in_class_hierarchy(&class_descriptor, &equals_method)?
+        {
+            let result = call.vm().execute_method(
+                None,
+                &resolved,
+                Some(&[left.clone(), right.clone()]),
+                call.depth() + 1,
+            )?;
+            return match result {
+                DexExecutionResult::Int(v) => Ok(Some(DexExecutionResult::Int(i32::from(v != 0)))),
+                DexExecutionResult::Throw(ex) => Ok(Some(DexExecutionResult::Throw(ex))),
+                DexExecutionResult::Parked(execution) => {
+                    call.vm().discard_parked_execution(&execution);
+                    Ok(None)
+                }
+                _ => Ok(None),
+            };
+        }
+        if class_descriptor != "Ljava/lang/Object;" {
+            let eq_inv = crate::dex_interpreter::DexInvocation {
+                kind: crate::dex_interpreter::DexInvokeKind::Virtual,
+                range: false,
+                method_index: 0,
+                argument_registers: Default::default(),
+                arguments: smallvec::smallvec![left.clone(), right.clone()],
+            };
+            if let Some(result) = call
+                .vm()
+                .invoke_builtin_method(&equals_method, Some(&eq_inv))
+            {
+                return Ok(Some(result));
+            }
+        }
+    }
+    let equal = call
+        .vm()
+        .runtime_values_equal(left, right, call.depth() + 1, false)?;
+    Ok(Some(DexExecutionResult::Int(i32::from(equal))))
+}
+
 fn objects_to_string(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(invocation) = call.invocation() else {
         return Ok(None);
@@ -412,6 +493,26 @@ fn level_off(_ctx: &FrameworkFieldContext<'_>) -> Option<DexValue> {
     Some(DexValue::Reference(std::rc::Rc::from(
         "Ljava/util/logging/Level;:OFF",
     )))
+}
+
+// cite: libcore Level.java#intValue
+fn level_int_value(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(DexValue::Reference(reference)) = call.arg(0) else {
+        return Ok(None);
+    };
+    let value = match reference.strip_prefix("Ljava/util/logging/Level;:") {
+        Some("OFF") => i32::MAX,
+        Some("SEVERE") => 1000,
+        Some("WARNING") => 900,
+        Some("INFO") => 800,
+        Some("CONFIG") => 700,
+        Some("FINE") => 500,
+        Some("FINER") => 400,
+        Some("FINEST") => 300,
+        Some("ALL") => i32::MIN,
+        _ => return Ok(None),
+    };
+    Ok(Some(DexExecutionResult::Int(value)))
 }
 fn level_severe(_ctx: &FrameworkFieldContext<'_>) -> Option<DexValue> {
     Some(DexValue::Reference(std::rc::Rc::from(

@@ -348,10 +348,11 @@ fn builtin_layout_inflater_from_returns_bootstrap_reference() {
             std::rc::Rc::from("Landroid/view/View;:layout/2131624225")
         )))
     );
+    // cite: frameworks-base LayoutInflater.java#inflate
     assert_eq!(
         program.invoke_builtin_method(&inflate_without_attach, Some(&no_attach_invocation)),
         Some(DexExecutionResult::Value(DexValue::Reference(
-            std::rc::Rc::from("Landroid/view/View;:layout/2131624226")
+            std::rc::Rc::from("Landroid/view/ViewGroup;.parent")
         )))
     );
     assert_eq!(

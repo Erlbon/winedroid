@@ -237,6 +237,12 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "([BII)Ljava/nio/ByteBuffer;",
                 handler: byte_buffer_put_array_range,
             },
+            // cite: libcore ByteBuffer.java#put
+            MethodSpec {
+                name: "put",
+                proto: "(Ljava/nio/ByteBuffer;)Ljava/nio/ByteBuffer;",
+                handler: byte_buffer_put_buffer,
+            },
             MethodSpec {
                 name: "getShort",
                 proto: "()S",
@@ -615,6 +621,17 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
             },
         ],
     },
+    FrameworkClassSpec {
+        descriptor: "Ljava/nio/BufferOverflowException;",
+        superclass: Some("Ljava/lang/RuntimeException;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[],
+    },
 ];
 
 fn byte_order_ref(little_endian: bool) -> DexValue {
@@ -663,6 +680,11 @@ fn throw_iae(call: &FrameworkCall<'_>) -> DexExecutionResult {
 
 fn throw_ioobe(call: &FrameworkCall<'_>) -> DexExecutionResult {
     DexExecutionResult::Throw(call.alloc_object("Ljava/lang/IndexOutOfBoundsException;"))
+}
+
+// cite: libcore BufferOverflowException.java#BufferOverflowException
+fn throw_buffer_overflow(call: &FrameworkCall<'_>) -> DexExecutionResult {
+    DexExecutionResult::Throw(call.alloc_object("Ljava/nio/BufferOverflowException;"))
 }
 
 fn read_f32_arg(value: &DexValue) -> Option<f32> {
@@ -1174,6 +1196,48 @@ fn byte_buffer_put_from_array(
     buf.storage.borrow_mut()[start..start + length].copy_from_slice(&bytes);
     buf.position += length;
     Ok(Some(DexExecutionResult::Value(receiver.clone())))
+}
+
+// cite: libcore ByteBuffer.java#put
+fn byte_buffer_put_buffer(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, src]) = call.args() else {
+        return Ok(None);
+    };
+    if matches!(src, DexValue::Null) {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/NullPointerException;"),
+        )));
+    }
+    let receiver = receiver.clone();
+    let dst_key = call.value_identity_key(&receiver);
+    let src_key = call.value_identity_key(src);
+    if dst_key == src_key {
+        return Ok(Some(throw_iae(call)));
+    }
+    let mut nio = call.nio_mut();
+    let (bytes, count) = {
+        let Some(src_buf) = nio.buffers.get(&src_key) else {
+            return Ok(None);
+        };
+        let count = src_buf.remaining();
+        let start = src_buf.byte_offset + src_buf.position;
+        let bytes = src_buf.storage.borrow()[start..start + count].to_vec();
+        (bytes, count)
+    };
+    let Some(dst_buf) = nio.buffers.get_mut(&dst_key) else {
+        return Ok(None);
+    };
+    if count > dst_buf.remaining() {
+        drop(nio);
+        return Ok(Some(throw_buffer_overflow(call)));
+    }
+    let start = dst_buf.byte_offset + dst_buf.position;
+    dst_buf.storage.borrow_mut()[start..start + count].copy_from_slice(&bytes);
+    dst_buf.position += count;
+    if let Some(src_buf) = nio.buffers.get_mut(&src_key) {
+        src_buf.position += count;
+    }
+    Ok(Some(DexExecutionResult::Value(receiver)))
 }
 
 fn byte_buffer_get_short(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

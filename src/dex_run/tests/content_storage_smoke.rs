@@ -1773,15 +1773,42 @@ fn sqlite_commit_failure_rolls_back_and_releases_the_session() {
         .runtime
         .framework
         .sqlite_sessions
-        .sessions
+        .primary_connections
         .borrow()
-        .get(&key)
-        .expect("SQLite session should remain reusable")
-        .connection
+        .get(&key.database)
+        .expect("SQLite primary connection should remain reusable")
         .connection()
         .is_autocommit());
     assert_sqlite_transaction_void(&program, &methods.begin, &database);
     assert_sqlite_transaction_void(&program, &methods.end, &database);
+}
+
+#[test]
+fn aosp_sqlite_primary_connection_shares_temp_tables_across_threads() {
+    // cite: frameworks-base SQLiteConnectionPool.java#mAvailablePrimaryConnection, tryAcquirePrimaryConnectionLocked
+    let program = SqliteTestFixture::new("primary_connection_temp_table");
+    let database = sqlite_transaction_database(&program);
+
+    assert_sqlite_exec_sql(
+        &program,
+        &database,
+        "CREATE TEMP TABLE temp_log (id INTEGER PRIMARY KEY, flag INTEGER)",
+    );
+    assert_sqlite_exec_sql(&program, &database, "INSERT INTO temp_log VALUES (7, 1)");
+
+    let worker = program.allocate_object("Ljava/lang/Thread;".to_owned());
+    let observed = program.with_current_guest_thread(worker, || {
+        let cursor = program
+            .fw()
+            .sqlite_raw_query_result(&database, "SELECT flag FROM temp_log WHERE id = 7", &[])
+            .expect("worker thread should read TEMP table from shared primary connection");
+        cursor.rows
+    });
+    assert_eq!(observed.len(), 1);
+    assert!(matches!(
+        observed[0][0],
+        DexValue::Long(1) | DexValue::Int(1)
+    ));
 }
 
 #[test]
@@ -2534,9 +2561,7 @@ fn evict_sqlite_database_sessions(program: &DexProgram, database: &DexValue) {
         .runtime
         .framework
         .sqlite_sessions
-        .sessions
-        .borrow_mut()
-        .retain(|session, _| session.database != database_key);
+        .evict_database(&database_key);
 }
 
 fn sqlite_in_transaction(

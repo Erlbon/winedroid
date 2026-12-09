@@ -7,7 +7,7 @@ use crate::framework::{
     StaticFieldValue, ACC_PUBLIC,
 };
 
-// cite: frameworks-base Typeface.java#Typeface, DEFAULT, DEFAULT_BOLD, SANS_SERIF, SERIF, MONOSPACE, defaultFromStyle, create
+// cite: frameworks-base Typeface.java#Typeface, DEFAULT, DEFAULT_BOLD, SANS_SERIF, SERIF, MONOSPACE, defaultFromStyle, create, createFromAsset
 pub(crate) const CLASSES: &[FrameworkClassSpec] = &[FrameworkClassSpec {
     descriptor: "Landroid/graphics/Typeface;",
     superclass: Some("Ljava/lang/Object;"),
@@ -59,6 +59,12 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[FrameworkClassSpec {
             proto: "(Landroid/graphics/Typeface;IZ)Landroid/graphics/Typeface;",
             handler: create_from_typeface,
         },
+        MethodSpec {
+            name: "createFromAsset",
+            proto:
+                "(Landroid/content/res/AssetManager;Ljava/lang/String;)Landroid/graphics/Typeface;",
+            handler: create_from_asset,
+        },
     ],
 }];
 
@@ -107,6 +113,40 @@ fn create_from_family(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutio
         Rc::from(format!(
             "Landroid/graphics/Typeface;:family/{family}:style/{style}"
         )),
+    ))))
+}
+
+// cite: frameworks-base Typeface.java#createFromAsset
+fn create_from_asset(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([mgr, path_arg]) = call.args() else {
+        return Ok(None);
+    };
+    if matches!(mgr, DexValue::Null) || matches!(path_arg, DexValue::Null) {
+        let ex = call.alloc_object("Ljava/lang/NullPointerException;");
+        return Ok(Some(DexExecutionResult::Throw(ex)));
+    }
+    let Some(path) = call.vm().string_text(path_arg) else {
+        return Ok(None);
+    };
+    let normalized = format!("assets/{}", path.trim_start_matches('/'));
+    if let Some(apk) = call.vm().cached_apk() {
+        if apk.read_optional_file(&normalized)?.is_none() {
+            let ex = call.alloc_object("Ljava/lang/RuntimeException;");
+            let detail_field = crate::dex::DexFieldId {
+                class_descriptor: "Ljava/lang/Throwable;".to_owned(),
+                name: "detailMessage".to_owned(),
+                type_descriptor: "Ljava/lang/String;".to_owned(),
+            };
+            call.vm().write_stored_instance_field(
+                &ex,
+                &detail_field,
+                DexValue::String(Rc::from(format!("Font asset not found {path}"))),
+            );
+            return Ok(Some(DexExecutionResult::Throw(ex)));
+        }
+    }
+    Ok(Some(DexExecutionResult::Value(DexValue::Reference(
+        Rc::from(format!("Landroid/graphics/Typeface;:asset/{path}:style/0")),
     ))))
 }
 

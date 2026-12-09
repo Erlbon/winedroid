@@ -81,6 +81,12 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(I)I",
                 handler: get_dimension_pixel_size,
             },
+            // cite: frameworks-base Resources.java#getInteger
+            MethodSpec {
+                name: "getInteger",
+                proto: "(I)I",
+                handler: get_integer,
+            },
             // cite: frameworks-base Resources.java#getBoolean
             MethodSpec {
                 name: "getBoolean",
@@ -179,6 +185,12 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(Landroid/content/res/Configuration;Landroid/util/DisplayMetrics;)V",
                 handler: noop_void,
             },
+            // cite: frameworks-base Resources.java#newTheme
+            MethodSpec {
+                name: "newTheme",
+                proto: "()Landroid/content/res/Resources$Theme;",
+                handler: new_theme,
+            },
         ],
     },
     FrameworkClassSpec {
@@ -202,6 +214,12 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 name: "applyStyle",
                 proto: "(IZ)V",
                 handler: theme_apply_style,
+            },
+            // cite: frameworks-base Resources.java#setTo
+            MethodSpec {
+                name: "setTo",
+                proto: "(Landroid/content/res/Resources$Theme;)V",
+                handler: theme_set_to,
             },
             // cite: frameworks-base Resources.java#obtainStyledAttributes
             MethodSpec {
@@ -246,11 +264,36 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         static_fields: &[],
         instance_fields: &[],
         methods: &[
-            // cite: frameworks-base XmlResourceParser.java#close
+            // cite: frameworks-base XmlResourceParser.java#XmlResourceParser, close
             MethodSpec {
                 name: "close",
                 proto: "()V",
                 handler: xml_parser_close,
+            },
+            MethodSpec {
+                name: "getEventType",
+                proto: "()I",
+                handler: crate::framework::org::xmlpull::get_event_type,
+            },
+            MethodSpec {
+                name: "next",
+                proto: "()I",
+                handler: crate::framework::org::xmlpull::next,
+            },
+            MethodSpec {
+                name: "getName",
+                proto: "()Ljava/lang/String;",
+                handler: crate::framework::org::xmlpull::get_name,
+            },
+            MethodSpec {
+                name: "getDepth",
+                proto: "()I",
+                handler: crate::framework::org::xmlpull::get_depth,
+            },
+            MethodSpec {
+                name: "getAttributeValue",
+                proto: "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+                handler: crate::framework::org::xmlpull::get_attribute_value,
             },
         ],
     },
@@ -373,6 +416,23 @@ fn get_dimension_pixel_size(call: &mut FrameworkCall<'_>) -> Result<Option<DexEx
         Ok(None) => Ok(Some(DexExecutionResult::Throw(
             call.vm()
                 .resource_not_found_for_request(invocation, "dimension"),
+        ))),
+        Err(error) => Ok(Some(DexExecutionResult::Throw(
+            call.vm().resource_not_found_exception(error),
+        ))),
+    }
+}
+
+// cite: frameworks-base Resources.java#getInteger
+fn get_integer(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    match call.vm().resources_get_integer(invocation) {
+        Ok(Some(value)) => Ok(Some(DexExecutionResult::Int(value))),
+        Ok(None) => Ok(Some(DexExecutionResult::Throw(
+            call.vm()
+                .resource_not_found_for_request(invocation, "integer"),
         ))),
         Err(error) => Ok(Some(DexExecutionResult::Throw(
             call.vm().resource_not_found_exception(error),
@@ -589,6 +649,24 @@ fn theme_apply_style(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecution
     Ok(call
         .vm()
         .theme_apply_style(invocation)
+        .map(|()| DexExecutionResult::Void))
+}
+
+// cite: frameworks-base Resources.java#newTheme
+fn new_theme(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Value(
+        call.vm().resources_new_theme(),
+    )))
+}
+
+// cite: frameworks-base Resources.java#setTo
+fn theme_set_to(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .vm()
+        .theme_set_to(invocation)
         .map(|()| DexExecutionResult::Void))
 }
 

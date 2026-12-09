@@ -182,7 +182,7 @@ impl dyn FrameworkVm + '_ {
     }
 
     pub(crate) fn sqlite_database_user_version(&self, database: &DexValue) -> Option<i32> {
-        self.with_sqlite_connection(database, |connection| {
+        self.with_sqlite_connection_read(database, |connection| {
             connection
                 .query_row("PRAGMA user_version", [], |row| row.get::<_, i32>(0))
                 .ok()
@@ -255,6 +255,61 @@ impl dyn FrameworkVm + '_ {
                 .map_err(|error| self.trace_sqlite_error("execute statement", &error))
                 .ok()?;
             Some(())
+        })
+    }
+
+    // cite: frameworks-base SQLiteStatement.java#executeUpdateDelete
+    pub(crate) fn sqlite_execute_update_delete_statement(
+        &self,
+        statement_ref: &DexValue,
+    ) -> Option<std::result::Result<i32, SqliteTransactionError>> {
+        let database = self
+            .framework()
+            .storage
+            .borrow()
+            .sqlite_statement_database
+            .get(&map_identity_key(statement_ref))
+            .cloned()?;
+        let sql = self.sqlite_statement_sql(statement_ref)?;
+        let session_key = self.sqlite_session_key(&database);
+        let primary_held_by_other_thread = self
+            .framework()
+            .sqlite_sessions
+            .sessions
+            .borrow()
+            .iter()
+            .any(|(key, session)| {
+                key.database == session_key.database
+                    && key.thread != session_key.thread
+                    && session.transaction.is_some()
+            });
+        if primary_held_by_other_thread {
+            return Some(Err(SqliteTransactionError::Unsupported(
+                SQLITE_CONNECTION_WAIT_MESSAGE,
+            )));
+        }
+        self.with_sqlite_connection(&database, |connection| {
+            let mut statement = match connection.prepare(&sql) {
+                Ok(statement) => statement,
+                Err(error) => {
+                    self.trace_sqlite_error("prepare statement", &error);
+                    return Some(Err(SqliteTransactionError::Database(error.to_string())));
+                }
+            };
+            let values =
+                self.sqlite_statement_bind_values(statement_ref, statement.parameter_count())?;
+
+            match statement.execute(params_from_iter(values.iter())) {
+                Ok(changes) => Some(Ok(changes as i32)),
+                Err(rusqlite::Error::ExecuteReturnedResults) => {
+                    let _ = statement.query(params_from_iter(values.iter()));
+                    Some(Ok(connection.changes() as i32))
+                }
+                Err(error) => {
+                    self.trace_sqlite_error("execute statement", &error);
+                    Some(Err(SqliteTransactionError::Database(error.to_string())))
+                }
+            }
         })
     }
 
@@ -397,7 +452,7 @@ impl dyn FrameworkVm + '_ {
         query: &str,
         bind_args: &[Value],
     ) -> Option<SqliteCursorState> {
-        self.with_sqlite_connection(database, |connection| {
+        self.with_sqlite_connection_read(database, |connection| {
             let mut statement = connection
                 .prepare(query)
                 .map_err(|error| self.trace_sqlite_error("prepare query", &error))
@@ -445,7 +500,7 @@ impl dyn FrameworkVm + '_ {
         query: &str,
         query_program: &DexValue,
     ) -> Option<Vec<Value>> {
-        self.with_sqlite_connection(database, |connection| {
+        self.with_sqlite_connection_read(database, |connection| {
             let statement = connection
                 .prepare(query)
                 .map_err(|error| self.trace_sqlite_error("prepare query bindings", &error))
@@ -522,7 +577,13 @@ impl dyn FrameworkVm + '_ {
         if let Some(transaction) = session.transaction.as_mut() {
             return Some(transaction.begin_nested());
         }
-        if let Err(error) = session.connection.validate_path() {
+        let primary_connections = self
+            .framework()
+            .sqlite_sessions
+            .primary_connections
+            .borrow();
+        let connection = primary_connections.get(&session_key.database)?;
+        if let Err(error) = connection.validate_path() {
             return Some(Err(SqliteTransactionError::Database(format!(
                 "SQLite capability validation failed: {error}"
             ))));
@@ -534,7 +595,7 @@ impl dyn FrameworkVm + '_ {
         } else {
             "BEGIN IMMEDIATE;"
         };
-        match session.connection.connection().execute_batch(sql) {
+        match connection.connection().execute_batch(sql) {
             Ok(()) => {
                 session.transaction = Some(SqliteTransactionState::new());
                 Some(Ok(()))
@@ -606,7 +667,13 @@ impl dyn FrameworkVm + '_ {
                     SQLITE_NO_TRANSACTION_MESSAGE,
                 )));
             };
-            if let Err(error) = session.connection.validate_path() {
+            let primary_connections = self
+                .framework()
+                .sqlite_sessions
+                .primary_connections
+                .borrow();
+            let connection = primary_connections.get(&session_key.database)?;
+            if let Err(error) = connection.validate_path() {
                 return Some(Err(SqliteTransactionError::Database(format!(
                     "SQLite capability validation failed: {error}"
                 ))));
@@ -619,15 +686,12 @@ impl dyn FrameworkVm + '_ {
                 SqliteTransactionEnd::Nested => return Some(Ok(())),
                 SqliteTransactionEnd::Commit => {
                     session.transaction = None;
-                    match session.connection.connection().execute_batch("COMMIT;") {
+                    match connection.connection().execute_batch("COMMIT;") {
                         Ok(()) => (Ok(()), false),
                         Err(error) => {
                             self.trace_sqlite_error("commit transaction", &error);
-                            let cleanup_failed = session
-                                .connection
-                                .connection()
-                                .execute_batch("ROLLBACK;")
-                                .is_err();
+                            let cleanup_failed =
+                                connection.connection().execute_batch("ROLLBACK;").is_err();
                             (
                                 Err(SqliteTransactionError::Database(error.to_string())),
                                 cleanup_failed,
@@ -637,7 +701,7 @@ impl dyn FrameworkVm + '_ {
                 }
                 SqliteTransactionEnd::Rollback => {
                     session.transaction = None;
-                    match session.connection.connection().execute_batch("ROLLBACK;") {
+                    match connection.connection().execute_batch("ROLLBACK;") {
                         Ok(()) => (Ok(()), false),
                         Err(error) => {
                             self.trace_sqlite_error("rollback transaction", &error);
@@ -655,9 +719,19 @@ impl dyn FrameworkVm + '_ {
         } else {
             None
         };
+        let evicted_connection = if evict {
+            self.framework()
+                .sqlite_sessions
+                .primary_connections
+                .borrow_mut()
+                .remove(&session_key.database)
+        } else {
+            None
+        };
         drop(sessions);
         drop(_process_lock);
         drop(evicted_session);
+        drop(evicted_connection);
         Some(result)
     }
 
@@ -731,11 +805,59 @@ impl dyn FrameworkVm + '_ {
         database: &DexValue,
         operation: impl FnOnce(&Connection) -> Option<T>,
     ) -> Option<T> {
+        self.with_sqlite_connection_mode(database, false, operation)
+    }
+
+    fn with_sqlite_connection_read<T>(
+        &self,
+        database: &DexValue,
+        operation: impl FnOnce(&Connection) -> Option<T>,
+    ) -> Option<T> {
+        self.with_sqlite_connection_mode(database, true, operation)
+    }
+
+    fn with_sqlite_connection_mode<T>(
+        &self,
+        database: &DexValue,
+        read_only: bool,
+        operation: impl FnOnce(&Connection) -> Option<T>,
+    ) -> Option<T> {
         let _process_lock = sqlite_process_lock();
         let session_key = self.sqlite_session_key(database);
+        // cite: frameworks-base SQLiteConnectionPool.java#tryAcquirePrimaryConnectionLocked, tryAcquireNonPrimaryConnectionLocked
+        let primary_held_by_other_thread = self
+            .framework()
+            .sqlite_sessions
+            .sessions
+            .borrow()
+            .iter()
+            .any(|(key, session)| {
+                key.database == session_key.database
+                    && key.thread != session_key.thread
+                    && session.transaction.is_some()
+            });
+        if primary_held_by_other_thread {
+            let is_memory = self
+                .sqlite_database_path(database)
+                .ok()
+                .is_some_and(|p| p == Path::new(":memory:"));
+            if !read_only || is_memory {
+                return None;
+            }
+            let non_primary = self.open_runtime_sqlite_connection(database)?;
+            if let Err(error) = non_primary.validate_path() {
+                eprintln!("SQLite capability validation failed\n  error: {error}");
+                return None;
+            }
+            return operation(non_primary.connection());
+        }
         self.ensure_sqlite_session(database, &session_key)?;
-        let sessions = self.framework().sqlite_sessions.sessions.borrow();
-        let runtime_connection = &sessions.get(&session_key)?.connection;
+        let primary_connections = self
+            .framework()
+            .sqlite_sessions
+            .primary_connections
+            .borrow();
+        let runtime_connection = primary_connections.get(&session_key.database)?;
         if let Err(error) = runtime_connection.validate_path() {
             eprintln!("SQLite capability validation failed\n  error: {error}");
             return None;
@@ -752,27 +874,24 @@ impl dyn FrameworkVm + '_ {
     }
 
     fn ensure_sqlite_session(&self, database: &DexValue, key: &SqliteSessionKey) -> Option<()> {
-        if self
+        if !self
             .framework()
             .sqlite_sessions
-            .sessions
+            .primary_connections
             .borrow()
-            .contains_key(key)
+            .contains_key(&key.database)
         {
-            return Some(());
+            let connection = self.open_runtime_sqlite_connection(database)?;
+            self.framework()
+                .sqlite_sessions
+                .primary_connections
+                .borrow_mut()
+                .insert(key.database.clone(), connection);
         }
-        let connection = self.open_runtime_sqlite_connection(database)?;
-        self.framework()
-            .sqlite_sessions
-            .sessions
-            .borrow_mut()
-            .insert(
-                key.clone(),
-                RuntimeSqliteSession {
-                    connection,
-                    transaction: None,
-                },
-            );
+        let mut sessions = self.framework().sqlite_sessions.sessions.borrow_mut();
+        sessions
+            .entry(key.clone())
+            .or_insert(RuntimeSqliteSession { transaction: None });
         Some(())
     }
 

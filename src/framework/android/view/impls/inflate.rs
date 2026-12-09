@@ -231,6 +231,7 @@ impl dyn FrameworkVm + '_ {
         Some(DexValue::Null)
     }
 
+    // cite: frameworks-base LayoutInflater.java#inflate
     fn layout_inflater_inflate_value_with_initialization(
         &self,
         invocation: &DexInvocation,
@@ -255,6 +256,55 @@ impl dyn FrameworkVm + '_ {
             .borrow_mut()
             .inflated_layouts
             .push(layout_id);
+
+        let attach_parent = match expected_argument_count {
+            3 => invocation
+                .arguments
+                .get(2)
+                .filter(|parent| dex_value_is_object_like(parent)),
+            4 => match invocation.arguments.get(3) {
+                Some(DexValue::Int(attach_to_root)) if *attach_to_root != 0 => invocation
+                    .arguments
+                    .get(2)
+                    .filter(|parent| dex_value_is_object_like(parent)),
+                _ => None,
+            },
+            _ => None,
+        };
+
+        if let Some(parent) = attach_parent {
+            if self.view_id_from_value(parent) == Some(ANDROID_CONTENT_VIEW_ID) {
+                let root = self.layout_reference_for_id(layout_id);
+                let root_key = map_identity_key(&root);
+                self.register_layout_file_views(
+                    layout_id,
+                    Some(&root),
+                    &root_key,
+                    Some(parent),
+                    None,
+                    0,
+                    initialization_depth,
+                )?;
+                let mut runtime = self.framework().app.borrow_mut();
+                if runtime.content_layouts.last() != Some(&layout_id) {
+                    runtime.content_layouts.push(layout_id);
+                }
+                return Ok(parent.clone());
+            }
+
+            let parent_key = map_identity_key(parent);
+            self.register_layout_file_views(
+                layout_id,
+                None,
+                &parent_key,
+                Some(parent),
+                None,
+                0,
+                initialization_depth,
+            )?;
+            return Ok(parent.clone());
+        }
+
         let root = self.layout_reference_for_id(layout_id);
         match initialization_depth {
             Some(depth) => {
@@ -262,44 +312,7 @@ impl dyn FrameworkVm + '_ {
             }
             None => self.register_inflated_layout_tree(layout_id, &root)?,
         }
-        let attached_parent =
-            self.record_attached_content_layout(layout_id, invocation, expected_argument_count);
-
-        Ok(attached_parent.unwrap_or(root))
-    }
-
-    pub(crate) fn record_attached_content_layout(
-        &self,
-        layout_id: i32,
-        invocation: &DexInvocation,
-        expected_argument_count: usize,
-    ) -> Option<DexValue> {
-        let parent = match expected_argument_count {
-            3 => invocation.arguments.get(2)?,
-            4 => {
-                let DexValue::Int(attach_to_root) = invocation.arguments.get(3)? else {
-                    return None;
-                };
-                if *attach_to_root == 0 {
-                    return None;
-                }
-                invocation.arguments.get(2)?
-            }
-            _ => return None,
-        };
-
-        if self.view_id_from_value(parent)? != ANDROID_CONTENT_VIEW_ID {
-            return None;
-        }
-
-        {
-            let mut runtime = self.framework().app.borrow_mut();
-            if runtime.content_layouts.last() != Some(&layout_id) {
-                runtime.content_layouts.push(layout_id);
-            }
-        }
-
-        Some(parent.clone())
+        Ok(root)
     }
 
     pub(crate) fn layout_inflater_inflate_and_finish(
@@ -539,9 +552,9 @@ impl dyn FrameworkVm + '_ {
 
                     if element.name == "merge" && is_first {
                         // cite: frameworks-base LayoutInflater.java#parseInclude, rInflate
-                        let merge_owner = file_root
+                        let merge_owner = attach_parent
                             .cloned()
-                            .or_else(|| attach_parent.cloned())
+                            .or_else(|| file_root.cloned())
                             .unwrap_or(DexValue::Null);
                         stack.push((merge_owner, false));
                         ordinal += 1;

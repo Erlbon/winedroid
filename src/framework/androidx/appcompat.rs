@@ -206,9 +206,14 @@ fn on_support_navigate_up(call: &mut FrameworkCall<'_>) -> Result<Option<DexExec
     Ok(Some(DexExecutionResult::Int(handled)))
 }
 
+// cite: androidx FragmentActivity.java#getSupportFragmentManager
 fn get_support_fragment_manager(
-    _call: &mut FrameworkCall<'_>,
+    call: &mut FrameworkCall<'_>,
 ) -> Result<Option<DexExecutionResult>> {
+    if let Some(receiver) = call.arg(0).cloned() {
+        let manager = call.vm().activity_fragment_manager(&receiver, true);
+        return Ok(Some(DexExecutionResult::Value(manager)));
+    }
     Ok(Some(DexExecutionResult::Value(
         crate::dex_interpreter::DexValue::Reference(std::rc::Rc::from(
             "Landroidx/fragment/app/FragmentManager;",

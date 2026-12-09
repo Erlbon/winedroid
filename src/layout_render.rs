@@ -38,6 +38,7 @@ pub struct LayoutTextElement {
     pub drawable_resource_id: Option<u32>,
     pub drawable_padding: u32,
     pub drawable_tint: Option<LayoutDrawableTint>,
+    pub drawable_center_inside: bool,
     pub drawable: Option<LayoutDrawable>,
     pub text_size: Option<u32>,
     pub text_padding_left: u32,
@@ -62,6 +63,7 @@ pub struct LayoutDrawable {
     pub path: String,
     pub content: crate::ui::ActivityImageContent,
     pub tint_color: Option<u32>,
+    pub center_inside: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -242,6 +244,7 @@ pub(crate) mod tests {
                 drawable_resource_id: None,
                 drawable_padding: 0,
                 drawable_tint: None,
+                drawable_center_inside: false,
                 drawable: None,
                 text_size: None,
                 text_padding_left: 0,
@@ -406,6 +409,7 @@ pub(crate) mod tests {
                 drawable_resource_id: None,
                 drawable_padding: 0,
                 drawable_tint: None,
+                drawable_center_inside: false,
                 drawable: None,
                 text_size: None,
                 text_padding_left: 0,
@@ -472,6 +476,7 @@ pub(crate) mod tests {
                 drawable_resource_id: None,
                 drawable_padding: 0,
                 drawable_tint: None,
+                drawable_center_inside: false,
                 drawable: None,
                 text_size: None,
                 text_padding_left: 0,
@@ -601,6 +606,7 @@ pub(crate) mod tests {
                 drawable_resource_id: Some(0x7f0800aa),
                 drawable_padding: 0,
                 drawable_tint: None,
+                drawable_center_inside: false,
                 drawable: None,
                 text_size: None,
                 text_padding_left: 0,
@@ -669,6 +675,7 @@ pub(crate) mod tests {
                 drawable_resource_id: Some(0x7f0800ab),
                 drawable_padding: 0,
                 drawable_tint: None,
+                drawable_center_inside: false,
                 drawable: None,
                 text_size: None,
                 text_padding_left: 0,
@@ -740,6 +747,7 @@ pub(crate) mod tests {
                 drawable_resource_id: Some(0x7f080094),
                 drawable_padding: 20,
                 drawable_tint: Some(LayoutDrawableTint::Attribute(0x7f0404b8)),
+                drawable_center_inside: false,
                 drawable: None,
                 text_size: None,
                 text_padding_left: 0,
@@ -1365,6 +1373,7 @@ pub(crate) mod tests {
                 drawable_resource_id: None,
                 drawable_padding: 0,
                 drawable_tint: None,
+                drawable_center_inside: false,
                 drawable: None,
                 text_size: None,
                 text_padding_left: 0,
@@ -1469,6 +1478,7 @@ pub(crate) mod tests {
                 drawable_resource_id: Some(0x7f0800a0),
                 drawable_padding: 0,
                 drawable_tint: None,
+                drawable_center_inside: false,
                 drawable: None,
                 text_size: None,
                 text_padding_left: 0,
@@ -1734,6 +1744,7 @@ pub(crate) mod tests {
                 drawable_resource_id: None,
                 drawable_padding: 0,
                 drawable_tint: None,
+                drawable_center_inside: false,
                 drawable: None,
                 text_size: None,
                 text_padding_left: 0,
@@ -1909,6 +1920,7 @@ pub(crate) mod tests {
                     drawable_resource_id: None,
                     drawable_padding: 0,
                     drawable_tint: None,
+                    drawable_center_inside: false,
                     drawable: None,
                     text_size: None,
                     text_padding_left: 0,
@@ -1939,6 +1951,7 @@ pub(crate) mod tests {
                     drawable_resource_id: None,
                     drawable_padding: 0,
                     drawable_tint: None,
+                    drawable_center_inside: false,
                     drawable: None,
                     text_size: None,
                     text_padding_left: 0,
@@ -2047,6 +2060,7 @@ pub(crate) mod tests {
                 drawable_resource_id: None,
                 drawable_padding: 0,
                 drawable_tint: None,
+                drawable_center_inside: false,
                 drawable: None,
                 text_size: None,
                 text_padding_left: 0,
@@ -2146,6 +2160,7 @@ pub(crate) mod tests {
                     drawable_resource_id: None,
                     drawable_padding: 0,
                     drawable_tint: None,
+                    drawable_center_inside: false,
                     drawable: None,
                     text_size: None,
                     text_padding_left: 0,
@@ -2176,6 +2191,7 @@ pub(crate) mod tests {
                     drawable_resource_id: None,
                     drawable_padding: 0,
                     drawable_tint: None,
+                    drawable_center_inside: false,
                     drawable: None,
                     text_size: None,
                     text_padding_left: 0,
@@ -2206,6 +2222,7 @@ pub(crate) mod tests {
                     drawable_resource_id: None,
                     drawable_padding: 0,
                     drawable_tint: None,
+                    drawable_center_inside: false,
                     drawable: None,
                     text_size: None,
                     text_padding_left: 0,
@@ -2292,6 +2309,7 @@ pub(crate) mod tests {
                     drawable_resource_id: None,
                     drawable_padding: 0,
                     drawable_tint: None,
+                    drawable_center_inside: false,
                     drawable: None,
                     text_size: None,
                     text_padding_left: 0,
@@ -2322,6 +2340,7 @@ pub(crate) mod tests {
                     drawable_resource_id: None,
                     drawable_padding: 0,
                     drawable_tint: None,
+                    drawable_center_inside: false,
                     drawable: None,
                     text_size: None,
                     text_padding_left: 0,
@@ -2408,6 +2427,7 @@ pub(crate) mod tests {
                     drawable_resource_id: None,
                     drawable_padding: 0,
                     drawable_tint: None,
+                    drawable_center_inside: false,
                     drawable: None,
                     text_size: None,
                     text_padding_left: 0,
@@ -2438,6 +2458,7 @@ pub(crate) mod tests {
                     drawable_resource_id: None,
                     drawable_padding: 0,
                     drawable_tint: None,
+                    drawable_center_inside: false,
                     drawable: None,
                     text_size: None,
                     text_padding_left: 0,
@@ -2510,6 +2531,7 @@ pub(crate) mod tests {
                 drawable_resource_id: None,
                 drawable_padding: 0,
                 drawable_tint: None,
+                drawable_center_inside: false,
                 drawable: None,
                 text_size: None,
                 text_padding_left: 0,
@@ -3308,5 +3330,237 @@ pub(crate) mod tests {
         std::fs::remove_file(&apk_path).expect("test APK should be removed");
 
         assert!(error.to_string().contains("res/drawable-land/icon.xml"));
+    }
+
+    // cite: frameworks-base LinearLayout.java#layoutVertical
+    // cite: androidx Toolbar.java#onMeasure, onLayout, getChildTop, getChildVerticalGravity
+    // cite: androidx styles_base.xml#Base.Widget.AppCompat.Toolbar
+    #[test]
+    fn vertical_linear_gravity_toolbar_centering_and_fab_sizing_contract() {
+        let attr = |name: &str, typed_value: XmlValue| {
+            let reference = match &typed_value {
+                XmlValue::Reference(id) => Some(*id),
+                _ => None,
+            };
+            ViewAttribute {
+                name: name.to_owned(),
+                value: typed_value.as_text(),
+                typed_value,
+                reference,
+            }
+        };
+        let label = ViewNode {
+            name: "TextView".to_owned(),
+            attributes: vec![
+                attr("layout_width", XmlValue::Integer(-2)),
+                attr("layout_height", XmlValue::Integer(24)),
+                attr("text", XmlValue::String("Hello".to_owned())),
+            ],
+            children: Vec::new(),
+        };
+        let vertical = ViewNode {
+            name: "LinearLayout".to_owned(),
+            attributes: vec![
+                attr("orientation", XmlValue::Integer(1)),
+                attr("gravity", XmlValue::Integer(0x10)),
+                attr("layout_width", XmlValue::Integer(-1)),
+                attr("layout_height", XmlValue::Integer(-1)),
+            ],
+            children: vec![label.clone()],
+        };
+        let frames = measure_child_frames(
+            &vertical,
+            LayoutFrame {
+                x: 0,
+                y: 0,
+                width: 400,
+                height: 200,
+            },
+        );
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].1.y, 88);
+
+        let toolbar = ViewNode {
+            name: "android.support.v7.widget.Toolbar".to_owned(),
+            attributes: vec![
+                attr("layout_width", XmlValue::Integer(-1)),
+                attr("layout_height", XmlValue::Integer(-2)),
+            ],
+            children: vec![label],
+        };
+        assert_eq!(measured_height(&toolbar, 400, 400), 56);
+        let toolbar_frames = measure_child_frames(
+            &toolbar,
+            LayoutFrame {
+                x: 0,
+                y: 0,
+                width: 400,
+                height: 56,
+            },
+        );
+        assert_eq!(toolbar_frames[0].1.y, 16);
+
+        let fab = ViewNode {
+            name: "com.google.android.material.floatingactionbutton.FloatingActionButton"
+                .to_owned(),
+            attributes: vec![
+                attr("layout_width", XmlValue::Integer(-2)),
+                attr("layout_height", XmlValue::Integer(-2)),
+                attr("fabCustomSize", XmlValue::Integer(64)),
+            ],
+            children: Vec::new(),
+        };
+        assert_eq!(measured_width(&fab, 400), 64);
+        assert_eq!(measured_height(&fab, 400, 64), 64);
+    }
+
+    // cite: frameworks-base ImageView.java#onMeasure, getSuggestedMinimumWidth
+    // cite: frameworks-base LinearLayout.java#measureHorizontal, measureVertical
+    // cite: androidx Toolbar.java#onMeasure
+    // cite: frameworks-base RippleDrawable.java#findDrawableByLayerId
+    // cite: frameworks-base StateSet.java#stateSetMatches
+    #[test]
+    fn image_button_padding_extended_fab_empty_linear_toolbar_and_drawable_container_contracts() {
+        let attr = |name: &str, typed_value: XmlValue| {
+            let reference = match &typed_value {
+                XmlValue::Reference(id) => Some(*id),
+                _ => None,
+            };
+            ViewAttribute {
+                name: name.to_owned(),
+                value: typed_value.as_text(),
+                typed_value,
+                reference,
+            }
+        };
+        let image_button = ViewNode {
+            name: "ImageButton".to_owned(),
+            attributes: vec![
+                attr("layout_width", XmlValue::Integer(-2)),
+                attr("layout_height", XmlValue::Integer(-2)),
+                attr("src", XmlValue::Reference(0x7f08_0001)),
+                attr(INTRINSIC_IMAGE_WIDTH_ATTR, XmlValue::Integer(24)),
+                attr(INTRINSIC_IMAGE_HEIGHT_ATTR, XmlValue::Integer(24)),
+                attr("padding", XmlValue::Integer(10)),
+                attr("minWidth", XmlValue::Integer(48)),
+            ],
+            children: Vec::new(),
+        };
+        assert_eq!(measured_width(&image_button, 400), 48);
+        assert_eq!(measured_height(&image_button, 400, 48), 44);
+
+        let extended_fab = ViewNode {
+            name: "com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton"
+                .to_owned(),
+            attributes: vec![
+                attr("layout_width", XmlValue::Integer(-2)),
+                attr("text", XmlValue::String("Start recording".to_owned())),
+            ],
+            children: Vec::new(),
+        };
+        assert!(!is_floating_action_button_node(&extended_fab));
+        assert!(is_text_view_node(&extended_fab));
+
+        let empty_linear = ViewNode {
+            name: "LinearLayout".to_owned(),
+            attributes: vec![
+                attr("orientation", XmlValue::Integer(1)),
+                attr("layout_width", XmlValue::Integer(-2)),
+                attr("paddingHorizontal", XmlValue::Integer(8)),
+            ],
+            children: Vec::new(),
+        };
+        assert_eq!(measured_width(&empty_linear, 400), 16);
+
+        let toolbar_with_match_parent_child = ViewNode {
+            name: "androidx.appcompat.widget.Toolbar".to_owned(),
+            attributes: vec![
+                attr("layout_width", XmlValue::Integer(-1)),
+                attr("layout_height", XmlValue::Integer(-2)),
+            ],
+            children: vec![ViewNode {
+                name: "View".to_owned(),
+                attributes: vec![
+                    attr("layout_width", XmlValue::Integer(20)),
+                    attr("layout_height", XmlValue::Integer(-1)),
+                ],
+                children: Vec::new(),
+            }],
+        };
+        assert_eq!(
+            measured_height(&toolbar_with_match_parent_child, 800, 400),
+            56
+        );
+
+        let xml_start = |name: &str, attributes: Vec<XmlAttribute>| {
+            XmlEvent::Start(XmlStartElement {
+                namespace: None,
+                name: name.to_owned(),
+                attributes,
+            })
+        };
+        let xml_end = |name: &str| {
+            XmlEvent::End(XmlEndElement {
+                namespace: None,
+                name: name.to_owned(),
+            })
+        };
+        let xml_attr = |name: &str, value: XmlValue| XmlAttribute {
+            namespace: None,
+            name: name.to_owned(),
+            value,
+        };
+
+        let ripple_events = vec![
+            xml_start("ripple", Vec::new()),
+            xml_start(
+                "item",
+                vec![xml_attr("drawable", XmlValue::Reference(0x7f08_0010))],
+            ),
+            xml_end("item"),
+            xml_start(
+                "item",
+                vec![
+                    xml_attr("id", XmlValue::Reference(0x0102_002e)),
+                    xml_attr("drawable", XmlValue::Reference(0x7f08_00ff)),
+                ],
+            ),
+            xml_end("item"),
+            xml_end("ripple"),
+        ];
+        assert!(matches!(
+            unwrap_xml_drawable_container(&ripple_events),
+            Some(XmlDrawableContainerTarget::Reference(0x7f08_0010))
+        ));
+
+        let selector_events = vec![
+            xml_start("selector", Vec::new()),
+            xml_start(
+                "item",
+                vec![
+                    xml_attr("state_pressed", XmlValue::Boolean(true)),
+                    xml_attr("drawable", XmlValue::Reference(0x7f08_0001)),
+                ],
+            ),
+            xml_end("item"),
+            xml_start(
+                "item",
+                vec![
+                    xml_attr("state_enabled", XmlValue::Boolean(true)),
+                    xml_attr("drawable", XmlValue::Reference(0x7f08_0002)),
+                ],
+            ),
+            xml_end("item"),
+            xml_start(
+                "item",
+                vec![xml_attr("drawable", XmlValue::Reference(0x7f08_0003))],
+            ),
+            xml_end("item"),
+            xml_end("selector"),
+        ];
+        assert!(matches!(
+            unwrap_xml_drawable_container(&selector_events),
+            Some(XmlDrawableContainerTarget::Reference(0x7f08_0002))
+        ));
     }
 }

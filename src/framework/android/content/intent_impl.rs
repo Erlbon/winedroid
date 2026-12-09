@@ -25,7 +25,27 @@ impl dyn FrameworkVm + '_ {
             | DexValue::String(_) => return None,
         }
 
-        class_reference_descriptor_from_value(&invocation.arguments[2])?;
+        let descriptor = class_reference_descriptor_from_value(&invocation.arguments[2])?;
+        let pkg = self.bootstrap_process_name();
+        let class_name = descriptor
+            .strip_prefix('L')
+            .and_then(|s| s.strip_suffix(';'))
+            .unwrap_or(descriptor)
+            .replace('/', ".");
+        let component = crate::framework::android::content::intent::allocate_component_name(
+            self,
+            &pkg,
+            &class_name,
+        );
+        self.write_stored_instance_field(
+            &invocation.arguments[0],
+            &DexFieldId {
+                class_descriptor: "Landroid/content/Intent;".to_owned(),
+                name: "mComponent".to_owned(),
+                type_descriptor: "Landroid/content/ComponentName;".to_owned(),
+            },
+            component,
+        );
         self.write_stored_instance_field(
             &invocation.arguments[0],
             &intent_target_class_field(),
@@ -323,9 +343,32 @@ impl dyn FrameworkVm + '_ {
         if invocation.arguments.len() < 2 {
             return None;
         }
+        let intent = &invocation.arguments[1];
+        if let Some(component) = self.read_stored_instance_field(
+            intent,
+            &DexFieldId {
+                class_descriptor: "Landroid/content/Intent;".to_owned(),
+                name: "mComponent".to_owned(),
+                type_descriptor: "Landroid/content/ComponentName;".to_owned(),
+            },
+        ) {
+            if matches!(component, DexValue::Null) {
+                return None;
+            }
+            if let Some(DexValue::String(class_name)) = self.read_stored_instance_field(
+                &component,
+                &DexFieldId {
+                    class_descriptor: "Landroid/content/ComponentName;".to_owned(),
+                    name: "mClass".to_owned(),
+                    type_descriptor: "Ljava/lang/String;".to_owned(),
+                },
+            ) {
+                return Some(format!("L{};", class_name.replace('.', "/")));
+            }
+            return None;
+        }
 
-        let target_class = self
-            .read_stored_instance_field(&invocation.arguments[1], &intent_target_class_field())?;
+        let target_class = self.read_stored_instance_field(intent, &intent_target_class_field())?;
         class_reference_descriptor_from_value(&target_class).map(ToOwned::to_owned)
     }
 

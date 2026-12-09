@@ -273,6 +273,11 @@ pub(crate) trait FrameworkVm {
         invocation: &DexInvocation,
         depth: usize,
     ) -> Result<DexExecutionResult>;
+    fn future_task_run(
+        &self,
+        invocation: &DexInvocation,
+        depth: usize,
+    ) -> Result<DexExecutionResult>;
     fn value_uses_direct_map_key_only(&self, value: &DexValue) -> bool;
 
     fn display_size(&self) -> DisplaySize;

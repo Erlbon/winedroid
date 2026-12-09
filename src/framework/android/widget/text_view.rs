@@ -192,6 +192,38 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(Z)V",
                 handler: noop_void,
             },
+            // cite: frameworks-base TextView.java#setSingleLine, setEllipsize, getEllipsize
+            MethodSpec {
+                name: "setSingleLine",
+                proto: "()V",
+                handler: set_single_line,
+            },
+            MethodSpec {
+                name: "setSingleLine",
+                proto: "(Z)V",
+                handler: set_single_line,
+            },
+            MethodSpec {
+                name: "setEllipsize",
+                proto: "(Landroid/text/TextUtils$TruncateAt;)V",
+                handler: set_ellipsize,
+            },
+            MethodSpec {
+                name: "getEllipsize",
+                proto: "()Landroid/text/TextUtils$TruncateAt;",
+                handler: get_ellipsize,
+            },
+            // cite: frameworks-base TextView.java#setCompoundDrawablesWithIntrinsicBounds
+            MethodSpec {
+                name: "setCompoundDrawablesWithIntrinsicBounds",
+                proto: "(Landroid/graphics/drawable/Drawable;Landroid/graphics/drawable/Drawable;Landroid/graphics/drawable/Drawable;Landroid/graphics/drawable/Drawable;)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "setCompoundDrawablesWithIntrinsicBounds",
+                proto: "(IIII)V",
+                handler: noop_void,
+            },
             // cite: frameworks-base TextView.java#addTextChangedListener
             MethodSpec {
                 name: "addTextChangedListener",
@@ -221,6 +253,77 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
 
 fn noop_void(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base TextView.java#setSingleLine
+fn set_single_line(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    let Some(receiver) = args.first().cloned() else {
+        return Ok(None);
+    };
+    let single_line = match args.get(1) {
+        Some(DexValue::Int(v)) => *v != 0,
+        None => true,
+        _ => return Ok(None),
+    };
+    call.write_field(
+        &receiver,
+        &crate::dex::DexFieldId {
+            class_descriptor: "Landroid/widget/TextView;".to_owned(),
+            name: "mSingleLine".to_owned(),
+            type_descriptor: "Z".to_owned(),
+        },
+        DexValue::Int(i32::from(single_line)),
+    );
+    call.write_field(
+        &receiver,
+        &crate::dex::DexFieldId {
+            class_descriptor: "Landroid/widget/TextView;".to_owned(),
+            name: "mMaxLines".to_owned(),
+            type_descriptor: "I".to_owned(),
+        },
+        DexValue::Int(if single_line { 1 } else { i32::MAX }),
+    );
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base TextView.java#setEllipsize
+fn set_ellipsize(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, ellipsize]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let ellipsize = ellipsize.clone();
+    call.write_field(
+        &receiver,
+        &crate::dex::DexFieldId {
+            class_descriptor: "Landroid/widget/TextView;".to_owned(),
+            name: "mEllipsize".to_owned(),
+            type_descriptor: "Landroid/text/TextUtils$TruncateAt;".to_owned(),
+        },
+        ellipsize,
+    );
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base TextView.java#getEllipsize
+fn get_ellipsize(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let value = call
+        .read_field(
+            receiver,
+            &crate::dex::DexFieldId {
+                class_descriptor: "Landroid/widget/TextView;".to_owned(),
+                name: "mEllipsize".to_owned(),
+                type_descriptor: "Landroid/text/TextUtils$TruncateAt;".to_owned(),
+            },
+        )
+        .unwrap_or(DexValue::Null);
+    Ok(Some(DexExecutionResult::Value(value)))
 }
 
 // cite: frameworks-base TextView.java#setGravity
@@ -339,18 +442,20 @@ fn set_text_char_sequence(call: &mut FrameworkCall<'_>) -> Result<Option<DexExec
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
-    call.vm()
-        .set_text_view_text_and_dispatch(invocation, call.depth())?;
-    Ok(Some(DexExecutionResult::Void))
+    Ok(Some(call.vm().set_text_view_text_and_dispatch(
+        invocation,
+        call.depth(),
+    )?))
 }
 
 fn set_text_res_id(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
-    call.vm()
-        .set_text_view_text_resource_and_dispatch(invocation, call.depth())?;
-    Ok(Some(DexExecutionResult::Void))
+    Ok(Some(call.vm().set_text_view_text_resource_and_dispatch(
+        invocation,
+        call.depth(),
+    )?))
 }
 
 fn get_text(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
@@ -377,7 +482,10 @@ fn length(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
-    let Some(DexValue::String(text)) = call.vm().read_text_view_text(invocation) else {
+    let Some(raw) = call.vm().read_text_view_text(invocation) else {
+        return Ok(None);
+    };
+    let Some(text) = call.char_sequence_text(&raw) else {
         return Ok(None);
     };
     let Some(value) = i32::try_from(text.encode_utf16().count()).ok() else {

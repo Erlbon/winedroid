@@ -2467,8 +2467,12 @@ fn draw_label(
         }
     }
 
+    // cite: frameworks-base VectorDrawable.java#draw, updateTintFilter
     if let Some(image) = &element.image {
-        let image_tint = element.text_color.or(theme_colors.foreground);
+        let image_tint = match &image.content {
+            ActivityImageContent::Vector(_) => image.tint_color,
+            _ => element.text_color.or(theme_colors.foreground),
+        };
         if cleaned.is_empty() && element.cursor.is_none() {
             draw_button_image_with_fallback_tint(canvas, &frame, image, image_tint)?;
             return Ok(());
@@ -2664,13 +2668,26 @@ fn draw_button(
     };
 
     if let Some(background_color) = element.background_color {
+        let radius = if element.background_corner_radius > 0 {
+            element.background_corner_radius as f32
+        } else {
+            8.0
+        };
         let mut paint = fill_paint(android_argb_color(background_color));
-        canvas.draw_round_rect(rect, 8.0, 8.0, &paint);
+        canvas.draw_round_rect(rect, radius, radius, &paint);
 
-        paint.set_style(paint::Style::Stroke);
-        paint.set_stroke_width(1.0);
-        paint.set_color(FALLBACK_CONTROL_STROKE);
-        canvas.draw_round_rect(rect, 8.0, 8.0, &paint);
+        if let Some(border_color) = element.background_border_color {
+            let stroke_width = element.background_border_width.max(1) as f32;
+            let mut border_paint = fill_paint(android_argb_color(border_color));
+            border_paint.set_style(paint::Style::Stroke);
+            border_paint.set_stroke_width(stroke_width);
+            canvas.draw_round_rect(rect, radius, radius, &border_paint);
+        } else if element.background_corner_radius == 0 {
+            paint.set_style(paint::Style::Stroke);
+            paint.set_stroke_width(1.0);
+            paint.set_color(FALLBACK_CONTROL_STROKE);
+            canvas.draw_round_rect(rect, radius, radius, &paint);
+        }
     } else if should_draw_button_fallback_fill(element, &text) {
         let mut paint = fill_paint(FALLBACK_CONTROL_FILL);
         canvas.draw_round_rect(rect, 8.0, 8.0, &paint);
@@ -2683,10 +2700,23 @@ fn draw_button(
 
     let font = ui_font(button_font_size(element), true);
     let text_paint = fill_paint(text_color);
+    // cite: frameworks-base VectorDrawable.java#draw, updateTintFilter
     if let Some(image) = &element.image {
-        let image_tint = element.text_color.or(theme_colors.foreground);
+        let image_tint = match &image.content {
+            ActivityImageContent::Vector(_) => image.tint_color,
+            _ => element.text_color.or(theme_colors.foreground),
+        };
         if text.is_empty() {
-            draw_button_image_with_fallback_tint(canvas, &rect, image, image_tint)?;
+            if image.center_inside {
+                draw_button_image_centered_unscaled(
+                    canvas,
+                    &rect,
+                    image,
+                    activity_image_tint_color(image, image_tint),
+                )?;
+            } else {
+                draw_button_image_with_fallback_tint(canvas, &rect, image, image_tint)?;
+            }
             return Ok(());
         }
         draw_compound_label_image(canvas, &rect, image, image_tint)?;
@@ -3047,6 +3077,50 @@ fn draw_button_image_with_fallback_tint(
         image,
         activity_image_tint_color(image, fallback_tint),
     )
+}
+
+// cite: frameworks-base ImageView.java#ScaleType
+fn draw_button_image_centered_unscaled(
+    canvas: &skia_safe::Canvas,
+    frame: &Rect,
+    image: &ActivityImage,
+    tint_color: Option<u32>,
+) -> Result<()> {
+    match &image.content {
+        ActivityImageContent::Vector(vector) => {
+            let intrinsic_w = vector.intrinsic_width.unwrap_or(vector.viewport_width);
+            let intrinsic_h = vector.intrinsic_height.unwrap_or(vector.viewport_height);
+            let dst = centered_image_rect_capped(frame, intrinsic_w, intrinsic_h);
+            let save_count = canvas.save();
+            let effective_tint = tint_color.or(vector.tint_color);
+            canvas.translate((dst.left(), dst.top()));
+            canvas.scale((
+                dst.width() / vector.viewport_width,
+                dst.height() / vector.viewport_height,
+            ));
+            for path in &vector.paths {
+                draw_android_vector_path(canvas, path, effective_tint)?;
+            }
+            canvas.restore_to_count(save_count);
+            Ok(())
+        }
+        _ => draw_button_image(canvas, frame, image, tint_color),
+    }
+}
+
+fn centered_image_rect_capped(frame: &Rect, image_width: f32, image_height: f32) -> Rect {
+    let padding = frame.width().min(frame.height()) * 0.12;
+    let max_width = (frame.width() - padding * 2.0).max(1.0);
+    let max_height = (frame.height() - padding * 2.0).max(1.0);
+    let scale = (max_width / image_width)
+        .min(max_height / image_height)
+        .min(1.0);
+    let width = image_width * scale;
+    let height = image_height * scale;
+    let x = frame.left() + (frame.width() - width) / 2.0;
+    let y = frame.top() + (frame.height() - height) / 2.0;
+
+    Rect::from_xywh(x, y, width, height)
 }
 
 fn activity_image_tint_color(image: &ActivityImage, fallback_tint: Option<u32>) -> Option<u32> {
@@ -4424,6 +4498,7 @@ mod tests {
             }),
             tint_color,
             padding_after: 0,
+            center_inside: false,
         }
     }
 

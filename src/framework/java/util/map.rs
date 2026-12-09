@@ -1,4 +1,4 @@
-use crate::dex_interpreter::DexExecutionResult;
+use crate::dex_interpreter::{DexExecutionResult, DexValue};
 use crate::error::Result;
 use crate::framework::{
     FrameworkCall, FrameworkClassSpec, MethodSpec, ACC_ABSTRACT, ACC_INTERFACE, ACC_PUBLIC,
@@ -304,6 +304,174 @@ const SIMPLE_MAP_IMPL_METHODS: &[MethodSpec] = &[
     },
 ];
 
+const TREE_MAP_METHODS: &[MethodSpec] = &[
+    MethodSpec {
+        name: "<init>",
+        proto: "()V",
+        handler: void_noop,
+    },
+    MethodSpec {
+        name: "get",
+        proto: "(Ljava/lang/Object;)Ljava/lang/Object;",
+        handler: map_get,
+    },
+    MethodSpec {
+        name: "containsKey",
+        proto: "(Ljava/lang/Object;)Z",
+        handler: map_contains_key,
+    },
+    MethodSpec {
+        name: "put",
+        proto: "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
+        handler: map_put,
+    },
+    MethodSpec {
+        name: "putAll",
+        proto: "(Ljava/util/Map;)V",
+        handler: map_put_all,
+    },
+    MethodSpec {
+        name: "remove",
+        proto: "(Ljava/lang/Object;)Ljava/lang/Object;",
+        handler: map_remove,
+    },
+    MethodSpec {
+        name: "clear",
+        proto: "()V",
+        handler: map_clear,
+    },
+    MethodSpec {
+        name: "size",
+        proto: "()I",
+        handler: map_size,
+    },
+    MethodSpec {
+        name: "isEmpty",
+        proto: "()Z",
+        handler: map_is_empty,
+    },
+    MethodSpec {
+        name: "entrySet",
+        proto: "()Ljava/util/Set;",
+        handler: map_entry_set,
+    },
+    MethodSpec {
+        name: "values",
+        proto: "()Ljava/util/Collection;",
+        handler: map_values,
+    },
+    MethodSpec {
+        name: "keySet",
+        proto: "()Ljava/util/Set;",
+        handler: map_key_set,
+    },
+    // cite: libcore TreeMap.java#ceilingEntry, floorEntry, higherEntry, lowerEntry, firstEntry, lastEntry, ceilingKey, floorKey, higherKey, lowerKey
+    MethodSpec {
+        name: "ceilingEntry",
+        proto: "(Ljava/lang/Object;)Ljava/util/Map$Entry;",
+        handler: tree_map_ceiling_entry,
+    },
+    MethodSpec {
+        name: "floorEntry",
+        proto: "(Ljava/lang/Object;)Ljava/util/Map$Entry;",
+        handler: tree_map_floor_entry,
+    },
+    MethodSpec {
+        name: "higherEntry",
+        proto: "(Ljava/lang/Object;)Ljava/util/Map$Entry;",
+        handler: tree_map_higher_entry,
+    },
+    MethodSpec {
+        name: "lowerEntry",
+        proto: "(Ljava/lang/Object;)Ljava/util/Map$Entry;",
+        handler: tree_map_lower_entry,
+    },
+    MethodSpec {
+        name: "firstEntry",
+        proto: "()Ljava/util/Map$Entry;",
+        handler: tree_map_first_entry,
+    },
+    MethodSpec {
+        name: "lastEntry",
+        proto: "()Ljava/util/Map$Entry;",
+        handler: tree_map_last_entry,
+    },
+    MethodSpec {
+        name: "ceilingKey",
+        proto: "(Ljava/lang/Object;)Ljava/lang/Object;",
+        handler: tree_map_ceiling_key,
+    },
+    MethodSpec {
+        name: "floorKey",
+        proto: "(Ljava/lang/Object;)Ljava/lang/Object;",
+        handler: tree_map_floor_key,
+    },
+    MethodSpec {
+        name: "higherKey",
+        proto: "(Ljava/lang/Object;)Ljava/lang/Object;",
+        handler: tree_map_higher_key,
+    },
+    MethodSpec {
+        name: "lowerKey",
+        proto: "(Ljava/lang/Object;)Ljava/lang/Object;",
+        handler: tree_map_lower_key,
+    },
+];
+
+// cite: libcore NavigableMap.java#ceilingEntry, floorEntry, higherEntry, lowerEntry, firstEntry, lastEntry, ceilingKey, floorKey, higherKey, lowerKey
+const NAVIGABLE_MAP_METHODS: &[MethodSpec] = &[
+    MethodSpec {
+        name: "ceilingEntry",
+        proto: "(Ljava/lang/Object;)Ljava/util/Map$Entry;",
+        handler: tree_map_ceiling_entry,
+    },
+    MethodSpec {
+        name: "floorEntry",
+        proto: "(Ljava/lang/Object;)Ljava/util/Map$Entry;",
+        handler: tree_map_floor_entry,
+    },
+    MethodSpec {
+        name: "higherEntry",
+        proto: "(Ljava/lang/Object;)Ljava/util/Map$Entry;",
+        handler: tree_map_higher_entry,
+    },
+    MethodSpec {
+        name: "lowerEntry",
+        proto: "(Ljava/lang/Object;)Ljava/util/Map$Entry;",
+        handler: tree_map_lower_entry,
+    },
+    MethodSpec {
+        name: "firstEntry",
+        proto: "()Ljava/util/Map$Entry;",
+        handler: tree_map_first_entry,
+    },
+    MethodSpec {
+        name: "lastEntry",
+        proto: "()Ljava/util/Map$Entry;",
+        handler: tree_map_last_entry,
+    },
+    MethodSpec {
+        name: "ceilingKey",
+        proto: "(Ljava/lang/Object;)Ljava/lang/Object;",
+        handler: tree_map_ceiling_key,
+    },
+    MethodSpec {
+        name: "floorKey",
+        proto: "(Ljava/lang/Object;)Ljava/lang/Object;",
+        handler: tree_map_floor_key,
+    },
+    MethodSpec {
+        name: "higherKey",
+        proto: "(Ljava/lang/Object;)Ljava/lang/Object;",
+        handler: tree_map_higher_key,
+    },
+    MethodSpec {
+        name: "lowerKey",
+        proto: "(Ljava/lang/Object;)Ljava/lang/Object;",
+        handler: tree_map_lower_key,
+    },
+];
+
 // cite: libcore Map.java#Map, Entry
 // cite: libcore AbstractMap.java#AbstractMap
 // cite: libcore SortedMap.java#SortedMap
@@ -369,7 +537,7 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         enum_constants: &[],
         static_fields: &[],
         instance_fields: &[],
-        methods: &[],
+        methods: NAVIGABLE_MAP_METHODS,
     },
     FrameworkClassSpec {
         descriptor: "Ljava/util/HashMap;",
@@ -436,7 +604,7 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         enum_constants: &[],
         static_fields: &[],
         instance_fields: &[],
-        methods: SIMPLE_MAP_IMPL_METHODS,
+        methods: TREE_MAP_METHODS,
     },
     FrameworkClassSpec {
         descriptor: "Ljava/util/concurrent/ConcurrentMap;",
@@ -597,4 +765,227 @@ fn map_key_set(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult
         .vm()
         .map_key_set(invocation)
         .map(DexExecutionResult::Value))
+}
+
+#[derive(Clone, Copy)]
+enum TreeLookupKind {
+    Ceiling,
+    Floor,
+    Higher,
+    Lower,
+    First,
+    Last,
+}
+
+enum TreeKeyCompare {
+    Ordered(i32),
+    Thrown(DexValue),
+    Unsupported,
+}
+
+fn compare_tree_map_keys(
+    call: &mut FrameworkCall<'_>,
+    left: &DexValue,
+    right: &DexValue,
+) -> Result<TreeKeyCompare> {
+    let cmp_invocation = crate::dex_interpreter::DexInvocation {
+        kind: crate::dex_interpreter::DexInvokeKind::Interface,
+        range: false,
+        method_index: 0,
+        argument_registers: Default::default(),
+        arguments: smallvec::smallvec![left.clone(), right.clone()],
+    };
+    if let Some(order) = call.vm().comparable_compare_to(&cmp_invocation) {
+        return Ok(TreeKeyCompare::Ordered(order));
+    }
+    let Some(desc) = call.value_class_descriptor(left).map(str::to_owned) else {
+        return Ok(TreeKeyCompare::Unsupported);
+    };
+    let obj_method = crate::dex::DexMethodId {
+        class_descriptor: desc.clone(),
+        name: "compareTo".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "IL".to_owned(),
+            return_type: "I".to_owned(),
+            parameters: vec!["Ljava/lang/Object;".to_owned()],
+        },
+    };
+    if let Some(resolved) = call
+        .vm()
+        .resolve_exact_method_in_class_hierarchy(&desc, &obj_method)?
+    {
+        return match call.vm().execute_method(
+            None,
+            &resolved,
+            Some(&[left.clone(), right.clone()]),
+            call.depth() + 1,
+        )? {
+            DexExecutionResult::Int(order) => Ok(TreeKeyCompare::Ordered(order)),
+            DexExecutionResult::Throw(ex) => Ok(TreeKeyCompare::Thrown(ex)),
+            DexExecutionResult::Parked(execution) => {
+                call.vm().discard_parked_execution(&execution);
+                Ok(TreeKeyCompare::Unsupported)
+            }
+            _ => Ok(TreeKeyCompare::Unsupported),
+        };
+    }
+    let typed_method = crate::dex::DexMethodId {
+        class_descriptor: desc.clone(),
+        name: "compareTo".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "IL".to_owned(),
+            return_type: "I".to_owned(),
+            parameters: vec![desc.clone()],
+        },
+    };
+    for candidate in [&typed_method, &obj_method] {
+        if let Some(result) = call
+            .vm()
+            .invoke_builtin_method(candidate, Some(&cmp_invocation))
+        {
+            return match result {
+                DexExecutionResult::Int(order) => Ok(TreeKeyCompare::Ordered(order)),
+                DexExecutionResult::Throw(ex) => Ok(TreeKeyCompare::Thrown(ex)),
+                DexExecutionResult::Parked(execution) => {
+                    call.vm().discard_parked_execution(&execution);
+                    Ok(TreeKeyCompare::Unsupported)
+                }
+                _ => Ok(TreeKeyCompare::Unsupported),
+            };
+        }
+    }
+    Ok(TreeKeyCompare::Unsupported)
+}
+
+// cite: libcore TreeMap.java#getCeilingEntry, getFloorEntry, getHigherEntry, getLowerEntry, getFirstEntry, getLastEntry
+fn tree_map_lookup(
+    call: &mut FrameworkCall<'_>,
+    kind: TreeLookupKind,
+    return_entry: bool,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0).cloned() else {
+        return Ok(None);
+    };
+    let target = match kind {
+        TreeLookupKind::First | TreeLookupKind::Last => None,
+        _ => {
+            let Some(key) = call.arg(1).cloned() else {
+                return Ok(None);
+            };
+            if matches!(key, DexValue::Null) {
+                let ex = call.alloc_object("Ljava/lang/NullPointerException;");
+                return Ok(Some(DexExecutionResult::Throw(ex)));
+            }
+            Some(key)
+        }
+    };
+    let map_key = call.value_identity_key(&receiver);
+    let entries: Vec<(DexValue, DexValue)> = call
+        .collections()
+        .map_entries
+        .get(&map_key)
+        .map(|m| m.values().cloned().collect())
+        .unwrap_or_default();
+
+    let mut best: Option<(DexValue, DexValue)> = None;
+    for (k, v) in entries {
+        let matches = match (kind, &target) {
+            (TreeLookupKind::First | TreeLookupKind::Last, _) => true,
+            (TreeLookupKind::Ceiling, Some(t)) => match compare_tree_map_keys(call, &k, t)? {
+                TreeKeyCompare::Ordered(ord) => ord >= 0,
+                TreeKeyCompare::Thrown(ex) => return Ok(Some(DexExecutionResult::Throw(ex))),
+                TreeKeyCompare::Unsupported => return Ok(None),
+            },
+            (TreeLookupKind::Higher, Some(t)) => match compare_tree_map_keys(call, &k, t)? {
+                TreeKeyCompare::Ordered(ord) => ord > 0,
+                TreeKeyCompare::Thrown(ex) => return Ok(Some(DexExecutionResult::Throw(ex))),
+                TreeKeyCompare::Unsupported => return Ok(None),
+            },
+            (TreeLookupKind::Floor, Some(t)) => match compare_tree_map_keys(call, &k, t)? {
+                TreeKeyCompare::Ordered(ord) => ord <= 0,
+                TreeKeyCompare::Thrown(ex) => return Ok(Some(DexExecutionResult::Throw(ex))),
+                TreeKeyCompare::Unsupported => return Ok(None),
+            },
+            (TreeLookupKind::Lower, Some(t)) => match compare_tree_map_keys(call, &k, t)? {
+                TreeKeyCompare::Ordered(ord) => ord < 0,
+                TreeKeyCompare::Thrown(ex) => return Ok(Some(DexExecutionResult::Throw(ex))),
+                TreeKeyCompare::Unsupported => return Ok(None),
+            },
+            _ => false,
+        };
+        if !matches {
+            continue;
+        }
+        let better = match &best {
+            None => true,
+            Some((best_k, _)) => match compare_tree_map_keys(call, &k, best_k)? {
+                TreeKeyCompare::Ordered(ord) => match kind {
+                    TreeLookupKind::Ceiling | TreeLookupKind::Higher | TreeLookupKind::First => {
+                        ord < 0
+                    }
+                    TreeLookupKind::Floor | TreeLookupKind::Lower | TreeLookupKind::Last => ord > 0,
+                },
+                TreeKeyCompare::Thrown(ex) => return Ok(Some(DexExecutionResult::Throw(ex))),
+                TreeKeyCompare::Unsupported => return Ok(None),
+            },
+        };
+        if better {
+            best = Some((k, v));
+        }
+    }
+
+    let Some((key, value)) = best else {
+        return Ok(Some(DexExecutionResult::Value(DexValue::Null)));
+    };
+    if !return_entry {
+        return Ok(Some(DexExecutionResult::Value(key)));
+    }
+    let entry_id = call.vm().alloc_object_id();
+    let entry_ref = format!("Ljava/util/Map$Entry;:tree/{entry_id}");
+    call.collections_mut()
+        .map_entry_objects
+        .insert(entry_ref.clone(), (key, value));
+    Ok(Some(DexExecutionResult::Value(DexValue::Reference(
+        std::rc::Rc::from(entry_ref),
+    ))))
+}
+
+fn tree_map_ceiling_entry(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    tree_map_lookup(call, TreeLookupKind::Ceiling, true)
+}
+
+fn tree_map_floor_entry(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    tree_map_lookup(call, TreeLookupKind::Floor, true)
+}
+
+fn tree_map_higher_entry(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    tree_map_lookup(call, TreeLookupKind::Higher, true)
+}
+
+fn tree_map_lower_entry(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    tree_map_lookup(call, TreeLookupKind::Lower, true)
+}
+
+fn tree_map_first_entry(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    tree_map_lookup(call, TreeLookupKind::First, true)
+}
+
+fn tree_map_last_entry(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    tree_map_lookup(call, TreeLookupKind::Last, true)
+}
+
+fn tree_map_ceiling_key(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    tree_map_lookup(call, TreeLookupKind::Ceiling, false)
+}
+
+fn tree_map_floor_key(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    tree_map_lookup(call, TreeLookupKind::Floor, false)
+}
+
+fn tree_map_higher_key(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    tree_map_lookup(call, TreeLookupKind::Higher, false)
+}
+
+fn tree_map_lower_key(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    tree_map_lookup(call, TreeLookupKind::Lower, false)
 }

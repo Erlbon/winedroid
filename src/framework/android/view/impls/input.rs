@@ -767,7 +767,24 @@ impl dyn FrameworkVm + '_ {
             self.dispatch_text_watcher_before_text_changed(watcher, &old_text, change, depth)?;
         }
 
-        if !self.write_stored_instance_field(
+        if let Some(existing) = self.read_stored_instance_field(view, &text_view_text_field()) {
+            if value_class_descriptor(&existing) == Some("Landroid/text/SpannableStringBuilder;") {
+                let key = map_identity_key(&existing);
+                self.framework()
+                    .text
+                    .borrow_mut()
+                    .string_values
+                    .insert(key, new_text.clone());
+            } else if !self.write_stored_instance_field(
+                view,
+                &text_view_text_field(),
+                DexValue::String(std::rc::Rc::from(new_text.clone())),
+            ) {
+                return Err(WinedroidError::new(
+                    "focused text edit failed to store the edited text",
+                ));
+            }
+        } else if !self.write_stored_instance_field(
             view,
             &text_view_text_field(),
             DexValue::String(std::rc::Rc::from(new_text.clone())),

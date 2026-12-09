@@ -46,7 +46,7 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
             MethodSpec {
                 name: "getFlags",
                 proto: "()I",
-                handler: return_zero,
+                handler: intent_get_flags,
             },
             // cite: frameworks-base Intent.java#putExtra, getStringExtra, getIntExtra, getBooleanExtra
             MethodSpec {
@@ -135,6 +135,33 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 name: "setPackage",
                 proto: "(Ljava/lang/String;)Landroid/content/Intent;",
                 handler: return_self,
+            },
+            // cite: frameworks-base Intent.java#getComponent, setComponent, setClass
+            MethodSpec {
+                name: "getComponent",
+                proto: "()Landroid/content/ComponentName;",
+                handler: intent_get_component,
+            },
+            MethodSpec {
+                name: "setComponent",
+                proto: "(Landroid/content/ComponentName;)Landroid/content/Intent;",
+                handler: intent_set_component,
+            },
+            MethodSpec {
+                name: "setClass",
+                proto: "(Landroid/content/Context;Ljava/lang/Class;)Landroid/content/Intent;",
+                handler: intent_set_class,
+            },
+            // cite: frameworks-base Intent.java#setFlags, addFlags
+            MethodSpec {
+                name: "setFlags",
+                proto: "(I)Landroid/content/Intent;",
+                handler: intent_set_flags,
+            },
+            MethodSpec {
+                name: "addFlags",
+                proto: "(I)Landroid/content/Intent;",
+                handler: intent_add_flags,
             },
         ],
     },
@@ -353,12 +380,142 @@ fn component_name_get_class(call: &mut FrameworkCall<'_>) -> Result<Option<DexEx
     Ok(Some(DexExecutionResult::Value(value)))
 }
 
-fn noop_void(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    Ok(Some(DexExecutionResult::Void))
+pub(crate) fn intent_component_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Landroid/content/Intent;".to_owned(),
+        name: "mComponent".to_owned(),
+        type_descriptor: "Landroid/content/ComponentName;".to_owned(),
+    }
 }
 
-fn return_zero(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    Ok(Some(DexExecutionResult::Int(0)))
+pub(crate) fn allocate_component_name(
+    vm: &dyn crate::framework::vm::FrameworkVm,
+    pkg: &str,
+    class_name: &str,
+) -> DexValue {
+    let component = vm.allocate_object("Landroid/content/ComponentName;".to_owned());
+    let _ = vm.write_stored_instance_field(
+        &component,
+        &component_name_package_field(),
+        DexValue::String(std::rc::Rc::from(pkg.to_owned())),
+    );
+    let _ = vm.write_stored_instance_field(
+        &component,
+        &component_name_class_field(),
+        DexValue::String(std::rc::Rc::from(class_name.to_owned())),
+    );
+    component
+}
+
+fn intent_flags_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Landroid/content/Intent;".to_owned(),
+        name: "mFlags".to_owned(),
+        type_descriptor: "I".to_owned(),
+    }
+}
+
+// cite: frameworks-base Intent.java#getFlags
+fn intent_get_flags(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let flags = match call.read_field(receiver, &intent_flags_field()) {
+        Some(DexValue::Int(v)) => v,
+        _ => 0,
+    };
+    Ok(Some(DexExecutionResult::Int(flags)))
+}
+
+// cite: frameworks-base Intent.java#setFlags
+fn intent_set_flags(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, DexValue::Int(flags)]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let flags = *flags;
+    call.write_field(&receiver, &intent_flags_field(), DexValue::Int(flags));
+    Ok(Some(DexExecutionResult::Value(receiver)))
+}
+
+// cite: frameworks-base Intent.java#addFlags
+fn intent_add_flags(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, DexValue::Int(flags)]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let flags = *flags;
+    let current = match call.read_field(&receiver, &intent_flags_field()) {
+        Some(DexValue::Int(v)) => v,
+        _ => 0,
+    };
+    call.write_field(
+        &receiver,
+        &intent_flags_field(),
+        DexValue::Int(current | flags),
+    );
+    Ok(Some(DexExecutionResult::Value(receiver)))
+}
+
+// cite: frameworks-base Intent.java#getComponent
+fn intent_get_component(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    if let Some(component) = call.read_field(receiver, &intent_component_field()) {
+        return Ok(Some(DexExecutionResult::Value(component)));
+    }
+    let target_field = crate::framework::android::view::impls::helpers::intent_target_class_field();
+    if let Some(target_class) = call.read_field(receiver, &target_field) {
+        if let Some(descriptor) = class_reference_descriptor_from_value(&target_class) {
+            let pkg = call.vm().bootstrap_process_name();
+            let cls_name = descriptor_to_dotted_name(descriptor);
+            let component = allocate_component_name(call.vm(), &pkg, &cls_name);
+            return Ok(Some(DexExecutionResult::Value(component)));
+        }
+    }
+    Ok(Some(DexExecutionResult::Value(DexValue::Null)))
+}
+
+// cite: frameworks-base Intent.java#setComponent
+fn intent_set_component(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, component]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let component = component.clone();
+    call.write_field(&receiver, &intent_component_field(), component.clone());
+    let target_field = crate::framework::android::view::impls::helpers::intent_target_class_field();
+    let target_class = if matches!(component, DexValue::Null) {
+        DexValue::Null
+    } else if let Some(DexValue::String(class_name)) =
+        call.read_field(&component, &component_name_class_field())
+    {
+        let descriptor = format!("L{};", class_name.replace('.', "/"));
+        DexValue::Reference(std::rc::Rc::from(format!("Ljava/lang/Class;:{descriptor}")))
+    } else {
+        DexValue::Null
+    };
+    call.write_field(&receiver, &target_field, target_class);
+    Ok(Some(DexExecutionResult::Value(receiver)))
+}
+
+// cite: frameworks-base Intent.java#setClass
+fn intent_set_class(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    let Some(receiver) = invocation.arguments.first().cloned() else {
+        return Ok(None);
+    };
+    if call.vm().initialize_intent_for_class(invocation).is_none() {
+        return Ok(None);
+    }
+    Ok(Some(DexExecutionResult::Value(receiver)))
+}
+
+fn noop_void(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Void))
 }
 
 fn return_null(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

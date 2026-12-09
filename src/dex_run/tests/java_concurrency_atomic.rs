@@ -469,6 +469,80 @@ fn future_task_get_throws_cancellation_exception_for_a_cancelled_task() {
 }
 
 #[test]
+fn thread_start_runs_future_task_target_and_marks_done() {
+    // cite: libcore Thread.java#run
+    // cite: libcore FutureTask.java#run, isDone, get
+    let program = DexProgram::new(Vec::new());
+    let inner_task = program.allocate_object("Ljava/util/concurrent/FutureTask;".to_owned());
+    let done_field = DexFieldId {
+        class_descriptor: "Ljava/util/concurrent/FutureTask;".to_owned(),
+        type_descriptor: "Z".to_owned(),
+        name: "done".to_owned(),
+    };
+    program.write_stored_instance_field(&inner_task, &done_field, DexValue::Int(1));
+
+    let fixed_result = DexValue::String(std::rc::Rc::from("completed"));
+    let task = program.allocate_object("Ljava/util/concurrent/FutureTask;".to_owned());
+    let init = DexMethodId {
+        class_descriptor: "Ljava/util/concurrent/FutureTask;".to_owned(),
+        name: "<init>".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "VLL".to_owned(),
+            return_type: "V".to_owned(),
+            parameters: vec![
+                "Ljava/lang/Runnable;".to_owned(),
+                "Ljava/lang/Object;".to_owned(),
+            ],
+        },
+    };
+    assert_eq!(
+        program.invoke_builtin_method(
+            &init,
+            Some(&test_invocation(vec![
+                task.clone(),
+                inner_task,
+                fixed_result.clone(),
+            ]))
+        ),
+        Some(DexExecutionResult::Void)
+    );
+
+    let thread = program.allocate_object("Ljava/lang/Thread;".to_owned());
+    program.write_stored_instance_field(
+        &thread,
+        &DexFieldId {
+            class_descriptor: "Ljava/lang/Thread;".to_owned(),
+            name: "target".to_owned(),
+            type_descriptor: "Ljava/lang/Runnable;".to_owned(),
+        },
+        task.clone(),
+    );
+    program
+        .run_started_thread(&thread, 0)
+        .expect("Thread.start should run FutureTask target");
+
+    let is_done = DexMethodId {
+        class_descriptor: "Ljava/util/concurrent/FutureTask;".to_owned(),
+        name: "isDone".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "Z".to_owned(),
+            return_type: "Z".to_owned(),
+            parameters: Vec::new(),
+        },
+    };
+    assert_eq!(
+        program.invoke_builtin_method(&is_done, Some(&test_invocation(vec![task.clone()]))),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert_eq!(
+        program
+            .future_task_get(&test_invocation(vec![task]), 0)
+            .unwrap(),
+        DexExecutionResult::Value(fixed_result)
+    );
+}
+
+#[test]
 fn builtin_lock_support_park_nanos_accepts_wide_timeout_argument() {
     let program = DexProgram::new(Vec::new());
     let method = DexMethodId {
@@ -2316,5 +2390,433 @@ fn builtin_reference_queue_and_queued_weak_reference_are_supported() {
             Some(&test_invocation(vec![weak_reference]))
         ),
         Some(DexExecutionResult::Value(referent))
+    );
+}
+
+// cite: libcore SecurityException.java#SecurityException
+#[test]
+fn security_exception_constructors_and_message_match_libcore() {
+    let program = DexProgram::new(Vec::new());
+    let invoke = |class_descriptor: &str,
+                  name: &str,
+                  return_type: &str,
+                  parameters: Vec<&str>,
+                  args: Vec<DexValue>| {
+        let mut shorty = String::new();
+        shorty.push(return_type.chars().next().unwrap_or('V'));
+        for p in &parameters {
+            shorty.push(p.chars().next().unwrap_or('L'));
+        }
+        let method = DexMethodId {
+            class_descriptor: class_descriptor.to_owned(),
+            name: name.to_owned(),
+            proto: crate::dex::DexProto {
+                shorty,
+                return_type: return_type.to_owned(),
+                parameters: parameters.into_iter().map(str::to_owned).collect(),
+            },
+        };
+        program.invoke_builtin_method(&method, Some(&test_invocation(args)))
+    };
+
+    let ex_default = program.allocate_object("Ljava/lang/SecurityException;".to_owned());
+    assert_eq!(
+        invoke(
+            "Ljava/lang/SecurityException;",
+            "<init>",
+            "V",
+            vec![],
+            vec![ex_default.clone()],
+        ),
+        Some(DexExecutionResult::Void)
+    );
+    assert_eq!(
+        invoke(
+            "Ljava/lang/Class;",
+            "isInstance",
+            "Z",
+            vec!["Ljava/lang/Object;"],
+            vec![
+                DexValue::Reference(std::rc::Rc::from(
+                    "Ljava/lang/Class;:Ljava/lang/RuntimeException;"
+                )),
+                ex_default,
+            ],
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+
+    let ex_msg = program.allocate_object("Ljava/lang/SecurityException;".to_owned());
+    assert_eq!(
+        invoke(
+            "Ljava/lang/SecurityException;",
+            "<init>",
+            "V",
+            vec!["Ljava/lang/String;"],
+            vec![
+                ex_msg.clone(),
+                DexValue::String(std::rc::Rc::from("Provider must grant uri permissions")),
+            ],
+        ),
+        Some(DexExecutionResult::Void)
+    );
+    assert_eq!(
+        invoke(
+            "Ljava/lang/Throwable;",
+            "getMessage",
+            "Ljava/lang/String;",
+            vec![],
+            vec![ex_msg.clone()],
+        ),
+        Some(DexExecutionResult::Value(DexValue::String(
+            std::rc::Rc::from("Provider must grant uri permissions")
+        )))
+    );
+
+    let ex_cause = program.allocate_object("Ljava/lang/SecurityException;".to_owned());
+    assert_eq!(
+        invoke(
+            "Ljava/lang/SecurityException;",
+            "<init>",
+            "V",
+            vec!["Ljava/lang/String;", "Ljava/lang/Throwable;"],
+            vec![
+                ex_cause.clone(),
+                DexValue::String(std::rc::Rc::from("wrapped")),
+                ex_msg,
+            ],
+        ),
+        Some(DexExecutionResult::Void)
+    );
+    assert_eq!(
+        invoke(
+            "Ljava/lang/Throwable;",
+            "getMessage",
+            "Ljava/lang/String;",
+            vec![],
+            vec![ex_cause],
+        ),
+        Some(DexExecutionResult::Value(DexValue::String(
+            std::rc::Rc::from("wrapped")
+        )))
+    );
+}
+
+// cite: libcore ConcurrentLinkedQueue.java#ConcurrentLinkedQueue, offer, add, poll, peek, isEmpty, size, contains, remove, clear, addAll, iterator, toArray
+#[test]
+fn concurrent_linked_queue_fifo_null_checks_and_collection_ops_match_libcore() {
+    let program = DexProgram::new(Vec::new());
+    let invoke = |class_descriptor: &str,
+                  name: &str,
+                  return_type: &str,
+                  parameters: Vec<&str>,
+                  args: Vec<DexValue>| {
+        let mut shorty = String::new();
+        shorty.push(return_type.chars().next().unwrap_or('V'));
+        for p in &parameters {
+            shorty.push(p.chars().next().unwrap_or('L'));
+        }
+        let method = DexMethodId {
+            class_descriptor: class_descriptor.to_owned(),
+            name: name.to_owned(),
+            proto: crate::dex::DexProto {
+                shorty,
+                return_type: return_type.to_owned(),
+                parameters: parameters.into_iter().map(str::to_owned).collect(),
+            },
+        };
+        program.invoke_builtin_method(&method, Some(&test_invocation(args)))
+    };
+
+    let q = program.allocate_object("Ljava/util/concurrent/ConcurrentLinkedQueue;".to_owned());
+    assert_eq!(
+        invoke(
+            "Ljava/lang/Class;",
+            "isInstance",
+            "Z",
+            vec!["Ljava/lang/Object;"],
+            vec![
+                DexValue::Reference(std::rc::Rc::from("Ljava/lang/Class;:Ljava/util/Queue;")),
+                q.clone(),
+            ],
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert_eq!(
+        invoke(
+            "Ljava/lang/Class;",
+            "isInstance",
+            "Z",
+            vec!["Ljava/lang/Object;"],
+            vec![
+                DexValue::Reference(std::rc::Rc::from(
+                    "Ljava/lang/Class;:Ljava/util/AbstractQueue;"
+                )),
+                q.clone(),
+            ],
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+
+    assert_eq!(
+        invoke(
+            "Ljava/util/concurrent/ConcurrentLinkedQueue;",
+            "<init>",
+            "V",
+            vec![],
+            vec![q.clone()],
+        ),
+        Some(DexExecutionResult::Void)
+    );
+    assert_eq!(
+        invoke(
+            "Ljava/util/concurrent/ConcurrentLinkedQueue;",
+            "isEmpty",
+            "Z",
+            vec![],
+            vec![q.clone()],
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert_eq!(
+        invoke(
+            "Ljava/util/concurrent/ConcurrentLinkedQueue;",
+            "poll",
+            "Ljava/lang/Object;",
+            vec![],
+            vec![q.clone()],
+        ),
+        Some(DexExecutionResult::Value(DexValue::Null))
+    );
+
+    match invoke(
+        "Ljava/util/concurrent/ConcurrentLinkedQueue;",
+        "offer",
+        "Z",
+        vec!["Ljava/lang/Object;"],
+        vec![q.clone(), DexValue::Null],
+    ) {
+        Some(DexExecutionResult::Throw(DexValue::Object(obj))) => {
+            assert_eq!(
+                obj.class_descriptor.as_ref(),
+                "Ljava/lang/NullPointerException;"
+            );
+        }
+        other => panic!("expected NullPointerException on offer(null), got {other:?}"),
+    }
+
+    let a = DexValue::String(std::rc::Rc::from("alpha"));
+    let b = DexValue::String(std::rc::Rc::from("beta"));
+    let c = DexValue::String(std::rc::Rc::from("gamma"));
+    assert_eq!(
+        invoke(
+            "Ljava/util/concurrent/ConcurrentLinkedQueue;",
+            "offer",
+            "Z",
+            vec!["Ljava/lang/Object;"],
+            vec![q.clone(), a.clone()],
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert_eq!(
+        invoke(
+            "Ljava/util/concurrent/ConcurrentLinkedQueue;",
+            "add",
+            "Z",
+            vec!["Ljava/lang/Object;"],
+            vec![q.clone(), b.clone()],
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert_eq!(
+        invoke(
+            "Ljava/util/concurrent/ConcurrentLinkedQueue;",
+            "offer",
+            "Z",
+            vec!["Ljava/lang/Object;"],
+            vec![q.clone(), c.clone()],
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert_eq!(
+        invoke(
+            "Ljava/util/concurrent/ConcurrentLinkedQueue;",
+            "size",
+            "I",
+            vec![],
+            vec![q.clone()],
+        ),
+        Some(DexExecutionResult::Int(3))
+    );
+    assert_eq!(
+        invoke(
+            "Ljava/util/concurrent/ConcurrentLinkedQueue;",
+            "contains",
+            "Z",
+            vec!["Ljava/lang/Object;"],
+            vec![q.clone(), DexValue::Null],
+        ),
+        Some(DexExecutionResult::Int(0))
+    );
+    assert_eq!(
+        invoke(
+            "Ljava/util/concurrent/ConcurrentLinkedQueue;",
+            "contains",
+            "Z",
+            vec!["Ljava/lang/Object;"],
+            vec![q.clone(), b.clone()],
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert_eq!(
+        invoke(
+            "Ljava/util/concurrent/ConcurrentLinkedQueue;",
+            "remove",
+            "Z",
+            vec!["Ljava/lang/Object;"],
+            vec![q.clone(), b],
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert_eq!(
+        invoke(
+            "Ljava/util/concurrent/ConcurrentLinkedQueue;",
+            "peek",
+            "Ljava/lang/Object;",
+            vec![],
+            vec![q.clone()],
+        ),
+        Some(DexExecutionResult::Value(a.clone()))
+    );
+    assert_eq!(
+        invoke(
+            "Ljava/util/concurrent/ConcurrentLinkedQueue;",
+            "poll",
+            "Ljava/lang/Object;",
+            vec![],
+            vec![q.clone()],
+        ),
+        Some(DexExecutionResult::Value(a))
+    );
+    assert_eq!(
+        invoke(
+            "Ljava/util/concurrent/ConcurrentLinkedQueue;",
+            "poll",
+            "Ljava/lang/Object;",
+            vec![],
+            vec![q.clone()],
+        ),
+        Some(DexExecutionResult::Value(c))
+    );
+    assert_eq!(
+        invoke(
+            "Ljava/util/concurrent/ConcurrentLinkedQueue;",
+            "isEmpty",
+            "Z",
+            vec![],
+            vec![q.clone()],
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+
+    match invoke(
+        "Ljava/util/concurrent/ConcurrentLinkedQueue;",
+        "addAll",
+        "Z",
+        vec!["Ljava/util/Collection;"],
+        vec![q.clone(), q],
+    ) {
+        Some(DexExecutionResult::Throw(DexValue::Object(obj))) => {
+            assert_eq!(
+                obj.class_descriptor.as_ref(),
+                "Ljava/lang/IllegalArgumentException;"
+            );
+        }
+        other => panic!("expected IllegalArgumentException on addAll(this), got {other:?}"),
+    }
+}
+
+// cite: libcore ThreadPoolExecutor.java#execute
+// cite: libcore AbstractExecutorService.java#AbstractExecutorService
+#[test]
+fn thread_pool_executor_schedules_worker_thread_and_guest_executor_is_not_hijacked() {
+    let program = DexProgram::new(Vec::new());
+    let invoke = |class_descriptor: &str,
+                  name: &str,
+                  return_type: &str,
+                  parameters: Vec<&str>,
+                  args: Vec<DexValue>| {
+        let mut shorty = String::new();
+        shorty.push(return_type.chars().next().unwrap_or('V'));
+        for p in &parameters {
+            shorty.push(p.chars().next().unwrap_or('L'));
+        }
+        let method = DexMethodId {
+            class_descriptor: class_descriptor.to_owned(),
+            name: name.to_owned(),
+            proto: crate::dex::DexProto {
+                shorty,
+                return_type: return_type.to_owned(),
+                parameters: parameters.into_iter().map(str::to_owned).collect(),
+            },
+        };
+        program.invoke_builtin_method(&method, Some(&test_invocation(args)))
+    };
+
+    let pool = match invoke(
+        "Ljava/util/concurrent/Executors;",
+        "newFixedThreadPool",
+        "Ljava/util/concurrent/ExecutorService;",
+        vec!["I"],
+        vec![DexValue::Int(2)],
+    ) {
+        Some(DexExecutionResult::Value(v)) => v,
+        other => panic!("expected pool executor, got {other:?}"),
+    };
+    let runnable = program.allocate_object("Ljava/lang/Runnable;".to_owned());
+    assert_eq!(
+        invoke(
+            "Ljava/util/concurrent/Executor;",
+            "execute",
+            "V",
+            vec!["Ljava/lang/Runnable;"],
+            vec![pool, runnable.clone()],
+        ),
+        Some(DexExecutionResult::Void)
+    );
+    assert!(
+        program
+            .runtime
+            .vm
+            .borrow()
+            .main_thread_tasks
+            .iter()
+            .any(|task| matches!(task, MainThreadTask::StartThread { .. })),
+        "pool executor should schedule runnable on a background Thread, not main Handler"
+    );
+
+    let guest_executor = program.allocate_object("Lcom/example/CustomExecutor;".to_owned());
+    assert_eq!(
+        invoke(
+            "Ljava/util/concurrent/Executor;",
+            "execute",
+            "V",
+            vec!["Ljava/lang/Runnable;"],
+            vec![guest_executor, runnable],
+        ),
+        None
+    );
+
+    let abstract_exec =
+        program.allocate_object("Ljava/util/concurrent/AbstractExecutorService;".to_owned());
+    assert_eq!(
+        invoke(
+            "Ljava/util/concurrent/AbstractExecutorService;",
+            "<init>",
+            "V",
+            vec![],
+            vec![abstract_exec],
+        ),
+        Some(DexExecutionResult::Void)
     );
 }

@@ -379,6 +379,116 @@ fn builtin_json_object_to_string_serializes_nested_json_objects() {
 }
 
 #[test]
+fn builtin_json_object_get_and_opt_int_long_contract() {
+    // cite: libcore JSONObject.java#getInt, optInt, getLong, optLong
+    let program = DexProgram::new(Vec::new());
+    let obj = program.allocate_object("Lorg/json/JSONObject;".to_owned());
+    let init = DexMethodId {
+        class_descriptor: "Lorg/json/JSONObject;".to_owned(),
+        name: "<init>".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "VL".to_owned(),
+            return_type: "V".to_owned(),
+            parameters: vec!["Ljava/lang/String;".to_owned()],
+        },
+    };
+    let get_int = DexMethodId {
+        class_descriptor: "Lorg/json/JSONObject;".to_owned(),
+        name: "getInt".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "IL".to_owned(),
+            return_type: "I".to_owned(),
+            parameters: vec!["Ljava/lang/String;".to_owned()],
+        },
+    };
+    let opt_int_default = DexMethodId {
+        class_descriptor: "Lorg/json/JSONObject;".to_owned(),
+        name: "optInt".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "ILI".to_owned(),
+            return_type: "I".to_owned(),
+            parameters: vec!["Ljava/lang/String;".to_owned(), "I".to_owned()],
+        },
+    };
+    let get_long = DexMethodId {
+        class_descriptor: "Lorg/json/JSONObject;".to_owned(),
+        name: "getLong".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "JL".to_owned(),
+            return_type: "J".to_owned(),
+            parameters: vec!["Ljava/lang/String;".to_owned()],
+        },
+    };
+
+    assert_eq!(
+        program.invoke_builtin_method(
+            &init,
+            Some(&test_invocation(vec![
+                obj.clone(),
+                DexValue::String(std::rc::Rc::from(
+                    "{\"channels\":1,\"sampleRate\":\"44100\",\"ts\":9000000000}"
+                )),
+            ]))
+        ),
+        Some(DexExecutionResult::Void)
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &get_int,
+            Some(&test_invocation(vec![
+                obj.clone(),
+                DexValue::String(std::rc::Rc::from("channels")),
+            ]))
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &get_int,
+            Some(&test_invocation(vec![
+                obj.clone(),
+                DexValue::String(std::rc::Rc::from("sampleRate")),
+            ]))
+        ),
+        Some(DexExecutionResult::Int(44100))
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &opt_int_default,
+            Some(&test_invocation(vec![
+                obj.clone(),
+                DexValue::String(std::rc::Rc::from("missing")),
+                DexValue::Int(7),
+            ]))
+        ),
+        Some(DexExecutionResult::Int(7))
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &get_long,
+            Some(&test_invocation(vec![
+                obj.clone(),
+                DexValue::String(std::rc::Rc::from("ts")),
+            ]))
+        ),
+        Some(DexExecutionResult::Value(DexValue::Long(9_000_000_000)))
+    );
+    let Some(DexExecutionResult::Throw(ex)) = program.invoke_builtin_method(
+        &get_int,
+        Some(&test_invocation(vec![
+            obj,
+            DexValue::String(std::rc::Rc::from("missing")),
+        ])),
+    ) else {
+        panic!("JSONObject.getInt should throw JSONException when key is absent");
+    };
+    assert_eq!(
+        value_class_descriptor(&ex),
+        Some("Lorg/json/JSONException;")
+    );
+}
+
+#[test]
 fn builtin_json_array_parses_string_and_reads_back_elements() {
     let program = DexProgram::new(Vec::new());
     let array = DexValue::Reference(std::rc::Rc::from("Lorg/json/JSONArray;:names"));
@@ -454,4 +564,240 @@ fn builtin_json_array_parses_string_and_reads_back_elements() {
         ),
         Some(DexExecutionResult::Int(1))
     );
+}
+
+// cite: libcore Objects.java#equals
+// cite: libcore ArrayList.java#add
+// cite: libcore JSONObject.java#getInt, optInt, getLong, optLong, put
+// cite: libcore ByteBuffer.java#put
+// cite: libcore ArrayDeque.java#addFirst
+// cite: libcore LinkedList.java#addFirst
+#[test]
+fn objects_equals_json_numbers_deque_nulls_and_byte_buffer_overflow_contracts() {
+    let program = DexProgram::new(Vec::new());
+
+    let list_a = program.allocate_object("Ljava/util/ArrayList;".to_owned());
+    let list_b = program.allocate_object("Ljava/util/ArrayList;".to_owned());
+    let list_init = DexMethodId {
+        class_descriptor: "Ljava/util/ArrayList;".to_owned(),
+        name: "<init>".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "V".to_owned(),
+            return_type: "V".to_owned(),
+            parameters: Vec::new(),
+        },
+    };
+    let list_add = DexMethodId {
+        class_descriptor: "Ljava/util/ArrayList;".to_owned(),
+        name: "add".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "ZL".to_owned(),
+            return_type: "Z".to_owned(),
+            parameters: vec!["Ljava/lang/Object;".to_owned()],
+        },
+    };
+    let objects_equals = DexMethodId {
+        class_descriptor: "Ljava/util/Objects;".to_owned(),
+        name: "equals".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "ZLL".to_owned(),
+            return_type: "Z".to_owned(),
+            parameters: vec![
+                "Ljava/lang/Object;".to_owned(),
+                "Ljava/lang/Object;".to_owned(),
+            ],
+        },
+    };
+    program.invoke_builtin_method(&list_init, Some(&test_invocation(vec![list_a.clone()])));
+    program.invoke_builtin_method(&list_init, Some(&test_invocation(vec![list_b.clone()])));
+    program.invoke_builtin_method(
+        &list_add,
+        Some(&test_invocation(vec![
+            list_a.clone(),
+            DexValue::String(std::rc::Rc::from("x")),
+        ])),
+    );
+    program.invoke_builtin_method(
+        &list_add,
+        Some(&test_invocation(vec![
+            list_b.clone(),
+            DexValue::String(std::rc::Rc::from("x")),
+        ])),
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &objects_equals,
+            Some(&test_invocation(vec![list_a, list_b]))
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+
+    let json = program.allocate_object("Lorg/json/JSONObject;".to_owned());
+    let json_init = DexMethodId {
+        class_descriptor: "Lorg/json/JSONObject;".to_owned(),
+        name: "<init>".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "VL".to_owned(),
+            return_type: "V".to_owned(),
+            parameters: vec!["Ljava/lang/String;".to_owned()],
+        },
+    };
+    let json_put_obj = DexMethodId {
+        class_descriptor: "Lorg/json/JSONObject;".to_owned(),
+        name: "put".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "LLL".to_owned(),
+            return_type: "Lorg/json/JSONObject;".to_owned(),
+            parameters: vec![
+                "Ljava/lang/String;".to_owned(),
+                "Ljava/lang/Object;".to_owned(),
+            ],
+        },
+    };
+    let json_get_int = DexMethodId {
+        class_descriptor: "Lorg/json/JSONObject;".to_owned(),
+        name: "getInt".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "IL".to_owned(),
+            return_type: "I".to_owned(),
+            parameters: vec!["Ljava/lang/String;".to_owned()],
+        },
+    };
+    let json_opt_int = DexMethodId {
+        class_descriptor: "Lorg/json/JSONObject;".to_owned(),
+        name: "optInt".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "ILI".to_owned(),
+            return_type: "I".to_owned(),
+            parameters: vec!["Ljava/lang/String;".to_owned(), "I".to_owned()],
+        },
+    };
+    let json_to_string = DexMethodId {
+        class_descriptor: "Lorg/json/JSONObject;".to_owned(),
+        name: "toString".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "L".to_owned(),
+            return_type: "Ljava/lang/String;".to_owned(),
+            parameters: Vec::new(),
+        },
+    };
+    program.invoke_builtin_method(
+        &json_init,
+        Some(&test_invocation(vec![
+            json.clone(),
+            DexValue::String(std::rc::Rc::from(r#"{"flag":true}"#)),
+        ])),
+    );
+    program.invoke_builtin_method(
+        &json_put_obj,
+        Some(&test_invocation(vec![
+            json.clone(),
+            DexValue::String(std::rc::Rc::from("boxed")),
+            DexValue::Reference(std::rc::Rc::from("Ljava/lang/Integer;:42")),
+        ])),
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &json_get_int,
+            Some(&test_invocation(vec![
+                json.clone(),
+                DexValue::String(std::rc::Rc::from("boxed")),
+            ]))
+        ),
+        Some(DexExecutionResult::Int(42))
+    );
+    assert!(matches!(
+        program.invoke_builtin_method(
+            &json_get_int,
+            Some(&test_invocation(vec![
+                json.clone(),
+                DexValue::String(std::rc::Rc::from("flag")),
+            ]))
+        ),
+        Some(DexExecutionResult::Throw(_))
+    ));
+    assert_eq!(
+        program.invoke_builtin_method(
+            &json_opt_int,
+            Some(&test_invocation(vec![
+                json.clone(),
+                DexValue::Null,
+                DexValue::Int(7),
+            ]))
+        ),
+        Some(DexExecutionResult::Int(7))
+    );
+    let Some(DexExecutionResult::Value(DexValue::String(serialized))) =
+        program.invoke_builtin_method(&json_to_string, Some(&test_invocation(vec![json])))
+    else {
+        panic!("JSONObject.toString should return JSON");
+    };
+    assert!(serialized.contains("\"flag\":true"));
+    assert!(serialized.contains("\"boxed\":42"));
+
+    let array_deque = program.allocate_object("Ljava/util/ArrayDeque;".to_owned());
+    let linked_list = program.allocate_object("Ljava/util/LinkedList;".to_owned());
+    let deque_add_first = DexMethodId {
+        class_descriptor: "Ljava/util/Deque;".to_owned(),
+        name: "addFirst".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "VL".to_owned(),
+            return_type: "V".to_owned(),
+            parameters: vec!["Ljava/lang/Object;".to_owned()],
+        },
+    };
+    assert!(matches!(
+        program.invoke_builtin_method(
+            &deque_add_first,
+            Some(&test_invocation(vec![array_deque, DexValue::Null]))
+        ),
+        Some(DexExecutionResult::Throw(_))
+    ));
+    assert_eq!(
+        program.invoke_builtin_method(
+            &deque_add_first,
+            Some(&test_invocation(vec![linked_list, DexValue::Null]))
+        ),
+        Some(DexExecutionResult::Void)
+    );
+
+    let alloc_buf = DexMethodId {
+        class_descriptor: "Ljava/nio/ByteBuffer;".to_owned(),
+        name: "allocate".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "LI".to_owned(),
+            return_type: "Ljava/nio/ByteBuffer;".to_owned(),
+            parameters: vec!["I".to_owned()],
+        },
+    };
+    let put_buf = DexMethodId {
+        class_descriptor: "Ljava/nio/ByteBuffer;".to_owned(),
+        name: "put".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "LL".to_owned(),
+            return_type: "Ljava/nio/ByteBuffer;".to_owned(),
+            parameters: vec!["Ljava/nio/ByteBuffer;".to_owned()],
+        },
+    };
+    let Some(DexExecutionResult::Value(dst_buf)) =
+        program.invoke_builtin_method(&alloc_buf, Some(&test_invocation(vec![DexValue::Int(2)])))
+    else {
+        panic!("ByteBuffer.allocate should return a buffer");
+    };
+    let Some(DexExecutionResult::Value(src_buf)) =
+        program.invoke_builtin_method(&alloc_buf, Some(&test_invocation(vec![DexValue::Int(4)])))
+    else {
+        panic!("ByteBuffer.allocate should return a buffer");
+    };
+    assert!(matches!(
+        program.invoke_builtin_method(
+            &put_buf,
+            Some(&test_invocation(vec![dst_buf.clone(), DexValue::Null]))
+        ),
+        Some(DexExecutionResult::Throw(_))
+    ));
+    assert!(matches!(
+        program.invoke_builtin_method(&put_buf, Some(&test_invocation(vec![dst_buf, src_buf]))),
+        Some(DexExecutionResult::Throw(_))
+    ));
 }

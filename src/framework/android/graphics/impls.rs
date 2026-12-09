@@ -235,6 +235,19 @@ impl dyn FrameworkVm + '_ {
         Some(i32::from(changed))
     }
 
+    // cite: frameworks-base Drawable.java#getState
+    pub(crate) fn drawable_get_state(&self, invocation: &DexInvocation) -> Option<DexValue> {
+        if invocation.arguments.len() != 1 || !dex_value_is_object_like(&invocation.arguments[0]) {
+            return None;
+        }
+        if let Some(state_array) =
+            self.read_stored_instance_field(&invocation.arguments[0], &drawable_state_field())
+        {
+            return Some(state_array);
+        }
+        Some(self.allocate_filled_array("[I".to_owned(), Vec::new()))
+    }
+
     pub(crate) fn drawable_set_visible(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 3 || !dex_value_is_object_like(&invocation.arguments[0]) {
             return None;
@@ -3379,6 +3392,74 @@ impl dyn FrameworkVm + '_ {
         self.initialize_paint(&invocation.arguments[0], flags)
     }
 
+    // cite: frameworks-base Paint.java#Paint, set
+    pub(crate) fn paint_init_from_paint(&self, invocation: &DexInvocation) -> Option<()> {
+        if invocation.arguments.len() != 2 {
+            return None;
+        }
+        let target = &invocation.arguments[0];
+        let source = &invocation.arguments[1];
+        if !dex_value_is_object_like(target) {
+            return None;
+        }
+        self.initialize_paint(target, 0x01)?;
+        if !dex_value_is_object_like(source) {
+            return Some(());
+        }
+        for field in [
+            paint_flags_field(),
+            paint_hinting_field(),
+            paint_color_field(),
+            paint_color_long_field(),
+            paint_alpha_field(),
+            paint_text_size_field(),
+            paint_text_scale_x_field(),
+            paint_letter_spacing_field(),
+            paint_text_locale_field(),
+            paint_stroke_width_field(),
+            paint_stroke_miter_field(),
+            paint_stroke_cap_field(),
+            paint_stroke_join_field(),
+            paint_shader_field(),
+            paint_style_field(),
+            paint_typeface_field(),
+            paint_blend_mode_field(),
+            paint_color_filter_field(),
+            paint_text_align_field(),
+            paint_xfermode_field(),
+        ] {
+            if let Some(value) = self.read_stored_instance_field(source, &field) {
+                let _ = self.write_stored_instance_field(target, &field, value);
+            }
+        }
+        Some(())
+    }
+
+    // cite: frameworks-base Paint.java#setXfermode
+    pub(crate) fn paint_set_xfermode(&self, invocation: &DexInvocation) -> Option<DexValue> {
+        if invocation.arguments.len() != 2 || !dex_value_is_object_like(&invocation.arguments[0]) {
+            return None;
+        }
+        let xfermode = invocation.arguments[1].clone();
+        self.write_stored_instance_field(
+            &invocation.arguments[0],
+            &paint_xfermode_field(),
+            xfermode.clone(),
+        )
+        .then_some(xfermode)
+    }
+
+    // cite: frameworks-base Paint.java#getXfermode
+    pub(crate) fn paint_get_xfermode(&self, invocation: &DexInvocation) -> Option<DexValue> {
+        if invocation.arguments.len() != 1 || !dex_value_is_object_like(&invocation.arguments[0]) {
+            return None;
+        }
+        Some(
+            self.read_stored_instance_field(&invocation.arguments[0], &paint_xfermode_field())
+                .unwrap_or(DexValue::Null),
+        )
+    }
+
     pub(crate) fn paint_get_flags(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 1 {
             return None;
@@ -4236,6 +4317,14 @@ fn paint_text_align_field() -> DexFieldId {
         class_descriptor: "Landroid/graphics/Paint;".to_owned(),
         type_descriptor: "Landroid/graphics/Paint$Align;".to_owned(),
         name: "textAlign".to_owned(),
+    }
+}
+
+fn paint_xfermode_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Landroid/graphics/Paint;".to_owned(),
+        type_descriptor: "Landroid/graphics/Xfermode;".to_owned(),
+        name: "mXfermode".to_owned(),
     }
 }
 

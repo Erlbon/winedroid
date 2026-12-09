@@ -97,6 +97,7 @@ const THROWABLE_METHODS: &[MethodSpec] = &[
 // cite: libcore LinkageError.java#LinkageError
 // cite: libcore UnsatisfiedLinkError.java#UnsatisfiedLinkError
 // cite: libcore ClassCastException.java#ClassCastException
+// cite: libcore SecurityException.java#SecurityException
 // cite: libcore ReflectiveOperationException.java#ReflectiveOperationException
 // cite: libcore InstantiationException.java#InstantiationException
 // cite: libcore IllegalAccessException.java#IllegalAccessException
@@ -247,6 +248,17 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
     },
     FrameworkClassSpec {
         descriptor: "Ljava/lang/ClassCastException;",
+        superclass: Some("Ljava/lang/RuntimeException;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: THROWABLE_INIT_METHODS,
+    },
+    FrameworkClassSpec {
+        descriptor: "Ljava/lang/SecurityException;",
         superclass: Some("Ljava/lang/RuntimeException;"),
         interfaces: &[],
         modifiers: ACC_PUBLIC,

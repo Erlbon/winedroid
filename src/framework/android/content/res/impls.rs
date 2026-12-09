@@ -180,6 +180,10 @@ impl dyn FrameworkVm + '_ {
             return None;
         };
 
+        self.resources_get_xml_by_id(resource_id)
+    }
+
+    pub(crate) fn resources_get_xml_by_id(&self, resource_id: i32) -> Option<DexValue> {
         let parser = self.fresh_xml_resource_parser_reference(resource_id);
         let parser_key = map_identity_key(&parser);
         let parser_state = self.load_xml_parser_state(resource_id).ok()?;
@@ -241,6 +245,23 @@ impl dyn FrameworkVm + '_ {
         // cite: frameworks-base Resources.java#getDimensionPixelOffset
         // cite: frameworks-base TypedValue.java#complexToDimensionPixelOffset
         Ok(Some(value as i32))
+    }
+
+    // cite: frameworks-base Resources.java#getInteger
+    pub(crate) fn resources_get_integer(&self, invocation: &DexInvocation) -> Result<Option<i32>> {
+        let Some(resource_id) = resources_int_resource_id(invocation) else {
+            return Ok(None);
+        };
+
+        if resource_id <= 0 {
+            return Err(invalid_resource_id_error("integer", resource_id));
+        }
+
+        let value = self
+            .resolve_integer_resource(resource_id as u32)?
+            .ok_or_else(|| resource_type_error("integer", resource_id as u32))?;
+
+        Ok(Some(value))
     }
 
     pub(crate) fn resources_get_boolean(&self, invocation: &DexInvocation) -> Result<Option<i32>> {
@@ -630,34 +651,86 @@ impl dyn FrameworkVm + '_ {
     }
 
     // cite: frameworks-base TypedArray.java#getDimensionPixelSize
+    // cite: frameworks-base AttributeResolution.cpp#ResolveAttrs, ApplyStyle
     pub(crate) fn typed_array_get_dimension_pixel_size(
         &self,
         invocation: &DexInvocation,
-    ) -> Option<i32> {
+    ) -> Option<std::result::Result<i32, &'static str>> {
         let (index, default_value) = typed_array_index_and_default_int(invocation)?;
         if let Some(value) = self.typed_array_resolved_value(&invocation.arguments[0], index) {
-            // cite: frameworks-base AttributeResolution.cpp#ResolveAttrs, ApplyStyle
-            if value == resource_table::ResourcePrimitive::Reference(0) {
-                return Some(default_value);
-            }
-            let resource_table::ResourcePrimitive::Dimension(value) = value else {
-                return None;
-            };
-
-            return Some(android_complex_dimension_to_pixel_size(value));
+            return Some(self.resolve_primitive_dimension_pixel_size(value, default_value));
         }
 
         let Some(value) = self.typed_array_xml_attribute_value(&invocation.arguments[0], index)
         else {
-            return Some(default_value);
+            return Some(Ok(default_value));
         };
         match value {
-            binary_xml::XmlValue::Null | binary_xml::XmlValue::Reference(0) => Some(default_value),
-            binary_xml::XmlValue::Dimension(value) => {
-                Some(android_complex_dimension_to_pixel_size(value))
+            binary_xml::XmlValue::Null | binary_xml::XmlValue::Reference(0) => {
+                Some(Ok(default_value))
             }
-            _ => None,
+            binary_xml::XmlValue::Dimension(value) => {
+                Some(Ok(android_complex_dimension_to_pixel_size(value)))
+            }
+            binary_xml::XmlValue::Reference(resource_id) => {
+                Some(self.resolve_primitive_dimension_pixel_size(
+                    resource_table::ResourcePrimitive::Reference(resource_id),
+                    default_value,
+                ))
+            }
+            binary_xml::XmlValue::AttributeReference(attribute_id) => {
+                Some(self.resolve_primitive_dimension_pixel_size(
+                    resource_table::ResourcePrimitive::Attribute(attribute_id),
+                    default_value,
+                ))
+            }
+            _ => Some(Err("Ljava/lang/UnsupportedOperationException;")),
         }
+    }
+
+    fn resolve_primitive_dimension_pixel_size(
+        &self,
+        initial: resource_table::ResourcePrimitive,
+        default_value: i32,
+    ) -> std::result::Result<i32, &'static str> {
+        let mut current = initial;
+        for _ in 0..20 {
+            match current {
+                resource_table::ResourcePrimitive::Reference(0) => return Ok(default_value),
+                resource_table::ResourcePrimitive::Dimension(raw) => {
+                    return Ok(android_complex_dimension_to_pixel_size(raw));
+                }
+                resource_table::ResourcePrimitive::Reference(resource_id) => {
+                    match self
+                        .resolve_resource_primitive_references(resource_id, None)
+                        .ok()
+                        .flatten()
+                    {
+                        Some(next) => current = next,
+                        None => return Ok(default_value),
+                    }
+                }
+                resource_table::ResourcePrimitive::Attribute(attribute_id) => {
+                    if let Some(px) =
+                        crate::android_framework::framework_attr_dimension_px(attribute_id)
+                    {
+                        return Ok(px);
+                    }
+                    let theme_ref = self
+                        .active_activity_receiver()
+                        .and_then(|activity| self.ensure_context_theme(&activity));
+                    match theme_ref
+                        .as_ref()
+                        .and_then(|theme| self.resolve_theme_attribute(theme, attribute_id))
+                    {
+                        Some(next) => current = next,
+                        None => return Ok(default_value),
+                    }
+                }
+                _ => return Err("Ljava/lang/UnsupportedOperationException;"),
+            }
+        }
+        Err("Ljava/lang/UnsupportedOperationException;")
     }
 
     // cite: frameworks-base TypedArray.java#getLayoutDimension
@@ -1311,6 +1384,40 @@ impl dyn FrameworkVm + '_ {
             "[Ljava/lang/CharSequence;".to_owned(),
             values,
         )))
+    }
+
+    // cite: frameworks-base Resources.java#getInteger
+    pub(crate) fn resolve_integer_resource(&self, resource_id: u32) -> Result<Option<i32>> {
+        if let Some(value) = crate::android_framework::framework_integer_resource(resource_id) {
+            return Ok(Some(value));
+        }
+        let Some(value) = self.resolve_resource_primitive_references(resource_id, None)? else {
+            return Ok(None);
+        };
+
+        match value {
+            resource_table::ResourcePrimitive::Integer(value) => Ok(Some(value)),
+            resource_table::ResourcePrimitive::Hex(value) => Ok(Some(value as i32)),
+            resource_table::ResourcePrimitive::Color(value) => Ok(Some(value as i32)),
+            resource_table::ResourcePrimitive::Boolean(value) => Ok(Some(i32::from(value))),
+            resource_table::ResourcePrimitive::Unknown { data_type, data }
+                if (0x10..=0x1f).contains(&data_type) =>
+            {
+                Ok(Some(data as i32))
+            }
+            resource_table::ResourcePrimitive::Reference(0) => Ok(None),
+            resource_table::ResourcePrimitive::Reference(next_resource_id) => Err(
+                unresolved_terminal_reference_error(resource_id, next_resource_id),
+            ),
+            resource_table::ResourcePrimitive::String(_)
+            | resource_table::ResourcePrimitive::Attribute(_)
+            | resource_table::ResourcePrimitive::Float(_)
+            | resource_table::ResourcePrimitive::Dimension(_)
+            | resource_table::ResourcePrimitive::Fraction(_)
+            | resource_table::ResourcePrimitive::Array(_)
+            | resource_table::ResourcePrimitive::Bag(_)
+            | resource_table::ResourcePrimitive::Unknown { .. } => Ok(None),
+        }
     }
 
     pub(crate) fn resolve_boolean_resource(&self, resource_id: u32) -> Result<Option<bool>> {
@@ -2357,7 +2464,7 @@ pub(crate) fn xml_resource_parser_reference(resource_id: i32) -> DexValue {
 
 fn optional_string_argument(value: &DexValue) -> Option<Option<String>> {
     match value {
-        DexValue::Null => Some(None),
+        DexValue::Null | DexValue::Int(0) => Some(None),
         DexValue::String(value) if value.is_empty() => Some(None),
         DexValue::String(value) => Some(Some(value.clone().to_string())),
         DexValue::Uninitialized
@@ -2673,11 +2780,12 @@ pub(crate) fn context_system_service_by_class(invocation: &DexInvocation) -> Opt
     ))))
 }
 
-// cite: frameworks-base SystemServiceRegistry.java#ACCESSIBILITY_SERVICE, AccessibilityManager, AUDIO_SERVICE, AudioManager, AUTOFILL_MANAGER_SERVICE, AutofillManager, CLIPBOARD_SERVICE, ClipboardManager, INPUT_METHOD_SERVICE, InputMethodManager, LAYOUT_INFLATER_SERVICE, LayoutInflater, SENSOR_SERVICE, SensorManager, VIBRATOR_MANAGER_SERVICE, VibratorManager, SystemVibratorManager, WINDOW_SERVICE, WindowManager, WindowManagerImpl
-// cite: frameworks-base Context.java#getSystemService, AUDIO_SERVICE, CONNECTIVITY_SERVICE, SENSOR_SERVICE, TELEPHONY_SERVICE
+// cite: frameworks-base SystemServiceRegistry.java#ACCESSIBILITY_SERVICE, AccessibilityManager, ACTIVITY_SERVICE, ActivityManager, AUDIO_SERVICE, AudioManager, AUTOFILL_MANAGER_SERVICE, AutofillManager, CLIPBOARD_SERVICE, ClipboardManager, INPUT_METHOD_SERVICE, InputMethodManager, LAYOUT_INFLATER_SERVICE, LayoutInflater, SENSOR_SERVICE, SensorManager, VIBRATOR_MANAGER_SERVICE, VibratorManager, SystemVibratorManager, WINDOW_SERVICE, WindowManager, WindowManagerImpl
+// cite: frameworks-base Context.java#getSystemService, ACTIVITY_SERVICE, AUDIO_SERVICE, CONNECTIVITY_SERVICE, SENSOR_SERVICE, TELEPHONY_SERVICE
 fn system_service_runtime_descriptor(service_name: &str) -> Option<&'static str> {
     match service_name {
         "accessibility" => Some("Landroid/view/accessibility/AccessibilityManager;"),
+        "activity" => Some("Landroid/app/ActivityManager;"),
         "audio" => Some("Landroid/media/AudioManager;"),
         "autofill" => Some("Landroid/view/autofill/AutofillManager;"),
         "clipboard" => Some("Landroid/content/ClipboardManager;"),
@@ -2695,9 +2803,10 @@ fn system_service_runtime_descriptor(service_name: &str) -> Option<&'static str>
 }
 
 // cite: frameworks-base SystemServiceRegistry.java#registerService
-// cite: frameworks-base Context.java#AUDIO_SERVICE, CLIPBOARD_SERVICE, CONNECTIVITY_SERVICE, SENSOR_SERVICE, TELEPHONY_SERVICE, VIBRATOR_SERVICE, VIBRATOR_MANAGER_SERVICE
+// cite: frameworks-base Context.java#ACTIVITY_SERVICE, AUDIO_SERVICE, CLIPBOARD_SERVICE, CONNECTIVITY_SERVICE, SENSOR_SERVICE, TELEPHONY_SERVICE, VIBRATOR_SERVICE, VIBRATOR_MANAGER_SERVICE
 fn system_service_name_for_class(class_descriptor: &str) -> Option<&'static str> {
     match class_descriptor {
+        "Landroid/app/ActivityManager;" => Some("activity"),
         "Landroid/media/AudioManager;" => Some("audio"),
         "Landroid/content/ClipboardManager;" | "Landroid/text/ClipboardManager;" => {
             Some("clipboard")
@@ -3731,6 +3840,38 @@ impl dyn FrameworkVm + '_ {
             style_resource_id as u32,
             force != 0,
         )
+    }
+
+    // cite: frameworks-base Resources.java#newTheme
+    pub(crate) fn resources_new_theme(&self) -> DexValue {
+        let theme = self.allocate_object("Landroid/content/res/Resources$Theme;".to_owned());
+        let theme_key = map_identity_key(&theme);
+        self.framework()
+            .resources
+            .borrow_mut()
+            .themes
+            .insert(theme_key, RuntimeTheme::default());
+        theme
+    }
+
+    // cite: frameworks-base Resources.java#setTo
+    pub(crate) fn theme_set_to(&self, invocation: &DexInvocation) -> Option<()> {
+        if invocation.arguments.len() != 2
+            || !dex_value_is_object_like(&invocation.arguments[0])
+            || !dex_value_is_object_like(&invocation.arguments[1])
+        {
+            return None;
+        }
+        let target_key = map_identity_key(&invocation.arguments[0]);
+        let source_key = map_identity_key(&invocation.arguments[1]);
+        let mut resources = self.framework().resources.borrow_mut();
+        let source_state = resources
+            .themes
+            .get(&source_key)
+            .cloned()
+            .unwrap_or_default();
+        resources.themes.insert(target_key, source_state);
+        Some(())
     }
 
     pub(crate) fn context_theme_style_snapshot(&self, context: &DexValue) -> Vec<DexThemeStyle> {

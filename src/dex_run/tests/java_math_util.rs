@@ -51,6 +51,58 @@ fn builtin_uuid_random_uuid_returns_version_four_variant_ietf() {
 }
 
 #[test]
+fn builtin_uuid_from_string_parses_canonical_and_rejects_invalid() {
+    // cite: libcore UUID.java#fromString, fromStringJava8, toString
+    let program = DexProgram::new(Vec::new());
+    let from_string = DexMethodId {
+        class_descriptor: "Ljava/util/UUID;".to_owned(),
+        name: "fromString".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "LL".to_owned(),
+            return_type: "Ljava/util/UUID;".to_owned(),
+            parameters: vec!["Ljava/lang/String;".to_owned()],
+        },
+    };
+    let to_string = DexMethodId {
+        class_descriptor: "Ljava/util/UUID;".to_owned(),
+        name: "toString".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "L".to_owned(),
+            return_type: "Ljava/lang/String;".to_owned(),
+            parameters: Vec::new(),
+        },
+    };
+
+    let Some(DexExecutionResult::Value(parsed)) = program.invoke_builtin_method(
+        &from_string,
+        Some(&test_invocation(vec![DexValue::String(std::rc::Rc::from(
+            "550E8400-e29b-41d4-a716-446655440000",
+        ))])),
+    ) else {
+        panic!("UUID.fromString should parse valid UUID");
+    };
+    assert_eq!(
+        program.invoke_builtin_method(&to_string, Some(&test_invocation(vec![parsed]))),
+        Some(DexExecutionResult::Value(DexValue::String(
+            std::rc::Rc::from("550e8400-e29b-41d4-a716-446655440000")
+        )))
+    );
+
+    let Some(DexExecutionResult::Throw(invalid_ex)) = program.invoke_builtin_method(
+        &from_string,
+        Some(&test_invocation(vec![DexValue::String(std::rc::Rc::from(
+            "not-a-uuid",
+        ))])),
+    ) else {
+        panic!("UUID.fromString should throw IllegalArgumentException on malformed input");
+    };
+    assert_eq!(
+        value_class_descriptor(&invalid_ex),
+        Some("Ljava/lang/IllegalArgumentException;")
+    );
+}
+
+#[test]
 fn builtin_big_decimal_zero_to_string_returns_zero() {
     let program = DexProgram::new(Vec::new());
     let zero_field = DexFieldId {

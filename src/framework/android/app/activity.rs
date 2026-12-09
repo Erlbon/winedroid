@@ -27,7 +27,7 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[FrameworkClassSpec {
         MethodSpec {
             name: "onCreate",
             proto: "(Landroid/os/Bundle;)V",
-            handler: noop_void,
+            handler: activity_on_create,
         },
         MethodSpec {
             name: "onStart",
@@ -266,6 +266,18 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[FrameworkClassSpec {
     ],
 }];
 
+// cite: frameworks-base Activity.java#onCreate
+fn activity_on_create(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    if let Some(receiver) = call.arg(0).cloned() {
+        call.vm().dispatch_activity_fragments_state(
+            &receiver,
+            crate::framework::state::FragmentState::Created,
+            call.depth(),
+        )?;
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
 fn noop_void(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     Ok(Some(DexExecutionResult::Void))
 }
@@ -384,7 +396,12 @@ fn register_lifecycle_callbacks(
         .map(|()| DexExecutionResult::Void))
 }
 
-fn get_fragment_manager(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+// cite: frameworks-base Activity.java#getFragmentManager
+fn get_fragment_manager(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    if let Some(receiver) = call.arg(0).cloned() {
+        let manager = call.vm().activity_fragment_manager(&receiver, false);
+        return Ok(Some(DexExecutionResult::Value(manager)));
+    }
     Ok(Some(DexExecutionResult::Value(DexValue::Reference(
         Rc::from("Landroid/app/FragmentManager;"),
     ))))

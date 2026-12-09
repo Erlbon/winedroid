@@ -50,17 +50,52 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(FF)V",
                 handler: drawable_set_hotspot,
             },
-            // cite: frameworks-base Drawable.java#setState
+            // cite: frameworks-base Drawable.java#setState, getState
             MethodSpec {
                 name: "setState",
                 proto: "([I)Z",
                 handler: drawable_set_state,
+            },
+            MethodSpec {
+                name: "getState",
+                proto: "()[I",
+                handler: drawable_get_state,
+            },
+            // cite: frameworks-base Drawable.java#invalidateSelf
+            MethodSpec {
+                name: "invalidateSelf",
+                proto: "()V",
+                handler: drawable_invalidate_self,
+            },
+            // cite: frameworks-base Drawable.java#clearColorFilter
+            MethodSpec {
+                name: "clearColorFilter",
+                proto: "()V",
+                handler: drawable_clear_color_filter,
             },
             // cite: frameworks-base Drawable.java#setVisible
             MethodSpec {
                 name: "setVisible",
                 proto: "(ZZ)Z",
                 handler: drawable_set_visible,
+            },
+        ],
+    },
+    FrameworkClassSpec {
+        descriptor: "Landroid/graphics/drawable/Drawable$ConstantState;",
+        superclass: Some("Ljava/lang/Object;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC | ACC_ABSTRACT,
+        new_instance: Some(FrameworkNewInstanceKind::Abstract),
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[
+            // cite: frameworks-base Drawable.java#ConstantState
+            MethodSpec {
+                name: "<init>",
+                proto: "()V",
+                handler: constant_state_init,
             },
         ],
     },
@@ -276,6 +311,58 @@ fn drawable_set_state(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutio
         .vm()
         .drawable_set_state(invocation)
         .map(DexExecutionResult::Int))
+}
+
+// cite: frameworks-base Drawable.java#getState
+fn drawable_get_state(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .vm()
+        .drawable_get_state(invocation)
+        .map(DexExecutionResult::Value))
+}
+
+// cite: frameworks-base Drawable.java#invalidateSelf
+fn drawable_invalidate_self(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base Drawable.java#clearColorFilter
+fn drawable_clear_color_filter(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0).cloned() else {
+        return Ok(None);
+    };
+    if let Some(desc) = call.value_class_descriptor(&receiver).map(str::to_owned) {
+        let method = crate::dex::DexMethodId {
+            class_descriptor: desc.clone(),
+            name: "setColorFilter".to_owned(),
+            proto: crate::dex::DexProto {
+                shorty: "VL".to_owned(),
+                return_type: "V".to_owned(),
+                parameters: vec!["Landroid/graphics/ColorFilter;".to_owned()],
+            },
+        };
+        if let Some(resolved) = call
+            .vm()
+            .resolve_exact_method_in_class_hierarchy(&desc, &method)?
+        {
+            let result = call.vm().execute_method(
+                None,
+                &resolved,
+                Some(&[receiver, DexValue::Null]),
+                call.depth() + 1,
+            )?;
+            return Ok(Some(result));
+        }
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base Drawable.java#ConstantState
+fn constant_state_init(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Void))
 }
 
 fn drawable_set_visible(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
