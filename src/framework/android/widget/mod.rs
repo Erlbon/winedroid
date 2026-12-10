@@ -1,6 +1,7 @@
 pub(crate) mod abs_list_view;
 pub(crate) mod adapter;
 pub(crate) mod adapter_view;
+pub(crate) mod array_adapter;
 pub(crate) mod controls;
 pub(crate) mod edit_text;
 pub(crate) mod frame_layout;
@@ -12,6 +13,7 @@ pub(crate) mod list_view;
 pub(crate) mod popup_menu;
 pub(crate) mod popup_window;
 pub(crate) mod relative_layout;
+pub(crate) mod remote_views;
 pub(crate) mod scroll_view;
 pub(crate) mod scroller;
 pub(crate) mod table_layout;

@@ -1105,6 +1105,7 @@ fn display_activity_image(image: Option<&ActivityImage>) -> String {
             vector.paths.len()
         ),
         ActivityImageContent::Shape(shape) => format!("shape=0x{:08x}", shape.solid_color),
+        ActivityImageContent::Layered(layers) => format!("layered={}", layers.len()),
         ActivityImageContent::MissingFrameworkDrawable => "missing-framework".to_owned(),
     };
     let tint = display_optional_u32_hex(" tint", image.tint_color);

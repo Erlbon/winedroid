@@ -317,6 +317,67 @@ def test_repository_file_selection_and_data_exemptions(work: Path, reference: Pa
     )
 
 
+def test_c_comments_and_literals(work: Path, reference: Path) -> None:
+    write(
+        work / "src" / "clean.c",
+        """// cite: frameworks-base Framework.java#method
+#include "clean.h"
+int valid(void) {
+    const char *url = "https://example.com//path";
+    int fourcc = 'mp4a';
+    int slash_pair = '//';
+    int escaped = '\\x2f';
+    return fourcc + slash_pair + escaped + (url != 0);
+}
+""",
+    )
+    write(
+        work / "src" / "clean.h",
+        """// cite: frameworks-base Framework.java#FIELD
+int valid(void);
+""",
+    )
+    violations, citations = checker.scan_paths([work / "src"], reference)
+    require(not violations, f"valid C sources failed: {reasons(violations)}")
+    require(len(citations) == 2, "valid C citations were not counted")
+
+    write(
+        work / "bad" / "spliced.c",
+        """/\\
+/ hidden spliced line comment
+/\\
+* hidden spliced block comment *\\
+/
+// cite: frameworks-base Framework.java#method \\
+hidden continuation prose
+int x = 1; /* plain block */
+int y = 2; // plain prose
+""",
+    )
+    write(
+        work / "bad" / "bad.h",
+        "/* header block */\n",
+    )
+    bad_violations, _ = checker.scan_paths([work / "bad"], reference)
+    found = reasons(bad_violations)
+    require(
+        found.count("only citation line comments are allowed") == 1,
+        f"spliced C line comment missed: {found}",
+    )
+    require(
+        "citation anchor must be a name" in found,
+        f"spliced C citation continuation missed: {found}",
+    )
+    require(
+        found.count("comments must be standalone citation lines") == 1,
+        f"trailing C line comment missed: {found}",
+    )
+    require(
+        found.count("block comments are not allowed") == 3,
+        f"spliced/plain C block comments missed: {found}",
+    )
+
+
 def test_unknown_file_type(work: Path, reference: Path) -> None:
     write(work / "src" / "unchecked.swift", "// hidden\n")
     violations, _ = checker.scan_paths([work / "src"], reference)
@@ -354,6 +415,7 @@ def main() -> None:
         test_toml_comments_and_strings(root / "toml", reference)
         test_javascript_comments_and_literals(root / "javascript", reference)
         test_css_block_comments_and_strings(root / "css", reference)
+        test_c_comments_and_literals(root / "c", reference)
         test_repository_file_selection_and_data_exemptions(root / "repository", reference)
         test_unknown_file_type(root / "unknown", reference)
     test_failure_guidance()

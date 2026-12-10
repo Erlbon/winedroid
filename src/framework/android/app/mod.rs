@@ -6,5 +6,7 @@ pub(crate) mod dialog;
 pub(crate) mod fragment;
 pub(crate) mod fragment_impl;
 pub(crate) mod impls;
+pub(crate) mod notification;
+pub(crate) mod pending_intent;
 pub(crate) mod service;
 pub(crate) mod system_services;

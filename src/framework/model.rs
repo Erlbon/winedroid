@@ -107,6 +107,7 @@ pub struct DexDynamicView {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DexAdapterRow {
     pub click_id: i32,
+    pub layout_id: Option<i32>,
     pub background_color: Option<u32>,
     pub texts: Vec<DexViewText>,
     pub images: Vec<DexViewImage>,
@@ -234,11 +235,21 @@ pub struct DexActivityOverlayItem {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DexDialogViewFields {
+    pub texts: Vec<DexViewText>,
+    pub images: Vec<DexViewImage>,
+    pub visibilities: Vec<DexViewVisibility>,
+    pub enabled_states: Vec<DexViewEnabled>,
+    pub click_listeners: Vec<DexViewClickListener>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DexDialogOverlay {
     pub title: Option<String>,
     pub content_layouts: Vec<i32>,
     pub items: Vec<DexDialogItem>,
     pub buttons: Vec<DexDialogButton>,
+    pub view_fields: Option<DexDialogViewFields>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

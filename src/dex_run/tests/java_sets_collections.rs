@@ -1800,3 +1800,292 @@ fn builtin_list_last_index_of_finds_the_final_occurrence() {
         Some(DexExecutionResult::Int(2))
     );
 }
+
+// cite: libcore Arrays.java#stream
+// cite: libcore AbstractPipeline.java#MSG_STREAM_LINKED
+#[test]
+fn libcore_arrays_stream_supports_to_array_count_and_rejects_reuse() {
+    let program = DexProgram::new(Vec::new());
+    let source = program.allocate_filled_array(
+        "[Ljava/lang/String;".to_owned(),
+        vec![
+            DexValue::String(std::rc::Rc::from("a")),
+            DexValue::String(std::rc::Rc::from("b")),
+            DexValue::String(std::rc::Rc::from("c")),
+        ],
+    );
+    let arrays_stream = DexMethodId {
+        class_descriptor: "Ljava/util/Arrays;".to_owned(),
+        name: "stream".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "LL".to_owned(),
+            return_type: "Ljava/util/stream/Stream;".to_owned(),
+            parameters: vec!["[Ljava/lang/Object;".to_owned()],
+        },
+    };
+    let arrays_stream_range = DexMethodId {
+        class_descriptor: "Ljava/util/Arrays;".to_owned(),
+        name: "stream".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "LLII".to_owned(),
+            return_type: "Ljava/util/stream/Stream;".to_owned(),
+            parameters: vec![
+                "[Ljava/lang/Object;".to_owned(),
+                "I".to_owned(),
+                "I".to_owned(),
+            ],
+        },
+    };
+    let stream_to_array = DexMethodId {
+        class_descriptor: "Ljava/util/stream/Stream;".to_owned(),
+        name: "toArray".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "L".to_owned(),
+            return_type: "[Ljava/lang/Object;".to_owned(),
+            parameters: Vec::new(),
+        },
+    };
+    let stream_count = DexMethodId {
+        class_descriptor: "Ljava/util/stream/Stream;".to_owned(),
+        name: "count".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "J".to_owned(),
+            return_type: "J".to_owned(),
+            parameters: Vec::new(),
+        },
+    };
+
+    let Some(DexExecutionResult::Value(stream)) =
+        program.invoke_builtin_method(&arrays_stream, Some(&test_invocation(vec![source.clone()])))
+    else {
+        panic!("Arrays.stream should return a Stream");
+    };
+    let Some(DexExecutionResult::Value(out_arr)) = program.invoke_builtin_method(
+        &stream_to_array,
+        Some(&test_invocation(vec![stream.clone()])),
+    ) else {
+        panic!("Stream.toArray should return an array");
+    };
+    assert_eq!(
+        program.fw().array_to_vec(&out_arr),
+        Some(vec![
+            DexValue::String(std::rc::Rc::from("a")),
+            DexValue::String(std::rc::Rc::from("b")),
+            DexValue::String(std::rc::Rc::from("c")),
+        ])
+    );
+    let reuse = program.invoke_builtin_method(&stream_count, Some(&test_invocation(vec![stream])));
+    assert!(matches!(
+        reuse,
+        Some(DexExecutionResult::Throw(DexValue::Object(ref obj)))
+            if obj.class_descriptor.as_ref() == "Ljava/lang/IllegalStateException;"
+    ));
+
+    let Some(DexExecutionResult::Value(slice_stream)) = program.invoke_builtin_method(
+        &arrays_stream_range,
+        Some(&test_invocation(vec![
+            source,
+            DexValue::Int(1),
+            DexValue::Int(3),
+        ])),
+    ) else {
+        panic!("Arrays.stream(T[], int, int) should return a Stream");
+    };
+    assert_eq!(
+        program.invoke_builtin_method(&stream_count, Some(&test_invocation(vec![slice_stream]))),
+        Some(DexExecutionResult::Value(DexValue::Long(2)))
+    );
+
+    let null_stream =
+        program.invoke_builtin_method(&arrays_stream, Some(&test_invocation(vec![DexValue::Null])));
+    assert!(matches!(
+        null_stream,
+        Some(DexExecutionResult::Throw(DexValue::Object(ref obj)))
+            if obj.class_descriptor.as_ref() == "Ljava/lang/NullPointerException;"
+    ));
+
+    let bad_source = program.allocate_filled_array(
+        "[Ljava/lang/String;".to_owned(),
+        vec![DexValue::String(std::rc::Rc::from("x"))],
+    );
+    let oob_stream = program.invoke_builtin_method(
+        &arrays_stream_range,
+        Some(&test_invocation(vec![
+            bad_source.clone(),
+            DexValue::Int(-1),
+            DexValue::Int(1),
+        ])),
+    );
+    assert!(matches!(
+        oob_stream,
+        Some(DexExecutionResult::Throw(DexValue::Object(ref obj)))
+            if obj.class_descriptor.as_ref() == "Ljava/lang/ArrayIndexOutOfBoundsException;"
+    ));
+
+    let stream_map = DexMethodId {
+        class_descriptor: "Ljava/util/stream/Stream;".to_owned(),
+        name: "map".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "LL".to_owned(),
+            return_type: "Ljava/util/stream/Stream;".to_owned(),
+            parameters: vec!["Ljava/util/function/Function;".to_owned()],
+        },
+    };
+    let stream_filter = DexMethodId {
+        class_descriptor: "Ljava/util/stream/Stream;".to_owned(),
+        name: "filter".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "LL".to_owned(),
+            return_type: "Ljava/util/stream/Stream;".to_owned(),
+            parameters: vec!["Ljava/util/function/Predicate;".to_owned()],
+        },
+    };
+    let stream_to_typed = DexMethodId {
+        class_descriptor: "Ljava/util/stream/Stream;".to_owned(),
+        name: "toArray".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "LL".to_owned(),
+            return_type: "[Ljava/lang/Object;".to_owned(),
+            parameters: vec!["Ljava/util/function/IntFunction;".to_owned()],
+        },
+    };
+    for bad_method in [&stream_map, &stream_filter, &stream_to_typed] {
+        let Some(DexExecutionResult::Value(fresh)) = program.invoke_builtin_method(
+            &arrays_stream,
+            Some(&test_invocation(vec![bad_source.clone()])),
+        ) else {
+            panic!("Arrays.stream should allocate stream");
+        };
+        assert!(matches!(
+            program.invoke_builtin_method(
+                bad_method,
+                Some(&test_invocation(vec![fresh, DexValue::Null])),
+            ),
+            Some(DexExecutionResult::Throw(DexValue::Object(ref obj)))
+                if obj.class_descriptor.as_ref() == "Ljava/lang/NullPointerException;"
+        ));
+    }
+}
+
+// cite: libcore UUID.java#UUID, toString, getMostSignificantBits, getLeastSignificantBits, equals, hashCode
+#[test]
+fn libcore_uuid_object_constructor_formats_canonical_string_and_equality() {
+    let program = DexProgram::new(Vec::new());
+    let msb: i64 = 0x1234_5678_9abc_def0u64 as i64;
+    let lsb: i64 = 0xfedc_ba98_7654_3210u64 as i64;
+
+    let uuid_init = DexMethodId {
+        class_descriptor: "Ljava/util/UUID;".to_owned(),
+        name: "<init>".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "VJJ".to_owned(),
+            return_type: "V".to_owned(),
+            parameters: vec!["J".to_owned(), "J".to_owned()],
+        },
+    };
+    let uuid_to_string = DexMethodId {
+        class_descriptor: "Ljava/util/UUID;".to_owned(),
+        name: "toString".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "L".to_owned(),
+            return_type: "Ljava/lang/String;".to_owned(),
+            parameters: Vec::new(),
+        },
+    };
+    let uuid_msb = DexMethodId {
+        class_descriptor: "Ljava/util/UUID;".to_owned(),
+        name: "getMostSignificantBits".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "J".to_owned(),
+            return_type: "J".to_owned(),
+            parameters: Vec::new(),
+        },
+    };
+    let uuid_lsb = DexMethodId {
+        class_descriptor: "Ljava/util/UUID;".to_owned(),
+        name: "getLeastSignificantBits".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "J".to_owned(),
+            return_type: "J".to_owned(),
+            parameters: Vec::new(),
+        },
+    };
+    let uuid_equals = DexMethodId {
+        class_descriptor: "Ljava/util/UUID;".to_owned(),
+        name: "equals".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "ZL".to_owned(),
+            return_type: "Z".to_owned(),
+            parameters: vec!["Ljava/lang/Object;".to_owned()],
+        },
+    };
+    let uuid_hash = DexMethodId {
+        class_descriptor: "Ljava/util/UUID;".to_owned(),
+        name: "hashCode".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "I".to_owned(),
+            return_type: "I".to_owned(),
+            parameters: Vec::new(),
+        },
+    };
+    let uuid_from_string = DexMethodId {
+        class_descriptor: "Ljava/util/UUID;".to_owned(),
+        name: "fromString".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "LL".to_owned(),
+            return_type: "Ljava/util/UUID;".to_owned(),
+            parameters: vec!["Ljava/lang/String;".to_owned()],
+        },
+    };
+
+    let obj = program.allocate_object("Ljava/util/UUID;".to_owned());
+    assert_eq!(
+        program.invoke_builtin_method(
+            &uuid_init,
+            Some(&test_invocation(vec![
+                obj.clone(),
+                DexValue::Long(msb),
+                DexValue::Long(msb),
+                DexValue::Long(lsb),
+                DexValue::Long(lsb),
+            ]))
+        ),
+        Some(DexExecutionResult::Void)
+    );
+    let expected = "12345678-9abc-def0-fedc-ba9876543210";
+    assert_eq!(
+        program.invoke_builtin_method(&uuid_to_string, Some(&test_invocation(vec![obj.clone()]))),
+        Some(DexExecutionResult::Value(DexValue::String(
+            std::rc::Rc::from(expected)
+        )))
+    );
+    assert_eq!(
+        program.invoke_builtin_method(&uuid_msb, Some(&test_invocation(vec![obj.clone()]))),
+        Some(DexExecutionResult::Value(DexValue::Long(msb)))
+    );
+    assert_eq!(
+        program.invoke_builtin_method(&uuid_lsb, Some(&test_invocation(vec![obj.clone()]))),
+        Some(DexExecutionResult::Value(DexValue::Long(lsb)))
+    );
+    let Some(DexExecutionResult::Value(parsed)) = program.invoke_builtin_method(
+        &uuid_from_string,
+        Some(&test_invocation(vec![DexValue::String(std::rc::Rc::from(
+            expected,
+        ))])),
+    ) else {
+        panic!("UUID.fromString should parse canonical string");
+    };
+    assert_eq!(
+        program.invoke_builtin_method(
+            &uuid_equals,
+            Some(&test_invocation(vec![obj.clone(), parsed.clone()]))
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    let hilo = msb ^ lsb;
+    let expected_hash = ((hilo >> 32) as i32) ^ (hilo as i32);
+    assert_eq!(
+        program.invoke_builtin_method(&uuid_hash, Some(&test_invocation(vec![obj]))),
+        Some(DexExecutionResult::Int(expected_hash))
+    );
+}

@@ -387,7 +387,7 @@ fn set_content_view_res_id(call: &mut FrameworkCall<'_>) -> Result<Option<DexExe
     };
     Ok(call
         .vm()
-        .dialog_set_content_view_by_resource(invocation)
+        .dialog_set_content_view_by_resource(invocation, call.depth())?
         .map(|()| DexExecutionResult::Void))
 }
 

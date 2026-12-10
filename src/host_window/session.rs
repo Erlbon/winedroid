@@ -817,6 +817,22 @@ pub(in crate::host_window) fn rendered_click_target_at(
                 });
             }
 
+            if let Some(view_id) = dialog.text_elements.iter().rev().find_map(|element| {
+                let view_id = element.view_id?;
+                if !element.enabled {
+                    return None;
+                }
+                let frame = crate::ui::ActivityRect {
+                    x: content.x.saturating_add(element.x),
+                    y: content.y.saturating_add_signed(element.y),
+                    width: element.width,
+                    height: element.height,
+                };
+                frame.contains_host_point(x, y).then_some(view_id)
+            }) {
+                return Some(RenderedClickTarget::View(view_id));
+            }
+
             return Some(RenderedClickTarget::DialogSurface { dialog_index });
         }
 

@@ -10,7 +10,13 @@ use super::action_bar::get_action_bar_shared;
 pub(crate) const CLASSES: &[FrameworkClassSpec] = &[FrameworkClassSpec {
     descriptor: "Landroid/app/Activity;",
     superclass: Some("Landroid/view/ContextThemeWrapper;"),
-    interfaces: &[],
+    interfaces: &[
+        "Landroid/view/LayoutInflater$Factory2;",
+        "Landroid/view/Window$Callback;",
+        "Landroid/view/KeyEvent$Callback;",
+        "Landroid/view/View$OnCreateContextMenuListener;",
+        "Landroid/content/ComponentCallbacks2;",
+    ],
     modifiers: ACC_PUBLIC,
     new_instance: None,
     enum_constants: &[],
@@ -39,11 +45,92 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[FrameworkClassSpec {
             proto: "()V",
             handler: noop_void,
         },
-        // cite: frameworks-base Activity.java#onCreateOptionsMenu
+        // cite: frameworks-base Activity.java#onCreateOptionsMenu, onPrepareOptionsMenu, onOptionsItemSelected, onContextItemSelected, onOptionsMenuClosed, onContextMenuClosed
         MethodSpec {
             name: "onCreateOptionsMenu",
             proto: "(Landroid/view/Menu;)Z",
             handler: return_one,
+        },
+        MethodSpec {
+            name: "onPrepareOptionsMenu",
+            proto: "(Landroid/view/Menu;)Z",
+            handler: return_one,
+        },
+        MethodSpec {
+            name: "onOptionsItemSelected",
+            proto: "(Landroid/view/MenuItem;)Z",
+            handler: return_zero,
+        },
+        MethodSpec {
+            name: "onContextItemSelected",
+            proto: "(Landroid/view/MenuItem;)Z",
+            handler: return_zero,
+        },
+        MethodSpec {
+            name: "onOptionsMenuClosed",
+            proto: "(Landroid/view/Menu;)V",
+            handler: noop_void,
+        },
+        MethodSpec {
+            name: "onContextMenuClosed",
+            proto: "(Landroid/view/Menu;)V",
+            handler: noop_void,
+        },
+        // cite: frameworks-base Activity.java#onContentChanged, onCreatePanelView, onCreatePanelMenu, onPreparePanel, onMenuItemSelected, onMenuOpened, onPanelClosed, onWindowAttributesChanged, onWindowFocusChanged, onAttachedToWindow, onDetachedFromWindow
+        MethodSpec {
+            name: "onContentChanged",
+            proto: "()V",
+            handler: noop_void,
+        },
+        MethodSpec {
+            name: "onCreatePanelView",
+            proto: "(I)Landroid/view/View;",
+            handler: return_null,
+        },
+        MethodSpec {
+            name: "onCreatePanelMenu",
+            proto: "(ILandroid/view/Menu;)Z",
+            handler: activity_on_create_panel_menu,
+        },
+        MethodSpec {
+            name: "onPreparePanel",
+            proto: "(ILandroid/view/View;Landroid/view/Menu;)Z",
+            handler: activity_on_prepare_panel,
+        },
+        MethodSpec {
+            name: "onMenuItemSelected",
+            proto: "(ILandroid/view/MenuItem;)Z",
+            handler: activity_on_menu_item_selected,
+        },
+        MethodSpec {
+            name: "onMenuOpened",
+            proto: "(ILandroid/view/Menu;)Z",
+            handler: return_one,
+        },
+        MethodSpec {
+            name: "onPanelClosed",
+            proto: "(ILandroid/view/Menu;)V",
+            handler: activity_on_panel_closed,
+        },
+        MethodSpec {
+            name: "onWindowAttributesChanged",
+            proto: "(Landroid/view/WindowManager$LayoutParams;)V",
+            handler: noop_void,
+        },
+        MethodSpec {
+            name: "onWindowFocusChanged",
+            proto: "(Z)V",
+            handler: noop_void,
+        },
+        MethodSpec {
+            name: "onAttachedToWindow",
+            proto: "()V",
+            handler: noop_void,
+        },
+        MethodSpec {
+            name: "onDetachedFromWindow",
+            proto: "()V",
+            handler: noop_void,
         },
         // cite: frameworks-base Activity.java#invalidateOptionsMenu
         MethodSpec {
@@ -67,6 +154,12 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[FrameworkClassSpec {
             name: "getSupportActionBar",
             proto: "()Landroidx/appcompat/app/ActionBar;",
             handler: get_action_bar_shared,
+        },
+        // cite: frameworks-base Activity.java#recreate
+        MethodSpec {
+            name: "recreate",
+            proto: "()V",
+            handler: recreate,
         },
         // cite: frameworks-base Activity.java#setTheme
         MethodSpec {
@@ -165,11 +258,16 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[FrameworkClassSpec {
             proto: "()Landroid/view/LayoutInflater;",
             handler: get_layout_inflater,
         },
-        // cite: frameworks-base Activity.java#getIntent
+        // cite: frameworks-base Activity.java#getIntent, setIntent
         MethodSpec {
             name: "getIntent",
             proto: "()Landroid/content/Intent;",
             handler: get_intent,
+        },
+        MethodSpec {
+            name: "setIntent",
+            proto: "(Landroid/content/Intent;)V",
+            handler: set_intent,
         },
         // cite: frameworks-base Activity.java#getApplication
         MethodSpec {
@@ -225,24 +323,50 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[FrameworkClassSpec {
             proto: "()Z",
             handler: return_zero,
         },
+        // cite: frameworks-base Activity.java#isChangingConfigurations
+        MethodSpec {
+            name: "isChangingConfigurations",
+            proto: "()Z",
+            handler: return_zero,
+        },
         // cite: frameworks-base Activity.java#onActivityResult
         MethodSpec {
             name: "onActivityResult",
             proto: "(IILandroid/content/Intent;)V",
             handler: noop_void,
         },
-        // cite: frameworks-base Activity.java#onBackPressed, onNavigateUp
+        // cite: frameworks-base Activity.java#onBackPressed, onNavigateUp, getParentActivityIntent
         MethodSpec {
             name: "onBackPressed",
             proto: "()V",
             handler: activity_on_back_pressed,
         },
         MethodSpec {
+            name: "getParentActivityIntent",
+            proto: "()Landroid/content/Intent;",
+            handler: activity_get_parent_activity_intent,
+        },
+        MethodSpec {
             name: "onNavigateUp",
             proto: "()Z",
             handler: activity_on_navigate_up,
         },
-        // cite: frameworks-base Activity.java#onKeyDown, onKeyUp, onKeyLongPress, onKeyMultiple
+        // cite: frameworks-base Activity.java#dispatchKeyEvent, dispatchKeyShortcutEvent, onUserInteraction, onKeyDown, onKeyUp, onKeyLongPress, onKeyMultiple
+        MethodSpec {
+            name: "dispatchKeyEvent",
+            proto: "(Landroid/view/KeyEvent;)Z",
+            handler: activity_dispatch_key_event,
+        },
+        MethodSpec {
+            name: "dispatchKeyShortcutEvent",
+            proto: "(Landroid/view/KeyEvent;)Z",
+            handler: activity_dispatch_key_shortcut_event,
+        },
+        MethodSpec {
+            name: "onUserInteraction",
+            proto: "()V",
+            handler: noop_void,
+        },
         MethodSpec {
             name: "onKeyDown",
             proto: "(ILandroid/view/KeyEvent;)Z",
@@ -308,6 +432,15 @@ fn get_menu_inflater(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecution
     Ok(Some(DexExecutionResult::Value(
         call.alloc_object("Landroid/view/MenuInflater;"),
     )))
+}
+
+// cite: frameworks-base Activity.java#recreate
+fn recreate(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    call.vm().recreate_activity(invocation, call.depth())?;
+    Ok(Some(DexExecutionResult::Void))
 }
 
 fn set_theme(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
@@ -468,10 +601,38 @@ fn get_layout_inflater(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecut
     ))))
 }
 
-fn get_intent(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    Ok(Some(DexExecutionResult::Value(DexValue::Reference(
-        Rc::from("Landroid/content/Intent;.bootstrap"),
-    ))))
+// cite: frameworks-base Activity.java#getIntent, mIntent
+fn get_intent(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let field = crate::dex::DexFieldId {
+        class_descriptor: "Landroid/app/Activity;".to_owned(),
+        name: "mIntent".to_owned(),
+        type_descriptor: "Landroid/content/Intent;".to_owned(),
+    };
+    if let Some(receiver) = call.arg(0).cloned() {
+        if let Some(intent) = call.read_field(&receiver, &field) {
+            return Ok(Some(DexExecutionResult::Value(intent)));
+        }
+        let intent = call.alloc_object("Landroid/content/Intent;");
+        call.write_field(&receiver, &field, intent.clone());
+        return Ok(Some(DexExecutionResult::Value(intent)));
+    }
+    Ok(None)
+}
+
+// cite: frameworks-base Activity.java#setIntent, mIntent
+fn set_intent(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, intent]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let intent = intent.clone();
+    let field = crate::dex::DexFieldId {
+        class_descriptor: "Landroid/app/Activity;".to_owned(),
+        name: "mIntent".to_owned(),
+        type_descriptor: "Landroid/content/Intent;".to_owned(),
+    };
+    call.write_field(&receiver, &field, intent);
+    Ok(Some(DexExecutionResult::Void))
 }
 
 fn get_application(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
@@ -554,10 +715,463 @@ fn activity_on_back_pressed(call: &mut FrameworkCall<'_>) -> Result<Option<DexEx
     Ok(Some(DexExecutionResult::Void))
 }
 
+// cite: frameworks-base Activity.java#getParentActivityIntent
+fn activity_get_parent_activity_intent(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0).cloned() else {
+        return Ok(None);
+    };
+    let receiver_key = call.value_identity_key(&receiver);
+    let activity_desc = call
+        .app()
+        .activity_stack
+        .iter()
+        .rev()
+        .find(|a| call.value_identity_key(&a.receiver) == receiver_key)
+        .map(|a| a.class_descriptor.clone())
+        .or_else(|| call.value_class_descriptor(&receiver).map(str::to_owned));
+    let parent_name = activity_desc
+        .as_deref()
+        .and_then(|desc| call.vm().activity_parent_name(desc))
+        .map(str::to_owned);
+    let Some(parent_name) = parent_name else {
+        return Ok(Some(DexExecutionResult::Value(DexValue::Null)));
+    };
+    let pkg = call.vm().bootstrap_process_name();
+    let intent = call.alloc_object("Landroid/content/Intent;");
+    let component = crate::framework::android::content::intent::allocate_component_name(
+        call.vm(),
+        &pkg,
+        &parent_name,
+    );
+    call.write_field(
+        &intent,
+        &crate::framework::android::content::intent::intent_component_field(),
+        component,
+    );
+    Ok(Some(DexExecutionResult::Value(intent)))
+}
+
+fn synthetic_virtual_invocation(arguments: Vec<DexValue>) -> crate::dex_interpreter::DexInvocation {
+    crate::dex_interpreter::DexInvocation {
+        kind: crate::dex_interpreter::DexInvokeKind::Virtual,
+        range: false,
+        method_index: 0,
+        argument_registers: Default::default(),
+        arguments: arguments.into(),
+    }
+}
+
+// cite: frameworks-base Activity.java#onNavigateUp
 fn activity_on_navigate_up(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    let handled =
-        crate::input_dispatcher::default_activity_on_back_pressed(call.vm(), call.depth())?;
-    Ok(Some(DexExecutionResult::Int(handled)))
+    let Some(receiver) = call.arg(0).cloned() else {
+        return Ok(None);
+    };
+    let up_intent = if let Some(desc) = call.value_class_descriptor(&receiver).map(str::to_owned) {
+        let method = crate::dex::DexMethodId {
+            class_descriptor: desc.clone(),
+            name: "getParentActivityIntent".to_owned(),
+            proto: crate::dex::DexProto {
+                shorty: "L".to_owned(),
+                return_type: "Landroid/content/Intent;".to_owned(),
+                parameters: Vec::new(),
+            },
+        };
+        if let Some(resolved) = call
+            .vm()
+            .resolve_exact_method_in_class_hierarchy(&desc, &method)?
+        {
+            let depth = call.depth();
+            match call.vm().execute_method(
+                None,
+                &resolved,
+                Some(std::slice::from_ref(&receiver)),
+                depth + 1,
+            )? {
+                DexExecutionResult::Value(v) => v,
+                other => return Ok(Some(other)),
+            }
+        } else {
+            match activity_get_parent_activity_intent(call)? {
+                Some(DexExecutionResult::Value(v)) => v,
+                _ => DexValue::Null,
+            }
+        }
+    } else {
+        DexValue::Null
+    };
+    if matches!(up_intent, DexValue::Null) {
+        return Ok(Some(DexExecutionResult::Int(0)));
+    }
+    let finish_invocation = synthetic_virtual_invocation(vec![receiver]);
+    call.vm()
+        .finish_activity(&finish_invocation, call.depth() + 1)?;
+    Ok(Some(DexExecutionResult::Int(1)))
+}
+
+fn invoke_activity_virtual_void(
+    call: &mut FrameworkCall<'_>,
+    receiver: &DexValue,
+    name: &str,
+    parameters: Vec<String>,
+    arguments: Vec<DexValue>,
+) -> Result<Option<DexExecutionResult>> {
+    if let Some(desc) = call.value_class_descriptor(receiver).map(str::to_owned) {
+        let shorty = format!("V{}", "L".repeat(parameters.len()));
+        let method = crate::dex::DexMethodId {
+            class_descriptor: desc.clone(),
+            name: name.to_owned(),
+            proto: crate::dex::DexProto {
+                shorty,
+                return_type: "V".to_owned(),
+                parameters,
+            },
+        };
+        if let Some(resolved) = call
+            .vm()
+            .resolve_exact_method_in_class_hierarchy(&desc, &method)?
+        {
+            let depth = call.depth();
+            let res = call
+                .vm()
+                .execute_method(None, &resolved, Some(&arguments), depth + 1)?;
+            return Ok(Some(res));
+        }
+    }
+    Ok(None)
+}
+
+// cite: frameworks-base Activity.java#onPanelClosed
+fn activity_on_panel_closed(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    const FEATURE_OPTIONS_PANEL: i32 = 0;
+    const FEATURE_CONTEXT_MENU: i32 = 6;
+    let Some([receiver, DexValue::Int(feature_id), menu]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let feature_id = *feature_id;
+    let menu = menu.clone();
+    let target = match feature_id {
+        FEATURE_OPTIONS_PANEL => Some("onOptionsMenuClosed"),
+        FEATURE_CONTEXT_MENU => Some("onContextMenuClosed"),
+        _ => None,
+    };
+    if let Some(method_name) = target {
+        if let Some(res) = invoke_activity_virtual_void(
+            call,
+            &receiver,
+            method_name,
+            vec!["Landroid/view/Menu;".to_owned()],
+            vec![receiver.clone(), menu],
+        )? {
+            if !matches!(res, DexExecutionResult::Void) {
+                return Ok(Some(res));
+            }
+        }
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base Activity.java#dispatchKeyEvent
+fn activity_dispatch_key_event(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    use crate::framework::android::view::key_event::read_key_event_data;
+    const ACTION_DOWN: i32 = 0;
+    const ACTION_UP: i32 = 1;
+    let Some([receiver, event]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let event = event.clone();
+    if let Some(res) = invoke_activity_virtual_void(
+        call,
+        &receiver,
+        "onUserInteraction",
+        Vec::new(),
+        vec![receiver.clone()],
+    )? {
+        if !matches!(res, DexExecutionResult::Void) {
+            return Ok(Some(res));
+        }
+    }
+    if matches!(event, DexValue::Null) {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/NullPointerException;"),
+        )));
+    }
+    let window = call.vm().ensure_activity_window_attached(&receiver);
+    let super_dispatch = crate::dex::DexMethodId {
+        class_descriptor: "Landroid/view/Window;".to_owned(),
+        name: "superDispatchKeyEvent".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "ZL".to_owned(),
+            return_type: "Z".to_owned(),
+            parameters: vec!["Landroid/view/KeyEvent;".to_owned()],
+        },
+    };
+    let super_inv = synthetic_virtual_invocation(vec![window, event.clone()]);
+    if let Some(res) = call
+        .vm()
+        .invoke_builtin_method(&super_dispatch, Some(&super_inv))
+    {
+        match res {
+            DexExecutionResult::Int(0) => {}
+            other => return Ok(Some(other)),
+        }
+    }
+    let Some(data) = read_key_event_data(call.vm(), &event) else {
+        return Ok(Some(DexExecutionResult::Int(0)));
+    };
+    let callback_name = match data.action {
+        ACTION_DOWN => "onKeyDown",
+        ACTION_UP => "onKeyUp",
+        _ => return Ok(Some(DexExecutionResult::Int(0))),
+    };
+    let res = invoke_activity_virtual_bool(
+        call,
+        &receiver,
+        callback_name,
+        vec!["I".to_owned(), "Landroid/view/KeyEvent;".to_owned()],
+        vec![receiver.clone(), DexValue::Int(data.key_code), event],
+        0,
+    )?;
+    Ok(Some(res))
+}
+
+// cite: frameworks-base Activity.java#dispatchKeyShortcutEvent
+fn activity_dispatch_key_shortcut_event(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, event]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let event = event.clone();
+    if let Some(res) = invoke_activity_virtual_void(
+        call,
+        &receiver,
+        "onUserInteraction",
+        Vec::new(),
+        vec![receiver.clone()],
+    )? {
+        if !matches!(res, DexExecutionResult::Void) {
+            return Ok(Some(res));
+        }
+    }
+    if matches!(event, DexValue::Null) {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/NullPointerException;"),
+        )));
+    }
+    let window = call.vm().ensure_activity_window_attached(&receiver);
+    let super_dispatch = crate::dex::DexMethodId {
+        class_descriptor: "Landroid/view/Window;".to_owned(),
+        name: "superDispatchKeyShortcutEvent".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "ZL".to_owned(),
+            return_type: "Z".to_owned(),
+            parameters: vec!["Landroid/view/KeyEvent;".to_owned()],
+        },
+    };
+    let super_inv = synthetic_virtual_invocation(vec![window, event]);
+    if let Some(res) = call
+        .vm()
+        .invoke_builtin_method(&super_dispatch, Some(&super_inv))
+    {
+        return Ok(Some(res));
+    }
+    Ok(Some(DexExecutionResult::Int(0)))
+}
+
+fn invoke_activity_virtual_bool(
+    call: &mut FrameworkCall<'_>,
+    receiver: &DexValue,
+    name: &str,
+    parameters: Vec<String>,
+    arguments: Vec<DexValue>,
+    default_value: i32,
+) -> Result<DexExecutionResult> {
+    if let Some(desc) = call.value_class_descriptor(receiver).map(str::to_owned) {
+        let shorty = format!("Z{}", "L".repeat(parameters.len()));
+        let method = crate::dex::DexMethodId {
+            class_descriptor: desc.clone(),
+            name: name.to_owned(),
+            proto: crate::dex::DexProto {
+                shorty,
+                return_type: "Z".to_owned(),
+                parameters,
+            },
+        };
+        if let Some(resolved) = call
+            .vm()
+            .resolve_exact_method_in_class_hierarchy(&desc, &method)?
+        {
+            let depth = call.depth();
+            return call
+                .vm()
+                .execute_method(None, &resolved, Some(&arguments), depth + 1);
+        }
+    }
+    Ok(DexExecutionResult::Int(default_value))
+}
+
+enum MenuItemIdOutcome {
+    Id(Option<i32>),
+    Propagate(DexExecutionResult),
+}
+
+fn menu_item_id(call: &mut FrameworkCall<'_>, item: &DexValue) -> Result<MenuItemIdOutcome> {
+    if let DexValue::Reference(reference) = item {
+        if let Some(item_id) = reference
+            .strip_prefix("Landroid/view/MenuItem;:option/")
+            .and_then(|id| id.parse::<i32>().ok())
+        {
+            return Ok(MenuItemIdOutcome::Id(Some(item_id)));
+        }
+    }
+    if let Some(desc) = call.value_class_descriptor(item).map(str::to_owned) {
+        let method = crate::dex::DexMethodId {
+            class_descriptor: desc.clone(),
+            name: "getItemId".to_owned(),
+            proto: crate::dex::DexProto {
+                shorty: "I".to_owned(),
+                return_type: "I".to_owned(),
+                parameters: Vec::new(),
+            },
+        };
+        if let Some(resolved) = call
+            .vm()
+            .resolve_exact_method_in_class_hierarchy(&desc, &method)?
+        {
+            let depth = call.depth();
+            return match call.vm().execute_method(
+                None,
+                &resolved,
+                Some(std::slice::from_ref(item)),
+                depth + 1,
+            )? {
+                DexExecutionResult::Int(item_id) => Ok(MenuItemIdOutcome::Id(Some(item_id))),
+                other @ (DexExecutionResult::Throw(_) | DexExecutionResult::Parked(_)) => {
+                    Ok(MenuItemIdOutcome::Propagate(other))
+                }
+                _ => Ok(MenuItemIdOutcome::Id(None)),
+            };
+        }
+    }
+    Ok(MenuItemIdOutcome::Id(None))
+}
+
+// cite: frameworks-base Activity.java#onCreatePanelMenu
+fn activity_on_create_panel_menu(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, DexValue::Int(feature_id), menu]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let feature_id = *feature_id;
+    let menu = menu.clone();
+    if feature_id == 0 {
+        let result = invoke_activity_virtual_bool(
+            call,
+            &receiver,
+            "onCreateOptionsMenu",
+            vec!["Landroid/view/Menu;".to_owned()],
+            vec![receiver.clone(), menu],
+            1,
+        )?;
+        return Ok(Some(result));
+    }
+    Ok(Some(DexExecutionResult::Int(0)))
+}
+
+// cite: frameworks-base Activity.java#onPreparePanel
+fn activity_on_prepare_panel(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, DexValue::Int(feature_id), _view, menu]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let feature_id = *feature_id;
+    let menu = menu.clone();
+    if feature_id == 0 {
+        let result = invoke_activity_virtual_bool(
+            call,
+            &receiver,
+            "onPrepareOptionsMenu",
+            vec!["Landroid/view/Menu;".to_owned()],
+            vec![receiver.clone(), menu],
+            1,
+        )?;
+        return Ok(Some(result));
+    }
+    Ok(Some(DexExecutionResult::Int(1)))
+}
+
+// cite: frameworks-base Activity.java#onMenuItemSelected
+fn activity_on_menu_item_selected(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    const FEATURE_OPTIONS_PANEL: i32 = 0;
+    const FEATURE_CONTEXT_MENU: i32 = 6;
+    const ANDROID_R_ID_HOME: i32 = 0x0102_002c;
+
+    let Some([receiver, DexValue::Int(feature_id), item]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let feature_id = *feature_id;
+    let item = item.clone();
+
+    match feature_id {
+        FEATURE_OPTIONS_PANEL => {
+            let options_result = invoke_activity_virtual_bool(
+                call,
+                &receiver,
+                "onOptionsItemSelected",
+                vec!["Landroid/view/MenuItem;".to_owned()],
+                vec![receiver.clone(), item.clone()],
+                0,
+            )?;
+            match options_result {
+                DexExecutionResult::Int(0) => {}
+                other => return Ok(Some(other)),
+            }
+            let home_as_up = call.app().action_bar_home_as_up;
+            if home_as_up {
+                let item_id = match menu_item_id(call, &item)? {
+                    MenuItemIdOutcome::Id(id) => id,
+                    MenuItemIdOutcome::Propagate(res) => return Ok(Some(res)),
+                };
+                if item_id == Some(ANDROID_R_ID_HOME) {
+                    let nav_result = invoke_activity_virtual_bool(
+                        call,
+                        &receiver,
+                        "onNavigateUp",
+                        Vec::new(),
+                        vec![receiver.clone()],
+                        -1,
+                    )?;
+                    if matches!(nav_result, DexExecutionResult::Int(-1)) {
+                        return activity_on_navigate_up(call);
+                    }
+                    return Ok(Some(nav_result));
+                }
+            }
+            Ok(Some(DexExecutionResult::Int(0)))
+        }
+        FEATURE_CONTEXT_MENU => {
+            let result = invoke_activity_virtual_bool(
+                call,
+                &receiver,
+                "onContextItemSelected",
+                vec!["Landroid/view/MenuItem;".to_owned()],
+                vec![receiver.clone(), item],
+                0,
+            )?;
+            Ok(Some(result))
+        }
+        _ => Ok(Some(DexExecutionResult::Int(0))),
+    }
 }
 
 // cite: frameworks-base Activity.java#onKeyDown

@@ -107,6 +107,9 @@ pub enum HostInputEvent {
     WindowFocus {
         focused: bool,
     },
+    SystemNightModeChanged {
+        dark: bool,
+    },
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

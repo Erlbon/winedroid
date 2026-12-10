@@ -16,7 +16,6 @@ use crate::framework::{
 // cite: frameworks-base SeekBar.java#SeekBar, setOnSeekBarChangeListener, OnSeekBarChangeListener
 // cite: frameworks-base AbsSpinner.java#AbsSpinner, setAdapter, setSelection
 // cite: frameworks-base Spinner.java#Spinner, setAdapter
-// cite: frameworks-base ArrayAdapter.java#ArrayAdapter, setDropDownViewResource, getCount, getItem, getItemId
 // cite: frameworks-base Toast.java#Toast, makeText, show, cancel, LENGTH_SHORT, LENGTH_LONG
 pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
     FrameworkClassSpec {
@@ -439,53 +438,6 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 name: "setAdapter",
                 proto: "(Landroid/widget/SpinnerAdapter;)V",
                 handler: spinner_set_adapter,
-            },
-        ],
-    },
-    FrameworkClassSpec {
-        descriptor: "Landroid/widget/ArrayAdapter;",
-        superclass: Some("Landroid/widget/BaseAdapter;"),
-        interfaces: &[],
-        modifiers: ACC_PUBLIC,
-        new_instance: None,
-        enum_constants: &[],
-        static_fields: &[],
-        instance_fields: &[],
-        methods: &[
-            MethodSpec {
-                name: "<init>",
-                proto: "(Landroid/content/Context;I)V",
-                handler: array_adapter_init,
-            },
-            MethodSpec {
-                name: "<init>",
-                proto: "(Landroid/content/Context;I[Ljava/lang/Object;)V",
-                handler: array_adapter_init_array,
-            },
-            MethodSpec {
-                name: "<init>",
-                proto: "(Landroid/content/Context;ILjava/util/List;)V",
-                handler: array_adapter_init_list,
-            },
-            MethodSpec {
-                name: "setDropDownViewResource",
-                proto: "(I)V",
-                handler: noop_void,
-            },
-            MethodSpec {
-                name: "getCount",
-                proto: "()I",
-                handler: array_adapter_get_count,
-            },
-            MethodSpec {
-                name: "getItem",
-                proto: "(I)Ljava/lang/Object;",
-                handler: array_adapter_get_item,
-            },
-            MethodSpec {
-                name: "getItemId",
-                proto: "(I)J",
-                handler: array_adapter_get_item_id,
             },
         ],
     },
@@ -916,96 +868,6 @@ fn spinner_set_selection(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecu
         .vm()
         .write_adapter_view_selected_position(invocation)
         .map(|()| DexExecutionResult::Void))
-}
-
-fn array_adapter_items_field() -> DexFieldId {
-    DexFieldId {
-        class_descriptor: "Landroid/widget/ArrayAdapter;".to_owned(),
-        type_descriptor: "[Ljava/lang/Object;".to_owned(),
-        name: "mObjects".to_owned(),
-    }
-}
-
-fn array_adapter_init(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    Ok(Some(DexExecutionResult::Void))
-}
-
-fn array_adapter_init_array(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    let Some(args) = call.args() else {
-        return Ok(None);
-    };
-    if args.len() != 4 {
-        return Ok(None);
-    }
-    call.vm()
-        .write_stored_instance_field(&args[0], &array_adapter_items_field(), args[3].clone());
-    Ok(Some(DexExecutionResult::Void))
-}
-
-fn array_adapter_init_list(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    let Some(args) = call.args() else {
-        return Ok(None);
-    };
-    if args.len() != 4 {
-        return Ok(None);
-    }
-    call.vm()
-        .write_stored_instance_field(&args[0], &array_adapter_items_field(), args[3].clone());
-    Ok(Some(DexExecutionResult::Void))
-}
-
-fn array_adapter_get_count(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    let Some(args) = call.args() else {
-        return Ok(None);
-    };
-    let Some(receiver) = args.first() else {
-        return Ok(None);
-    };
-    let count = match call
-        .vm()
-        .read_stored_instance_field(receiver, &array_adapter_items_field())
-    {
-        Some(value) => call.vm().array_len(&value).unwrap_or(0) as i32,
-        None => 0,
-    };
-    Ok(Some(DexExecutionResult::Int(count)))
-}
-
-fn array_adapter_get_item(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    let Some(args) = call.args() else {
-        return Ok(None);
-    };
-    if args.len() != 2 {
-        return Ok(None);
-    }
-    let DexValue::Int(index) = args[1] else {
-        return Ok(None);
-    };
-    let item = call
-        .vm()
-        .read_stored_instance_field(&args[0], &array_adapter_items_field())
-        .and_then(|value| {
-            usize::try_from(index)
-                .ok()
-                .and_then(|idx| call.vm().array_get(&value, idx))
-        })
-        .unwrap_or(DexValue::Null);
-    Ok(Some(DexExecutionResult::Value(item)))
-}
-
-fn array_adapter_get_item_id(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    let Some(args) = call.args() else {
-        return Ok(None);
-    };
-    if args.len() != 2 {
-        return Ok(None);
-    }
-    let DexValue::Int(index) = args[1] else {
-        return Ok(None);
-    };
-    Ok(Some(DexExecutionResult::Value(DexValue::Long(i64::from(
-        index,
-    )))))
 }
 
 fn toast_field(name: &str, type_descriptor: &str) -> DexFieldId {

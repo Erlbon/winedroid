@@ -34,9 +34,14 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "()I",
                 handler: size,
             },
-            // cite: frameworks-base SparseArray.java#put
+            // cite: frameworks-base SparseArray.java#put, append
             MethodSpec {
                 name: "put",
+                proto: "(ILjava/lang/Object;)V",
+                handler: put_object,
+            },
+            MethodSpec {
+                name: "append",
                 proto: "(ILjava/lang/Object;)V",
                 handler: put_object,
             },

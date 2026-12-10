@@ -147,6 +147,12 @@ const INTEGER_METHODS: &[MethodSpec] = &[
         proto: "(I)Ljava/lang/String;",
         handler: integer_to_hex_string,
     },
+    // cite: libcore Integer.java#toBinaryString
+    MethodSpec {
+        name: "toBinaryString",
+        proto: "(I)Ljava/lang/String;",
+        handler: integer_to_binary_string,
+    },
     MethodSpec {
         name: "intValue",
         proto: "()I",
@@ -240,6 +246,12 @@ const LONG_METHODS: &[MethodSpec] = &[
         name: "numberOfTrailingZeros",
         proto: "(J)I",
         handler: long_number_of_trailing_zeros,
+    },
+    // cite: libcore Long.java#bitCount
+    MethodSpec {
+        name: "bitCount",
+        proto: "(J)I",
+        handler: long_bit_count,
     },
     MethodSpec {
         name: "hashCode",
@@ -846,6 +858,17 @@ fn integer_to_hex_string(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecu
         .map(|value| DexExecutionResult::Value(DexValue::String(std::rc::Rc::from(value)))))
 }
 
+// cite: libcore Integer.java#toBinaryString
+fn integer_to_binary_string(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(DexValue::Int(value)) = call.arg(0) else {
+        return Ok(None);
+    };
+    let text = format!("{:b}", *value as u32);
+    Ok(Some(DexExecutionResult::Value(DexValue::String(
+        std::rc::Rc::from(text),
+    ))))
+}
+
 fn integer_int_value(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(invocation) = call.invocation() else {
         return Ok(None);
@@ -982,6 +1005,16 @@ fn long_number_of_trailing_zeros(
         return Ok(None);
     };
     Ok(java_primitives::long_number_of_trailing_zeros(invocation).map(DexExecutionResult::Int))
+}
+
+// cite: libcore Long.java#bitCount
+fn long_bit_count(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(DexValue::Long(value)) = call.arg(0) else {
+        return Ok(None);
+    };
+    Ok(Some(DexExecutionResult::Int(
+        (*value as u64).count_ones() as i32
+    )))
 }
 
 fn long_hash_code(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

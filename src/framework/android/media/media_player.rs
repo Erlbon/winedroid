@@ -15,8 +15,19 @@ use super::{
     throw_io_exception, unpack_two_longs,
 };
 
-// cite: frameworks-base MediaPlayer.java#MediaPlayer, OnCompletionListener, OnPreparedListener, OnErrorListener
+// cite: frameworks-base MediaPlayer.java#MediaPlayer, OnCompletionListener, OnPreparedListener, OnErrorListener, OnSeekCompleteListener
 pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
+    FrameworkClassSpec {
+        descriptor: "Landroid/media/MediaPlayer$OnSeekCompleteListener;",
+        superclass: None,
+        interfaces: &[],
+        modifiers: ACC_PUBLIC | ACC_STATIC | ACC_INTERFACE | ACC_ABSTRACT,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[],
+    },
     FrameworkClassSpec {
         descriptor: "Landroid/media/MediaPlayer$OnCompletionListener;",
         superclass: None,
@@ -180,6 +191,12 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(I)V",
                 handler: media_player_seek_to,
             },
+            // cite: frameworks-base MediaPlayer.java#seekTo
+            MethodSpec {
+                name: "seekTo",
+                proto: "(JI)V",
+                handler: media_player_seek_to_mode,
+            },
             // cite: frameworks-base MediaPlayer.java#getCurrentPosition
             MethodSpec {
                 name: "getCurrentPosition",
@@ -221,6 +238,12 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 name: "setOnErrorListener",
                 proto: "(Landroid/media/MediaPlayer$OnErrorListener;)V",
                 handler: media_player_set_on_error_listener,
+            },
+            // cite: frameworks-base MediaPlayer.java#setOnSeekCompleteListener
+            MethodSpec {
+                name: "setOnSeekCompleteListener",
+                proto: "(Landroid/media/MediaPlayer$OnSeekCompleteListener;)V",
+                handler: media_player_set_on_seek_complete_listener,
             },
         ],
     },
@@ -401,9 +424,11 @@ fn resolve_uri_stream(
     call: &FrameworkCall<'_>,
     uri: &DexValue,
 ) -> std::result::Result<ProbedAudioStream, String> {
+    let uri_field = crate::framework::android::view::impls::helpers::uri_string_field();
     let text = call
-        .vm()
-        .string_text(uri)
+        .read_field(uri, &uri_field)
+        .and_then(|v| call.vm().string_text(&v))
+        .or_else(|| call.vm().string_text(uri))
         .ok_or_else(|| "invalid audio uri".to_owned())?;
     let path = text.strip_prefix("file://").unwrap_or(&text);
     let (slice, hint) =
@@ -739,18 +764,82 @@ fn media_player_set_volume(call: &mut FrameworkCall<'_>) -> Result<Option<DexExe
     Ok(Some(DexExecutionResult::Void))
 }
 
+fn dispatch_on_seek_complete(
+    call: &mut FrameworkCall<'_>,
+    listener: DexValue,
+    receiver: DexValue,
+) -> Result<()> {
+    let Some(listener_class) = call.value_class_descriptor(&listener).map(str::to_owned) else {
+        return Ok(());
+    };
+    let method = DexMethodId {
+        class_descriptor: listener_class.clone(),
+        name: "onSeekComplete".to_owned(),
+        proto: DexProto {
+            shorty: "VL".to_owned(),
+            return_type: "V".to_owned(),
+            parameters: vec!["Landroid/media/MediaPlayer;".to_owned()],
+        },
+    };
+    if let Some(resolved) = call
+        .vm()
+        .resolve_exact_method_in_class_hierarchy(&listener_class, &method)?
+    {
+        let args = [listener, receiver];
+        let _ = call
+            .vm()
+            .execute_method(None, &resolved, Some(&args), call.depth() + 1)?;
+    }
+    Ok(())
+}
+
 // cite: frameworks-base MediaPlayer.java#seekTo
 fn media_player_seek_to(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some([receiver, DexValue::Int(pos)]) = call.args() else {
         return Ok(None);
     };
+    let receiver = receiver.clone();
     let pos_ms = (*pos).max(0) as u32;
-    let key = call.value_identity_key(receiver);
-    let mut audio = call.audio_mut();
-    let entry = audio.media_players.entry(key).or_default();
-    entry.position_ms = pos_ms;
-    if let Some(voice_id) = entry.voice_id {
-        shared_audio_engine().seek_ms(voice_id, pos_ms);
+    let key = call.value_identity_key(&receiver);
+    let listener = {
+        let mut audio = call.audio_mut();
+        let entry = audio.media_players.entry(key).or_default();
+        entry.position_ms = pos_ms;
+        if let Some(voice_id) = entry.voice_id {
+            shared_audio_engine().seek_ms(voice_id, pos_ms);
+        }
+        entry.on_seek_complete_listener.clone()
+    };
+    if let Some(listener) = listener {
+        dispatch_on_seek_complete(call, listener, receiver)?;
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base MediaPlayer.java#seekTo
+fn media_player_seek_to_mode(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    let (receiver, pos_ms) = match args {
+        [r, DexValue::Long(pos), DexValue::Int(_)] => (r.clone(), (*pos).max(0) as u32),
+        [r, DexValue::Long(pos), DexValue::Long(_), DexValue::Int(_)] => {
+            (r.clone(), (*pos).max(0) as u32)
+        }
+        _ => return Ok(None),
+    };
+    let key = call.value_identity_key(&receiver);
+    let listener = {
+        let mut audio = call.audio_mut();
+        let entry = audio.media_players.entry(key).or_default();
+        entry.position_ms = pos_ms;
+        if let Some(voice_id) = entry.voice_id {
+            shared_audio_engine().seek_ms(voice_id, pos_ms);
+        }
+        entry.on_seek_complete_listener.clone()
+    };
+    if let Some(listener) = listener {
+        dispatch_on_seek_complete(call, listener, receiver)?;
     }
     Ok(Some(DexExecutionResult::Void))
 }
@@ -891,5 +980,26 @@ fn media_player_set_on_error_listener(
         .entry(key)
         .or_default()
         .on_error_listener = listener;
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base MediaPlayer.java#setOnSeekCompleteListener
+fn media_player_set_on_seek_complete_listener(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, listener]) = call.args() else {
+        return Ok(None);
+    };
+    let key = call.value_identity_key(receiver);
+    let listener = if matches!(listener, DexValue::Null) {
+        None
+    } else {
+        Some(listener.clone())
+    };
+    call.audio_mut()
+        .media_players
+        .entry(key)
+        .or_default()
+        .on_seek_complete_listener = listener;
     Ok(Some(DexExecutionResult::Void))
 }

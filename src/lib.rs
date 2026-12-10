@@ -43,6 +43,7 @@ mod jit;
 mod launch;
 mod layout_render;
 mod manifest;
+mod media;
 mod method_metrics;
 mod missing;
 mod native_deps;

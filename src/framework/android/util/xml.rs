@@ -15,12 +15,27 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         static_fields: &[],
         instance_fields: &[],
         methods: &[
-            // cite: frameworks-base AttributeSet.java#getClassAttribute
-            // cite: frameworks-base XmlBlock.java#getClassAttribute
+            // cite: frameworks-base AttributeSet.java#getClassAttribute, getAttributeCount, getAttributeNameResource, getAttributeBooleanValue
+            // cite: frameworks-base XmlBlock.java#getClassAttribute, getAttributeCount, getAttributeNameResource, getAttributeBooleanValue
             MethodSpec {
                 name: "getClassAttribute",
                 proto: "()Ljava/lang/String;",
                 handler: attribute_set_get_class_attribute,
+            },
+            MethodSpec {
+                name: "getAttributeCount",
+                proto: "()I",
+                handler: attribute_set_get_attribute_count,
+            },
+            MethodSpec {
+                name: "getAttributeNameResource",
+                proto: "(I)I",
+                handler: attribute_set_get_attribute_name_resource,
+            },
+            MethodSpec {
+                name: "getAttributeBooleanValue",
+                proto: "(IZ)Z",
+                handler: attribute_set_get_attribute_boolean_value,
             },
         ],
     },
@@ -66,6 +81,42 @@ fn attribute_set_get_class_attribute(
         .vm()
         .xml_attribute_set_class_attribute(invocation)
         .map(DexExecutionResult::Value))
+}
+
+fn attribute_set_get_attribute_count(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .vm()
+        .xml_attribute_set_count(invocation)
+        .map(DexExecutionResult::Int))
+}
+
+fn attribute_set_get_attribute_name_resource(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .vm()
+        .xml_attribute_set_name_resource(invocation)
+        .map(DexExecutionResult::Int))
+}
+
+fn attribute_set_get_attribute_boolean_value(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .vm()
+        .xml_attribute_set_boolean_value(invocation)
+        .map(DexExecutionResult::Int))
 }
 
 fn new_pull_parser(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

@@ -93,15 +93,34 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         modifiers: ACC_PUBLIC,
         new_instance: None,
         enum_constants: &[],
-        // cite: frameworks-base AudioFormat.java#ENCODING_PCM_16BIT, ENCODING_PCM_8BIT, CHANNEL_OUT_MONO, CHANNEL_OUT_STEREO
+        // cite: frameworks-base AudioFormat.java#ENCODING_PCM_16BIT, ENCODING_PCM_8BIT, CHANNEL_OUT_MONO, CHANNEL_OUT_STEREO, CHANNEL_IN_MONO, CHANNEL_IN_STEREO
         static_fields: &[
             StaticFieldSpec::int("ENCODING_PCM_16BIT", ENCODING_PCM_16BIT),
             StaticFieldSpec::int("ENCODING_PCM_8BIT", ENCODING_PCM_8BIT),
             StaticFieldSpec::int("CHANNEL_OUT_MONO", CHANNEL_OUT_MONO),
             StaticFieldSpec::int("CHANNEL_OUT_STEREO", CHANNEL_OUT_STEREO),
+            StaticFieldSpec::int("CHANNEL_IN_MONO", CHANNEL_IN_MONO),
+            StaticFieldSpec::int("CHANNEL_IN_STEREO", 12),
         ],
         instance_fields: &[],
-        methods: &[],
+        methods: &[
+            // cite: frameworks-base AudioFormat.java#getSampleRate, getEncoding, getChannelCount
+            MethodSpec {
+                name: "getSampleRate",
+                proto: "()I",
+                handler: audio_format_get_sample_rate,
+            },
+            MethodSpec {
+                name: "getEncoding",
+                proto: "()I",
+                handler: audio_format_get_encoding,
+            },
+            MethodSpec {
+                name: "getChannelCount",
+                proto: "()I",
+                handler: audio_format_get_channel_count,
+            },
+        ],
     },
     FrameworkClassSpec {
         descriptor: "Landroid/media/AudioFormat$Builder;",
@@ -304,8 +323,14 @@ fn usage_to_legacy_stream_type(usage: i32) -> i32 {
     }
 }
 
+const CHANNEL_IN_MONO: i32 = 16;
+
 fn channels_from_mask(mask: i32) -> u16 {
-    if mask == CHANNEL_OUT_MONO || mask == CHANNEL_CONFIGURATION_MONO || mask == 1 {
+    if mask == CHANNEL_OUT_MONO
+        || mask == CHANNEL_CONFIGURATION_MONO
+        || mask == CHANNEL_IN_MONO
+        || mask == 1
+    {
         1
     } else {
         2
@@ -414,7 +439,7 @@ fn audio_format_set_sample_rate(
     };
     let receiver = receiver.clone();
     let key = call.value_identity_key(&receiver);
-    call.audio_mut().formats.entry(key).or_default().sample_rate = (*rate).max(8_000) as u32;
+    call.audio_mut().formats.entry(key).or_default().sample_rate = (*rate).max(4_000) as u32;
     Ok(Some(DexExecutionResult::Value(receiver)))
 }
 
@@ -428,6 +453,48 @@ fn audio_format_set_channel_mask(
     let key = call.value_identity_key(&receiver);
     call.audio_mut().formats.entry(key).or_default().channels = channels_from_mask(*mask);
     Ok(Some(DexExecutionResult::Value(receiver)))
+}
+
+// cite: frameworks-base AudioFormat.java#getSampleRate
+fn audio_format_get_sample_rate(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let key = call.value_identity_key(receiver);
+    let rate = call
+        .audio()
+        .formats
+        .get(&key)
+        .map_or(0, |cfg| cfg.sample_rate as i32);
+    Ok(Some(DexExecutionResult::Int(rate)))
+}
+
+// cite: frameworks-base AudioFormat.java#getEncoding
+fn audio_format_get_encoding(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let key = call.value_identity_key(receiver);
+    let enc = call.audio().formats.get(&key).map_or(0, |cfg| cfg.encoding);
+    Ok(Some(DexExecutionResult::Int(enc)))
+}
+
+// cite: frameworks-base AudioFormat.java#getChannelCount
+fn audio_format_get_channel_count(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let key = call.value_identity_key(receiver);
+    let ch = call
+        .audio()
+        .formats
+        .get(&key)
+        .map_or(0, |cfg| i32::from(cfg.channels));
+    Ok(Some(DexExecutionResult::Int(ch)))
 }
 
 fn build_audio_format(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

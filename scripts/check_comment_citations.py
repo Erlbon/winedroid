@@ -23,6 +23,8 @@ ALLOWED_REPOSITORIES = (
 )
 
 C_LIKE_LANGUAGES = {
+    ".c": "c",
+    ".h": "c",
     ".java": "java",
     ".kt": "kotlin",
     ".kts": "kotlin",
@@ -188,6 +190,45 @@ def kotlin_raw_string_end(source: str, index: int) -> int:
     return closing + 3
 
 
+def splice_c_continuations(source: str) -> tuple[str, list[int]]:
+    translated = []
+    origins = []
+    cursor = 0
+    while cursor < len(source):
+        if source[cursor] == "\\":
+            if cursor + 1 < len(source) and source[cursor + 1] == "\n":
+                cursor += 2
+                continue
+            if (
+                cursor + 2 < len(source)
+                and source[cursor + 1] == "\r"
+                and source[cursor + 2] == "\n"
+            ):
+                cursor += 3
+                continue
+        translated.append(source[cursor])
+        origins.append(cursor)
+        cursor += 1
+    return "".join(translated), origins
+
+
+def c_character_literal_end(source: str, index: int) -> int | None:
+    cursor = index + 1
+    if cursor >= len(source) or source[cursor] in "\r\n'":
+        return None
+    while cursor < len(source):
+        character = source[cursor]
+        if character in "\r\n":
+            return None
+        if character == "\\":
+            cursor += 2
+            continue
+        if character == "'":
+            return cursor + 1
+        cursor += 1
+    return None
+
+
 def character_literal_end(source: str, index: int) -> int | None:
     cursor = index + 1
     if cursor >= len(source) or source[cursor] in "\r\n'":
@@ -309,6 +350,8 @@ def scan_c_like(path: Path, language: str) -> tuple[list[Violation], list[Citati
     origins = None
     if language == "java":
         lexed_source, origins = translate_java_unicode(source)
+    elif language == "c":
+        lexed_source, origins = splice_c_continuations(source)
     starts = line_starts(source)
     violations = []
     citations = []
@@ -334,7 +377,11 @@ def scan_c_like(path: Path, language: str) -> tuple[list[Violation], list[Citati
             cursor = quoted_string_end(lexed_source, cursor, '"')
             continue
         if character == "'":
-            literal_end = character_literal_end(lexed_source, cursor)
+            literal_end = (
+                c_character_literal_end(lexed_source, cursor)
+                if language == "c"
+                else character_literal_end(lexed_source, cursor)
+            )
             if literal_end is not None:
                 cursor = literal_end
                 continue
@@ -349,8 +396,21 @@ def scan_c_like(path: Path, language: str) -> tuple[list[Violation], list[Citati
             original_end = source.find("\n", original_cursor)
             if original_end == -1:
                 original_end = len(source)
-            comment = source[original_cursor:original_end].rstrip("\r")
+            comment = (
+                lexed_source[cursor:end].rstrip("\r")
+                if language == "c"
+                else source[original_cursor:original_end].rstrip("\r")
+            )
             citation, violation = parse_citation(path, line, column, full_line, comment)
+            if language == "c" and citation is not None and source[original_cursor:original_end].rstrip("\r") != comment:
+                citation = None
+                violation = Violation(
+                    path,
+                    line,
+                    column,
+                    "only citation line comments are allowed",
+                    full_line,
+                )
             if citation is not None:
                 citations.append(citation)
             if violation is not None:

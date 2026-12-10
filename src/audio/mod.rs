@@ -1,4 +1,5 @@
 pub(crate) mod decode;
+pub(crate) mod input;
 pub(crate) mod mixer;
 pub(crate) mod output;
 pub(crate) mod ring;
@@ -8,6 +9,7 @@ pub(crate) use decode::{
     decode_audio_slice, probe_audio_stream, AudioDecodeError, DecodedClip, ProbedAudioStream,
     SharedByteSlice,
 };
+pub(crate) use input::AudioCaptureStream;
 #[cfg(test)]
 pub(crate) use mixer::DEFAULT_STREAM_MUSIC;
 pub(crate) use output::shared_audio_engine;

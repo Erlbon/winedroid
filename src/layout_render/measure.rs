@@ -1049,11 +1049,18 @@ pub(crate) fn floating_action_button_size(node: &ViewNode) -> u32 {
     56
 }
 
+// cite: frameworks-base LinearLayout.java#HORIZONTAL, VERTICAL
+// cite: androidx AlertDialogLayout.java#AlertDialogLayout
+// cite: androidx ButtonBarLayout.java#ButtonBarLayout
+// cite: androidx LinearLayoutCompat.java#LinearLayoutCompat
 fn linear_layout_orientation(node: &ViewNode) -> Option<LinearOrientation> {
-    if node.name.ends_with("AppBarLayout") {
+    if node.name.ends_with("AppBarLayout") || node.name.ends_with("AlertDialogLayout") {
         return Some(LinearOrientation::Vertical);
     }
-    if !node.name.ends_with("LinearLayout") {
+    if !node.name.ends_with("LinearLayout")
+        && !node.name.ends_with("LinearLayoutCompat")
+        && !node.name.ends_with("ButtonBarLayout")
+    {
         return None;
     }
 

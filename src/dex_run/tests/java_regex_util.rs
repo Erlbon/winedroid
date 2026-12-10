@@ -195,8 +195,10 @@ fn builtin_regex_pattern_matcher_tracks_find_groups_and_utf16_indices() {
     );
 }
 
+// cite: libcore Calendar.java#getInstance, setTimeInMillis, getTimeInMillis, get
+// cite: libcore GregorianCalendar.java#computeFields
 #[test]
-fn builtin_calendar_get_instance_returns_bootstrap_calendar() {
+fn builtin_calendar_computes_gregorian_fields_from_millis() {
     let program = DexProgram::new(Vec::new());
     let get_instance = DexMethodId {
         class_descriptor: "Ljava/util/Calendar;".to_owned(),
@@ -205,6 +207,15 @@ fn builtin_calendar_get_instance_returns_bootstrap_calendar() {
             shorty: "L".to_owned(),
             return_type: "Ljava/util/Calendar;".to_owned(),
             parameters: Vec::new(),
+        },
+    };
+    let set_time_in_millis = DexMethodId {
+        class_descriptor: "Ljava/util/Calendar;".to_owned(),
+        name: "setTimeInMillis".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "VJ".to_owned(),
+            return_type: "V".to_owned(),
+            parameters: vec!["J".to_owned()],
         },
     };
     let get = DexMethodId {
@@ -216,28 +227,63 @@ fn builtin_calendar_get_instance_returns_bootstrap_calendar() {
             parameters: vec!["I".to_owned()],
         },
     };
-    let hour_invocation = test_invocation(vec![
-        DexValue::Reference(std::rc::Rc::from("Ljava/util/Calendar;.bootstrap")),
-        DexValue::Int(ANDROID_CALENDAR_HOUR_OF_DAY),
-    ]);
-    let unsupported_invocation = test_invocation(vec![
-        DexValue::Reference(std::rc::Rc::from("Ljava/util/Calendar;.bootstrap")),
-        DexValue::Int(1),
-    ]);
+    let Some(DexExecutionResult::Value(cal)) = program.invoke_builtin_method(&get_instance, None)
+    else {
+        panic!("Calendar.getInstance() should return a Calendar object");
+    };
+    assert!(matches!(cal, DexValue::Object(_)));
 
     assert_eq!(
-        program.invoke_builtin_method(&get_instance, None),
-        Some(DexExecutionResult::Value(DexValue::Reference(
-            std::rc::Rc::from("Ljava/util/Calendar;.bootstrap")
-        )))
+        program.invoke_builtin_method(
+            &set_time_in_millis,
+            Some(&test_invocation(vec![
+                cal.clone(),
+                DexValue::Long(1_733_832_615_000),
+            ]))
+        ),
+        Some(DexExecutionResult::Void)
     );
     assert_eq!(
-        program.invoke_builtin_method(&get, Some(&hour_invocation)),
-        Some(DexExecutionResult::Int(BOOTSTRAP_HOUR_OF_DAY))
+        program.invoke_builtin_method(
+            &get,
+            Some(&test_invocation(vec![cal.clone(), DexValue::Int(1)]))
+        ),
+        Some(DexExecutionResult::Int(2024))
     );
     assert_eq!(
-        program.invoke_builtin_method(&get, Some(&unsupported_invocation)),
-        None
+        program.invoke_builtin_method(
+            &get,
+            Some(&test_invocation(vec![cal.clone(), DexValue::Int(2)]))
+        ),
+        Some(DexExecutionResult::Int(11))
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &get,
+            Some(&test_invocation(vec![cal.clone(), DexValue::Int(5)]))
+        ),
+        Some(DexExecutionResult::Int(10))
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &get,
+            Some(&test_invocation(vec![
+                cal.clone(),
+                DexValue::Int(ANDROID_CALENDAR_HOUR_OF_DAY),
+            ]))
+        ),
+        Some(DexExecutionResult::Int(12))
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &get,
+            Some(&test_invocation(vec![cal.clone(), DexValue::Int(12)]))
+        ),
+        Some(DexExecutionResult::Int(10))
+    );
+    assert_eq!(
+        program.invoke_builtin_method(&get, Some(&test_invocation(vec![cal, DexValue::Int(13)]))),
+        Some(DexExecutionResult::Int(15))
     );
 }
 

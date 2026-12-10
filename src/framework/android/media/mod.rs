@@ -2,7 +2,9 @@ pub(crate) mod audio_manager;
 pub(crate) mod audio_record;
 pub(crate) mod audio_track;
 pub(crate) mod media_codec;
+pub(crate) mod media_extractor;
 pub(crate) mod media_player;
+pub(crate) mod session;
 pub(crate) mod sound_pool;
 
 use std::rc::Rc;

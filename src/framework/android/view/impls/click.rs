@@ -53,7 +53,7 @@ impl dyn FrameworkVm + '_ {
 
         let view_key = map_identity_key(&invocation.arguments[0]);
 
-        if invocation.arguments[1] == DexValue::Null {
+        if matches!(invocation.arguments[1], DexValue::Null | DexValue::Int(0)) {
             let mut view = self.framework().view.borrow_mut();
             view.view_click_listeners.remove(&view_key);
             if let DexValue::Object(object) = &invocation.arguments[0] {

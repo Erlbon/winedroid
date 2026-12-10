@@ -104,6 +104,12 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(Landroid/content/Intent;I)Ljava/util/List;",
                 handler: query_empty_list,
             },
+            // cite: frameworks-base PackageManager.java#queryBroadcastReceivers
+            MethodSpec {
+                name: "queryBroadcastReceivers",
+                proto: "(Landroid/content/Intent;I)Ljava/util/List;",
+                handler: query_empty_list,
+            },
             // cite: frameworks-base PackageManager.java#getPackageInfo
             MethodSpec {
                 name: "getPackageInfo",

@@ -3502,6 +3502,7 @@ checksum = "d6bbff5f0aada427a1e5a6da5f1f98158182f26556f345ac9e04d36d0ebed650"
 name = "winedroid"
 version = "0.1.0"
 dependencies = [
+ "cc",
  "cpal",
  "cranelift-codegen",
  "cranelift-frontend",

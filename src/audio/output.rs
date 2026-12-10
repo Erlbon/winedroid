@@ -5,6 +5,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 #[cfg(all(feature = "audio", not(target_family = "wasm")))]
 use std::time::Duration;
+#[cfg(not(target_family = "wasm"))]
+use std::time::Instant;
 
 use super::decode::{DecodedClip, ProbedAudioStream};
 use super::mixer::{AudioCommand, AudioMixer};
@@ -53,10 +55,44 @@ struct VoiceHandle {
     sample_rate: u32,
     channels: u16,
     ring_frames: usize,
+    duration_ms: u32,
+    looping: bool,
+    #[cfg(not(target_family = "wasm"))]
+    silent_play_started: Option<Instant>,
+    silent_base_ms: u32,
+}
+
+impl VoiceHandle {
+    fn sync_silent_clock(&mut self) {
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(started) = self.silent_play_started {
+            let elapsed = started.elapsed().as_millis().min(u128::from(u32::MAX)) as u32;
+            let raw = self.silent_base_ms.saturating_add(elapsed);
+            if self.duration_ms > 0 && raw >= self.duration_ms {
+                if self.looping {
+                    let wrapped = raw % self.duration_ms;
+                    self.silent_base_ms = wrapped;
+                    self.silent_play_started = Some(Instant::now());
+                    self.status.position_ms.store(wrapped, Ordering::Release);
+                } else {
+                    self.silent_base_ms = self.duration_ms;
+                    self.silent_play_started = None;
+                    self.status
+                        .position_ms
+                        .store(self.duration_ms, Ordering::Release);
+                    self.status.playing.store(false, Ordering::Release);
+                    self.status.completed.store(true, Ordering::Release);
+                }
+            } else {
+                self.status.position_ms.store(raw, Ordering::Release);
+            }
+        }
+    }
 }
 
 pub(crate) struct AudioEngine {
     kind: AudioBackendKind,
+    silent_wall_clock: bool,
     next_voice_id: AtomicU64,
     commands: Arc<CommandQueue<AudioCommand>>,
     voices: Mutex<HashMap<u64, VoiceHandle>>,
@@ -74,8 +110,11 @@ pub(crate) fn shared_audio_engine() -> &'static AudioEngine {
 impl AudioEngine {
     pub(crate) fn new(kind: AudioBackendKind, sample_rate: u32) -> Self {
         let background_streams = kind != AudioBackendKind::Null && !cfg!(target_family = "wasm");
+        let silent_wall_clock =
+            kind == AudioBackendKind::Null && !cfg!(test) && !cfg!(target_family = "wasm");
         Self {
             kind,
+            silent_wall_clock,
             next_voice_id: AtomicU64::new(1),
             commands: Arc::new(CommandQueue::new(COMMAND_QUEUE_CAPACITY)),
             voices: Mutex::new(HashMap::new()),
@@ -159,6 +198,11 @@ impl AudioEngine {
                     sample_rate,
                     channels,
                     ring_frames: 0,
+                    duration_ms: 0,
+                    looping: loop_count != 0,
+                    #[cfg(not(target_family = "wasm"))]
+                    silent_play_started: None,
+                    silent_base_ms: 0,
                 },
             );
         }
@@ -190,6 +234,7 @@ impl AudioEngine {
             self.ensure_output_started();
         }
         let id = self.alloc_voice_id();
+        let duration_ms = probed.duration_ms;
         let sample_rate = probed.sample_rate.max(8_000);
         let channels = probed.channels.clamp(1, 2);
         let ring_frames = (sample_rate as usize / STREAM_RING_DIVISOR).max(2048);
@@ -212,6 +257,11 @@ impl AudioEngine {
                     sample_rate,
                     channels,
                     ring_frames,
+                    duration_ms,
+                    looping,
+                    #[cfg(not(target_family = "wasm"))]
+                    silent_play_started: (self.silent_wall_clock && playing).then(Instant::now),
+                    silent_base_ms: 0,
                 },
             );
         }
@@ -253,6 +303,11 @@ impl AudioEngine {
                     sample_rate: rate,
                     channels: ch,
                     ring_frames,
+                    duration_ms: 0,
+                    looping: false,
+                    #[cfg(not(target_family = "wasm"))]
+                    silent_play_started: None,
+                    silent_base_ms: 0,
                 },
             );
         }
@@ -322,8 +377,11 @@ impl AudioEngine {
             self.ensure_output_started();
         }
         let mut restart_stream = false;
-        if let Ok(voices) = self.voices.lock() {
-            if let Some(handle) = voices.get(&voice_id) {
+        if let Ok(mut voices) = self.voices.lock() {
+            if let Some(handle) = voices.get_mut(&voice_id) {
+                if self.silent_wall_clock {
+                    handle.sync_silent_clock();
+                }
                 if playing && handle.is_streaming && handle.status.completed.load(Ordering::Acquire)
                 {
                     restart_stream = true;
@@ -331,6 +389,21 @@ impl AudioEngine {
                 handle.status.playing.store(playing, Ordering::Release);
                 if playing {
                     handle.status.completed.store(false, Ordering::Release);
+                    #[cfg(not(target_family = "wasm"))]
+                    if self.silent_wall_clock {
+                        if restart_stream {
+                            handle.silent_base_ms = 0;
+                        }
+                        if handle.silent_play_started.is_none() {
+                            handle.silent_play_started = Some(Instant::now());
+                        }
+                    }
+                } else {
+                    #[cfg(not(target_family = "wasm"))]
+                    if self.silent_wall_clock {
+                        handle.silent_base_ms = handle.status.position_ms.load(Ordering::Acquire);
+                        handle.silent_play_started = None;
+                    }
                 }
             }
         }
@@ -393,6 +466,13 @@ impl AudioEngine {
                 .position_ms
                 .store(position_ms, Ordering::Release);
             handle.status.completed.store(false, Ordering::Release);
+            if self.silent_wall_clock {
+                handle.silent_base_ms = position_ms;
+                #[cfg(not(target_family = "wasm"))]
+                if handle.silent_play_started.is_some() {
+                    handle.silent_play_started = Some(Instant::now());
+                }
+            }
             if handle.is_streaming {
                 let fresh = Arc::new(PcmRingBuffer::new(
                     handle.sample_rate,
@@ -425,9 +505,13 @@ impl AudioEngine {
         self.voices
             .lock()
             .ok()
-            .and_then(|v| {
-                v.get(&voice_id)
-                    .map(|h| h.status.position_ms.load(Ordering::Acquire))
+            .and_then(|mut v| {
+                v.get_mut(&voice_id).map(|h| {
+                    if self.silent_wall_clock {
+                        h.sync_silent_clock();
+                    }
+                    h.status.position_ms.load(Ordering::Acquire)
+                })
             })
             .unwrap_or(0)
     }
@@ -436,9 +520,13 @@ impl AudioEngine {
         self.voices
             .lock()
             .ok()
-            .and_then(|v| {
-                v.get(&voice_id)
-                    .map(|h| h.status.playing.load(Ordering::Acquire))
+            .and_then(|mut v| {
+                v.get_mut(&voice_id).map(|h| {
+                    if self.silent_wall_clock {
+                        h.sync_silent_clock();
+                    }
+                    h.status.playing.load(Ordering::Acquire)
+                })
             })
             .unwrap_or(false)
     }
@@ -458,9 +546,13 @@ impl AudioEngine {
         self.voices
             .lock()
             .ok()
-            .and_then(|v| {
-                v.get(&voice_id)
-                    .map(|h| h.status.completed.swap(false, Ordering::AcqRel))
+            .and_then(|mut v| {
+                v.get_mut(&voice_id).map(|h| {
+                    if self.silent_wall_clock {
+                        h.sync_silent_clock();
+                    }
+                    h.status.completed.swap(false, Ordering::AcqRel)
+                })
             })
             .unwrap_or(false)
     }

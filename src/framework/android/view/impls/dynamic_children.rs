@@ -34,15 +34,19 @@ const WIDGET_TAG_NAMES: &[(&str, &str)] = &[
 ];
 
 impl dyn FrameworkVm + '_ {
-    // cite: frameworks-base ViewGroup.java#addView
+    // cite: frameworks-base ViewGroup.java#addView, findViewTraversal
     pub(crate) fn dynamic_container_children_snapshot(&self) -> Vec<DexDynamicViewGroup> {
+        let reachable = self.content_reachable_view_keys();
+        let enforce_reachable = reachable.len() > 1;
         let entries: Vec<(String, Vec<DexValue>)> = self
             .framework()
             .view
             .borrow()
             .view_group_children
             .iter_other()
-            .filter(|(_, children)| !children.is_empty())
+            .filter(|(key, children)| {
+                !children.is_empty() && (!enforce_reachable || reachable.contains(*key))
+            })
             .map(|(key, children)| (key.to_owned(), children.clone()))
             .collect();
 
@@ -70,16 +74,21 @@ impl dyn FrameworkVm + '_ {
         result
     }
 
-    // cite: frameworks-base ViewGroup.java#addView
+    // cite: frameworks-base ViewGroup.java#addView, findViewTraversal
     // cite: androidx FragmentStateManager.java#createView
     pub(crate) fn container_layouts_snapshot(
         &self,
         content_layouts: &[i32],
         inflated_layouts: &[i32],
     ) -> Vec<(u32, i32)> {
+        let reachable = self.content_reachable_view_keys();
+        let enforce_reachable = reachable.len() > 1;
         let mut result = Vec::new();
         let view = self.framework().view.borrow();
         for (key, children) in view.view_group_children.iter_other() {
+            if enforce_reachable && !reachable.contains(key) {
+                continue;
+            }
             let Some(container_id) = view_id_from_layout_child_reference_key(key) else {
                 continue;
             };
@@ -102,7 +111,7 @@ impl dyn FrameworkVm + '_ {
                 let id = layout_id_from_view_value(child)?;
                 if id > 0
                     && Some(id) != container_layout_id
-                    && inflated_layouts.contains(&id)
+                    && (inflated_layouts.contains(&id) || view.inflated_layout_roots.contains(&id))
                     && !content_layouts.contains(&id)
                 {
                     Some(id)

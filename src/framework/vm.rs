@@ -82,6 +82,7 @@ pub(crate) trait FrameworkVm {
         value: DexValue,
     ) -> bool;
     fn remove_stored_instance_field(&self, object: &DexValue, field: &DexFieldId) -> bool;
+    fn clear_stored_reference_fields(&self, object: &DexValue);
     fn read_bootstrap_instance_field(
         &self,
         object: &DexValue,
@@ -175,10 +176,15 @@ pub(crate) trait FrameworkVm {
         token: &DexValue,
     );
     fn unpark_thread(&self, thread: &DexValue) -> Option<bool>;
+    fn wake_io_waiter(&self, thread: &DexValue) -> bool;
     fn remove_handler_runnables(&self, handler_key: &str, runnable: Option<&DexValue>);
     fn set_handler_looper(&self, handler_key: String, looper: DexValue);
     fn vm_handler_looper(&self, handler_key: &str) -> Option<DexValue>;
-    fn post_main_thread_activity_launch(&self, class_descriptor: String);
+    fn post_main_thread_activity_launch(
+        &self,
+        class_descriptor: String,
+        launch_intent: Option<DexValue>,
+    );
     fn post_main_thread_invalidate_options_menu(&self, activity: DexValue);
     fn post_main_thread_start_thread(&self, thread: DexValue);
     fn pump_pending_threads(&self, depth: usize) -> Result<bool>;
@@ -209,6 +215,11 @@ pub(crate) trait FrameworkVm {
     ) -> Result<DexExecutionResult>;
     fn resolve_exact_method(&self, method: &DexMethodId) -> Result<Option<Rc<ResolvedMethod>>>;
     fn resolve_exact_method_in_class_hierarchy(
+        &self,
+        class_descriptor: &str,
+        method: &DexMethodId,
+    ) -> Result<Option<Rc<ResolvedMethod>>>;
+    fn resolve_interface_method_in_class_hierarchy(
         &self,
         class_descriptor: &str,
         method: &DexMethodId,
@@ -293,6 +304,7 @@ pub(crate) trait FrameworkVm {
     fn dex_files(&self) -> &[DexFile];
     fn manifest_providers(&self) -> &[crate::manifest::Provider];
     fn manifest_services(&self) -> &[crate::manifest::Service];
+    fn activity_parent_name(&self, class_descriptor: &str) -> Option<&str>;
     fn manifest_application_meta_data(&self) -> &[crate::manifest::MetaDataEntry];
     fn application_theme(&self) -> Option<u32>;
     fn application_label(&self) -> Option<u32>;

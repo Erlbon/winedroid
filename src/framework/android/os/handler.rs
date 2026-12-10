@@ -6,6 +6,7 @@ use crate::framework::{FrameworkCall, FrameworkClassSpec, MethodSpec, ACC_FINAL,
 
 // cite: frameworks-base Handler.java#Handler
 // cite: frameworks-base Looper.java#Looper
+// cite: frameworks-base Message.java#Message, obtain, sendToTarget
 // cite: frameworks-base SystemClock.java#SystemClock
 pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
     FrameworkClassSpec {
@@ -98,6 +99,42 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 name: "getLooper",
                 proto: "()Landroid/os/Looper;",
                 handler: get_looper,
+            },
+        ],
+    },
+    FrameworkClassSpec {
+        descriptor: "Landroid/os/Message;",
+        superclass: Some("Ljava/lang/Object;"),
+        interfaces: &["Landroid/os/Parcelable;"],
+        modifiers: ACC_PUBLIC | ACC_FINAL,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[
+            // cite: frameworks-base Message.java#Message
+            MethodSpec {
+                name: "<init>",
+                proto: "()V",
+                handler: noop_void,
+            },
+            // cite: frameworks-base Message.java#obtain
+            MethodSpec {
+                name: "obtain",
+                proto: "()Landroid/os/Message;",
+                handler: message_obtain_empty,
+            },
+            // cite: frameworks-base Message.java#obtain
+            MethodSpec {
+                name: "obtain",
+                proto: "(Landroid/os/Message;)Landroid/os/Message;",
+                handler: message_obtain_copy,
+            },
+            // cite: frameworks-base Message.java#sendToTarget
+            MethodSpec {
+                name: "sendToTarget",
+                proto: "()V",
+                handler: message_send_to_target,
             },
         ],
     },
@@ -402,6 +439,97 @@ fn obtain_message_what(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecuti
         handler,
     );
     Ok(Some(DexExecutionResult::Value(message)))
+}
+
+// cite: frameworks-base Message.java#obtain
+fn message_obtain_empty(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let message = call.alloc_object("Landroid/os/Message;");
+    Ok(Some(DexExecutionResult::Value(message)))
+}
+
+// cite: frameworks-base Message.java#obtain
+fn message_obtain_copy(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([orig]) = call.args() else {
+        return Ok(None);
+    };
+    let orig = orig.clone();
+    if matches!(orig, DexValue::Null | DexValue::Int(0)) {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/NullPointerException;"),
+        )));
+    }
+    let copy = call.alloc_object("Landroid/os/Message;");
+    for (name, ty) in [
+        ("what", "I"),
+        ("arg1", "I"),
+        ("arg2", "I"),
+        ("obj", "Ljava/lang/Object;"),
+        ("target", "Landroid/os/Handler;"),
+        ("callback", "Ljava/lang/Runnable;"),
+        ("data", "Landroid/os/Bundle;"),
+    ] {
+        let field = crate::dex::DexFieldId {
+            class_descriptor: "Landroid/os/Message;".to_owned(),
+            name: name.to_owned(),
+            type_descriptor: ty.to_owned(),
+        };
+        if let Some(value) = call.read_field(&orig, &field) {
+            call.write_field(&copy, &field, value);
+        }
+    }
+    Ok(Some(DexExecutionResult::Value(copy)))
+}
+
+// cite: frameworks-base Message.java#sendToTarget
+// cite: frameworks-base Handler.java#sendMessage, dispatchMessage, handleMessage
+fn message_send_to_target(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([message]) = call.args() else {
+        return Ok(None);
+    };
+    let message = message.clone();
+    let target_field = crate::dex::DexFieldId {
+        class_descriptor: "Landroid/os/Message;".to_owned(),
+        name: "target".to_owned(),
+        type_descriptor: "Landroid/os/Handler;".to_owned(),
+    };
+    let target = call
+        .read_field(&message, &target_field)
+        .unwrap_or(DexValue::Null);
+    if matches!(target, DexValue::Null | DexValue::Int(0)) {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/NullPointerException;"),
+        )));
+    }
+    if let Some(handler_class) = call.value_class_descriptor(&target).map(str::to_owned) {
+        let method = crate::dex::DexMethodId {
+            class_descriptor: handler_class.clone(),
+            name: "handleMessage".to_owned(),
+            proto: crate::dex::DexProto {
+                shorty: "VL".to_owned(),
+                return_type: "V".to_owned(),
+                parameters: vec!["Landroid/os/Message;".to_owned()],
+            },
+        };
+        if let Some(resolved) = call
+            .vm()
+            .resolve_exact_method_in_class_hierarchy(&handler_class, &method)?
+        {
+            let result = call.vm().execute_method(
+                None,
+                &resolved,
+                Some(&[target, message]),
+                call.depth() + 1,
+            )?;
+            match result {
+                DexExecutionResult::Throw(ex) => return Ok(Some(DexExecutionResult::Throw(ex))),
+                DexExecutionResult::Parked(execution) => {
+                    return Ok(Some(DexExecutionResult::Parked(execution)));
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(Some(DexExecutionResult::Void))
 }
 
 // cite: frameworks-base Handler.java#sendMessage, dispatchMessage, handleMessage

@@ -591,14 +591,20 @@ fn string_to_string(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionR
         .map(|value| DexExecutionResult::Value(DexValue::String(std::rc::Rc::from(value)))))
 }
 
+// cite: libcore String.java#valueOf
 fn string_value_of_object(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
-    Ok(call
+    if invocation.arguments.len() != 1 {
+        return Ok(None);
+    }
+    let value = call
         .vm()
-        .objects_to_string(invocation)
-        .map(|value| DexExecutionResult::Value(DexValue::String(std::rc::Rc::from(value)))))
+        .string_value_of_object(&invocation.arguments[0], call.depth() + 1)?;
+    Ok(Some(DexExecutionResult::Value(DexValue::String(
+        std::rc::Rc::from(value),
+    ))))
 }
 
 fn string_value_of_char(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

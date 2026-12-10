@@ -26,6 +26,9 @@ cpal = { version = "0.15", optional = true }
 wgpu = { version = "24", optional = true }
 winit = "0.30"
 
+[build-dependencies]
+cc = "1.2"
+
 [profile.dev]
 opt-level = 1
 
@@ -33,9 +36,10 @@ opt-level = 1
 opt-level = 3
 
 [features]
-default = ["jit", "gpu", "audio"]
+default = ["jit", "gpu", "audio", "media-ffmpeg"]
 audio-decode = ["dep:symphonia"]
 audio = ["dep:cpal", "audio-decode"]
+media-ffmpeg = []
 gpu = ["dep:wgpu"]
 jit = [
     "dep:cranelift-jit",

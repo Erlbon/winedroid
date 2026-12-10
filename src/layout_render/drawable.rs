@@ -6,17 +6,19 @@ use crate::error::{Result, WinedroidError};
 use crate::resource_table::{self, ResourcePrimitive, ResourceTable};
 use crate::theme::LayoutTheme;
 use crate::ui::{
-    ActivityImageContent, ResolvedShapeDrawable, ResolvedVectorDrawable, ResolvedVectorGroup,
-    ResolvedVectorPath,
+    ActivityImageContent, ResolvedShapeDrawable, ResolvedShapeKind, ResolvedVectorDrawable,
+    ResolvedVectorGroup, ResolvedVectorPath,
 };
 
 struct DrawableResolutionContext<'a> {
+    apk: Option<&'a crate::apk::CachedApk>,
     resources: &'a [u8],
     table: Option<&'a std::sync::Arc<ResourceTable>>,
     theme: &'a LayoutTheme,
 }
 
 pub(crate) fn resolve_xml_drawable(
+    apk: Option<&crate::apk::CachedApk>,
     source: &str,
     events: &[XmlEvent],
     resources: &[u8],
@@ -24,6 +26,7 @@ pub(crate) fn resolve_xml_drawable(
     theme: &LayoutTheme,
 ) -> Result<ActivityImageContent> {
     let context = DrawableResolutionContext {
+        apk,
         resources,
         table,
         theme,
@@ -166,21 +169,73 @@ fn optional_vector_dimension_px(
     }
 }
 
-// cite: frameworks-base GradientDrawable.java#updateGradientDrawableSolid
+// cite: frameworks-base GradientDrawable.java#updateStateFromTypedArray, updateGradientDrawableSolid, updateDrawableCorners, updateGradientDrawableStroke, updateGradientDrawableSize
 fn parse_android_shape_drawable(
     context: &DrawableResolutionContext<'_>,
     events: &[XmlEvent],
 ) -> Result<ResolvedShapeDrawable> {
     let mut root_seen = false;
     let mut solid_color = None;
+    let mut shape_type = 0i32;
+    let mut inner_radius_ratio = 3.0f32;
+    let mut thickness_ratio = 9.0f32;
+    let mut corner_radii = [0.0f32; 4];
+    let mut stroke_color = None;
+    let mut stroke_width = 0.0f32;
+    let mut intrinsic_width = None;
+    let mut intrinsic_height = None;
 
     for event in events {
         match event {
             XmlEvent::Start(element) if element.name == "shape" => {
                 root_seen = true;
+                if let Some(attr) = element.attribute("shape") {
+                    shape_type = match &attr.value {
+                        XmlValue::Integer(v) => *v,
+                        XmlValue::String(name) => match name.as_str() {
+                            "oval" => 1,
+                            "line" => 2,
+                            "ring" => 3,
+                            _ => 0,
+                        },
+                        _ => 0,
+                    };
+                }
+                if let Ok(Some(r)) = optional_vector_float(element, "innerRadiusRatio", context) {
+                    if r > 0.0 {
+                        inner_radius_ratio = r;
+                    }
+                }
+                if let Ok(Some(t)) = optional_vector_float(element, "thicknessRatio", context) {
+                    if t > 0.0 {
+                        thickness_ratio = t;
+                    }
+                }
             }
             XmlEvent::Start(element) if element.name == "solid" => {
                 solid_color = optional_vector_color(element, "color", context)?;
+            }
+            XmlEvent::Start(element) if element.name == "corners" => {
+                let base = optional_vector_dimension_px(element, "radius", context).unwrap_or(0.0);
+                let tl =
+                    optional_vector_dimension_px(element, "topLeftRadius", context).unwrap_or(base);
+                let tr = optional_vector_dimension_px(element, "topRightRadius", context)
+                    .unwrap_or(base);
+                let br = optional_vector_dimension_px(element, "bottomRightRadius", context)
+                    .unwrap_or(base);
+                let bl = optional_vector_dimension_px(element, "bottomLeftRadius", context)
+                    .unwrap_or(base);
+                corner_radii = [tl, tr, br, bl];
+            }
+            XmlEvent::Start(element) if element.name == "stroke" => {
+                stroke_color = optional_vector_color(element, "color", context)?;
+                if let Some(width) = optional_vector_dimension_px(element, "width", context) {
+                    stroke_width = width;
+                }
+            }
+            XmlEvent::Start(element) if element.name == "size" => {
+                intrinsic_width = optional_vector_dimension_px(element, "width", context);
+                intrinsic_height = optional_vector_dimension_px(element, "height", context);
             }
             _ => {}
         }
@@ -192,13 +247,30 @@ fn parse_android_shape_drawable(
         ));
     }
 
-    let Some(solid_color) = solid_color else {
+    if solid_color.is_none() && stroke_color.is_none() {
         return Err(WinedroidError::new(
             "Android shape drawable without solid color is not implemented",
         ));
+    }
+
+    let shape = match shape_type {
+        1 => ResolvedShapeKind::Oval,
+        2 => ResolvedShapeKind::Line,
+        3 => ResolvedShapeKind::Ring {
+            inner_radius_ratio,
+            thickness_ratio,
+        },
+        _ => ResolvedShapeKind::Rectangle { corner_radii },
     };
 
-    Ok(ResolvedShapeDrawable { solid_color })
+    Ok(ResolvedShapeDrawable {
+        solid_color: solid_color.unwrap_or(0x0000_0000),
+        shape,
+        stroke_color,
+        stroke_width,
+        intrinsic_width,
+        intrinsic_height,
+    })
 }
 
 fn parse_android_vector_group(
@@ -349,11 +421,43 @@ fn resolve_vector_color_reference(
     match value {
         ResourcePrimitive::Color(value) | ResourcePrimitive::Hex(value) => Ok(value),
         ResourcePrimitive::Integer(value) => Ok(value as u32),
+        // cite: frameworks-base VectorDrawable.java#updateTintFilter
+        // cite: frameworks-base ColorStateList.java#createFromXml
+        ResourcePrimitive::String(path) if path.ends_with(".xml") => {
+            if let Some(color) = resolve_vector_color_state_list_xml(context, &path)? {
+                return Ok(color);
+            }
+            Err(WinedroidError::new(format!(
+                "Android vector color resource 0x{resource_id:08x} has unsupported value String({path:?})"
+            )))
+        }
         ResourcePrimitive::String(value) => parse_vector_color_string(&value),
         value => Err(WinedroidError::new(format!(
             "Android vector color resource 0x{resource_id:08x} has unsupported value {value:?}"
         ))),
     }
+}
+
+fn resolve_vector_color_state_list_xml(
+    context: &DrawableResolutionContext<'_>,
+    path: &str,
+) -> Result<Option<u32>> {
+    let Some(apk) = context.apk else {
+        return Ok(None);
+    };
+    let mut cache = match context.table {
+        Some(table) => {
+            super::resource::LayoutResolutionCache::with_table(std::sync::Arc::clone(table))
+        }
+        None => super::resource::LayoutResolutionCache::default(),
+    };
+    super::resource::color_state_list_default_color(
+        apk,
+        context.resources,
+        context.theme,
+        &mut cache,
+        path,
+    )
 }
 
 fn resolve_vector_resource_reference(
@@ -428,6 +532,40 @@ fn resolve_vector_theme_color_attribute(
             attribute_id,
         ),
     };
+    if let Ok(color) = result {
+        return Ok(color);
+    }
+    if context.apk.is_some() {
+        let mut theme_cache = match context.table {
+            Some(table) => {
+                crate::theme::ThemeResolutionCache::with_table(std::sync::Arc::clone(table))
+            }
+            None => crate::theme::ThemeResolutionCache::default(),
+        };
+        let mut current = Some(ResourcePrimitive::Attribute(attribute_id));
+        for _ in 0..20 {
+            match current.take() {
+                Some(ResourcePrimitive::Attribute(attr_id)) => {
+                    current = crate::theme::resolve_layout_theme_attribute_cached(
+                        context.resources,
+                        context.theme,
+                        &mut theme_cache,
+                        attr_id,
+                    );
+                }
+                Some(ResourcePrimitive::Reference(res_id)) if res_id != 0 => {
+                    current = resolve_vector_resource_reference(context, res_id, "color").ok();
+                }
+                Some(ResourcePrimitive::String(path)) if path.ends_with(".xml") => {
+                    if let Some(color) = resolve_vector_color_state_list_xml(context, &path)? {
+                        return Ok(color);
+                    }
+                    break;
+                }
+                _ => break,
+            }
+        }
+    }
     result.map_err(|error| {
         WinedroidError::with_source(
             format!("failed to resolve Android vector theme color attribute 0x{attribute_id:08x}"),
@@ -705,6 +843,7 @@ mod tests {
             resources: &resources,
             table: None,
             theme: &theme,
+            apk: None,
         };
         let path = XmlStartElement {
             name: "path".to_owned(),
@@ -756,6 +895,7 @@ mod tests {
             resources: &dimension_resources,
             table: None,
             theme: &theme,
+            apk: None,
         };
         let vector = XmlStartElement {
             name: "vector".to_owned(),
@@ -792,6 +932,7 @@ mod tests {
             resources: &color_resources,
             table: None,
             theme: &theme,
+            apk: None,
         };
         let color = resolve_vector_color_reference(&color_context, 0x7f01_0000)
             .expect("configured color alias should resolve");
@@ -807,6 +948,7 @@ mod tests {
             resources: &dimension_resources,
             table: None,
             theme: &theme,
+            apk: None,
         };
         let dimension = resolve_vector_float_reference(&dimension_context, 0x7f01_0000)
             .expect("configured dimension alias should resolve");
@@ -830,6 +972,7 @@ mod tests {
             resources: &resources,
             table: None,
             theme: &theme,
+            apk: None,
         };
 
         assert_eq!(
@@ -858,6 +1001,7 @@ mod tests {
             resources: &cycle_resources,
             table: None,
             theme: &theme,
+            apk: None,
         };
         let cycle_error = resolve_vector_color_reference(&cycle_context, 0x7f01_0000)
             .expect_err("resource alias cycle should fail");
@@ -902,6 +1046,7 @@ mod tests {
             resources: &depth_resources,
             table: None,
             theme: &theme,
+            apk: None,
         };
         let depth_error = resolve_vector_color_reference(&depth_context, 0x7f01_0000)
             .expect_err("resource alias depth should be bounded");
@@ -926,6 +1071,7 @@ mod tests {
             resources: &resources,
             table: None,
             theme: &theme,
+            apk: None,
         };
         let path = XmlStartElement {
             name: "path".to_owned(),
@@ -979,6 +1125,7 @@ mod tests {
             resources: &[],
             table: None,
             theme: &theme,
+            apk: None,
         };
 
         let error = resolve_vector_theme_color_attribute(&context, 0x7f04_0000)
@@ -1011,15 +1158,67 @@ mod tests {
             resources: &[],
             table: None,
             theme: &theme,
+            apk: None,
         };
         let shape = parse_android_shape_drawable(&context, &events)
             .expect("shape drawable with solid color should parse");
 
-        assert_eq!(
-            shape,
-            ResolvedShapeDrawable {
-                solid_color: 0x1f00_0000
-            }
-        );
+        assert_eq!(shape, ResolvedShapeDrawable::rectangle(0x1f00_0000));
+    }
+
+    // cite: frameworks-base GradientDrawable.java#OVAL, updateStateFromTypedArray, updateGradientDrawableStroke
+    #[test]
+    fn parses_oval_shape_drawable_with_stroke() {
+        let events = vec![
+            XmlEvent::Start(XmlStartElement {
+                name: "shape".to_owned(),
+                namespace: None,
+                attributes: vec![XmlAttribute {
+                    name: "shape".to_owned(),
+                    namespace: None,
+                    value: XmlValue::Integer(1),
+                }],
+            }),
+            XmlEvent::Start(XmlStartElement {
+                name: "solid".to_owned(),
+                namespace: None,
+                attributes: vec![XmlAttribute {
+                    name: "color".to_owned(),
+                    namespace: None,
+                    value: XmlValue::Color(0xff1a_73e8),
+                }],
+            }),
+            XmlEvent::Start(XmlStartElement {
+                name: "stroke".to_owned(),
+                namespace: None,
+                attributes: vec![
+                    XmlAttribute {
+                        name: "color".to_owned(),
+                        namespace: None,
+                        value: XmlValue::Color(0xffff_ffff),
+                    },
+                    XmlAttribute {
+                        name: "width".to_owned(),
+                        namespace: None,
+                        value: XmlValue::Integer(2),
+                    },
+                ],
+            }),
+        ];
+
+        let theme = default_theme();
+        let context = DrawableResolutionContext {
+            resources: &[],
+            table: None,
+            theme: &theme,
+            apk: None,
+        };
+        let shape = parse_android_shape_drawable(&context, &events)
+            .expect("oval shape drawable should parse");
+
+        assert_eq!(shape.solid_color, 0xff1a_73e8);
+        assert_eq!(shape.shape, ResolvedShapeKind::Oval);
+        assert_eq!(shape.stroke_color, Some(0xffff_ffff));
+        assert_eq!(shape.stroke_width, 2.0);
     }
 }

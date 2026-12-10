@@ -19,8 +19,9 @@ use crate::ui::{
     ActivityImageContent, ActivityOverlay, ActivityRect, ActivityRuntimeCanvasFrame,
     ActivityRuntimeCanvasOp, ActivitySurfaceState, ActivityTextAccessory, ActivityTextAlignment,
     ActivityTextElement, ActivityTextKind, ActivityWindowLayer, ActivityWindowLayerContent,
-    ActivityWindowLayerKind, ResolvedShapeDrawable, ResolvedVectorDrawable, ResolvedVectorPath,
-    ACTION_BAR_HEIGHT, ACTIVITY_DIALOG_ITEM_HEIGHT, ACTIVITY_OVERLAY_ITEM_HEIGHT,
+    ActivityWindowLayerKind, ResolvedDrawableLayer, ResolvedShapeDrawable, ResolvedShapeKind,
+    ResolvedVectorDrawable, ResolvedVectorPath, ACTION_BAR_HEIGHT, ACTIVITY_DIALOG_ITEM_HEIGHT,
+    ACTIVITY_OVERLAY_ITEM_HEIGHT,
 };
 
 const BACKGROUND: Color = Color::from_argb(255, 244, 246, 248);
@@ -2470,7 +2471,7 @@ fn draw_label(
     // cite: frameworks-base VectorDrawable.java#draw, updateTintFilter
     if let Some(image) = &element.image {
         let image_tint = match &image.content {
-            ActivityImageContent::Vector(_) => image.tint_color,
+            ActivityImageContent::Vector(_) | ActivityImageContent::Layered(_) => image.tint_color,
             _ => element.text_color.or(theme_colors.foreground),
         };
         if cleaned.is_empty() && element.cursor.is_none() {
@@ -2703,7 +2704,7 @@ fn draw_button(
     // cite: frameworks-base VectorDrawable.java#draw, updateTintFilter
     if let Some(image) = &element.image {
         let image_tint = match &image.content {
-            ActivityImageContent::Vector(_) => image.tint_color,
+            ActivityImageContent::Vector(_) | ActivityImageContent::Layered(_) => image.tint_color,
             _ => element.text_color.or(theme_colors.foreground),
         };
         if text.is_empty() {
@@ -3034,35 +3035,109 @@ fn draw_chevron_accessory(canvas: &skia_safe::Canvas, rect: &Rect) {
     );
 }
 
-fn draw_button_image(
+fn draw_image_content(
     canvas: &skia_safe::Canvas,
     frame: &Rect,
-    image: &ActivityImage,
+    source: &str,
+    content: &ActivityImageContent,
     tint_color: Option<u32>,
+    center_unscaled_vectors: bool,
 ) -> Result<()> {
-    match &image.content {
+    match content {
         ActivityImageContent::MissingFrameworkDrawable => {
             draw_missing_framework_drawable_image(canvas, frame, tint_color);
             Ok(())
         }
         ActivityImageContent::Raster(bytes) => {
             let skia_image = Image::from_encoded(Data::new_copy(bytes)).ok_or_else(|| {
-                WinedroidError::new(format!(
-                    "failed to decode raster drawable image `{}`",
-                    image.source
-                ))
+                WinedroidError::new(format!("failed to decode raster drawable image `{source}`"))
             })?;
-            draw_raster_button_image(canvas, frame, skia_image);
+            draw_raster_button_image(canvas, frame, skia_image, tint_color);
             Ok(())
         }
         ActivityImageContent::Vector(vector) => {
-            draw_android_vector_drawable(canvas, frame, vector, tint_color)
+            if center_unscaled_vectors {
+                draw_android_vector_drawable_centered_unscaled(canvas, frame, vector, tint_color)
+            } else {
+                draw_android_vector_drawable(canvas, frame, vector, tint_color)
+            }
         }
         ActivityImageContent::Shape(shape) => {
-            draw_android_shape_drawable(canvas, frame, shape);
+            draw_android_shape_drawable(canvas, frame, shape, tint_color);
+            Ok(())
+        }
+        // cite: frameworks-base LayerDrawable.java#draw, updateLayerBoundsInternal, resolveGravity
+        ActivityImageContent::Layered(layers) => {
+            for layer in layers {
+                let layer_rect = drawable_layer_rect(frame, layer);
+                if layer_rect.width() <= 0.0 || layer_rect.height() <= 0.0 {
+                    continue;
+                }
+                draw_image_content(
+                    canvas,
+                    &layer_rect,
+                    source,
+                    &layer.content,
+                    tint_color,
+                    center_unscaled_vectors,
+                )?;
+            }
             Ok(())
         }
     }
+}
+
+// cite: frameworks-base LayerDrawable.java#updateLayerBoundsInternal, resolveGravity
+// cite: frameworks-base Gravity.java#LEFT, RIGHT, TOP, BOTTOM, CENTER_HORIZONTAL, CENTER_VERTICAL, START, END, FILL_HORIZONTAL, FILL_VERTICAL
+fn drawable_layer_rect(frame: &Rect, layer: &ResolvedDrawableLayer) -> Rect {
+    const GRAVITY_TOP: i32 = 0x30;
+    const GRAVITY_BOTTOM: i32 = 0x50;
+    const GRAVITY_LEFT: i32 = 0x03;
+    const GRAVITY_RIGHT: i32 = 0x05;
+    const GRAVITY_CENTER_VERTICAL: i32 = 0x10;
+    const GRAVITY_CENTER_HORIZONTAL: i32 = 0x01;
+    const GRAVITY_HORIZONTAL_MASK: i32 = 0x07;
+    const GRAVITY_VERTICAL_MASK: i32 = 0x70;
+
+    let inset_left = frame.left() + layer.inset_left;
+    let inset_top = frame.top() + layer.inset_top;
+    let inset_right = (frame.right() - layer.inset_right).max(inset_left);
+    let inset_bottom = (frame.bottom() - layer.inset_bottom).max(inset_top);
+    let avail_w = inset_right - inset_left;
+    let avail_h = inset_bottom - inset_top;
+    let width = layer.width.map(|w| w.min(avail_w)).unwrap_or(avail_w);
+    let height = layer.height.map(|h| h.min(avail_h)).unwrap_or(avail_h);
+
+    let h_grav = layer.gravity & GRAVITY_HORIZONTAL_MASK;
+    let v_grav = layer.gravity & GRAVITY_VERTICAL_MASK;
+
+    let left = match h_grav {
+        GRAVITY_CENTER_HORIZONTAL => inset_left + (avail_w - width) / 2.0,
+        GRAVITY_RIGHT => inset_right - width,
+        GRAVITY_LEFT | _ => inset_left,
+    };
+    let top = match v_grav {
+        GRAVITY_CENTER_VERTICAL => inset_top + (avail_h - height) / 2.0,
+        GRAVITY_BOTTOM => inset_bottom - height,
+        GRAVITY_TOP | _ => inset_top,
+    };
+    Rect::from_xywh(left, top, width, height)
+}
+
+fn draw_button_image(
+    canvas: &skia_safe::Canvas,
+    frame: &Rect,
+    image: &ActivityImage,
+    tint_color: Option<u32>,
+) -> Result<()> {
+    draw_image_content(
+        canvas,
+        frame,
+        &image.source,
+        &image.content,
+        tint_color,
+        false,
+    )
 }
 
 fn draw_button_image_with_fallback_tint(
@@ -3086,26 +3161,37 @@ fn draw_button_image_centered_unscaled(
     image: &ActivityImage,
     tint_color: Option<u32>,
 ) -> Result<()> {
-    match &image.content {
-        ActivityImageContent::Vector(vector) => {
-            let intrinsic_w = vector.intrinsic_width.unwrap_or(vector.viewport_width);
-            let intrinsic_h = vector.intrinsic_height.unwrap_or(vector.viewport_height);
-            let dst = centered_image_rect_capped(frame, intrinsic_w, intrinsic_h);
-            let save_count = canvas.save();
-            let effective_tint = tint_color.or(vector.tint_color);
-            canvas.translate((dst.left(), dst.top()));
-            canvas.scale((
-                dst.width() / vector.viewport_width,
-                dst.height() / vector.viewport_height,
-            ));
-            for path in &vector.paths {
-                draw_android_vector_path(canvas, path, effective_tint)?;
-            }
-            canvas.restore_to_count(save_count);
-            Ok(())
-        }
-        _ => draw_button_image(canvas, frame, image, tint_color),
+    draw_image_content(
+        canvas,
+        frame,
+        &image.source,
+        &image.content,
+        tint_color,
+        true,
+    )
+}
+
+fn draw_android_vector_drawable_centered_unscaled(
+    canvas: &skia_safe::Canvas,
+    frame: &Rect,
+    vector: &ResolvedVectorDrawable,
+    tint_color: Option<u32>,
+) -> Result<()> {
+    let intrinsic_w = vector.intrinsic_width.unwrap_or(vector.viewport_width);
+    let intrinsic_h = vector.intrinsic_height.unwrap_or(vector.viewport_height);
+    let dst = centered_image_rect_capped(frame, intrinsic_w, intrinsic_h);
+    let save_count = canvas.save();
+    let effective_tint = tint_color.or(vector.tint_color);
+    canvas.translate((dst.left(), dst.top()));
+    canvas.scale((
+        dst.width() / vector.viewport_width,
+        dst.height() / vector.viewport_height,
+    ));
+    for path in &vector.paths {
+        draw_android_vector_path(canvas, path, effective_tint)?;
     }
+    canvas.restore_to_count(save_count);
+    Ok(())
 }
 
 fn centered_image_rect_capped(frame: &Rect, image_width: f32, image_height: f32) -> Rect {
@@ -3127,7 +3213,12 @@ fn activity_image_tint_color(image: &ActivityImage, fallback_tint: Option<u32>) 
     image.tint_color.or(fallback_tint)
 }
 
-fn draw_raster_button_image(canvas: &skia_safe::Canvas, frame: &Rect, skia_image: Image) {
+fn draw_raster_button_image(
+    canvas: &skia_safe::Canvas,
+    frame: &Rect,
+    skia_image: Image,
+    tint_color: Option<u32>,
+) {
     let src = Rect::from_xywh(
         0.0,
         0.0,
@@ -3135,7 +3226,13 @@ fn draw_raster_button_image(canvas: &skia_safe::Canvas, frame: &Rect, skia_image
         skia_image.height() as f32,
     );
     let dst = centered_image_rect(frame, skia_image.width() as f32, skia_image.height() as f32);
-    let paint = fill_paint(Color::WHITE);
+    let mut paint = fill_paint(Color::WHITE);
+    if let Some(tint) = tint_color {
+        paint.set_color_filter(skia_safe::color_filters::blend(
+            Color::new(tint),
+            skia_safe::BlendMode::SrcIn,
+        ));
+    }
 
     canvas.draw_image_rect(
         skia_image,
@@ -3222,14 +3319,105 @@ fn draw_android_vector_path(
     Ok(())
 }
 
+// cite: frameworks-base GradientDrawable.java#draw, RECTANGLE, OVAL, LINE, RING
 fn draw_android_shape_drawable(
     canvas: &skia_safe::Canvas,
     frame: &Rect,
     shape: &ResolvedShapeDrawable,
+    tint_color: Option<u32>,
 ) {
-    let paint = fill_paint(Color::new(shape.solid_color));
+    let mut effective_fill = shape.solid_color;
+    if let Some(tint) = tint_color {
+        if ((effective_fill >> 24) & 0xff) > 0 {
+            effective_fill = tint;
+        }
+    }
+    let fill = Color::new(effective_fill);
+    let draw_rrect = |rect: Rect, radii: [f32; 4], paint: &Paint| {
+        if radii.iter().all(|&r| r <= 0.0) {
+            canvas.draw_rect(rect, paint);
+        } else if radii.iter().all(|&r| (r - radii[0]).abs() < 0.01) {
+            canvas.draw_round_rect(rect, radii[0], radii[0], paint);
+        } else {
+            let pts = [
+                skia_safe::Vector::new(radii[0], radii[0]),
+                skia_safe::Vector::new(radii[1], radii[1]),
+                skia_safe::Vector::new(radii[2], radii[2]),
+                skia_safe::Vector::new(radii[3], radii[3]),
+            ];
+            let rrect = skia_safe::RRect::new_rect_radii(rect, &pts);
+            canvas.draw_rrect(rrect, paint);
+        }
+    };
+    if fill.a() > 0 {
+        let paint = fill_paint(fill);
+        match shape.shape {
+            ResolvedShapeKind::Oval => {
+                canvas.draw_oval(*frame, &paint);
+            }
+            ResolvedShapeKind::Rectangle { corner_radii } => {
+                draw_rrect(*frame, corner_radii, &paint);
+            }
+            ResolvedShapeKind::Line => {}
+            ResolvedShapeKind::Ring {
+                inner_radius_ratio,
+                thickness_ratio,
+            } => {
+                let min_dim = frame.width().min(frame.height());
+                let thickness = if thickness_ratio > 0.0 {
+                    min_dim / thickness_ratio
+                } else {
+                    min_dim / 9.0
+                };
+                let inner_r = if inner_radius_ratio > 0.0 {
+                    min_dim / inner_radius_ratio
+                } else {
+                    min_dim / 3.0
+                };
+                let ring_r = inner_r + thickness / 2.0;
+                let mut ring_paint = Paint::default();
+                ring_paint.set_anti_alias(true);
+                ring_paint.set_style(paint::Style::Stroke);
+                ring_paint.set_stroke_width(thickness);
+                ring_paint.set_color(fill);
+                canvas.draw_circle(frame.center(), ring_r, &ring_paint);
+            }
+        }
+    }
 
-    canvas.draw_rect(*frame, &paint);
+    if let Some(stroke_color) = shape.stroke_color {
+        if shape.stroke_width > 0.0 {
+            let effective_stroke = tint_color.unwrap_or(stroke_color);
+            let mut paint = Paint::default();
+            paint.set_anti_alias(true);
+            paint.set_style(paint::Style::Stroke);
+            paint.set_stroke_width(shape.stroke_width);
+            paint.set_color(Color::new(effective_stroke));
+            let inset = shape.stroke_width / 2.0;
+            let stroke_rect = frame.with_inset((inset, inset));
+            match shape.shape {
+                ResolvedShapeKind::Oval => {
+                    canvas.draw_oval(stroke_rect, &paint);
+                }
+                ResolvedShapeKind::Rectangle { corner_radii } => {
+                    let inset_radii = [
+                        (corner_radii[0] - inset).max(0.0),
+                        (corner_radii[1] - inset).max(0.0),
+                        (corner_radii[2] - inset).max(0.0),
+                        (corner_radii[3] - inset).max(0.0),
+                    ];
+                    draw_rrect(stroke_rect, inset_radii, &paint);
+                }
+                ResolvedShapeKind::Line => {
+                    let cy = frame.center_y();
+                    canvas.draw_line((frame.left(), cy), (frame.right(), cy), &paint);
+                }
+                ResolvedShapeKind::Ring { .. } => {
+                    canvas.draw_oval(stroke_rect, &paint);
+                }
+            }
+        }
+    }
 }
 
 fn centered_image_rect(frame: &Rect, image_width: f32, image_height: f32) -> Rect {
@@ -4493,9 +4681,7 @@ mod tests {
     fn test_activity_image(tint_color: Option<u32>) -> ActivityImage {
         ActivityImage {
             source: "res/icon.xml".to_owned(),
-            content: ActivityImageContent::Shape(ResolvedShapeDrawable {
-                solid_color: 0xff00_0000,
-            }),
+            content: ActivityImageContent::Shape(ResolvedShapeDrawable::rectangle(0xff00_0000)),
             tint_color,
             padding_after: 0,
             center_inside: false,
@@ -4853,5 +5039,101 @@ mod tests {
         .expect("render direct");
         assert_eq!(size, (image.width, image.height));
         assert_eq!(direct, image.pixels);
+    }
+
+    // cite: frameworks-base LayerDrawable.java#draw
+    // cite: frameworks-base GradientDrawable.java#draw, OVAL
+    #[test]
+    fn renders_layered_oval_shape_and_foreground_vector() {
+        let layered = ActivityImage {
+            source: "res/drawable/save_button.xml".to_owned(),
+            content: ActivityImageContent::Layered(vec![
+                ResolvedDrawableLayer {
+                    content: ActivityImageContent::Shape(ResolvedShapeDrawable {
+                        solid_color: 0xff1a_73e8,
+                        shape: ResolvedShapeKind::Oval,
+                        stroke_color: None,
+                        stroke_width: 0.0,
+                        intrinsic_width: None,
+                        intrinsic_height: None,
+                    }),
+                    inset_left: 0.0,
+                    inset_top: 0.0,
+                    inset_right: 0.0,
+                    inset_bottom: 0.0,
+                    width: None,
+                    height: None,
+                    gravity: 0,
+                },
+                ResolvedDrawableLayer {
+                    content: ActivityImageContent::Vector(ResolvedVectorDrawable {
+                        viewport_width: 24.0,
+                        viewport_height: 24.0,
+                        intrinsic_width: Some(16.0),
+                        intrinsic_height: Some(16.0),
+                        tint_color: None,
+                        paths: vec![ResolvedVectorPath {
+                            data: "M10,10 L14,10 L14,14 L10,14 Z".to_owned(),
+                            fill_color: 0xffff_ffff,
+                            fill_alpha: 1.0,
+                            groups: Vec::new(),
+                        }],
+                    }),
+                    inset_left: 0.0,
+                    inset_top: 0.0,
+                    inset_right: 0.0,
+                    inset_bottom: 0.0,
+                    width: None,
+                    height: None,
+                    gravity: 0,
+                },
+            ]),
+            tint_color: None,
+            padding_after: 0,
+            center_inside: true,
+        };
+        let button = ActivityTextElement {
+            text: String::new(),
+            kind: ActivityTextKind::Button,
+            view_id: Some(1),
+            preference_key: None,
+            accessory: None,
+            image: Some(layered),
+            text_size: None,
+            text_padding_left: 0,
+            text_padding_right: 0,
+            text_color: None,
+            background_color: None,
+            alignment: ActivityTextAlignment::Center,
+            editable: false,
+            enabled: true,
+            cursor: None,
+            x: 10,
+            y: 10,
+            width: 48,
+            height: 48,
+            clip: None,
+            background_corner_radius: 0,
+            background_border_color: None,
+            background_border_width: 0,
+            elevation_px: 0,
+        };
+        let rendered = render_activity_surface_pixels_scaled(
+            68,
+            68,
+            "layered",
+            &[button],
+            &[],
+            &[],
+            &[],
+            None,
+            None,
+            None,
+            1.0,
+        )
+        .expect("layered button should render");
+        let pixel_at = |x: u32, y: u32| rendered.pixels[(y * rendered.width + x) as usize];
+        assert_eq!(pixel_at(34, 34), 0x00ff_ffff);
+        assert_eq!(pixel_at(20, 34), 0x001a_73e8);
     }
 }

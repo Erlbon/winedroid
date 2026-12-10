@@ -4231,7 +4231,64 @@ fn edit_text_live_editable_date_format_audio_record_and_media_codec_contracts() 
         ),
         Some(DexExecutionResult::Throw(_))
     ));
-    program.invoke_builtin_method(&start_codec, Some(&test_invocation(vec![codec.clone()])));
+    assert!(matches!(
+        program.invoke_builtin_method(&start_codec, Some(&test_invocation(vec![codec.clone()]))),
+        Some(DexExecutionResult::Throw(_))
+    ));
+    let create_audio_fmt = DexMethodId {
+        class_descriptor: "Landroid/media/MediaFormat;".to_owned(),
+        name: "createAudioFormat".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "LLII".to_owned(),
+            return_type: "Landroid/media/MediaFormat;".to_owned(),
+            parameters: vec![
+                "Ljava/lang/String;".to_owned(),
+                "I".to_owned(),
+                "I".to_owned(),
+            ],
+        },
+    };
+    let configure_codec = DexMethodId {
+        class_descriptor: "Landroid/media/MediaCodec;".to_owned(),
+        name: "configure".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "VLLLI".to_owned(),
+            return_type: "V".to_owned(),
+            parameters: vec![
+                "Landroid/media/MediaFormat;".to_owned(),
+                "Landroid/view/Surface;".to_owned(),
+                "Landroid/media/MediaCrypto;".to_owned(),
+                "I".to_owned(),
+            ],
+        },
+    };
+    let Some(DexExecutionResult::Value(enc_fmt)) = program.invoke_builtin_method(
+        &create_audio_fmt,
+        Some(&test_invocation(vec![
+            DexValue::String(std::rc::Rc::from("audio/mp4a-latm")),
+            DexValue::Int(44_100),
+            DexValue::Int(1),
+        ])),
+    ) else {
+        panic!("MediaFormat.createAudioFormat should return format");
+    };
+    assert_eq!(
+        program.invoke_builtin_method(
+            &configure_codec,
+            Some(&test_invocation(vec![
+                codec.clone(),
+                enc_fmt,
+                DexValue::Null,
+                DexValue::Null,
+                DexValue::Int(1),
+            ])),
+        ),
+        Some(DexExecutionResult::Void)
+    );
+    assert_eq!(
+        program.invoke_builtin_method(&start_codec, Some(&test_invocation(vec![codec.clone()]))),
+        Some(DexExecutionResult::Void)
+    );
     for i in 0..6 {
         let Some(DexExecutionResult::Int(slot)) = program.invoke_builtin_method(
             &dequeue_in,
@@ -4240,16 +4297,20 @@ fn edit_text_live_editable_date_format_audio_record_and_media_codec_contracts() 
             panic!("dequeueInputBuffer should return slot");
         };
         let flags = if i == 5 { 4 } else { 0 };
-        program.invoke_builtin_method(
-            &queue_in,
-            Some(&test_invocation(vec![
-                codec.clone(),
-                DexValue::Int(slot),
-                DexValue::Int(0),
-                DexValue::Int(16),
-                DexValue::Long(i as i64 * 1000),
-                DexValue::Int(flags),
-            ])),
+        let byte_size = if i == 5 { 0 } else { 2048 };
+        assert_eq!(
+            program.invoke_builtin_method(
+                &queue_in,
+                Some(&test_invocation(vec![
+                    codec.clone(),
+                    DexValue::Int(slot),
+                    DexValue::Int(0),
+                    DexValue::Int(byte_size),
+                    DexValue::Long(i as i64 * 23_220),
+                    DexValue::Int(flags),
+                ])),
+            ),
+            Some(DexExecutionResult::Void)
         );
     }
     let info = program.allocate_object("Landroid/media/MediaCodec$BufferInfo;".to_owned());
@@ -4264,8 +4325,9 @@ fn edit_text_live_editable_date_format_audio_record_and_media_codec_contracts() 
         ),
         Some(DexExecutionResult::Int(-2))
     );
+    let mut saw_csd = false;
     let mut saw_eos = false;
-    for _ in 0..6 {
+    for _ in 0..32 {
         let Some(DexExecutionResult::Int(out_slot)) = program.invoke_builtin_method(
             &dequeue_out,
             Some(&test_invocation(vec![
@@ -4276,14 +4338,22 @@ fn edit_text_live_editable_date_format_audio_record_and_media_codec_contracts() 
         ) else {
             panic!("dequeueOutputBuffer should return output index");
         };
-        assert!(out_slot >= 0);
+        if out_slot < 0 {
+            break;
+        }
         let flags_field = crate::dex::DexFieldId {
             class_descriptor: "Landroid/media/MediaCodec$BufferInfo;".to_owned(),
             name: "flags".to_owned(),
             type_descriptor: "I".to_owned(),
         };
-        if let Some(DexValue::Int(4)) = program.read_stored_instance_field(&info, &flags_field) {
-            saw_eos = true;
+        if let Some(DexValue::Int(flags)) = program.read_stored_instance_field(&info, &flags_field)
+        {
+            if (flags & 2) != 0 {
+                saw_csd = true;
+            }
+            if (flags & 4) != 0 {
+                saw_eos = true;
+            }
         }
         program.invoke_builtin_method(
             &release_out,
@@ -4293,6 +4363,10 @@ fn edit_text_live_editable_date_format_audio_record_and_media_codec_contracts() 
                 DexValue::Int(0),
             ])),
         );
+        if saw_eos {
+            break;
+        }
     }
+    assert!(saw_csd);
     assert!(saw_eos);
 }

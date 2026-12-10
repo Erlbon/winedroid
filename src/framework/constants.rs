@@ -15,8 +15,6 @@ pub(crate) const JAVA_ACC_ABSTRACT: u32 = 0x0400;
 pub(crate) const JAVA_ACC_SYNTHETIC: u32 = 0x1000;
 #[cfg(test)]
 pub(crate) const ANDROID_CALENDAR_HOUR_OF_DAY: i32 = 11;
-#[cfg(test)]
-pub(crate) const BOOTSTRAP_HOUR_OF_DAY: i32 = 12;
 pub(crate) const BOOTSTRAP_ANDROID_SDK_INT: i32 = 35;
 pub(crate) const ANDROID_PERMISSION_GRANTED: i32 = 0;
 pub(crate) const ANDROID_PERMISSION_DENIED: i32 = -1;

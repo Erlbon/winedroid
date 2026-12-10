@@ -153,6 +153,17 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "()V",
                 handler: clear_focus,
             },
+            // cite: frameworks-base ViewGroup.java#getFocusedChild, hasFocusable
+            MethodSpec {
+                name: "getFocusedChild",
+                proto: "()Landroid/view/View;",
+                handler: get_focused_child,
+            },
+            MethodSpec {
+                name: "hasFocusable",
+                proto: "()Z",
+                handler: view_group_has_focusable,
+            },
             MethodSpec {
                 name: "focusableViewAvailable",
                 proto: "(Landroid/view/View;)V",
@@ -169,7 +180,7 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(Landroid/view/ViewGroup$OnHierarchyChangeListener;)V",
                 handler: set_on_hierarchy_change_listener,
             },
-            // cite: frameworks-base ViewGroup.java#removeAllViews, removeView, removeViewAt
+            // cite: frameworks-base ViewGroup.java#removeAllViews, removeView, removeViewAt, detachViewFromParent, detachViewsFromParent, detachAllViewsFromParent, attachViewToParent, removeDetachedView
             MethodSpec {
                 name: "removeAllViews",
                 proto: "()V",
@@ -184,6 +195,36 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 name: "removeViewAt",
                 proto: "(I)V",
                 handler: remove_view_at,
+            },
+            MethodSpec {
+                name: "detachViewFromParent",
+                proto: "(I)V",
+                handler: detach_view_from_parent_at,
+            },
+            MethodSpec {
+                name: "detachViewFromParent",
+                proto: "(Landroid/view/View;)V",
+                handler: detach_view_from_parent_view,
+            },
+            MethodSpec {
+                name: "detachViewsFromParent",
+                proto: "(II)V",
+                handler: detach_views_from_parent,
+            },
+            MethodSpec {
+                name: "detachAllViewsFromParent",
+                proto: "()V",
+                handler: detach_all_views_from_parent,
+            },
+            MethodSpec {
+                name: "attachViewToParent",
+                proto: "(Landroid/view/View;ILandroid/view/ViewGroup$LayoutParams;)V",
+                handler: attach_view_to_parent,
+            },
+            MethodSpec {
+                name: "removeDetachedView",
+                proto: "(Landroid/view/View;Z)V",
+                handler: remove_detached_view,
             },
             // cite: frameworks-base ViewGroup.java#addView, addViewInLayout
             MethodSpec {
@@ -226,6 +267,12 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 name: "getChildAt",
                 proto: "(I)Landroid/view/View;",
                 handler: get_child_at,
+            },
+            // cite: frameworks-base ViewGroup.java#indexOfChild
+            MethodSpec {
+                name: "indexOfChild",
+                proto: "(Landroid/view/View;)I",
+                handler: index_of_child,
             },
             // cite: frameworks-base ViewGroup.java#setDescendantFocusability, getDescendantFocusability
             MethodSpec {
@@ -305,6 +352,16 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 name: "<init>",
                 proto: "(II)V",
                 handler: layout_params_init_size,
+            },
+            MethodSpec {
+                name: "<init>",
+                proto: "(Landroid/view/ViewGroup$MarginLayoutParams;)V",
+                handler: margin_layout_params_init_copy,
+            },
+            MethodSpec {
+                name: "<init>",
+                proto: "(Landroid/view/ViewGroup$LayoutParams;)V",
+                handler: margin_layout_params_init_from_layout_params,
             },
             // cite: frameworks-base ViewGroup.java#setMargins
             MethodSpec {
@@ -527,6 +584,85 @@ fn clear_focus(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult
     Ok(Some(DexExecutionResult::Void))
 }
 
+// cite: frameworks-base ViewGroup.java#indexOfChild
+fn index_of_child(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, child]) = call.args() else {
+        return Ok(None);
+    };
+    let idx = call
+        .vm()
+        .framework()
+        .view
+        .borrow()
+        .view_group_children
+        .get_value(receiver)
+        .and_then(|children| children.iter().position(|entry| entry == child))
+        .map_or(-1, |pos| pos as i32);
+    Ok(Some(DexExecutionResult::Int(idx)))
+}
+
+// cite: frameworks-base ViewGroup.java#getFocusedChild
+fn get_focused_child(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let receiver_key = crate::framework::helpers::map_identity_key(receiver);
+    let view_state = call.vm().framework().view.borrow();
+    let Some(mut cursor) = view_state.focused_view.clone() else {
+        return Ok(Some(DexExecutionResult::Value(DexValue::Null)));
+    };
+    let mut visited = std::collections::HashSet::new();
+    while visited.insert(crate::framework::helpers::map_identity_key(&cursor)) {
+        let Some(parent) = view_state.view_parents.get_value(&cursor) else {
+            break;
+        };
+        if crate::framework::helpers::map_identity_key(parent) == receiver_key {
+            return Ok(Some(DexExecutionResult::Value(cursor)));
+        }
+        cursor = parent.clone();
+    }
+    Ok(Some(DexExecutionResult::Value(DexValue::Null)))
+}
+
+// cite: frameworks-base ViewGroup.java#hasFocusable
+fn view_group_has_focusable(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0).cloned() else {
+        return Ok(None);
+    };
+    let vis_field = DexFieldId {
+        class_descriptor: "Landroid/view/View;".to_owned(),
+        type_descriptor: "I".to_owned(),
+        name: "visibility".to_owned(),
+    };
+    let focus_field = DexFieldId {
+        class_descriptor: "Landroid/view/View;".to_owned(),
+        type_descriptor: "Z".to_owned(),
+        name: "focusable".to_owned(),
+    };
+    let mut stack = vec![receiver];
+    let mut visited = std::collections::HashSet::new();
+    while let Some(node) = stack.pop() {
+        let node_key = crate::framework::helpers::map_identity_key(&node);
+        if !visited.insert(node_key) {
+            continue;
+        }
+        let visibility = match call.read_field(&node, &vis_field) {
+            Some(DexValue::Int(v)) => v,
+            _ => 0,
+        };
+        if visibility != 0 {
+            continue;
+        }
+        if matches!(call.read_field(&node, &focus_field), Some(DexValue::Int(v)) if v != 0) {
+            return Ok(Some(DexExecutionResult::Int(1)));
+        }
+        if let Some(children) = call.view().view_group_children.get_value(&node) {
+            stack.extend(children.iter().cloned());
+        }
+    }
+    Ok(Some(DexExecutionResult::Int(0)))
+}
+
 fn should_delay_child_pressed_state(
     call: &mut FrameworkCall<'_>,
 ) -> Result<Option<DexExecutionResult>> {
@@ -578,6 +714,211 @@ fn remove_view_at(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRes
         .vm()
         .view_group_remove_view_at(invocation)
         .map(|()| DexExecutionResult::Void))
+}
+
+// cite: frameworks-base ViewGroup.java#detachViewFromParent
+fn detach_view_from_parent_at(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([group, DexValue::Int(index)]) = call.args() else {
+        return Ok(None);
+    };
+    let index = *index;
+    let group_key = crate::framework::helpers::map_identity_key(group);
+    let mut view = call.vm().framework().view.borrow_mut();
+    let len = view.view_group_children.get(&group_key).map_or(0, Vec::len);
+    let Ok(idx) = usize::try_from(index) else {
+        drop(view);
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/IndexOutOfBoundsException;"),
+        )));
+    };
+    if idx >= len {
+        drop(view);
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/IndexOutOfBoundsException;"),
+        )));
+    }
+    if let Some(children) = view.view_group_children.get_mut(&group_key) {
+        let child = children.remove(idx);
+        view.view_parents
+            .remove(&crate::framework::helpers::map_identity_key(&child));
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base ViewGroup.java#detachViewFromParent
+fn detach_view_from_parent_view(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([group, child]) = call.args() else {
+        return Ok(None);
+    };
+    let group_key = crate::framework::helpers::map_identity_key(group);
+    let child_key = crate::framework::helpers::map_identity_key(child);
+    let mut view = call.vm().framework().view.borrow_mut();
+    let mut removed = false;
+    if let Some(children) = view.view_group_children.get_mut(&group_key) {
+        if let Some(pos) = children
+            .iter()
+            .position(|c| crate::framework::helpers::map_identity_key(c) == child_key)
+        {
+            children.remove(pos);
+            removed = true;
+        }
+    }
+    if removed {
+        view.view_parents.remove(&child_key);
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base ViewGroup.java#detachViewsFromParent
+fn detach_views_from_parent(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([group, DexValue::Int(start), DexValue::Int(count)]) = call.args() else {
+        return Ok(None);
+    };
+    let (Ok(start), Ok(count)) = (usize::try_from(*start), usize::try_from(*count)) else {
+        return Ok(Some(DexExecutionResult::Void));
+    };
+    let group_key = crate::framework::helpers::map_identity_key(group);
+    let mut view = call.vm().framework().view.borrow_mut();
+    let mut removed = Vec::new();
+    if let Some(children) = view.view_group_children.get_mut(&group_key) {
+        if start < children.len() {
+            let end = start.saturating_add(count).min(children.len());
+            removed.extend(children.drain(start..end));
+        }
+    }
+    for child in removed {
+        view.view_parents
+            .remove(&crate::framework::helpers::map_identity_key(&child));
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base ViewGroup.java#detachAllViewsFromParent
+fn detach_all_views_from_parent(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([group]) = call.args() else {
+        return Ok(None);
+    };
+    let group_key = crate::framework::helpers::map_identity_key(group);
+    let mut view = call.vm().framework().view.borrow_mut();
+    let removed = view
+        .view_group_children
+        .get_mut(&group_key)
+        .map(std::mem::take)
+        .unwrap_or_default();
+    for child in removed {
+        view.view_parents
+            .remove(&crate::framework::helpers::map_identity_key(&child));
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base ViewGroup.java#attachViewToParent
+fn attach_view_to_parent(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([group, child, DexValue::Int(index), params]) = call.args() else {
+        return Ok(None);
+    };
+    if matches!(child, DexValue::Null | DexValue::Int(0)) {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/NullPointerException;"),
+        )));
+    }
+    let group = group.clone();
+    let child = child.clone();
+    let index = *index;
+    let params = params.clone();
+    let group_key = crate::framework::helpers::map_identity_key(&group);
+    let child_key = crate::framework::helpers::map_identity_key(&child);
+    {
+        let mut view = call.vm().framework().view.borrow_mut();
+        if view.view_parents.contains_key(&child_key) {
+            drop(view);
+            return Ok(Some(DexExecutionResult::Throw(
+                call.alloc_object("Ljava/lang/IllegalStateException;"),
+            )));
+        }
+        let siblings = view.view_group_children.entry(group_key).or_default();
+        if siblings
+            .iter()
+            .any(|c| crate::framework::helpers::map_identity_key(c) == child_key)
+        {
+            drop(view);
+            return Ok(Some(DexExecutionResult::Throw(
+                call.alloc_object("Ljava/lang/IllegalStateException;"),
+            )));
+        }
+        let insert_index = if index < 0 {
+            if index != -1 {
+                drop(view);
+                return Ok(Some(DexExecutionResult::Throw(
+                    call.alloc_object("Ljava/lang/IndexOutOfBoundsException;"),
+                )));
+            }
+            siblings.len()
+        } else {
+            let idx = index as usize;
+            if idx > siblings.len() {
+                drop(view);
+                return Ok(Some(DexExecutionResult::Throw(
+                    call.alloc_object("Ljava/lang/IndexOutOfBoundsException;"),
+                )));
+            }
+            idx
+        };
+        siblings.insert(insert_index, child.clone());
+        view.view_parents.insert(child_key, group);
+        view.request_layout_traversal();
+    }
+    if crate::framework::helpers::dex_value_is_object_like(&params) {
+        call.vm().write_stored_instance_field(
+            &child,
+            &crate::framework::android::view::impls::helpers::view_layout_params_field(),
+            params,
+        );
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base ViewGroup.java#removeDetachedView
+fn remove_detached_view(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([group, child, _]) = call.args() else {
+        return Ok(None);
+    };
+    if matches!(child, DexValue::Null | DexValue::Int(0)) {
+        return Ok(Some(DexExecutionResult::Void));
+    }
+    let group_key = crate::framework::helpers::map_identity_key(group);
+    let child_key = crate::framework::helpers::map_identity_key(child);
+    let mut view = call.vm().framework().view.borrow_mut();
+    if view
+        .view_parents
+        .get(&child_key)
+        .is_some_and(|p| crate::framework::helpers::map_identity_key(p) == group_key)
+    {
+        view.view_parents.remove(&child_key);
+    }
+    let clear_focus = view.focused_view.as_ref().is_some_and(|focused| {
+        let mut cursor = focused.clone();
+        let mut visited = std::collections::HashSet::new();
+        while visited.insert(crate::framework::helpers::map_identity_key(&cursor)) {
+            if crate::framework::helpers::map_identity_key(&cursor) == child_key {
+                return true;
+            }
+            let Some(parent) = view.view_parents.get_value(&cursor).cloned() else {
+                break;
+            };
+            cursor = parent;
+        }
+        false
+    });
+    if clear_focus {
+        view.focused_view = None;
+    }
+    view.request_draw_traversal();
+    Ok(Some(DexExecutionResult::Void))
 }
 
 fn add_view(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
@@ -759,4 +1100,68 @@ fn set_margins(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult
         .vm()
         .write_view_group_margin_layout_params_margins(invocation)
         .map(|()| DexExecutionResult::Void))
+}
+
+// cite: frameworks-base ViewGroup.java#MarginLayoutParams
+fn margin_layout_params_init_from_layout_params(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, source]) = call.args() else {
+        return Ok(None);
+    };
+    if matches!(source, DexValue::Null | DexValue::Int(0)) {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/NullPointerException;"),
+        )));
+    }
+    let receiver = receiver.clone();
+    let source = source.clone();
+    for name in ["width", "height"] {
+        let field = DexFieldId {
+            class_descriptor: "Landroid/view/ViewGroup$LayoutParams;".to_owned(),
+            type_descriptor: "I".to_owned(),
+            name: name.to_owned(),
+        };
+        if let Some(val) = call.read_field(&source, &field) {
+            call.write_field(&receiver, &field, val);
+        }
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base ViewGroup.java#MarginLayoutParams
+fn margin_layout_params_init_copy(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, source]) = call.args() else {
+        return Ok(None);
+    };
+    if matches!(source, DexValue::Null | DexValue::Int(0)) {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/NullPointerException;"),
+        )));
+    }
+    let receiver = receiver.clone();
+    let source = source.clone();
+    for name in ["width", "height"] {
+        let field = DexFieldId {
+            class_descriptor: "Landroid/view/ViewGroup$LayoutParams;".to_owned(),
+            type_descriptor: "I".to_owned(),
+            name: name.to_owned(),
+        };
+        if let Some(val) = call.read_field(&source, &field) {
+            call.write_field(&receiver, &field, val);
+        }
+    }
+    for name in ["leftMargin", "topMargin", "rightMargin", "bottomMargin"] {
+        let field = DexFieldId {
+            class_descriptor: "Landroid/view/ViewGroup$MarginLayoutParams;".to_owned(),
+            type_descriptor: "I".to_owned(),
+            name: name.to_owned(),
+        };
+        if let Some(val) = call.read_field(&source, &field) {
+            call.write_field(&receiver, &field, val);
+        }
+    }
+    Ok(Some(DexExecutionResult::Void))
 }

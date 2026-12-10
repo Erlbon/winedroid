@@ -560,6 +560,23 @@ pub(super) fn activity_dialog_overlays(
     let mut overlays = Vec::new();
 
     for dialog in dialogs {
+        let (view_texts, view_images, view_visibilities, view_enabled_states, click_listeners) =
+            match &dialog.view_fields {
+                Some(fields) => (
+                    fields.texts.clone(),
+                    fields.images.clone(),
+                    fields.visibilities.clone(),
+                    fields.enabled_states.clone(),
+                    fields.click_listeners.clone(),
+                ),
+                None => (
+                    activity_snapshot.view_texts.clone(),
+                    activity_snapshot.view_images.clone(),
+                    activity_snapshot.view_visibilities.clone(),
+                    activity_snapshot.view_enabled_states.clone(),
+                    activity_snapshot.click_listeners.clone(),
+                ),
+            };
         let dialog_snapshot = dex_run::DexViewSnapshot {
             content_layouts: dialog.content_layouts.clone(),
             inflated_layouts: Vec::new(),
@@ -571,16 +588,16 @@ pub(super) fn activity_dialog_overlays(
             runtime_view_roots: Vec::new(),
             runtime_canvas_frames: Vec::new(),
             view_lookup_ids: Vec::new(),
-            view_texts: activity_snapshot.view_texts.clone(),
+            view_texts,
             view_text_cursors: activity_snapshot.view_text_cursors.clone(),
-            view_images: activity_snapshot.view_images.clone(),
-            view_visibilities: activity_snapshot.view_visibilities.clone(),
-            view_enabled_states: activity_snapshot.view_enabled_states.clone(),
-            click_listeners: activity_snapshot.click_listeners.clone(),
+            view_images,
+            view_visibilities,
+            view_enabled_states,
+            click_listeners,
             declared_on_click_handlers: activity_snapshot.declared_on_click_handlers.clone(),
-            adapter_rows: Vec::new(),
-            dynamic_children: Vec::new(),
-            container_layouts: Vec::new(),
+            adapter_rows: activity_snapshot.adapter_rows.clone(),
+            dynamic_children: activity_snapshot.dynamic_children.clone(),
+            container_layouts: activity_snapshot.container_layouts.clone(),
             activity_overlays: Vec::new(),
             dialog_overlays: Vec::new(),
             windows: Vec::new(),
@@ -1446,9 +1463,9 @@ mod tests {
     // cite: frameworks-base Resources.java#resolveAttribute
     #[test]
     fn resources_impl_resolved_drawable_content_reaches_activity_image() {
-        let content = crate::ui::ActivityImageContent::Shape(crate::ui::ResolvedShapeDrawable {
-            solid_color: 0xff12_3456,
-        });
+        let content = crate::ui::ActivityImageContent::Shape(
+            crate::ui::ResolvedShapeDrawable::rectangle(0xff12_3456),
+        );
         let drawable = crate::layout_render::LayoutDrawable {
             resource_id: 0x7f01_0000,
             path: "res/drawable-land/icon.xml".to_owned(),

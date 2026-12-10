@@ -6870,6 +6870,68 @@ fn dynamic_container_children_snapshot_mints_a_click_id_preserving_the_real_rece
 }
 
 #[test]
+fn container_layouts_snapshot_excludes_detached_background_activity_containers() {
+    // cite: frameworks-base ViewGroup.java#addView, findViewTraversal
+    // cite: androidx FragmentStateManager.java#createView
+    let program = DexProgram::new(Vec::new());
+    let bg_decor_layout = 0x7f0c_0001;
+    let bg_content_layout = 0x7f0c_0002;
+    let fg_decor_layout = 0x7f0c_0003;
+    let fg_fragment_layout = 0x7f0c_0004;
+    let shared_container_id: i32 = 0x7f09_0010;
+
+    let bg_container = layout_child_reference(
+        bg_decor_layout,
+        shared_container_id,
+        "Landroid/widget/FrameLayout;",
+    );
+    let fg_root = DexValue::Reference(std::rc::Rc::from(format!(
+        "Landroid/widget/FrameLayout;:layout/{fg_decor_layout}"
+    )));
+    let fg_container = layout_child_reference(
+        fg_decor_layout,
+        shared_container_id,
+        "Landroid/widget/FrameLayout;",
+    );
+    let bg_child = DexValue::Reference(std::rc::Rc::from(format!(
+        "Landroid/widget/LinearLayout;:layout/{bg_content_layout}"
+    )));
+    let fg_child = DexValue::Reference(std::rc::Rc::from(format!(
+        "Landroid/widget/LinearLayout;:layout/{fg_fragment_layout}"
+    )));
+
+    {
+        let mut view = program.runtime.framework.view.borrow_mut();
+        view.inflated_layout_roots.insert(bg_content_layout);
+        view.inflated_layout_roots.insert(fg_fragment_layout);
+        let content_key = map_identity_key(&view_reference(ANDROID_CONTENT_VIEW_ID));
+        view.view_group_children
+            .insert(content_key, vec![fg_root.clone()]);
+        view.inflated_view_children.insert(
+            (map_identity_key(&fg_root), shared_container_id),
+            fg_container.clone(),
+        );
+    }
+
+    assert!(program
+        .fw()
+        .view_group_add_view(&test_invocation(vec![bg_container, bg_child]))
+        .is_some());
+    assert!(program
+        .fw()
+        .view_group_add_view(&test_invocation(vec![fg_container, fg_child]))
+        .is_some());
+
+    let snapshot = program
+        .fw()
+        .container_layouts_snapshot(&[fg_decor_layout], &[fg_decor_layout, fg_fragment_layout]);
+    assert_eq!(
+        snapshot,
+        vec![(shared_container_id as u32, fg_fragment_layout)]
+    );
+}
+
+#[test]
 fn builtin_color_drawable_constructor_stores_color() {
     let program = DexProgram::new(Vec::new());
     let constructor = DexMethodId {
@@ -7594,7 +7656,9 @@ fn builtin_view_find_view_by_id_returns_active_layout_child_for_decor_receiver()
             initial_inflated_layout_end: 0,
             dialog_content_layout_start: 0,
             runtime_view_root_start: 0,
+            layout_managed_view_start: 0,
             view_lookup_start: 0,
+            needs_recreate: false,
             saved_chrome: None,
             result_target: None,
             result_code: 0,
@@ -11025,7 +11089,9 @@ fn central_back_dispatch_dismisses_popup_dialog_pops_fragment_and_finishes_child
                 initial_inflated_layout_end: 0,
                 dialog_content_layout_start: 0,
                 runtime_view_root_start: 0,
+                layout_managed_view_start: 0,
                 view_lookup_start: 0,
+                needs_recreate: false,
                 saved_chrome: None,
                 result_target: None,
                 result_code: 0,
@@ -11050,7 +11116,9 @@ fn central_back_dispatch_dismisses_popup_dialog_pops_fragment_and_finishes_child
                 initial_inflated_layout_end: 0,
                 dialog_content_layout_start: 0,
                 runtime_view_root_start: 0,
+                layout_managed_view_start: 0,
                 view_lookup_start: 0,
+                needs_recreate: false,
                 saved_chrome: None,
                 result_target: None,
                 result_code: 0,
@@ -12058,4 +12126,455 @@ fn array_deque_descending_iterator_traverses_in_reverse_order_per_libcore() {
         invoke("Ljava/util/Iterator;", "hasNext", "Z", vec![], vec![iter]),
         Some(DexExecutionResult::Int(0))
     );
+}
+
+#[test]
+fn aosp_view_transient_state_is_refcounted_and_clear_animation_succeeds() {
+    // cite: frameworks-base View.java#hasTransientState, setHasTransientState, clearAnimation
+    let program = DexProgram::new(Vec::new());
+    let view = program.allocate_object("Landroid/view/View;".to_owned());
+    let invoke = |name: &str, ret: &str, params: Vec<&str>, args: Vec<DexValue>| {
+        let shorty = std::iter::once(ret.chars().next().unwrap())
+            .chain(params.iter().map(|p| p.chars().next().unwrap()))
+            .collect();
+        let method = DexMethodId {
+            class_descriptor: "Landroid/view/View;".to_owned(),
+            name: name.to_owned(),
+            proto: crate::dex::DexProto {
+                shorty,
+                return_type: ret.to_owned(),
+                parameters: params.into_iter().map(str::to_owned).collect(),
+            },
+        };
+        program.invoke_builtin_method(&method, Some(&test_invocation(args)))
+    };
+
+    assert_eq!(
+        invoke("hasTransientState", "Z", vec![], vec![view.clone()]),
+        Some(DexExecutionResult::Int(0))
+    );
+    assert_eq!(
+        invoke(
+            "setHasTransientState",
+            "V",
+            vec!["Z"],
+            vec![view.clone(), DexValue::Int(1)]
+        ),
+        Some(DexExecutionResult::Void)
+    );
+    assert_eq!(
+        invoke(
+            "setHasTransientState",
+            "V",
+            vec!["Z"],
+            vec![view.clone(), DexValue::Int(1)]
+        ),
+        Some(DexExecutionResult::Void)
+    );
+    assert_eq!(
+        invoke("hasTransientState", "Z", vec![], vec![view.clone()]),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert_eq!(
+        invoke(
+            "setHasTransientState",
+            "V",
+            vec!["Z"],
+            vec![view.clone(), DexValue::Int(0)]
+        ),
+        Some(DexExecutionResult::Void)
+    );
+    assert_eq!(
+        invoke("hasTransientState", "Z", vec![], vec![view.clone()]),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert_eq!(
+        invoke(
+            "setHasTransientState",
+            "V",
+            vec!["Z"],
+            vec![view.clone(), DexValue::Int(0)]
+        ),
+        Some(DexExecutionResult::Void)
+    );
+    assert_eq!(
+        invoke("hasTransientState", "Z", vec![], vec![view.clone()]),
+        Some(DexExecutionResult::Int(0))
+    );
+    assert_eq!(
+        invoke("clearAnimation", "V", vec![], vec![view]),
+        Some(DexExecutionResult::Void)
+    );
+}
+
+#[test]
+fn aosp_observable_initializes_observers_and_manages_registrations() {
+    // cite: frameworks-base Observable.java#mObservers, registerObserver, unregisterObserver, unregisterAll
+    let program = DexProgram::new(Vec::new());
+    let observable = program.allocate_object("Landroid/database/Observable;".to_owned());
+    let observer = program.allocate_object("Ljava/lang/Object;".to_owned());
+    let invoke = |name: &str, ret: &str, params: Vec<&str>, args: Vec<DexValue>| {
+        let shorty = std::iter::once(ret.chars().next().unwrap())
+            .chain(params.iter().map(|p| p.chars().next().unwrap()))
+            .collect();
+        let method = DexMethodId {
+            class_descriptor: "Landroid/database/Observable;".to_owned(),
+            name: name.to_owned(),
+            proto: crate::dex::DexProto {
+                shorty,
+                return_type: ret.to_owned(),
+                parameters: params.into_iter().map(str::to_owned).collect(),
+            },
+        };
+        program.invoke_builtin_method(&method, Some(&test_invocation(args)))
+    };
+
+    assert_eq!(
+        invoke("<init>", "V", vec![], vec![observable.clone()]),
+        Some(DexExecutionResult::Void)
+    );
+    let m_observers = program
+        .fw()
+        .read_stored_instance_field(
+            &observable,
+            &DexFieldId {
+                class_descriptor: "Landroid/database/Observable;".to_owned(),
+                name: "mObservers".to_owned(),
+                type_descriptor: "Ljava/util/ArrayList;".to_owned(),
+            },
+        )
+        .expect("Observable.<init> must initialize mObservers");
+    assert!(matches!(m_observers, DexValue::Object(_)));
+
+    assert_eq!(
+        invoke(
+            "registerObserver",
+            "V",
+            vec!["Ljava/lang/Object;"],
+            vec![observable.clone(), observer.clone()]
+        ),
+        Some(DexExecutionResult::Void)
+    );
+    let duplicate = invoke(
+        "registerObserver",
+        "V",
+        vec!["Ljava/lang/Object;"],
+        vec![observable.clone(), observer.clone()],
+    );
+    assert!(matches!(duplicate, Some(DexExecutionResult::Throw(_))));
+
+    assert_eq!(
+        invoke(
+            "unregisterObserver",
+            "V",
+            vec!["Ljava/lang/Object;"],
+            vec![observable.clone(), observer]
+        ),
+        Some(DexExecutionResult::Void)
+    );
+    assert_eq!(
+        invoke("unregisterAll", "V", vec![], vec![observable]),
+        Some(DexExecutionResult::Void)
+    );
+}
+
+#[test]
+fn aosp_intent_long_and_serializable_extras_and_activity_intent_roundtrip() {
+    // cite: frameworks-base Activity.java#getIntent, setIntent
+    // cite: frameworks-base Intent.java#putExtra, getLongExtra, getSerializableExtra, hasExtra
+    let program = DexProgram::new(Vec::new());
+    let activity = program.allocate_object("Landroid/app/Activity;".to_owned());
+    let intent = program.allocate_object("Landroid/content/Intent;".to_owned());
+    let key_long = DexValue::String(std::rc::Rc::from("recording_id"));
+    let key_ser = DexValue::String(std::rc::Rc::from("payload"));
+    let payload = DexValue::String(std::rc::Rc::from("demo"));
+
+    let invoke = |class: &str, name: &str, ret: &str, params: Vec<&str>, args: Vec<DexValue>| {
+        let shorty = std::iter::once(ret.chars().next().unwrap())
+            .chain(params.iter().map(|p| p.chars().next().unwrap()))
+            .collect();
+        let method = DexMethodId {
+            class_descriptor: class.to_owned(),
+            name: name.to_owned(),
+            proto: crate::dex::DexProto {
+                shorty,
+                return_type: ret.to_owned(),
+                parameters: params.into_iter().map(str::to_owned).collect(),
+            },
+        };
+        program.invoke_builtin_method(&method, Some(&test_invocation(args)))
+    };
+
+    assert_eq!(
+        invoke(
+            "Landroid/content/Intent;",
+            "putExtra",
+            "Landroid/content/Intent;",
+            vec!["Ljava/lang/String;", "J"],
+            vec![
+                intent.clone(),
+                key_long.clone(),
+                DexValue::Long(42_000_000_007)
+            ]
+        ),
+        Some(DexExecutionResult::Value(intent.clone()))
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/content/Intent;",
+            "putExtra",
+            "Landroid/content/Intent;",
+            vec!["Ljava/lang/String;", "Ljava/io/Serializable;"],
+            vec![intent.clone(), key_ser.clone(), payload.clone()]
+        ),
+        Some(DexExecutionResult::Value(intent.clone()))
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/content/Intent;",
+            "hasExtra",
+            "Z",
+            vec!["Ljava/lang/String;"],
+            vec![intent.clone(), key_long.clone()]
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/content/Intent;",
+            "getLongExtra",
+            "J",
+            vec!["Ljava/lang/String;", "J"],
+            vec![intent.clone(), key_long, DexValue::Long(-1)]
+        ),
+        Some(DexExecutionResult::Value(DexValue::Long(42_000_000_007)))
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/content/Intent;",
+            "getSerializableExtra",
+            "Ljava/io/Serializable;",
+            vec!["Ljava/lang/String;"],
+            vec![intent.clone(), key_ser]
+        ),
+        Some(DexExecutionResult::Value(payload))
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/app/Activity;",
+            "setIntent",
+            "V",
+            vec!["Landroid/content/Intent;"],
+            vec![activity.clone(), intent.clone()]
+        ),
+        Some(DexExecutionResult::Void)
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/app/Activity;",
+            "getIntent",
+            "Landroid/content/Intent;",
+            vec![],
+            vec![activity]
+        ),
+        Some(DexExecutionResult::Value(intent))
+    );
+}
+
+#[test]
+fn libcore_queue_remove_pops_head_and_throws_when_empty() {
+    // cite: libcore Queue.java#remove
+    let program = DexProgram::new(Vec::new());
+    let queue = program.allocate_object("Ljava/util/ArrayDeque;".to_owned());
+    let invoke = |class: &str, name: &str, ret: &str, params: Vec<&str>, args: Vec<DexValue>| {
+        let shorty = std::iter::once(ret.chars().next().unwrap())
+            .chain(params.iter().map(|p| p.chars().next().unwrap()))
+            .collect();
+        let method = DexMethodId {
+            class_descriptor: class.to_owned(),
+            name: name.to_owned(),
+            proto: crate::dex::DexProto {
+                shorty,
+                return_type: ret.to_owned(),
+                parameters: params.into_iter().map(str::to_owned).collect(),
+            },
+        };
+        program.invoke_builtin_method(&method, Some(&test_invocation(args)))
+    };
+
+    assert_eq!(
+        invoke(
+            "Ljava/util/Queue;",
+            "add",
+            "Z",
+            vec!["Ljava/lang/Object;"],
+            vec![queue.clone(), DexValue::String(std::rc::Rc::from("first"))]
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert_eq!(
+        invoke(
+            "Ljava/util/Queue;",
+            "remove",
+            "Ljava/lang/Object;",
+            vec![],
+            vec![queue.clone()]
+        ),
+        Some(DexExecutionResult::Value(DexValue::String(
+            std::rc::Rc::from("first")
+        )))
+    );
+    assert!(matches!(
+        invoke(
+            "Ljava/util/Queue;",
+            "remove",
+            "Ljava/lang/Object;",
+            vec![],
+            vec![queue]
+        ),
+        Some(DexExecutionResult::Throw(_))
+    ));
+}
+
+#[test]
+fn aosp_xml_enabled_attribute_applies_only_to_text_view_subclasses() {
+    // cite: frameworks-base TextView.java#TextView
+    // cite: frameworks-base attrs.xml#TextView
+    // cite: frameworks-base View.java#setEnabled, isEnabled
+    let image_button = crate::layout_render::ViewNode {
+        name: "android.support.v7.widget.AppCompatImageButton".to_owned(),
+        attributes: vec![crate::layout_render::ViewAttribute {
+            name: "enabled".to_owned(),
+            value: "false".to_owned(),
+            typed_value: crate::binary_xml::XmlValue::Boolean(false),
+            reference: None,
+        }],
+        children: Vec::new(),
+    };
+    let text_button = crate::layout_render::ViewNode {
+        name: "Button".to_owned(),
+        attributes: vec![crate::layout_render::ViewAttribute {
+            name: "enabled".to_owned(),
+            value: "false".to_owned(),
+            typed_value: crate::binary_xml::XmlValue::Boolean(false),
+            reference: None,
+        }],
+        children: Vec::new(),
+    };
+    assert!(crate::layout_render::node_enabled(&image_button));
+    assert!(!crate::layout_render::node_enabled(&text_button));
+
+    let mut runtime_disabled_image_button = image_button;
+    crate::layout_render::set_node_enabled(&mut runtime_disabled_image_button, false);
+    assert!(!crate::layout_render::node_enabled(
+        &runtime_disabled_image_button
+    ));
+}
+
+#[test]
+fn aosp_observable_per_instance_isolation_and_view_group_has_focusable() {
+    // cite: frameworks-base Observable.java#registerObserver, unregisterObserver
+    // cite: frameworks-base View.java#hasFocusable, setFocusable
+    // cite: frameworks-base ViewGroup.java#hasFocusable, detachViewFromParent
+    let program = DexProgram::new(Vec::new());
+    let invoke = |class: &str, name: &str, ret: &str, params: Vec<&str>, args: Vec<DexValue>| {
+        let shorty = std::iter::once(ret.chars().next().unwrap())
+            .chain(params.iter().map(|p| p.chars().next().unwrap()))
+            .collect();
+        let method = DexMethodId {
+            class_descriptor: class.to_owned(),
+            name: name.to_owned(),
+            proto: crate::dex::DexProto {
+                shorty,
+                return_type: ret.to_owned(),
+                parameters: params.into_iter().map(str::to_owned).collect(),
+            },
+        };
+        program.invoke_builtin_method(&method, Some(&test_invocation(args)))
+    };
+
+    let obs_a = program.allocate_object("Landroid/database/Observable;".to_owned());
+    let obs_b = program.allocate_object("Landroid/database/Observable;".to_owned());
+    let _ = invoke(
+        "Landroid/database/Observable;",
+        "<init>",
+        "V",
+        vec![],
+        vec![obs_a.clone()],
+    );
+    let _ = invoke(
+        "Landroid/database/Observable;",
+        "<init>",
+        "V",
+        vec![],
+        vec![obs_b.clone()],
+    );
+    let listener = program.allocate_object("Ljava/lang/Object;".to_owned());
+    assert_eq!(
+        invoke(
+            "Landroid/database/Observable;",
+            "registerObserver",
+            "V",
+            vec!["Ljava/lang/Object;"],
+            vec![obs_a.clone(), listener.clone()]
+        ),
+        Some(DexExecutionResult::Void)
+    );
+    assert!(matches!(
+        invoke(
+            "Landroid/database/Observable;",
+            "registerObserver",
+            "V",
+            vec!["Ljava/lang/Object;"],
+            vec![obs_a.clone(), listener.clone()]
+        ),
+        Some(DexExecutionResult::Throw(_))
+    ));
+    assert_eq!(
+        invoke(
+            "Landroid/database/Observable;",
+            "registerObserver",
+            "V",
+            vec!["Ljava/lang/Object;"],
+            vec![obs_b, listener]
+        ),
+        Some(DexExecutionResult::Void)
+    );
+
+    let parent = program.allocate_object("Landroid/widget/FrameLayout;".to_owned());
+    let child = program.allocate_object("Landroid/view/View;".to_owned());
+    let _ = invoke(
+        "Landroid/view/View;",
+        "setFocusable",
+        "V",
+        vec!["Z"],
+        vec![child.clone(), DexValue::Int(1)],
+    );
+    let _ = invoke(
+        "Landroid/view/ViewGroup;",
+        "addView",
+        "V",
+        vec!["Landroid/view/View;"],
+        vec![parent.clone(), child],
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/view/ViewGroup;",
+            "hasFocusable",
+            "Z",
+            vec![],
+            vec![parent.clone()]
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert!(matches!(
+        invoke(
+            "Landroid/view/ViewGroup;",
+            "detachViewFromParent",
+            "V",
+            vec!["I"],
+            vec![parent, DexValue::Int(5)]
+        ),
+        Some(DexExecutionResult::Throw(_))
+    ));
 }

@@ -34,7 +34,7 @@ pub(crate) struct PcmRingBuffer {
 
 impl PcmRingBuffer {
     pub(crate) fn new(sample_rate: u32, channels: u16, min_frames: usize) -> Self {
-        let rate = sample_rate.max(8_000);
+        let rate = sample_rate.max(4_000);
         let ch = channels.clamp(1, 2);
         let min_samples = min_frames.max(256).saturating_mul(usize::from(ch));
         let cap = min_samples.next_power_of_two();
@@ -111,7 +111,8 @@ impl PcmRingBuffer {
         let free = self.available_write();
         let ch = usize::from(self.channels);
         let aligned_free = (free / ch) * ch;
-        let to_write = samples.len().min(aligned_free);
+        let aligned_len = (samples.len() / ch) * ch;
+        let to_write = aligned_len.min(aligned_free);
         if to_write == 0 {
             return 0;
         }
@@ -156,6 +157,26 @@ impl PcmRingBuffer {
             .store(r.wrapping_add(samples), Ordering::Release);
         self.frames_consumed
             .fetch_add(frames as u64, Ordering::Release);
+    }
+
+    pub(crate) fn pop_f32(&self, dst: &mut [f32]) -> usize {
+        let ch = usize::from(self.channels);
+        let max_frames = dst.len() / ch;
+        let avail_frames = self.available_read_frames();
+        let frames = max_frames.min(avail_frames);
+        if frames == 0 {
+            return 0;
+        }
+        let samples = frames * ch;
+        let r = self.read_pos.load(Ordering::Relaxed);
+        for (i, slot) in dst[..samples].iter_mut().enumerate() {
+            *slot = f32::from_bits(self.buf[r.wrapping_add(i) & self.mask].load(Ordering::Relaxed));
+        }
+        self.read_pos
+            .store(r.wrapping_add(samples), Ordering::Release);
+        self.frames_consumed
+            .fetch_add(frames as u64, Ordering::Release);
+        samples
     }
 }
 

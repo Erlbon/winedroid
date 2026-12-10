@@ -490,6 +490,40 @@ impl dyn FrameworkVm + '_ {
             if let Some(equal) = self.invoke_dex_equals(left, right, depth + 1)? {
                 return Ok(equal);
             }
+            if let Some(class_descriptor) = value_class_descriptor(left) {
+                if let Some((owner, _)) = crate::framework::FrameworkRegistry::global()
+                    .resolve_method_owner(class_descriptor, "equals", "(Ljava/lang/Object;)Z")
+                {
+                    if owner != "Ljava/lang/Object;" {
+                        let method = DexMethodId {
+                            class_descriptor: owner.to_owned(),
+                            name: "equals".to_owned(),
+                            proto: crate::dex::DexProto {
+                                shorty: "ZL".to_owned(),
+                                return_type: "Z".to_owned(),
+                                parameters: vec!["Ljava/lang/Object;".to_owned()],
+                            },
+                        };
+                        let invocation = DexInvocation {
+                            kind: DexInvokeKind::Virtual,
+                            range: false,
+                            method_index: 0,
+                            argument_registers: smallvec::SmallVec::new(),
+                            arguments: smallvec::smallvec![left.clone(), right.clone()],
+                        };
+                        if let Some(DexExecutionResult::Int(value)) = self
+                            .invoke_registered_framework_method(
+                                &method,
+                                Some(&invocation),
+                                depth + 1,
+                                None,
+                            )?
+                        {
+                            return Ok(value != 0);
+                        }
+                    }
+                }
+            }
         }
 
         Ok(false)
@@ -1993,14 +2027,104 @@ impl dyn FrameworkVm + '_ {
         } else {
             Vec::new()
         };
+        let comparator = if invocation.arguments.len() == 3
+            && !matches!(invocation.arguments[2], DexValue::Null | DexValue::Int(0))
+        {
+            Some(invocation.arguments[2].clone())
+        } else {
+            None
+        };
         let queue_key = map_identity_key(&invocation.arguments[0]);
-        self.framework()
+        let mut runtime = self.framework().collections.borrow_mut();
+        runtime.list_entries.insert(queue_key.clone(), values);
+        if let Some(comparator) = comparator {
+            runtime.tree_set_comparators.insert(queue_key, comparator);
+        }
+
+        Some(())
+    }
+
+    // cite: libcore PriorityQueue.java#poll, peek
+    fn priority_queue_min_index(&self, queue_key: &str, depth: usize) -> Result<Option<usize>> {
+        let (comparator, values) = {
+            let runtime = self.framework().collections.borrow();
+            let comparator = runtime
+                .tree_set_comparators
+                .get(queue_key)
+                .cloned()
+                .unwrap_or(DexValue::Null);
+            let values = runtime
+                .list_entries
+                .get(queue_key)
+                .cloned()
+                .unwrap_or_default();
+            (comparator, values)
+        };
+        if values.is_empty() {
+            return Ok(None);
+        }
+        let mut best_index = 0usize;
+        for index in 1..values.len() {
+            let order = if !matches!(comparator, DexValue::Null | DexValue::Int(0)) {
+                Some(
+                    self.compare_with_comparator(
+                        &comparator,
+                        &values[index],
+                        &values[best_index],
+                        depth + 1,
+                    )?
+                    .cmp(&0),
+                )
+            } else {
+                self.compare_natural_order(&values[index], &values[best_index], depth + 1)?
+            };
+            if order == Some(std::cmp::Ordering::Less) {
+                best_index = index;
+            }
+        }
+        Ok(Some(best_index))
+    }
+
+    // cite: libcore PriorityQueue.java#poll
+    pub(crate) fn priority_queue_poll(
+        &self,
+        receiver: &DexValue,
+        depth: usize,
+    ) -> Result<DexValue> {
+        let queue_key = map_identity_key(receiver);
+        let Some(best_index) = self.priority_queue_min_index(&queue_key, depth)? else {
+            return Ok(DexValue::Null);
+        };
+        let removed = self
+            .framework()
             .collections
             .borrow_mut()
             .list_entries
-            .insert(queue_key, values);
+            .get_mut(&queue_key)
+            .and_then(|values| (best_index < values.len()).then(|| values.remove(best_index)))
+            .unwrap_or(DexValue::Null);
+        Ok(removed)
+    }
 
-        Some(())
+    // cite: libcore PriorityQueue.java#peek
+    pub(crate) fn priority_queue_peek(
+        &self,
+        receiver: &DexValue,
+        depth: usize,
+    ) -> Result<DexValue> {
+        let queue_key = map_identity_key(receiver);
+        let Some(best_index) = self.priority_queue_min_index(&queue_key, depth)? else {
+            return Ok(DexValue::Null);
+        };
+        let head = self
+            .framework()
+            .collections
+            .borrow()
+            .list_entries
+            .get(&queue_key)
+            .and_then(|values| values.get(best_index).cloned())
+            .unwrap_or(DexValue::Null);
+        Ok(head)
     }
 
     pub(crate) fn tree_set_add_value(
@@ -4025,7 +4149,17 @@ impl dyn FrameworkVm + '_ {
                 self.json_array_to_string_by_key(&map_identity_key(value), depth)
             }
             DexValue::Reference(reference) => boxed_reference_display_value(reference),
-            DexValue::Uninitialized | DexValue::Float(_) | DexValue::Object(_) => None,
+            // cite: libcore JSONStringer.java#value
+            DexValue::Object(_) => {
+                if let Ok(Some(DexExecutionResult::Value(DexValue::String(text)))) =
+                    self.invoke_virtual_to_string(value, depth + 1)
+                {
+                    Some(json_quote(&text))
+                } else {
+                    None
+                }
+            }
+            DexValue::Uninitialized | DexValue::Float(_) => None,
         }
     }
 
@@ -5934,7 +6068,7 @@ impl dyn FrameworkVm + '_ {
         Ok(None)
     }
 
-    fn map_invocation_uses_java_key_equality(
+    pub(crate) fn map_invocation_uses_java_key_equality(
         &self,
         method: &DexMethodId,
         invocation: &DexInvocation,

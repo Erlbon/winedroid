@@ -2977,18 +2977,6 @@ impl dyn FrameworkVm + '_ {
         Some(format!("{class_name}@{:x}", identity_hash as u32))
     }
 
-    pub(crate) fn objects_to_string(&self, invocation: &DexInvocation) -> Option<String> {
-        if invocation.arguments.len() != 1 {
-            return None;
-        }
-
-        if matches!(invocation.arguments[0], DexValue::Null) {
-            return Some("null".to_owned());
-        }
-
-        self.object_to_string(invocation)
-    }
-
     pub(crate) fn string_builder_append_text(&self, value: &DexValue) -> Option<String> {
         match value {
             DexValue::String(value) => Some(value.clone().to_string()),

@@ -106,6 +106,18 @@ const ARRAYS_METHODS: &[MethodSpec] = &[
         proto: "([Ljava/lang/Object;)I",
         handler: arrays_hash_code_object,
     },
+    // cite: libcore Arrays.java#stream
+    MethodSpec {
+        name: "stream",
+        proto: "([Ljava/lang/Object;)Ljava/util/stream/Stream;",
+        handler: arrays_stream_object,
+    },
+    // cite: libcore Arrays.java#stream
+    MethodSpec {
+        name: "stream",
+        proto: "([Ljava/lang/Object;II)Ljava/util/stream/Stream;",
+        handler: arrays_stream_object_range,
+    },
 ];
 
 const COLLECTIONS_METHODS: &[MethodSpec] = &[
@@ -193,6 +205,12 @@ const COLLECTIONS_METHODS: &[MethodSpec] = &[
 ];
 
 const UUID_METHODS: &[MethodSpec] = &[
+    // cite: libcore UUID.java#UUID
+    MethodSpec {
+        name: "<init>",
+        proto: "(JJ)V",
+        handler: uuid_init,
+    },
     MethodSpec {
         name: "randomUUID",
         proto: "()Ljava/util/UUID;",
@@ -219,6 +237,27 @@ const UUID_METHODS: &[MethodSpec] = &[
         name: "getLeastSignificantBits",
         proto: "()J",
         handler: uuid_least_sig_bits,
+    },
+    // cite: libcore UUID.java#equals, hashCode, compareTo
+    MethodSpec {
+        name: "equals",
+        proto: "(Ljava/lang/Object;)Z",
+        handler: uuid_equals,
+    },
+    MethodSpec {
+        name: "hashCode",
+        proto: "()I",
+        handler: uuid_hash_code,
+    },
+    MethodSpec {
+        name: "compareTo",
+        proto: "(Ljava/util/UUID;)I",
+        handler: uuid_compare_to,
+    },
+    MethodSpec {
+        name: "compareTo",
+        proto: "(Ljava/lang/Object;)I",
+        handler: uuid_compare_to,
     },
 ];
 
@@ -269,6 +308,51 @@ fn arrays_as_list(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRes
         .vm()
         .arrays_as_list(invocation)
         .map(DexExecutionResult::Value))
+}
+
+// cite: libcore Arrays.java#stream
+fn arrays_stream_object(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([array]) = call.args() else {
+        return Ok(None);
+    };
+    let array = array.clone();
+    if matches!(array, DexValue::Null | DexValue::Int(0)) {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/NullPointerException;"),
+        )));
+    }
+    let Some(len) = call.vm().array_len(&array) else {
+        return Ok(None);
+    };
+    let stream = super::stream::create_array_stream_object(call, array, 0, len);
+    Ok(Some(DexExecutionResult::Value(stream)))
+}
+
+// cite: libcore Arrays.java#stream
+fn arrays_stream_object_range(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([array, DexValue::Int(start), DexValue::Int(end)]) = call.args() else {
+        return Ok(None);
+    };
+    let array = array.clone();
+    let start = *start;
+    let end = *end;
+    if matches!(array, DexValue::Null | DexValue::Int(0)) {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/NullPointerException;"),
+        )));
+    }
+    let Some(len) = call.vm().array_len(&array) else {
+        return Ok(None);
+    };
+    let len_i32 = i32::try_from(len).unwrap_or(i32::MAX);
+    if start < 0 || end > len_i32 || start > end {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/ArrayIndexOutOfBoundsException;"),
+        )));
+    }
+    let stream =
+        super::stream::create_array_stream_object(call, array, start as usize, end as usize);
+    Ok(Some(DexExecutionResult::Value(stream)))
 }
 
 // cite: libcore Arrays.java#fill
@@ -603,18 +687,79 @@ fn arrays_hash_code_object(call: &mut FrameworkCall<'_>) -> Result<Option<DexExe
     Ok(Some(DexExecutionResult::Int(hash)))
 }
 
-fn parse_uuid_halves(value: &DexValue) -> Option<(i64, i64)> {
-    let DexValue::Reference(reference) = value else {
-        return None;
-    };
-    let text = reference.strip_prefix("Ljava/util/UUID;:")?;
-    let hex: String = text.chars().filter(|&c| c != '-').collect();
-    if hex.len() != 32 {
-        return None;
+fn uuid_bits_field(name: &str) -> crate::dex::DexFieldId {
+    crate::dex::DexFieldId {
+        class_descriptor: "Ljava/util/UUID;".to_owned(),
+        type_descriptor: "J".to_owned(),
+        name: name.to_owned(),
     }
-    let msb = u64::from_str_radix(&hex[0..16], 16).ok()? as i64;
-    let lsb = u64::from_str_radix(&hex[16..32], 16).ok()? as i64;
-    Some((msb, lsb))
+}
+
+fn alloc_uuid_object(call: &mut FrameworkCall<'_>, msb: i64, lsb: i64) -> DexValue {
+    let uuid = call.alloc_object("Ljava/util/UUID;");
+    call.write_field(&uuid, &uuid_bits_field("mostSigBits"), DexValue::Long(msb));
+    call.write_field(&uuid, &uuid_bits_field("leastSigBits"), DexValue::Long(lsb));
+    uuid
+}
+
+fn read_uuid_halves(call: &FrameworkCall<'_>, value: &DexValue) -> Option<(i64, i64)> {
+    match value {
+        DexValue::Object(obj) if obj.class_descriptor.as_ref() == "Ljava/util/UUID;" => {
+            let msb = match call.read_field(value, &uuid_bits_field("mostSigBits")) {
+                Some(DexValue::Long(v)) => v,
+                _ => 0,
+            };
+            let lsb = match call.read_field(value, &uuid_bits_field("leastSigBits")) {
+                Some(DexValue::Long(v)) => v,
+                _ => 0,
+            };
+            Some((msb, lsb))
+        }
+        _ => None,
+    }
+}
+
+fn format_uuid_halves(msb: i64, lsb: i64) -> String {
+    let msb = msb as u64;
+    let lsb = lsb as u64;
+    format!(
+        "{:08x}-{:04x}-{:04x}-{:04x}-{:012x}",
+        (msb >> 32) as u32,
+        ((msb >> 16) & 0xffff) as u16,
+        (msb & 0xffff) as u16,
+        ((lsb >> 48) & 0xffff) as u16,
+        lsb & 0xffff_ffff_ffff,
+    )
+}
+
+// cite: libcore UUID.java#UUID
+fn uuid_init(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    let (receiver, msb, lsb) = match args {
+        [receiver, DexValue::Long(msb), _, DexValue::Long(lsb), _] => {
+            (receiver.clone(), *msb, *lsb)
+        }
+        [receiver, DexValue::Long(msb), DexValue::Long(lsb)] => (receiver.clone(), *msb, *lsb),
+        _ => return Ok(None),
+    };
+    if matches!(receiver, DexValue::Null | DexValue::Int(0)) {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/NullPointerException;"),
+        )));
+    }
+    call.write_field(
+        &receiver,
+        &uuid_bits_field("mostSigBits"),
+        DexValue::Long(msb),
+    );
+    call.write_field(
+        &receiver,
+        &uuid_bits_field("leastSigBits"),
+        DexValue::Long(lsb),
+    );
+    Ok(Some(DexExecutionResult::Void))
 }
 
 // cite: libcore UUID.java#getMostSignificantBits
@@ -622,7 +767,14 @@ fn uuid_most_sig_bits(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutio
     let Some(receiver) = call.arg(0) else {
         return Ok(None);
     };
-    let (msb, _) = parse_uuid_halves(receiver).unwrap_or((0, 0));
+    if matches!(receiver, DexValue::Null | DexValue::Int(0)) {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/NullPointerException;"),
+        )));
+    }
+    let Some((msb, _)) = read_uuid_halves(call, receiver) else {
+        return Ok(None);
+    };
     Ok(Some(DexExecutionResult::Value(DexValue::Long(msb))))
 }
 
@@ -631,8 +783,85 @@ fn uuid_least_sig_bits(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecuti
     let Some(receiver) = call.arg(0) else {
         return Ok(None);
     };
-    let (_, lsb) = parse_uuid_halves(receiver).unwrap_or((0, 0));
+    if matches!(receiver, DexValue::Null | DexValue::Int(0)) {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/NullPointerException;"),
+        )));
+    }
+    let Some((_, lsb)) = read_uuid_halves(call, receiver) else {
+        return Ok(None);
+    };
     Ok(Some(DexExecutionResult::Value(DexValue::Long(lsb))))
+}
+
+// cite: libcore UUID.java#equals
+fn uuid_equals(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, other]) = call.args() else {
+        return Ok(None);
+    };
+    if matches!(receiver, DexValue::Null | DexValue::Int(0)) {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/NullPointerException;"),
+        )));
+    }
+    let Some((lhs_msb, lhs_lsb)) = read_uuid_halves(call, receiver) else {
+        return Ok(None);
+    };
+    let equal = read_uuid_halves(call, other)
+        .is_some_and(|(rhs_msb, rhs_lsb)| lhs_msb == rhs_msb && lhs_lsb == rhs_lsb);
+    Ok(Some(DexExecutionResult::Int(i32::from(equal))))
+}
+
+// cite: libcore UUID.java#hashCode
+fn uuid_hash_code(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    if matches!(receiver, DexValue::Null | DexValue::Int(0)) {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/NullPointerException;"),
+        )));
+    }
+    let Some((msb, lsb)) = read_uuid_halves(call, receiver) else {
+        return Ok(None);
+    };
+    let hilo = msb ^ lsb;
+    let hash = ((hilo >> 32) as i32) ^ (hilo as i32);
+    Ok(Some(DexExecutionResult::Int(hash)))
+}
+
+// cite: libcore UUID.java#compareTo
+fn uuid_compare_to(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, other]) = call.args() else {
+        return Ok(None);
+    };
+    if matches!(receiver, DexValue::Null | DexValue::Int(0))
+        || matches!(other, DexValue::Null | DexValue::Int(0))
+    {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/NullPointerException;"),
+        )));
+    }
+    let Some((lhs_msb, lhs_lsb)) = read_uuid_halves(call, receiver) else {
+        return Ok(None);
+    };
+    let Some((rhs_msb, rhs_lsb)) = read_uuid_halves(call, other) else {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/ClassCastException;"),
+        )));
+    };
+    let order = if lhs_msb < rhs_msb {
+        -1
+    } else if lhs_msb > rhs_msb {
+        1
+    } else if lhs_lsb < rhs_lsb {
+        -1
+    } else if lhs_lsb > rhs_lsb {
+        1
+    } else {
+        0
+    };
+    Ok(Some(DexExecutionResult::Int(order)))
 }
 
 fn collections_synchronized_map(
@@ -647,13 +876,13 @@ fn collections_synchronized_map(
     )
 }
 
-fn uuid_random(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+fn uuid_random(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     // cite: libcore UUID.java#randomUUID
-    let Some(value) = random_uuid_string() else {
+    let Some((msb, lsb)) = random_uuid_halves() else {
         return Ok(None);
     };
-    Ok(Some(DexExecutionResult::Value(DexValue::Reference(
-        std::rc::Rc::from(format!("Ljava/util/UUID;:{value}")),
+    Ok(Some(DexExecutionResult::Value(alloc_uuid_object(
+        call, msb, lsb,
     ))))
 }
 
@@ -663,7 +892,7 @@ fn uuid_from_string(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionR
         return Ok(None);
     };
     let name = match arg {
-        DexValue::Null => {
+        DexValue::Null | DexValue::Int(0) => {
             let ex = call.alloc_object("Ljava/lang/NullPointerException;");
             return Ok(Some(DexExecutionResult::Throw(ex)));
         }
@@ -692,45 +921,34 @@ fn uuid_from_string(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionR
         let ex = call.alloc_object("Ljava/lang/IllegalArgumentException;");
         return Ok(Some(DexExecutionResult::Throw(ex)));
     };
-    let msb = ((p0 & 0xffff_ffff) << 32) | ((p1 & 0xffff) << 16) | (p2 & 0xffff);
-    let lsb = ((p3 & 0xffff) << 48) | (p4 & 0xffff_ffff_ffff);
-    let canonical = format!(
-        "{:08x}-{:04x}-{:04x}-{:04x}-{:012x}",
-        (msb >> 32) as u32,
-        ((msb >> 16) & 0xffff) as u16,
-        (msb & 0xffff) as u16,
-        ((lsb >> 48) & 0xffff) as u16,
-        lsb & 0xffff_ffff_ffff,
-    );
-    Ok(Some(DexExecutionResult::Value(DexValue::Reference(
-        std::rc::Rc::from(format!("Ljava/util/UUID;:{canonical}")),
+    let msb = (((p0 & 0xffff_ffff) << 32) | ((p1 & 0xffff) << 16) | (p2 & 0xffff)) as i64;
+    let lsb = (((p3 & 0xffff) << 48) | (p4 & 0xffff_ffff_ffff)) as i64;
+    Ok(Some(DexExecutionResult::Value(alloc_uuid_object(
+        call, msb, lsb,
     ))))
 }
 
 fn uuid_to_string(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     // cite: libcore UUID.java#toString
-    let Some(invocation) = call.invocation() else {
+    let Some([receiver]) = call.args() else {
         return Ok(None);
     };
-    if invocation.arguments.len() != 1 {
-        return Ok(None);
+    if matches!(receiver, DexValue::Null | DexValue::Int(0)) {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/NullPointerException;"),
+        )));
     }
-    let DexValue::Reference(reference) = &invocation.arguments[0] else {
+    let Some((msb, lsb)) = read_uuid_halves(call, receiver) else {
         return Ok(None);
     };
-    let Some(value) = reference
-        .strip_prefix("Ljava/util/UUID;:")
-        .map(str::to_owned)
-    else {
-        return Ok(None);
-    };
+    let value = format_uuid_halves(msb, lsb);
     Ok(Some(DexExecutionResult::Value(DexValue::String(
         std::rc::Rc::from(value),
     ))))
 }
 
 // cite: libcore UUID.java#randomUUID
-fn random_uuid_string() -> Option<String> {
+fn random_uuid_halves() -> Option<(i64, i64)> {
     use std::io::Read;
 
     let mut bytes = [0u8; 16];
@@ -741,23 +959,11 @@ fn random_uuid_string() -> Option<String> {
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
 
-    Some(format!(
-        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
-        bytes[0],
-        bytes[1],
-        bytes[2],
-        bytes[3],
-        bytes[4],
-        bytes[5],
-        bytes[6],
-        bytes[7],
-        bytes[8],
-        bytes[9],
-        bytes[10],
-        bytes[11],
-        bytes[12],
-        bytes[13],
-        bytes[14],
-        bytes[15]
-    ))
+    let msb = i64::from_be_bytes([
+        bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+    ]);
+    let lsb = i64::from_be_bytes([
+        bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15],
+    ]);
+    Some((msb, lsb))
 }

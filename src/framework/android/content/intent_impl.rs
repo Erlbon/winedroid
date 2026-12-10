@@ -378,7 +378,8 @@ impl dyn FrameworkVm + '_ {
         depth: usize,
     ) -> Result<()> {
         if let Some(target) = self.start_activity_target_class(invocation) {
-            self.start_activity_on_create(&target, depth + 1)?;
+            let launch_intent = invocation.arguments.get(1).cloned();
+            self.start_activity_on_create(&target, launch_intent, depth + 1)?;
             return Ok(());
         }
 

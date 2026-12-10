@@ -3102,6 +3102,7 @@ pub(crate) mod tests {
         let rows = vec![
             AdapterRowRender {
                 click_id: 0x6F00_0000,
+                layout_id: None,
                 background_color: None,
                 texts: BTreeMap::from([(0x10, "USD".to_owned()), (0x11, "US dollar".to_owned())]),
                 images: BTreeMap::new(),
@@ -3109,6 +3110,7 @@ pub(crate) mod tests {
             },
             AdapterRowRender {
                 click_id: 0x6F00_0001,
+                layout_id: None,
                 background_color: None,
                 texts: BTreeMap::from([(0x10, "GBP".to_owned()), (0x11, "Pound".to_owned())]),
                 images: BTreeMap::new(),
@@ -3117,6 +3119,7 @@ pub(crate) mod tests {
         ];
         let adapter = AdapterRowsRender {
             item_tree,
+            item_trees: BTreeMap::new(),
             rows,
             image_intrinsic_sizes: BTreeMap::new(),
         };

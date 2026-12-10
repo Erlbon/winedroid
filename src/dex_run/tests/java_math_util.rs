@@ -41,13 +41,10 @@ fn builtin_uuid_random_uuid_returns_version_four_variant_ietf() {
     assert_eq!(text.len(), 36);
     assert_eq!(text.as_bytes()[14], b'4');
     assert!(matches!(text.as_bytes()[19], b'8' | b'9' | b'a' | b'b'));
-    let DexValue::Reference(reference) = first else {
-        panic!("UUID.randomUUID should return a reference");
+    let DexValue::Object(object) = first else {
+        panic!("UUID.randomUUID should return a UUID object");
     };
-    assert_eq!(
-        reference,
-        std::rc::Rc::from(format!("Ljava/util/UUID;:{text}"))
-    );
+    assert_eq!(object.class_descriptor.as_ref(), "Ljava/util/UUID;");
 }
 
 #[test]
@@ -1027,5 +1024,434 @@ fn builtin_big_decimal_zero_to_string_returns_zero() {
     assert_eq!(
         program.invoke_builtin_method(&int_value, Some(&test_invocation(vec![int_value_overflow]))),
         Some(DexExecutionResult::Int(i32::MIN))
+    );
+}
+
+#[test]
+fn libcore_uuid_object_identity_compare_to_hashmap_and_json_quoting() {
+    // cite: libcore UUID.java#fromString, equals, hashCode, compareTo, toString
+    // cite: libcore HashMap.java#put, get
+    // cite: libcore JSONStringer.java#value
+    let program = DexProgram::new(Vec::new());
+    let invoke = |class: &str, name: &str, ret: &str, params: Vec<&str>, args: Vec<DexValue>| {
+        let shorty = std::iter::once(ret.chars().next().unwrap())
+            .chain(params.iter().map(|p| p.chars().next().unwrap()))
+            .collect();
+        let method = DexMethodId {
+            class_descriptor: class.to_owned(),
+            name: name.to_owned(),
+            proto: crate::dex::DexProto {
+                shorty,
+                return_type: ret.to_owned(),
+                parameters: params.into_iter().map(str::to_owned).collect(),
+            },
+        };
+        program.invoke_builtin_method(&method, Some(&test_invocation(args)))
+    };
+
+    let Some(DexExecutionResult::Value(u1)) = invoke(
+        "Ljava/util/UUID;",
+        "fromString",
+        "Ljava/util/UUID;",
+        vec!["Ljava/lang/String;"],
+        vec![DexValue::String(std::rc::Rc::from(
+            "550e8400-e29b-41d4-a716-446655440000",
+        ))],
+    ) else {
+        panic!("UUID.fromString failed");
+    };
+    let Some(DexExecutionResult::Value(u2)) = invoke(
+        "Ljava/util/UUID;",
+        "fromString",
+        "Ljava/util/UUID;",
+        vec!["Ljava/lang/String;"],
+        vec![DexValue::String(std::rc::Rc::from(
+            "550e8400-e29b-41d4-a716-446655440000",
+        ))],
+    ) else {
+        panic!("UUID.fromString failed");
+    };
+    let Some(DexExecutionResult::Value(u_hi)) = invoke(
+        "Ljava/util/UUID;",
+        "fromString",
+        "Ljava/util/UUID;",
+        vec!["Ljava/lang/String;"],
+        vec![DexValue::String(std::rc::Rc::from(
+            "550e8400-e29b-41d4-a716-446655440001",
+        ))],
+    ) else {
+        panic!("UUID.fromString failed");
+    };
+
+    assert_ne!(u1, u2);
+    assert!(matches!(u1, DexValue::Object(_)));
+    assert_eq!(
+        invoke(
+            "Ljava/lang/Object;",
+            "equals",
+            "Z",
+            vec!["Ljava/lang/Object;"],
+            vec![u1.clone(), u2.clone()]
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    let h1 = invoke(
+        "Ljava/lang/Object;",
+        "hashCode",
+        "I",
+        vec![],
+        vec![u1.clone()],
+    );
+    let h2 = invoke(
+        "Ljava/util/UUID;",
+        "hashCode",
+        "I",
+        vec![],
+        vec![u2.clone()],
+    );
+    assert_eq!(h1, h2);
+    assert_eq!(
+        invoke(
+            "Ljava/util/UUID;",
+            "compareTo",
+            "I",
+            vec!["Ljava/util/UUID;"],
+            vec![u1.clone(), u_hi.clone()]
+        ),
+        Some(DexExecutionResult::Int(-1))
+    );
+    assert_eq!(
+        invoke(
+            "Ljava/util/UUID;",
+            "compareTo",
+            "I",
+            vec!["Ljava/util/UUID;"],
+            vec![u1.clone(), u2.clone()]
+        ),
+        Some(DexExecutionResult::Int(0))
+    );
+
+    let map = program.allocate_object("Ljava/util/HashMap;".to_owned());
+    let _ = invoke(
+        "Ljava/util/HashMap;",
+        "<init>",
+        "V",
+        vec![],
+        vec![map.clone()],
+    );
+    let _ = invoke(
+        "Ljava/util/HashMap;",
+        "put",
+        "Ljava/lang/Object;",
+        vec!["Ljava/lang/Object;", "Ljava/lang/Object;"],
+        vec![
+            map.clone(),
+            u1.clone(),
+            DexValue::String(std::rc::Rc::from("found")),
+        ],
+    );
+    assert_eq!(
+        invoke(
+            "Ljava/util/HashMap;",
+            "get",
+            "Ljava/lang/Object;",
+            vec!["Ljava/lang/Object;"],
+            vec![map, u2]
+        ),
+        Some(DexExecutionResult::Value(DexValue::String(
+            std::rc::Rc::from("found")
+        )))
+    );
+
+    let json = program.allocate_object("Lorg/json/JSONObject;".to_owned());
+    let _ = invoke(
+        "Lorg/json/JSONObject;",
+        "<init>",
+        "V",
+        vec![],
+        vec![json.clone()],
+    );
+    let _ = invoke(
+        "Lorg/json/JSONObject;",
+        "put",
+        "Lorg/json/JSONObject;",
+        vec!["Ljava/lang/String;", "Ljava/lang/Object;"],
+        vec![json.clone(), DexValue::String(std::rc::Rc::from("id")), u1],
+    );
+    assert_eq!(
+        invoke(
+            "Lorg/json/JSONObject;",
+            "toString",
+            "Ljava/lang/String;",
+            vec![],
+            vec![json]
+        ),
+        Some(DexExecutionResult::Value(DexValue::String(
+            std::rc::Rc::from(r#"{"id":"550e8400-e29b-41d4-a716-446655440000"}"#)
+        )))
+    );
+}
+
+#[test]
+fn libcore_stream_lazy_late_binding_close_and_priority_queue_remove() {
+    // cite: libcore Arrays.java#stream
+    // cite: libcore AbstractPipeline.java#close
+    // cite: libcore ReferencePipeline.java#toArray, count
+    // cite: libcore PriorityQueue.java#poll, peek
+    // cite: libcore AbstractQueue.java#remove
+    let program = DexProgram::new(Vec::new());
+    let invoke = |class: &str, name: &str, ret: &str, params: Vec<&str>, args: Vec<DexValue>| {
+        let shorty = std::iter::once(ret.chars().next().unwrap())
+            .chain(params.iter().map(|p| p.chars().next().unwrap()))
+            .collect();
+        let method = DexMethodId {
+            class_descriptor: class.to_owned(),
+            name: name.to_owned(),
+            proto: crate::dex::DexProto {
+                shorty,
+                return_type: ret.to_owned(),
+                parameters: params.into_iter().map(str::to_owned).collect(),
+            },
+        };
+        program.invoke_builtin_method(&method, Some(&test_invocation(args)))
+    };
+
+    let arr = program.allocate_filled_array(
+        "[Ljava/lang/String;".to_owned(),
+        vec![
+            DexValue::String(std::rc::Rc::from("old")),
+            DexValue::String(std::rc::Rc::from("b")),
+        ],
+    );
+    let Some(DexExecutionResult::Value(stream)) = invoke(
+        "Ljava/util/Arrays;",
+        "stream",
+        "Ljava/util/stream/Stream;",
+        vec!["[Ljava/lang/Object;"],
+        vec![arr.clone()],
+    ) else {
+        panic!("Arrays.stream failed");
+    };
+    let DexValue::Object(ref stream_obj) = stream else {
+        panic!("Stream should be a concrete ReferencePipeline$Head object");
+    };
+    assert_eq!(
+        stream_obj.class_descriptor.as_ref(),
+        "Ljava/util/stream/ReferencePipeline$Head;"
+    );
+    program.array_set(&arr, 0, DexValue::String(std::rc::Rc::from("mutated")));
+    let Some(DexExecutionResult::Value(out_arr)) = invoke(
+        "Ljava/util/stream/Stream;",
+        "toArray",
+        "[Ljava/lang/Object;",
+        vec![],
+        vec![stream.clone()],
+    ) else {
+        panic!("Stream.toArray failed");
+    };
+    assert_eq!(
+        program.array_to_vec(&out_arr),
+        Some(vec![
+            DexValue::String(std::rc::Rc::from("mutated")),
+            DexValue::String(std::rc::Rc::from("b")),
+        ])
+    );
+    assert!(matches!(
+        invoke(
+            "Ljava/util/stream/Stream;",
+            "count",
+            "J",
+            vec![],
+            vec![stream]
+        ),
+        Some(DexExecutionResult::Throw(_))
+    ));
+
+    let Some(DexExecutionResult::Value(closed_stream)) = invoke(
+        "Ljava/util/Arrays;",
+        "stream",
+        "Ljava/util/stream/Stream;",
+        vec!["[Ljava/lang/Object;"],
+        vec![arr],
+    ) else {
+        panic!("Arrays.stream failed");
+    };
+    assert_eq!(
+        invoke(
+            "Ljava/util/stream/BaseStream;",
+            "close",
+            "V",
+            vec![],
+            vec![closed_stream.clone()]
+        ),
+        Some(DexExecutionResult::Void)
+    );
+    assert!(matches!(
+        invoke(
+            "Ljava/util/stream/Stream;",
+            "count",
+            "J",
+            vec![],
+            vec![closed_stream]
+        ),
+        Some(DexExecutionResult::Throw(_))
+    ));
+
+    let pq = program.allocate_object("Ljava/util/PriorityQueue;".to_owned());
+    let _ = invoke(
+        "Ljava/util/PriorityQueue;",
+        "<init>",
+        "V",
+        vec![],
+        vec![pq.clone()],
+    );
+    for word in ["charlie", "alpha", "bravo"] {
+        assert_eq!(
+            invoke(
+                "Ljava/util/PriorityQueue;",
+                "add",
+                "Z",
+                vec!["Ljava/lang/Object;"],
+                vec![pq.clone(), DexValue::String(std::rc::Rc::from(word))]
+            ),
+            Some(DexExecutionResult::Int(1))
+        );
+    }
+    assert_eq!(
+        invoke(
+            "Ljava/util/Queue;",
+            "remove",
+            "Ljava/lang/Object;",
+            vec![],
+            vec![pq.clone()]
+        ),
+        Some(DexExecutionResult::Value(DexValue::String(
+            std::rc::Rc::from("alpha")
+        )))
+    );
+    assert_eq!(
+        invoke(
+            "Ljava/util/Queue;",
+            "remove",
+            "Ljava/lang/Object;",
+            vec![],
+            vec![pq.clone()]
+        ),
+        Some(DexExecutionResult::Value(DexValue::String(
+            std::rc::Rc::from("bravo")
+        )))
+    );
+    assert_eq!(
+        invoke(
+            "Ljava/util/Queue;",
+            "remove",
+            "Ljava/lang/Object;",
+            vec![],
+            vec![pq.clone()]
+        ),
+        Some(DexExecutionResult::Value(DexValue::String(
+            std::rc::Rc::from("charlie")
+        )))
+    );
+    assert!(matches!(
+        invoke(
+            "Ljava/util/Queue;",
+            "remove",
+            "Ljava/lang/Object;",
+            vec![],
+            vec![pq]
+        ),
+        Some(DexExecutionResult::Throw(_))
+    ));
+}
+
+#[test]
+fn libcore_thread_pool_executor_shutdown_honors_abort_and_discard_policy() {
+    // cite: libcore ThreadPoolExecutor.java#ThreadPoolExecutor, shutdown, reject, DiscardPolicy, AbortPolicy
+    let program = DexProgram::new(Vec::new());
+    let invoke = |class: &str, name: &str, ret: &str, params: Vec<&str>, args: Vec<DexValue>| {
+        let shorty = std::iter::once(ret.chars().next().unwrap())
+            .chain(params.iter().map(|p| p.chars().next().unwrap()))
+            .collect();
+        let method = DexMethodId {
+            class_descriptor: class.to_owned(),
+            name: name.to_owned(),
+            proto: crate::dex::DexProto {
+                shorty,
+                return_type: ret.to_owned(),
+                parameters: params.into_iter().map(str::to_owned).collect(),
+            },
+        };
+        program.invoke_builtin_method(&method, Some(&test_invocation(args)))
+    };
+
+    let tpe_abort = program.allocate_object("Ljava/util/concurrent/ThreadPoolExecutor;".to_owned());
+    let queue = program.allocate_object("Ljava/util/concurrent/LinkedBlockingQueue;".to_owned());
+    let task = program.allocate_object("Ljava/lang/Object;".to_owned());
+    let _ = invoke(
+        "Ljava/util/concurrent/ThreadPoolExecutor;",
+        "shutdown",
+        "V",
+        vec![],
+        vec![tpe_abort.clone()],
+    );
+    assert!(matches!(
+        invoke(
+            "Ljava/util/concurrent/ThreadPoolExecutor;",
+            "execute",
+            "V",
+            vec!["Ljava/lang/Runnable;"],
+            vec![tpe_abort, task.clone()]
+        ),
+        Some(DexExecutionResult::Throw(_))
+    ));
+
+    let tpe_discard =
+        program.allocate_object("Ljava/util/concurrent/ThreadPoolExecutor;".to_owned());
+    let discard = program
+        .allocate_object("Ljava/util/concurrent/ThreadPoolExecutor$DiscardPolicy;".to_owned());
+    assert_eq!(
+        invoke(
+            "Ljava/util/concurrent/ThreadPoolExecutor;",
+            "<init>",
+            "V",
+            vec![
+                "I",
+                "I",
+                "J",
+                "Ljava/util/concurrent/TimeUnit;",
+                "Ljava/util/concurrent/BlockingQueue;",
+                "Ljava/util/concurrent/RejectedExecutionHandler;",
+            ],
+            vec![
+                tpe_discard.clone(),
+                DexValue::Int(1),
+                DexValue::Int(1),
+                DexValue::Long(0),
+                DexValue::Reference(std::rc::Rc::from(
+                    "Ljava/util/concurrent/TimeUnit;.MILLISECONDS"
+                )),
+                queue,
+                discard,
+            ]
+        ),
+        Some(DexExecutionResult::Void)
+    );
+    let _ = invoke(
+        "Ljava/util/concurrent/ThreadPoolExecutor;",
+        "shutdown",
+        "V",
+        vec![],
+        vec![tpe_discard.clone()],
+    );
+    assert_eq!(
+        invoke(
+            "Ljava/util/concurrent/ThreadPoolExecutor;",
+            "execute",
+            "V",
+            vec!["Ljava/lang/Runnable;"],
+            vec![tpe_discard, task]
+        ),
+        Some(DexExecutionResult::Void)
     );
 }

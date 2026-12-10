@@ -168,11 +168,21 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(F)V",
                 handler: set_text_size_sp,
             },
-            // cite: frameworks-base TextView.java#setTextColor
+            // cite: frameworks-base TextView.java#setTextColor, getTextColors
             MethodSpec {
                 name: "setTextColor",
                 proto: "(I)V",
                 handler: set_text_color,
+            },
+            MethodSpec {
+                name: "setTextColor",
+                proto: "(Landroid/content/res/ColorStateList;)V",
+                handler: set_text_color_list,
+            },
+            MethodSpec {
+                name: "getTextColors",
+                proto: "()Landroid/content/res/ColorStateList;",
+                handler: get_text_colors,
             },
             // cite: frameworks-base TextView.java#setTextAppearance
             MethodSpec {
@@ -249,10 +259,336 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         instance_fields: &[],
         methods: &[],
     },
+    // cite: frameworks-base Chronometer.java#Chronometer, init, setBase, getBase, setFormat, getFormat, start, stop, setOnChronometerTickListener, getOnChronometerTickListener, updateText, dispatchChronometerTick
+    FrameworkClassSpec {
+        descriptor: "Landroid/widget/Chronometer;",
+        superclass: Some("Landroid/widget/TextView;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[
+            MethodSpec {
+                name: "<init>",
+                proto: "(Landroid/content/Context;)V",
+                handler: chronometer_init,
+            },
+            MethodSpec {
+                name: "<init>",
+                proto: "(Landroid/content/Context;Landroid/util/AttributeSet;)V",
+                handler: chronometer_init,
+            },
+            MethodSpec {
+                name: "<init>",
+                proto: "(Landroid/content/Context;Landroid/util/AttributeSet;I)V",
+                handler: chronometer_init,
+            },
+            MethodSpec {
+                name: "setBase",
+                proto: "(J)V",
+                handler: chronometer_set_base,
+            },
+            MethodSpec {
+                name: "getBase",
+                proto: "()J",
+                handler: chronometer_get_base,
+            },
+            MethodSpec {
+                name: "setFormat",
+                proto: "(Ljava/lang/String;)V",
+                handler: chronometer_set_format,
+            },
+            MethodSpec {
+                name: "getFormat",
+                proto: "()Ljava/lang/String;",
+                handler: chronometer_get_format,
+            },
+            MethodSpec {
+                name: "start",
+                proto: "()V",
+                handler: chronometer_start,
+            },
+            MethodSpec {
+                name: "stop",
+                proto: "()V",
+                handler: chronometer_stop,
+            },
+            MethodSpec {
+                name: "setOnChronometerTickListener",
+                proto: "(Landroid/widget/Chronometer$OnChronometerTickListener;)V",
+                handler: chronometer_set_tick_listener,
+            },
+            MethodSpec {
+                name: "getOnChronometerTickListener",
+                proto: "()Landroid/widget/Chronometer$OnChronometerTickListener;",
+                handler: chronometer_get_tick_listener,
+            },
+        ],
+    },
+    FrameworkClassSpec {
+        descriptor: "Landroid/widget/Chronometer$OnChronometerTickListener;",
+        superclass: None,
+        interfaces: &[],
+        modifiers: ACC_PUBLIC | ACC_INTERFACE | ACC_ABSTRACT,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[],
+    },
 ];
 
 fn noop_void(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     Ok(Some(DexExecutionResult::Void))
+}
+
+fn chronometer_field(name: &str, type_descriptor: &str) -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Landroid/widget/Chronometer;".to_owned(),
+        name: name.to_owned(),
+        type_descriptor: type_descriptor.to_owned(),
+    }
+}
+
+// cite: frameworks-base Chronometer.java#updateText
+fn chronometer_update_text(call: &FrameworkCall<'_>, receiver: &DexValue, now: i64) {
+    let base = match call.read_field(receiver, &chronometer_field("mBase", "J")) {
+        Some(DexValue::Long(v)) => v,
+        _ => now,
+    };
+    let count_down = matches!(
+        call.read_field(receiver, &chronometer_field("mCountDown", "Z")),
+        Some(DexValue::Int(v)) if v != 0
+    );
+    let mut seconds = if count_down { base - now } else { now - base } / 1000;
+    let negative = seconds < 0;
+    if negative {
+        seconds = seconds.saturating_neg();
+    }
+    let hours = seconds / 3600;
+    let minutes = (seconds % 3600) / 60;
+    let secs = seconds % 60;
+    let mut formatted = if hours > 0 {
+        format!("{hours}:{minutes:02}:{secs:02}")
+    } else {
+        format!("{minutes:02}:{secs:02}")
+    };
+    if negative {
+        formatted = format!("-{formatted}");
+    }
+    if let Some(DexValue::String(fmt)) = call.read_field(
+        receiver,
+        &chronometer_field("mFormat", "Ljava/lang/String;"),
+    ) {
+        formatted = fmt.replacen("%s", &formatted, 1);
+    }
+    call.write_field(
+        receiver,
+        &crate::framework::android::view::impls::helpers::text_view_text_field(),
+        DexValue::String(std::rc::Rc::from(formatted)),
+    );
+}
+
+// cite: frameworks-base Chronometer.java#dispatchChronometerTick
+fn chronometer_dispatch_tick(call: &mut FrameworkCall<'_>, receiver: &DexValue) -> Result<()> {
+    let Some(listener) = call.read_field(
+        receiver,
+        &chronometer_field(
+            "mOnChronometerTickListener",
+            "Landroid/widget/Chronometer$OnChronometerTickListener;",
+        ),
+    ) else {
+        return Ok(());
+    };
+    if matches!(listener, DexValue::Null) {
+        return Ok(());
+    }
+    let Some(desc) = call.value_class_descriptor(&listener).map(str::to_owned) else {
+        return Ok(());
+    };
+    let method = crate::dex::DexMethodId {
+        class_descriptor: desc.clone(),
+        name: "onChronometerTick".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "VL".to_owned(),
+            return_type: "V".to_owned(),
+            parameters: vec!["Landroid/widget/Chronometer;".to_owned()],
+        },
+    };
+    if let Some(resolved) = call
+        .vm()
+        .resolve_exact_method_in_class_hierarchy(&desc, &method)?
+    {
+        let _ = call.vm().execute_method(
+            None,
+            &resolved,
+            Some(&[listener, receiver.clone()]),
+            call.depth() + 1,
+        )?;
+    }
+    Ok(())
+}
+
+// cite: frameworks-base Chronometer.java#Chronometer, init
+fn chronometer_init(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    let Some(receiver) = args.first().cloned() else {
+        return Ok(None);
+    };
+    if let Some(context) = args.get(1).cloned() {
+        call.write_field(
+            &receiver,
+            &DexFieldId {
+                class_descriptor: "Landroid/view/View;".to_owned(),
+                name: "mContext".to_owned(),
+                type_descriptor: "Landroid/content/Context;".to_owned(),
+            },
+            context,
+        );
+    }
+    let now = call.vm().main_thread_uptime_millis() as i64;
+    call.write_field(
+        &receiver,
+        &chronometer_field("mBase", "J"),
+        DexValue::Long(now),
+    );
+    chronometer_update_text(call, &receiver, now);
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base Chronometer.java#setBase
+fn chronometer_set_base(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    let (receiver, base) = match args {
+        [r, DexValue::Long(b)] | [r, DexValue::Long(b), _] => (r.clone(), *b),
+        _ => return Ok(None),
+    };
+    call.write_field(
+        &receiver,
+        &chronometer_field("mBase", "J"),
+        DexValue::Long(base),
+    );
+    chronometer_dispatch_tick(call, &receiver)?;
+    let now = call.vm().main_thread_uptime_millis() as i64;
+    chronometer_update_text(call, &receiver, now);
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base Chronometer.java#getBase
+fn chronometer_get_base(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let base = match call.read_field(receiver, &chronometer_field("mBase", "J")) {
+        Some(DexValue::Long(v)) => v,
+        _ => 0,
+    };
+    Ok(Some(DexExecutionResult::Value(DexValue::Long(base))))
+}
+
+// cite: frameworks-base Chronometer.java#setFormat
+fn chronometer_set_format(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, fmt]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let fmt = fmt.clone();
+    call.write_field(
+        &receiver,
+        &chronometer_field("mFormat", "Ljava/lang/String;"),
+        fmt,
+    );
+    let now = call.vm().main_thread_uptime_millis() as i64;
+    chronometer_update_text(call, &receiver, now);
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base Chronometer.java#getFormat
+fn chronometer_get_format(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let fmt = call
+        .read_field(
+            receiver,
+            &chronometer_field("mFormat", "Ljava/lang/String;"),
+        )
+        .unwrap_or(DexValue::Null);
+    Ok(Some(DexExecutionResult::Value(fmt)))
+}
+
+// cite: frameworks-base Chronometer.java#start
+fn chronometer_start(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0).cloned() else {
+        return Ok(None);
+    };
+    call.write_field(
+        &receiver,
+        &chronometer_field("mStarted", "Z"),
+        DexValue::Int(1),
+    );
+    let now = call.vm().main_thread_uptime_millis() as i64;
+    chronometer_update_text(call, &receiver, now);
+    chronometer_dispatch_tick(call, &receiver)?;
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base Chronometer.java#stop
+fn chronometer_stop(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0).cloned() else {
+        return Ok(None);
+    };
+    call.write_field(
+        &receiver,
+        &chronometer_field("mStarted", "Z"),
+        DexValue::Int(0),
+    );
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base Chronometer.java#setOnChronometerTickListener
+fn chronometer_set_tick_listener(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, listener]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let listener = listener.clone();
+    call.write_field(
+        &receiver,
+        &chronometer_field(
+            "mOnChronometerTickListener",
+            "Landroid/widget/Chronometer$OnChronometerTickListener;",
+        ),
+        listener,
+    );
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base Chronometer.java#getOnChronometerTickListener
+fn chronometer_get_tick_listener(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let listener = call
+        .read_field(
+            receiver,
+            &chronometer_field(
+                "mOnChronometerTickListener",
+                "Landroid/widget/Chronometer$OnChronometerTickListener;",
+            ),
+        )
+        .unwrap_or(DexValue::Null);
+    Ok(Some(DexExecutionResult::Value(listener)))
 }
 
 // cite: frameworks-base TextView.java#setSingleLine
@@ -592,14 +928,90 @@ fn set_text_size_sp(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionR
         .map(|()| DexExecutionResult::Void))
 }
 
+fn text_view_text_color_list_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Landroid/widget/TextView;".to_owned(),
+        type_descriptor: "Landroid/content/res/ColorStateList;".to_owned(),
+        name: "mTextColor".to_owned(),
+    }
+}
+
 fn set_text_color(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
-    Ok(call
-        .vm()
-        .write_text_view_text_color(invocation)
-        .map(|()| DexExecutionResult::Void))
+    let Some(()) = call.vm().write_text_view_text_color(invocation) else {
+        return Ok(None);
+    };
+    if let (Some(receiver), Some(DexValue::Int(color))) =
+        (invocation.arguments.first(), invocation.arguments.get(1))
+    {
+        let csl_inv = DexInvocation {
+            arguments: smallvec::smallvec![DexValue::Int(*color)],
+            ..invocation.clone()
+        };
+        if let Some(csl) = call.vm().color_state_list_value_of(&csl_inv) {
+            call.write_field(receiver, &text_view_text_color_list_field(), csl);
+        }
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base TextView.java#setTextColor
+fn set_text_color_list(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, colors]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    let receiver = receiver.clone();
+    let colors = colors.clone();
+    if matches!(colors, DexValue::Null | DexValue::Int(0)) {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/NullPointerException;"),
+        )));
+    }
+    call.write_field(&receiver, &text_view_text_color_list_field(), colors);
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base TextView.java#getTextColors, TextView
+fn get_text_colors(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    let Some([receiver]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    if let Some(csl) = call.read_field(receiver, &text_view_text_color_list_field()) {
+        if !matches!(csl, DexValue::Null | DexValue::Int(0)) {
+            return Ok(Some(DexExecutionResult::Value(csl)));
+        }
+    }
+    let color = match call.read_field(
+        receiver,
+        &DexFieldId {
+            class_descriptor: "Landroid/widget/TextView;".to_owned(),
+            type_descriptor: "I".to_owned(),
+            name: "textColor".to_owned(),
+        },
+    ) {
+        Some(DexValue::Int(color)) => color,
+        _ => 0xff00_0000_u32 as i32,
+    };
+    let csl_inv = DexInvocation {
+        arguments: smallvec::smallvec![DexValue::Int(color)],
+        ..invocation.clone()
+    };
+    let Some(csl) = call.vm().color_state_list_value_of(&csl_inv) else {
+        return Ok(None);
+    };
+    call.write_field(receiver, &text_view_text_color_list_field(), csl.clone());
+    Ok(Some(DexExecutionResult::Value(csl)))
 }
 
 fn set_text_appearance(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

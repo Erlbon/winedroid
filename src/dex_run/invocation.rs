@@ -64,7 +64,7 @@ impl DexRunInvocationHandler<'_> {
         }
 
         let result = self.invoke_supported_body(&method, &invocation)?;
-        if has_host_observer {
+        if has_host_observer && !matches!(result, DexInvocationResult::Parked(_)) {
             self.program
                 .fw()
                 .observe_method_after(&method, &invocation)?;
@@ -232,14 +232,17 @@ impl DexRunInvocationHandler<'_> {
                     .get(&method_key)
                     .is_some_and(|classes| classes.contains(receiver_class))
             });
+        // cite: art interpreter_common.h#FindMethodToCall
         let guest_virtual_override_first = !direct_kind
             && matches!(
                 invocation.kind,
                 DexInvokeKind::Virtual | DexInvokeKind::Interface
             )
-            && frame_virtual_call_may_dispatch_guest_dex(method)
-            && object_receiver_dispatch_descriptor(invocation)
-                .is_some_and(|receiver_class| receiver_class != method.class_descriptor);
+            && object_receiver_dispatch_descriptor(invocation).is_some_and(|receiver_class| {
+                receiver_class != method.class_descriptor
+                    && (invocation.kind == DexInvokeKind::Interface
+                        || frame_virtual_call_may_dispatch_guest_dex(method))
+            });
         if !known_direct_code && !known_virtual_code && !guest_virtual_override_first {
             if let Some(result) = self.program.invoke_registered_framework_method(
                 method,

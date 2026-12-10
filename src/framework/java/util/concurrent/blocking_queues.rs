@@ -26,24 +26,29 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 handler: queue_init,
             },
             MethodSpec {
+                name: "<init>",
+                proto: "(ILjava/util/Comparator;)V",
+                handler: priority_queue_init_with_comparator,
+            },
+            MethodSpec {
                 name: "add",
                 proto: "(Ljava/lang/Object;)Z",
-                handler: queue_add,
+                handler: priority_queue_add,
             },
             MethodSpec {
                 name: "offer",
                 proto: "(Ljava/lang/Object;)Z",
-                handler: queue_add,
+                handler: priority_queue_add,
             },
             MethodSpec {
                 name: "poll",
                 proto: "()Ljava/lang/Object;",
-                handler: queue_poll,
+                handler: priority_blocking_queue_poll,
             },
             MethodSpec {
                 name: "peek",
                 proto: "()Ljava/lang/Object;",
-                handler: queue_peek,
+                handler: priority_blocking_queue_peek,
             },
             MethodSpec {
                 name: "size",
@@ -123,6 +128,69 @@ fn queue_init(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>
     let key = call.value_identity_key(receiver);
     call.collections_mut().list_entries.entry(key).or_default();
     Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: libcore PriorityBlockingQueue.java#PriorityBlockingQueue
+fn priority_queue_init_with_comparator(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, _capacity, comparator]) = call.args() else {
+        return Ok(None);
+    };
+    let key = call.value_identity_key(receiver);
+    let comparator = comparator.clone();
+    let mut collections = call.collections_mut();
+    collections.list_entries.entry(key.clone()).or_default();
+    if !matches!(comparator, DexValue::Null | DexValue::Int(0)) {
+        collections.tree_set_comparators.insert(key, comparator);
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: libcore PriorityBlockingQueue.java#offer
+fn priority_queue_add(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, item]) = call.args() else {
+        return Ok(None);
+    };
+    if matches!(item, DexValue::Null | DexValue::Int(0)) {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/NullPointerException;"),
+        )));
+    }
+    let key = call.value_identity_key(receiver);
+    let item = item.clone();
+    call.collections_mut()
+        .list_entries
+        .entry(key)
+        .or_default()
+        .push(item);
+    Ok(Some(DexExecutionResult::Int(1)))
+}
+
+// cite: libcore PriorityBlockingQueue.java#poll
+fn priority_blocking_queue_poll(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let depth = call.depth() + 1;
+    let item = call.vm().priority_queue_poll(&receiver, depth)?;
+    Ok(Some(DexExecutionResult::Value(item)))
+}
+
+// cite: libcore PriorityBlockingQueue.java#peek
+fn priority_blocking_queue_peek(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let depth = call.depth() + 1;
+    let item = call.vm().priority_queue_peek(&receiver, depth)?;
+    Ok(Some(DexExecutionResult::Value(item)))
 }
 
 fn queue_add(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

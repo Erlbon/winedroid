@@ -5340,3 +5340,71 @@ mod tests {
         digits.parse().ok()
     }
 }
+
+// cite: frameworks-base Resources.java#updateConfiguration
+// cite: frameworks-base Configuration.java#UI_MODE_NIGHT_NO, UI_MODE_NIGHT_YES
+// cite: frameworks-base ContextImpl.java#createConfigurationContext
+#[test]
+fn resources_update_configuration_and_system_night_mode_update_live_ui_mode() {
+    let program = DexProgram::new(Vec::new());
+    let resources = DexValue::Reference(std::rc::Rc::from("Landroid/content/res/Resources;:1"));
+    let config = program.allocate_object("Landroid/content/res/Configuration;".to_owned());
+    let ui_mode_field = DexFieldId {
+        class_descriptor: "Landroid/content/res/Configuration;".to_owned(),
+        type_descriptor: "I".to_owned(),
+        name: "uiMode".to_owned(),
+    };
+
+    assert_eq!(program.fw().view_snapshot().resource_ui_mode, 0x11);
+    assert!(program.fw().set_system_night_mode(true));
+    assert_eq!(program.fw().view_snapshot().resource_ui_mode, 0x21);
+    assert!(program.fw().set_system_night_mode(false));
+    assert_eq!(program.fw().view_snapshot().resource_ui_mode, 0x11);
+
+    program.write_stored_instance_field(&config, &ui_mode_field, DexValue::Int(0x21));
+    let update_config = DexMethodId {
+        class_descriptor: "Landroid/content/res/Resources;".to_owned(),
+        name: "updateConfiguration".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "VLL".to_owned(),
+            return_type: "V".to_owned(),
+            parameters: vec![
+                "Landroid/content/res/Configuration;".to_owned(),
+                "Landroid/util/DisplayMetrics;".to_owned(),
+            ],
+        },
+    };
+    assert_eq!(
+        program.invoke_builtin_method(
+            &update_config,
+            Some(&test_invocation(vec![
+                resources,
+                config.clone(),
+                DexValue::Null,
+            ]))
+        ),
+        Some(DexExecutionResult::Void)
+    );
+    assert_eq!(program.fw().view_snapshot().resource_ui_mode, 0x21);
+    assert!(!program.fw().set_system_night_mode(false));
+    assert_eq!(program.fw().view_snapshot().resource_ui_mode, 0x21);
+
+    let ctx = program.allocate_object("Landroid/content/Context;".to_owned());
+    let create_cfg_ctx = DexMethodId {
+        class_descriptor: "Landroid/content/Context;".to_owned(),
+        name: "createConfigurationContext".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "LL".to_owned(),
+            return_type: "Landroid/content/Context;".to_owned(),
+            parameters: vec!["Landroid/content/res/Configuration;".to_owned()],
+        },
+    };
+    program.write_stored_instance_field(&config, &ui_mode_field, DexValue::Int(0x11));
+    let Some(DexExecutionResult::Value(wrapped)) =
+        program.invoke_builtin_method(&create_cfg_ctx, Some(&test_invocation(vec![ctx, config])))
+    else {
+        panic!("createConfigurationContext should return a Context");
+    };
+    assert!(matches!(wrapped, DexValue::Object(_)));
+    assert_eq!(program.fw().view_snapshot().resource_ui_mode, 0x11);
+}

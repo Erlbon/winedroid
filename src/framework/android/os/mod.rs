@@ -5,5 +5,6 @@ pub(crate) mod impls;
 pub(crate) mod locale_list;
 pub(crate) mod power;
 pub(crate) mod process;
+pub(crate) mod remote_callback_list;
 pub(crate) mod stat_fs;
 pub(crate) mod vibrator;

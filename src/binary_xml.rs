@@ -175,6 +175,62 @@ pub fn parse_binary_xml(data: &[u8]) -> Result<Vec<XmlEvent>> {
     Ok(events)
 }
 
+// cite: frameworks-base ResourceTypes.h#RES_XML_RESOURCE_MAP_TYPE
+// cite: frameworks-base XmlBlock.java#getAttributeNameResource
+pub fn parse_binary_xml_attribute_resource_ids(data: &[u8]) -> Result<Vec<Vec<u32>>> {
+    let root = read_chunk_header(data, 0)?;
+    if root.chunk_type != RES_XML_TYPE {
+        return Ok(Vec::new());
+    }
+
+    let document_end = checked_chunk_end(data, 0, root.size)?;
+    let mut offset = root.header_size as usize;
+    let mut resource_map: Vec<u32> = Vec::new();
+    let mut event_attr_ids: Vec<Vec<u32>> = Vec::new();
+
+    while offset < document_end {
+        let header = read_chunk_header(data, offset)?;
+        let chunk_end = checked_chunk_end(data, offset, header.size)?;
+
+        match header.chunk_type {
+            RES_XML_RESOURCE_MAP_TYPE => {
+                let mut cursor = offset + header.header_size as usize;
+                resource_map.clear();
+                while cursor + 4 <= chunk_end {
+                    resource_map.push(read_u32(data, cursor)?);
+                    cursor += 4;
+                }
+            }
+            RES_XML_START_ELEMENT_TYPE => {
+                let extension_offset = offset + header.header_size as usize;
+                require_range(data, extension_offset, 20, "start element extension")?;
+                let attribute_start = read_u16(data, extension_offset + 8)? as usize;
+                let attribute_size = read_u16(data, extension_offset + 10)? as usize;
+                let attribute_count = read_u16(data, extension_offset + 12)? as usize;
+                let attribute_base = extension_offset + attribute_start;
+                let mut ids = Vec::with_capacity(attribute_count);
+                for index in 0..attribute_count {
+                    let attribute_offset = attribute_base + index * attribute_size;
+                    if attribute_offset + 8 > chunk_end {
+                        break;
+                    }
+                    let name_index = read_u32(data, attribute_offset + 4)? as usize;
+                    ids.push(resource_map.get(name_index).copied().unwrap_or(0));
+                }
+                event_attr_ids.push(ids);
+            }
+            RES_XML_END_ELEMENT_TYPE => {
+                event_attr_ids.push(Vec::new());
+            }
+            _ => {}
+        }
+
+        offset = chunk_end;
+    }
+
+    Ok(event_attr_ids)
+}
+
 pub fn local_name(qualified_name: &str) -> &str {
     match qualified_name.split_once(':') {
         Some((_, local)) => local,

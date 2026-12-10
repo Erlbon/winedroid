@@ -1,0 +1,115 @@
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+fn has_required_ffmpeg_files(prefix: &Path) -> bool {
+    let include = prefix.join("include");
+    let lib = prefix.join("lib");
+    include.join("libavcodec/avcodec.h").is_file()
+        && include.join("libavformat/avformat.h").is_file()
+        && include.join("libswresample/swresample.h").is_file()
+        && include.join("libavutil/avutil.h").is_file()
+        && lib.join("libavformat.a").is_file()
+        && lib.join("libavcodec.a").is_file()
+        && lib.join("libswresample.a").is_file()
+        && lib.join("libavutil.a").is_file()
+}
+
+fn resolve_ffmpeg_prefix(target: &str) -> Option<PathBuf> {
+    if let Some(dir) = env::var_os("WINEDROID_FFMPEG_DIR") {
+        let path = PathBuf::from(dir);
+        if has_required_ffmpeg_files(&path) {
+            return Some(path);
+        }
+        panic!(
+            "WINEDROID_FFMPEG_DIR={} is missing required FFmpeg headers or static archives (libavformat.a, libavcodec.a, libswresample.a, libavutil.a)",
+            path.display()
+        );
+    }
+
+    let cache_root = env::var_os("WINEDROID_FFMPEG_CACHE_DIR")
+        .map(PathBuf::from)
+        .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache/winedroid-ffmpeg")))
+        .or_else(|| {
+            env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join(".cache/winedroid-ffmpeg"))
+        })?;
+
+    let pointer = cache_root.join(format!("current-{target}"));
+    println!("cargo:rerun-if-changed={}", pointer.display());
+    if let Ok(contents) = fs::read_to_string(&pointer) {
+        let candidate = PathBuf::from(contents.trim());
+        if has_required_ffmpeg_files(&candidate) {
+            return Some(candidate);
+        }
+    }
+
+    let prefix_head = format!("ffmpeg-7.1.1-{target}-");
+    if let Ok(entries) = fs::read_dir(&cache_root) {
+        let mut matches: Vec<PathBuf> = entries
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|name| name.starts_with(&prefix_head))
+                    && has_required_ffmpeg_files(p)
+            })
+            .collect();
+        matches.sort();
+        if let Some(found) = matches.pop() {
+            return Some(found);
+        }
+    }
+
+    None
+}
+
+fn main() {
+    println!("cargo:rerun-if-env-changed=WINEDROID_FFMPEG_DIR");
+    println!("cargo:rerun-if-env-changed=WINEDROID_FFMPEG_CACHE_DIR");
+    println!("cargo:rerun-if-changed=src/media/ffmpeg_shim.c");
+
+    if env::var_os("CARGO_FEATURE_MEDIA_FFMPEG").is_none() {
+        return;
+    }
+    if env::var("CARGO_CFG_TARGET_FAMILY").as_deref() == Ok("wasm") {
+        return;
+    }
+
+    let target = env::var("TARGET").expect("TARGET env var must be set");
+    let Some(prefix) = resolve_ffmpeg_prefix(&target) else {
+        panic!(
+            "static FFmpeg archives for `{target}` were not found; run `scripts/build_ffmpeg_static.sh` or set `WINEDROID_FFMPEG_DIR`"
+        );
+    };
+
+    let include_dir = prefix.join("include");
+    let lib_dir = prefix.join("lib");
+    for lib_name in [
+        "libavformat.a",
+        "libavcodec.a",
+        "libswresample.a",
+        "libavutil.a",
+    ] {
+        println!(
+            "cargo:rerun-if-changed={}",
+            lib_dir.join(lib_name).display()
+        );
+    }
+
+    cc::Build::new()
+        .file("src/media/ffmpeg_shim.c")
+        .include(&include_dir)
+        .flag_if_supported("-std=c11")
+        .warnings(true)
+        .compile("winedroid_ffmpeg_shim");
+
+    println!("cargo:rustc-link-search=native={}", lib_dir.display());
+    println!("cargo:rustc-link-lib=static=avformat");
+    println!("cargo:rustc-link-lib=static=avcodec");
+    println!("cargo:rustc-link-lib=static=swresample");
+    println!("cargo:rustc-link-lib=static=avutil");
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
+        println!("cargo:rustc-link-lib=m");
+        println!("cargo:rustc-link-lib=pthread");
+    }
+}

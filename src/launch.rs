@@ -1234,6 +1234,7 @@ mod tests {
             label: None,
             theme: None,
             screen_orientation: None,
+            parent_activity_name: None,
         }
     }
 

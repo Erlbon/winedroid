@@ -1,8 +1,38 @@
+use std::cell::Cell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use crate::dex_interpreter::DexValue;
 
 use super::ObjectMap;
+
+#[derive(Debug, Clone)]
+pub(crate) enum StreamSource {
+    ArraySlice {
+        array: DexValue,
+        start: usize,
+        end: usize,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum StreamStageOp {
+    Map(DexValue),
+    Filter(DexValue),
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct StreamPipelineShared {
+    pub(crate) source: StreamSource,
+    pub(crate) consumed_or_closed: Rc<Cell<bool>>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct StreamStageState {
+    pub(crate) shared: StreamPipelineShared,
+    pub(crate) ops: Vec<StreamStageOp>,
+    pub(crate) linked: bool,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RuntimeSubList {
@@ -31,6 +61,7 @@ pub(crate) struct CollectionState {
     pub(crate) atomic_reference_values: ObjectMap<DexValue>,
     pub(crate) weak_reference_values: ObjectMap<DexValue>,
     pub(crate) condition_waiters: HashMap<String, Vec<DexValue>>,
+    pub(crate) stream_entries: ObjectMap<StreamStageState>,
 }
 
 impl CollectionState {
@@ -55,6 +86,7 @@ impl CollectionState {
             atomic_reference_values: ObjectMap::default(),
             weak_reference_values: ObjectMap::default(),
             condition_waiters: HashMap::new(),
+            stream_entries: ObjectMap::default(),
         }
     }
 }

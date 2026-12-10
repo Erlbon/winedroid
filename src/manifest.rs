@@ -160,6 +160,7 @@ pub struct Activity {
     pub label: Option<u32>,
     pub theme: Option<u32>,
     pub screen_orientation: Option<i32>,
+    pub parent_activity_name: Option<String>,
 }
 
 impl Activity {
@@ -230,6 +231,7 @@ struct ActivityBuilder {
     label: Option<u32>,
     theme: Option<u32>,
     screen_orientation: Option<i32>,
+    parent_activity_name: Option<String>,
 }
 
 impl ActivityBuilder {
@@ -245,6 +247,7 @@ impl ActivityBuilder {
             label: self.label,
             theme: self.theme,
             screen_orientation: self.screen_orientation,
+            parent_activity_name: self.parent_activity_name,
         }
     }
 }
@@ -532,6 +535,10 @@ fn read_activity(manifest: &AndroidManifest, element: &XmlStartElement) -> Optio
         _ => None,
     };
 
+    // cite: frameworks-base PackageParser.java#parseActivity
+    let parent_activity_name = text_attribute(element, "parentActivityName")
+        .map(|parent| resolve_component_name(manifest.package_name.as_deref(), &parent));
+
     Some(ActivityBuilder {
         name: resolved_name,
         exported: bool_attribute(element, "exported"),
@@ -543,6 +550,7 @@ fn read_activity(manifest: &AndroidManifest, element: &XmlStartElement) -> Optio
         label: reference_attribute(element, "label"),
         theme: reference_attribute(element, "theme"),
         screen_orientation,
+        parent_activity_name,
     })
 }
 

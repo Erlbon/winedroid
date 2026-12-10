@@ -846,20 +846,23 @@ impl dyn FrameworkVm + '_ {
             return Some(DexValue::Null);
         }
 
+        let view_key = map_identity_key(&invocation.arguments[0]);
+        if let Some(parent) = self
+            .framework()
+            .view
+            .borrow()
+            .view_parents
+            .get(&view_key)
+            .cloned()
+        {
+            return Some(parent);
+        }
+
         if self.view_id_from_value(&invocation.arguments[0]) == Some(ANDROID_CONTENT_VIEW_ID) {
             return Some(decor_view_reference());
         }
 
-        let view_key = map_identity_key(&invocation.arguments[0]);
-        Some(
-            self.framework()
-                .view
-                .borrow()
-                .view_parents
-                .get(&view_key)
-                .cloned()
-                .unwrap_or(DexValue::Null),
-        )
+        Some(DexValue::Null)
     }
 
     pub(crate) fn read_view_root(&self, invocation: &DexInvocation) -> Option<DexValue> {
@@ -1310,7 +1313,7 @@ impl dyn FrameworkVm + '_ {
         let bottom = i32::try_from(height).map_err(|_| {
             WinedroidError::new(format!("runtime View frame height exceeds i32: {height}"))
         })?;
-        let (roots, request) = {
+        let (roots, layout_views, request) = {
             self.framework().view.borrow_mut().window_visible_frame = Some((right, bottom));
             let Some(request) = self.framework().view.borrow_mut().take_traversal_request() else {
                 trace::event(
@@ -1325,12 +1328,164 @@ impl dyn FrameworkVm + '_ {
                 .borrow_mut()
                 .runtime_canvas_frames
                 .clear();
+            let (root_start, managed_start) = {
+                let app = self.framework().app.borrow();
+                app.activity_stack
+                    .last()
+                    .map(|activity| {
+                        (
+                            activity.runtime_view_root_start,
+                            activity.layout_managed_view_start,
+                        )
+                    })
+                    .unwrap_or((0, 0))
+            };
+            let view_state = self.framework().view.borrow();
+            let root_start = root_start.min(view_state.runtime_view_roots.len());
+            let managed_start = managed_start.min(view_state.layout_managed_views.len());
             (
-                self.framework().view.borrow().runtime_view_roots.clone(),
+                view_state.runtime_view_roots[root_start..].to_vec(),
+                view_state.layout_managed_views[managed_start..].to_vec(),
                 request,
             )
         };
         let mut frame_count = 0;
+        // cite: frameworks-base ViewRootImpl.java#performLayout
+        // cite: androidx RecyclerView.java#onMeasure, onLayout
+        if request.layout_requested && !layout_views.is_empty() {
+            let active_layouts: HashSet<i32> = {
+                let app = self.framework().app.borrow();
+                let start = app
+                    .activity_stack
+                    .last()
+                    .map(|activity| activity.content_layout_start)
+                    .unwrap_or(0);
+                app.content_layouts[start..]
+                    .iter()
+                    .copied()
+                    .chain(self.attached_inflated_layout_ids())
+                    .collect()
+            };
+            let pre_dispatch_bound_keys: HashSet<String> = self
+                .framework()
+                .view
+                .borrow()
+                .adapter_bound_view
+                .values()
+                .map(map_identity_key)
+                .collect();
+            for managed in layout_views {
+                if pre_dispatch_bound_keys.contains(&managed.view_key) {
+                    continue;
+                }
+                let Some(view) = runtime_view_root_value(&managed) else {
+                    continue;
+                };
+                if let Some(layout_id) = layout_id_from_view_value(&view) {
+                    if !active_layouts.contains(&layout_id) {
+                        continue;
+                    }
+                }
+                let Some(adapter_view_id) = self.view_id_from_value(&view) else {
+                    continue;
+                };
+                let (measure_w, measure_h) = self
+                    .framework()
+                    .view
+                    .borrow()
+                    .view_parents
+                    .get(&managed.view_key)
+                    .cloned()
+                    .map(|parent| {
+                        let pw = self
+                            .read_view_bound(&parent, "right")
+                            .saturating_sub(self.read_view_bound(&parent, "left"));
+                        let ph = self
+                            .read_view_bound(&parent, "bottom")
+                            .saturating_sub(self.read_view_bound(&parent, "top"));
+                        if pw > 0 && ph > 0 {
+                            (pw, ph)
+                        } else {
+                            (right, bottom)
+                        }
+                    })
+                    .unwrap_or((right, bottom));
+                let geometry = self.runtime_view_root_window_geometry(&view, measure_w, measure_h);
+                self.dispatch_runtime_view_frame(
+                    &view,
+                    geometry.width_spec,
+                    geometry.height_spec,
+                    depth,
+                )?;
+                let children = self
+                    .framework()
+                    .view
+                    .borrow()
+                    .view_group_children
+                    .get(&managed.view_key)
+                    .cloned()
+                    .unwrap_or_default();
+                {
+                    let mut view_state = self.framework().view.borrow_mut();
+                    let stale_click_ids: Vec<i32> = view_state
+                        .adapter_rows
+                        .get(&adapter_view_id)
+                        .map(|existing| existing.rows.iter().map(|r| r.click_id).collect())
+                        .unwrap_or_default();
+                    for click_id in stale_click_ids {
+                        view_state.dynamic_view_click_targets.remove(&click_id);
+                    }
+                }
+                let mut item_layout_id = None;
+                let mut captured_rows = Vec::new();
+                for child in &children {
+                    if let Some(layout_id) = self.row_view_layout_id(child) {
+                        item_layout_id.get_or_insert(layout_id);
+                        let mut row = self.capture_adapter_row(child, layout_id)?;
+                        let click_id = self
+                            .framework()
+                            .view
+                            .borrow_mut()
+                            .allocate_adapter_item_click_id();
+                        let click_target = if self.view_has_click_binding(child) {
+                            Some(child.clone())
+                        } else {
+                            let child_key = map_identity_key(child);
+                            self.framework()
+                                .view
+                                .borrow()
+                                .inflated_view_children
+                                .iter()
+                                .filter(|((pk, _), _)| pk == &child_key)
+                                .map(|(_, v)| v.clone())
+                                .find(|descendant| self.view_has_click_binding(descendant))
+                        };
+                        if let Some(target) = click_target {
+                            self.framework()
+                                .view
+                                .borrow_mut()
+                                .dynamic_view_click_targets
+                                .insert(click_id, target);
+                        }
+                        row.click_id = click_id;
+                        captured_rows.push(row);
+                    }
+                }
+                match item_layout_id {
+                    Some(item_layout_id) if !captured_rows.is_empty() => {
+                        self.store_adapter_rows(DexAdapterRows {
+                            adapter_view_id,
+                            item_layout_id,
+                            rows: captured_rows,
+                        });
+                        frame_count += 1;
+                    }
+                    _ => {
+                        self.clear_adapter_rows(adapter_view_id);
+                    }
+                }
+            }
+        }
         trace::count(
             "perf",
             "runtime view root frame attempts",

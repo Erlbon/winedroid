@@ -291,7 +291,7 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "()Landroid/content/pm/ApplicationInfo;",
                 handler: get_application_info,
             },
-            // cite: frameworks-base Context.java#getSystemService
+            // cite: frameworks-base Context.java#getSystemService, getSystemServiceName
             MethodSpec {
                 name: "getSystemService",
                 proto: "(Ljava/lang/String;)Ljava/lang/Object;",
@@ -301,6 +301,11 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 name: "getSystemService",
                 proto: "(Ljava/lang/Class;)Ljava/lang/Object;",
                 handler: get_system_service_by_class,
+            },
+            MethodSpec {
+                name: "getSystemServiceName",
+                proto: "(Ljava/lang/Class;)Ljava/lang/String;",
+                handler: get_system_service_name,
             },
             // cite: frameworks-base Context.java#obtainStyledAttributes
             MethodSpec {
@@ -322,6 +327,12 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 name: "obtainStyledAttributes",
                 proto: "(Landroid/util/AttributeSet;[III)Landroid/content/res/TypedArray;",
                 handler: obtain_attribute_set_styled_attributes,
+            },
+            // cite: frameworks-base ContextImpl.java#createConfigurationContext
+            MethodSpec {
+                name: "createConfigurationContext",
+                proto: "(Landroid/content/res/Configuration;)Landroid/content/Context;",
+                handler: create_configuration_context,
             },
             // cite: frameworks-base Context.java#getPackageName
             MethodSpec {
@@ -824,6 +835,25 @@ fn get_system_service_by_class(call: &mut FrameworkCall<'_>) -> Result<Option<De
         .map(DexExecutionResult::Value))
 }
 
+// cite: frameworks-base Context.java#getSystemServiceName
+fn get_system_service_name(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([_receiver, class_value]) = call.args() else {
+        return Ok(None);
+    };
+    let Some(class_descriptor) =
+        crate::framework::prelude::class_reference_descriptor_from_value(class_value)
+    else {
+        return Ok(Some(DexExecutionResult::Value(DexValue::Null)));
+    };
+    let name = crate::framework::android::content::res::impls::system_service_name_for_class(
+        class_descriptor,
+    );
+    Ok(Some(DexExecutionResult::Value(match name {
+        Some(service_name) => DexValue::String(Rc::from(service_name)),
+        None => DexValue::Null,
+    })))
+}
+
 fn obtain_styled_attributes(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(invocation) = call.invocation() else {
         return Ok(None);
@@ -846,6 +876,8 @@ fn obtain_styled_attributes_for_style(
         .map(DexExecutionResult::Value))
 }
 
+// cite: frameworks-base Context.java#obtainStyledAttributes
+// cite: frameworks-base Resources.java#obtainStyledAttributes
 pub(crate) fn obtain_attribute_set_styled_attributes(
     call: &mut FrameworkCall<'_>,
 ) -> Result<Option<DexExecutionResult>> {
@@ -865,27 +897,83 @@ pub(crate) fn obtain_attribute_set_styled_attributes(
     if !call.value_is_object_like(&args[2]) {
         return Ok(None);
     }
-    if args.len() == 5 {
-        if !matches!(args[3], DexValue::Int(_)) || !matches!(args[4], DexValue::Int(_)) {
+    let (def_style_attr, def_style_res, has_def_style_args) = if args.len() == 5 {
+        let (DexValue::Int(attr), DexValue::Int(res)) = (&args[3], &args[4]) else {
             return Ok(None);
-        }
-        return Ok(Some(DexExecutionResult::Value(DexValue::Reference(
-            Rc::from(format!(
-                "Landroid/content/res/TypedArray;:{}:{}:{}:{}",
-                call.value_identity_key(&args[1]),
-                call.value_identity_key(&args[2]),
-                args[3],
-                args[4]
-            )),
-        ))));
+        };
+        (*attr, *res, true)
+    } else {
+        (0, 0, false)
+    };
+    let receiver = args[0].clone();
+    let attrs = args[1].clone();
+    let styleable = args[2].clone();
+    Ok(call
+        .vm()
+        .obtain_attribute_set_styled_attributes(
+            &receiver,
+            &attrs,
+            &styleable,
+            def_style_attr,
+            def_style_res,
+            has_def_style_args,
+        )
+        .map(DexExecutionResult::Value))
+}
+
+// cite: frameworks-base ContextImpl.java#createConfigurationContext
+fn create_configuration_context(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, override_config]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
     }
-    Ok(Some(DexExecutionResult::Value(DexValue::Reference(
-        Rc::from(format!(
-            "Landroid/content/res/TypedArray;:{}:{}",
-            call.value_identity_key(&args[1]),
-            call.value_identity_key(&args[2])
-        )),
-    ))))
+    let (receiver, override_config) = (receiver.clone(), override_config.clone());
+    if matches!(override_config, DexValue::Null | DexValue::Int(0)) {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/IllegalArgumentException;"),
+        )));
+    }
+    let ui_mode_field = crate::dex::DexFieldId {
+        class_descriptor: "Landroid/content/res/Configuration;".to_owned(),
+        type_descriptor: "I".to_owned(),
+        name: "uiMode".to_owned(),
+    };
+    if let Some(DexValue::Int(ui_mode)) = call.read_field(&override_config, &ui_mode_field) {
+        if (ui_mode & 0x30) != 0 {
+            let mut resources = call.resources_mut();
+            let base = resources
+                .current_ui_mode
+                .unwrap_or_else(|| call.vm().config().android_configuration_ui_mode());
+            resources.current_ui_mode = Some((base & !0x30) | (ui_mode & 0x30));
+            resources.explicit_ui_mode_override = true;
+            drop(resources);
+            call.vm().write_bootstrap_configuration_fields();
+        }
+    }
+    let wrapped = call.alloc_object("Landroid/view/ContextThemeWrapper;");
+    call.write_field(
+        &wrapped,
+        &crate::dex::DexFieldId {
+            class_descriptor: "Landroid/content/ContextWrapper;".to_owned(),
+            type_descriptor: "Landroid/content/Context;".to_owned(),
+            name: "mBase".to_owned(),
+        },
+        receiver,
+    );
+    call.write_field(
+        &wrapped,
+        &crate::dex::DexFieldId {
+            class_descriptor: "Landroid/view/ContextThemeWrapper;".to_owned(),
+            type_descriptor: "Landroid/content/res/Configuration;".to_owned(),
+            name: "mOverrideConfiguration".to_owned(),
+        },
+        override_config,
+    );
+    Ok(Some(DexExecutionResult::Value(wrapped)))
 }
 
 fn get_package_name(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

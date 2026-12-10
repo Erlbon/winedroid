@@ -156,7 +156,7 @@ pub(crate) fn start_activity_on_create_runtime(
         let _span = trace::span("runtime", "run Activity.onCreate lifecycle");
         program
             .fw()
-            .start_activity_on_create(&class_descriptor, 0)?
+            .start_activity_on_create(&class_descriptor, None, 0)?
     };
 
     Ok(DexActivityRuntime {
@@ -402,6 +402,7 @@ struct DexProgram {
     activity_themes: HashMap<String, u32>,
     application_theme: Option<u32>,
     activity_labels: HashMap<String, u32>,
+    activity_parents: HashMap<String, String>,
     application_label: Option<u32>,
     manifest_providers: Vec<crate::manifest::Provider>,
     manifest_services: Vec<crate::manifest::Service>,
@@ -470,9 +471,16 @@ impl DexProgram {
 
     fn resource_resolution_config(&self) -> resource_table::ResourceResolutionConfig {
         let display_size = self.display_size();
+        let ui_mode = self
+            .runtime
+            .framework
+            .resources
+            .borrow()
+            .current_ui_mode
+            .unwrap_or_else(|| self.config.android_configuration_ui_mode());
         resource_table::ResourceResolutionConfig::android_with_display(
             BOOTSTRAP_ANDROID_SDK_INT as u16,
-            self.config.android_configuration_ui_mode(),
+            ui_mode,
             display_size.width() as u16,
             display_size.height() as u16,
         )
@@ -663,6 +671,7 @@ impl DexProgram {
             activity_themes: HashMap::new(),
             application_theme: None,
             activity_labels: HashMap::new(),
+            activity_parents: HashMap::new(),
             application_label: None,
             manifest_providers: Vec::new(),
             manifest_services: Vec::new(),
@@ -1799,6 +1808,7 @@ impl DexProgram {
         self.activity_themes = context.activity_themes;
         self.application_theme = context.application_theme;
         self.activity_labels = context.activity_labels;
+        self.activity_parents = context.activity_parents;
         self.application_label = context.application_label;
         self.manifest_providers = context.providers;
         self.manifest_services = context.services;
@@ -3439,9 +3449,12 @@ impl DexProgram {
 
     fn dispatch_main_thread_task(&self, task: MainThreadTask, depth: usize) -> Result<()> {
         match task {
-            MainThreadTask::LaunchActivity { class_descriptor } => {
+            MainThreadTask::LaunchActivity {
+                class_descriptor,
+                launch_intent,
+            } => {
                 self.fw()
-                    .dispatch_activity_launch(&class_descriptor, depth)?;
+                    .dispatch_activity_launch(&class_descriptor, launch_intent, depth)?;
             }
             MainThreadTask::InvalidateOptionsMenu { activity } => {
                 let Some(class_descriptor) = value_class_descriptor(&activity).map(str::to_owned)
@@ -4699,20 +4712,48 @@ impl DexProgram {
             name: method_name.to_owned(),
             proto,
         };
-        let Some(resolved) =
-            self.resolve_exact_method_in_class_hierarchy(class_descriptor, &method)?
-        else {
-            return Err(WinedroidError::new(format!(
-                "{context} method was not found\nclass: {class_descriptor}\nmethod: {method_name}{}\nnext missing primitive: adapter method dispatch",
-                method.proto.descriptor()
-            )));
-        };
-
         let mut initial_arguments = Vec::with_capacity(arguments.len() + 1);
         initial_arguments.push(receiver.clone());
         initial_arguments.extend(arguments);
 
-        match self.execute_method(None, &resolved, Some(&initial_arguments), depth + 1)? {
+        let result = if let Some(resolved) =
+            self.resolve_exact_method_in_class_hierarchy(class_descriptor, &method)?
+        {
+            self.execute_method(None, &resolved, Some(&initial_arguments), depth + 1)?
+        } else {
+            let invocation = DexInvocation {
+                kind: dex_interpreter::DexInvokeKind::Virtual,
+                method_index: 0,
+                range: false,
+                argument_registers: smallvec::SmallVec::new(),
+                arguments: smallvec::SmallVec::from_vec(initial_arguments),
+            };
+            let framework_result = match self.invoke_registered_framework_method(
+                &method,
+                Some(&invocation),
+                depth + 1,
+                None,
+            )? {
+                Some(result) => result,
+                None => match self.invoke_builtin_method_in_hierarchy_at_depth(
+                    &method,
+                    &invocation,
+                    depth + 1,
+                    None,
+                )? {
+                    Some(result) => result,
+                    None => {
+                        return Err(WinedroidError::new(format!(
+                            "{context} method was not found\nclass: {class_descriptor}\nmethod: {method_name}{}\nnext missing primitive: adapter method dispatch",
+                            method.proto.descriptor()
+                        )));
+                    }
+                },
+            };
+            framework_result
+        };
+
+        match result {
             DexExecutionResult::Value(value) => Ok(value),
             DexExecutionResult::Int(value) => Ok(DexValue::Int(value)),
             DexExecutionResult::Void => Ok(DexValue::Null),
@@ -5325,10 +5366,9 @@ fn invoke_uncached_code_from_frame(
     if crate::framework::method_has_host_observer(&method) {
         return Ok(None);
     }
-    let allow_guest_virtual_override = matches!(
-        invocation.kind(),
-        DexInvokeKind::Virtual | DexInvokeKind::Interface
-    ) && frame_virtual_call_may_dispatch_guest_dex(&method);
+    let allow_guest_virtual_override = invocation.kind() == DexInvokeKind::Interface
+        || (invocation.kind() == DexInvokeKind::Virtual
+            && frame_virtual_call_may_dispatch_guest_dex(&method));
     if frame_invocation_requires_materialized_runtime_contract(&method)
         && !allow_guest_virtual_override
     {
@@ -5529,6 +5569,7 @@ fn frame_virtual_call_may_dispatch_guest_dex(method: &DexMethodId) -> bool {
                 | "Ljava/util/Comparator;"
                 | "Ljava/lang/Runnable;"
                 | "Ljava/util/concurrent/locks/Lock;"
+                | "Landroid/app/Activity;"
         )
 }
 
@@ -7037,6 +7078,7 @@ struct ApkManifestContext {
     activity_themes: HashMap<String, u32>,
     application_theme: Option<u32>,
     activity_labels: HashMap<String, u32>,
+    activity_parents: HashMap<String, String>,
     application_label: Option<u32>,
     providers: Vec<crate::manifest::Provider>,
     services: Vec<crate::manifest::Service>,
@@ -7077,6 +7119,15 @@ impl ApkManifestContext {
             })
             .collect();
 
+        let activity_parents = manifest
+            .activities
+            .iter()
+            .filter_map(|activity| {
+                let parent = activity.parent_activity_name.clone()?;
+                Some((normalize_class_name(&activity.name), parent))
+            })
+            .collect();
+
         Ok(Self {
             package_name: manifest.package_name,
             min_sdk_version,
@@ -7088,6 +7139,7 @@ impl ApkManifestContext {
             activity_themes,
             application_theme: manifest.application_theme,
             activity_labels,
+            activity_parents,
             application_label: manifest.application_label,
             providers: manifest.providers,
             services: manifest.services,

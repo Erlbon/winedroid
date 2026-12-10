@@ -59,7 +59,7 @@ impl dyn FrameworkVm + '_ {
         // cite: frameworks-base TextView.java#setText
         let new_text = match &invocation.arguments[1] {
             DexValue::String(value) => value.to_string(),
-            DexValue::Null => String::new(),
+            DexValue::Null | DexValue::Int(0) => String::new(),
             arg @ (DexValue::Object(_) | DexValue::Reference(_)) => {
                 if let Some(text) = self.char_sequence_text(arg) {
                     text

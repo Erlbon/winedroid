@@ -1021,3 +1021,232 @@ fn popup_menu_constructor_records_anchor_and_get_menu_returns_a_menu_reference()
         "menu ref should be popup-scoped: {menu_ref}"
     );
 }
+
+// cite: frameworks-base ArrayAdapter.java#ArrayAdapter, getCount, getItem, getPosition, add, clear
+// cite: frameworks-base AbsListView.java#setChoiceMode, setItemChecked, isItemChecked, getCheckedItemPosition, getCheckedItemPositions, clearChoices
+// cite: frameworks-base ListView.java#setItemsCanFocus, getItemsCanFocus
+// cite: frameworks-base View.java#setScrollIndicators, getScrollIndicators
+#[test]
+fn array_adapter_and_abs_list_view_single_and_multiple_choice_modes() {
+    let program = DexProgram::new(Vec::new());
+    let context = DexValue::Reference(std::rc::Rc::from("Landroid/content/Context;:1"));
+    let adapter = program.allocate_object("Landroid/widget/ArrayAdapter;".to_owned());
+    let items = program
+        .allocate_array("[Ljava/lang/CharSequence;".to_owned(), 3)
+        .expect("items array");
+    program.array_set(&items, 0, DexValue::String(std::rc::Rc::from("Light")));
+    program.array_set(&items, 1, DexValue::String(std::rc::Rc::from("Dark")));
+    program.array_set(
+        &items,
+        2,
+        DexValue::String(std::rc::Rc::from("System default")),
+    );
+
+    let ctor = DexMethodId {
+        class_descriptor: "Landroid/widget/ArrayAdapter;".to_owned(),
+        name: "<init>".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "VLIIL".to_owned(),
+            return_type: "V".to_owned(),
+            parameters: vec![
+                "Landroid/content/Context;".to_owned(),
+                "I".to_owned(),
+                "I".to_owned(),
+                "[Ljava/lang/Object;".to_owned(),
+            ],
+        },
+    };
+    assert_eq!(
+        program.invoke_builtin_method(
+            &ctor,
+            Some(&test_invocation(vec![
+                adapter.clone(),
+                context,
+                DexValue::Int(0x0109_0012),
+                DexValue::Int(0x0102_0014),
+                items,
+            ]))
+        ),
+        Some(DexExecutionResult::Void)
+    );
+    let get_count = DexMethodId {
+        class_descriptor: "Landroid/widget/ArrayAdapter;".to_owned(),
+        name: "getCount".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "I".to_owned(),
+            return_type: "I".to_owned(),
+            parameters: Vec::new(),
+        },
+    };
+    assert_eq!(
+        program.invoke_builtin_method(&get_count, Some(&test_invocation(vec![adapter.clone()]))),
+        Some(DexExecutionResult::Int(3))
+    );
+    let get_item = DexMethodId {
+        class_descriptor: "Landroid/widget/ArrayAdapter;".to_owned(),
+        name: "getItem".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "LI".to_owned(),
+            return_type: "Ljava/lang/Object;".to_owned(),
+            parameters: vec!["I".to_owned()],
+        },
+    };
+    assert_eq!(
+        program.invoke_builtin_method(
+            &get_item,
+            Some(&test_invocation(vec![adapter.clone(), DexValue::Int(1)]))
+        ),
+        Some(DexExecutionResult::Value(DexValue::String(
+            std::rc::Rc::from("Dark")
+        )))
+    );
+    let get_position = DexMethodId {
+        class_descriptor: "Landroid/widget/ArrayAdapter;".to_owned(),
+        name: "getPosition".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "IL".to_owned(),
+            return_type: "I".to_owned(),
+            parameters: vec!["Ljava/lang/Object;".to_owned()],
+        },
+    };
+    assert_eq!(
+        program.invoke_builtin_method(
+            &get_position,
+            Some(&test_invocation(vec![
+                adapter.clone(),
+                DexValue::String(std::rc::Rc::from("System default")),
+            ]))
+        ),
+        Some(DexExecutionResult::Int(2))
+    );
+
+    let list_view = program.allocate_object("Landroid/widget/ListView;".to_owned());
+    let set_choice_mode = DexMethodId {
+        class_descriptor: "Landroid/widget/AbsListView;".to_owned(),
+        name: "setChoiceMode".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "VI".to_owned(),
+            return_type: "V".to_owned(),
+            parameters: vec!["I".to_owned()],
+        },
+    };
+    let set_item_checked = DexMethodId {
+        class_descriptor: "Landroid/widget/AbsListView;".to_owned(),
+        name: "setItemChecked".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "VIZ".to_owned(),
+            return_type: "V".to_owned(),
+            parameters: vec!["I".to_owned(), "Z".to_owned()],
+        },
+    };
+    let is_item_checked = DexMethodId {
+        class_descriptor: "Landroid/widget/AbsListView;".to_owned(),
+        name: "isItemChecked".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "ZI".to_owned(),
+            return_type: "Z".to_owned(),
+            parameters: vec!["I".to_owned()],
+        },
+    };
+    let get_checked_pos = DexMethodId {
+        class_descriptor: "Landroid/widget/AbsListView;".to_owned(),
+        name: "getCheckedItemPosition".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "I".to_owned(),
+            return_type: "I".to_owned(),
+            parameters: Vec::new(),
+        },
+    };
+    let clear_choices = DexMethodId {
+        class_descriptor: "Landroid/widget/AbsListView;".to_owned(),
+        name: "clearChoices".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "V".to_owned(),
+            return_type: "V".to_owned(),
+            parameters: Vec::new(),
+        },
+    };
+    program.invoke_builtin_method(
+        &set_choice_mode,
+        Some(&test_invocation(vec![list_view.clone(), DexValue::Int(1)])),
+    );
+    program.invoke_builtin_method(
+        &set_item_checked,
+        Some(&test_invocation(vec![
+            list_view.clone(),
+            DexValue::Int(0),
+            DexValue::Int(1),
+        ])),
+    );
+    program.invoke_builtin_method(
+        &set_item_checked,
+        Some(&test_invocation(vec![
+            list_view.clone(),
+            DexValue::Int(2),
+            DexValue::Int(1),
+        ])),
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &is_item_checked,
+            Some(&test_invocation(vec![list_view.clone(), DexValue::Int(0)]))
+        ),
+        Some(DexExecutionResult::Int(0))
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &is_item_checked,
+            Some(&test_invocation(vec![list_view.clone(), DexValue::Int(2)]))
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &get_checked_pos,
+            Some(&test_invocation(vec![list_view.clone()]))
+        ),
+        Some(DexExecutionResult::Int(2))
+    );
+    program.invoke_builtin_method(
+        &clear_choices,
+        Some(&test_invocation(vec![list_view.clone()])),
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &get_checked_pos,
+            Some(&test_invocation(vec![list_view.clone()]))
+        ),
+        Some(DexExecutionResult::Int(-1))
+    );
+
+    let set_indicators = DexMethodId {
+        class_descriptor: "Landroid/view/View;".to_owned(),
+        name: "setScrollIndicators".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "VII".to_owned(),
+            return_type: "V".to_owned(),
+            parameters: vec!["I".to_owned(), "I".to_owned()],
+        },
+    };
+    let get_indicators = DexMethodId {
+        class_descriptor: "Landroid/view/View;".to_owned(),
+        name: "getScrollIndicators".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "I".to_owned(),
+            return_type: "I".to_owned(),
+            parameters: Vec::new(),
+        },
+    };
+    program.invoke_builtin_method(
+        &set_indicators,
+        Some(&test_invocation(vec![
+            list_view.clone(),
+            DexValue::Int(3),
+            DexValue::Int(3),
+        ])),
+    );
+    assert_eq!(
+        program.invoke_builtin_method(&get_indicators, Some(&test_invocation(vec![list_view]))),
+        Some(DexExecutionResult::Int(3))
+    );
+}

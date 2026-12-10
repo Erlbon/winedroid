@@ -640,7 +640,7 @@ impl dyn FrameworkVm + '_ {
             })
     }
 
-    fn string_value_of_object(&self, value: &DexValue, depth: usize) -> Result<String> {
+    pub(crate) fn string_value_of_object(&self, value: &DexValue, depth: usize) -> Result<String> {
         match value {
             DexValue::String(value) => return Ok(value.clone().to_string()),
             DexValue::Null | DexValue::Int(0) => return Ok("null".to_owned()),
@@ -816,6 +816,16 @@ impl dyn FrameworkVm + '_ {
             ));
         }
         let dialog = invocation.arguments[0].clone();
+        let dialog_key = map_identity_key(&dialog);
+        let has_window = self
+            .framework()
+            .window
+            .borrow()
+            .window_key_for_dialog(&dialog_key)
+            .is_some();
+        if self.dialog_is_showing(invocation) == Some(0) && !has_window {
+            return Ok(());
+        }
 
         self.dispatch_dialog_lifecycle_method(&dialog, "onStop", "()V", depth)?;
 

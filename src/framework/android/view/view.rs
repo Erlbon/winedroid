@@ -3,7 +3,7 @@ use std::rc::Rc;
 use crate::dex::DexFieldId;
 use crate::dex_interpreter::{DexExecutionResult, DexValue};
 use crate::error::Result;
-use crate::framework::helpers::map_identity_key;
+use crate::framework::helpers::{dex_value_is_object_like, map_identity_key};
 use crate::framework::{
     FrameworkCall, FrameworkClassSpec, FrameworkNewInstanceKind, MethodSpec, StaticFieldSpec,
     StaticFieldValue, ACC_ABSTRACT, ACC_FINAL, ACC_INTERFACE, ACC_PUBLIC,
@@ -277,6 +277,23 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(ZIIII)V",
                 handler: on_layout,
             },
+            // cite: frameworks-base View.java#inflate
+            MethodSpec {
+                name: "inflate",
+                proto: "(Landroid/content/Context;ILandroid/view/ViewGroup;)Landroid/view/View;",
+                handler: static_inflate,
+            },
+            // cite: frameworks-base View.java#addOnLayoutChangeListener, removeOnLayoutChangeListener
+            MethodSpec {
+                name: "addOnLayoutChangeListener",
+                proto: "(Landroid/view/View$OnLayoutChangeListener;)V",
+                handler: add_on_layout_change_listener,
+            },
+            MethodSpec {
+                name: "removeOnLayoutChangeListener",
+                proto: "(Landroid/view/View$OnLayoutChangeListener;)V",
+                handler: remove_on_layout_change_listener,
+            },
             // cite: frameworks-base View.java#draw, onDraw, dispatchDraw
             MethodSpec {
                 name: "draw",
@@ -498,6 +515,22 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "()I",
                 handler: get_dimension,
             },
+            // cite: frameworks-base View.java#offsetTopAndBottom, offsetLeftAndRight, onScrollChanged
+            MethodSpec {
+                name: "offsetTopAndBottom",
+                proto: "(I)V",
+                handler: offset_top_and_bottom,
+            },
+            MethodSpec {
+                name: "offsetLeftAndRight",
+                proto: "(I)V",
+                handler: offset_left_and_right,
+            },
+            MethodSpec {
+                name: "onScrollChanged",
+                proto: "(IIII)V",
+                handler: noop_void,
+            },
             MethodSpec {
                 name: "getScrollX",
                 proto: "()I",
@@ -700,7 +733,7 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(Ljava/lang/Runnable;)Z",
                 handler: remove_callbacks,
             },
-            // cite: frameworks-base View.java#setVisibility, getVisibility, isShown, setSystemUiVisibility, getSystemUiVisibility
+            // cite: frameworks-base View.java#setVisibility, getVisibility, getWindowVisibility, isShown, setSystemUiVisibility, getSystemUiVisibility
             MethodSpec {
                 name: "setVisibility",
                 proto: "(I)V",
@@ -710,6 +743,11 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 name: "getVisibility",
                 proto: "()I",
                 handler: get_visibility,
+            },
+            MethodSpec {
+                name: "getWindowVisibility",
+                proto: "()I",
+                handler: return_zero,
             },
             MethodSpec {
                 name: "isShown",
@@ -737,7 +775,28 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "()Landroid/view/ViewGroup$LayoutParams;",
                 handler: get_layout_params,
             },
-            // cite: frameworks-base View.java#setFocusable, getFocusable, setFocusableInTouchMode, isFocusable, isFocusableInTouchMode, setDefaultFocusHighlightEnabled, getDefaultFocusHighlightEnabled, isFocused, hasFocus
+            // cite: frameworks-base View.java#setScrollIndicators, getScrollIndicators
+            MethodSpec {
+                name: "setScrollIndicators",
+                proto: "(I)V",
+                handler: set_scroll_indicators_single,
+            },
+            MethodSpec {
+                name: "setScrollIndicators",
+                proto: "(II)V",
+                handler: set_scroll_indicators_masked,
+            },
+            MethodSpec {
+                name: "getScrollIndicators",
+                proto: "()I",
+                handler: get_scroll_indicators,
+            },
+            // cite: frameworks-base View.java#setFocusable, getFocusable, setFocusableInTouchMode, isFocusable, isFocusableInTouchMode, hasFocusable, setDefaultFocusHighlightEnabled, getDefaultFocusHighlightEnabled, isFocused, hasFocus
+            MethodSpec {
+                name: "hasFocusable",
+                proto: "()Z",
+                handler: has_focusable,
+            },
             MethodSpec {
                 name: "setFocusable",
                 proto: "(Z)V",
@@ -1028,11 +1087,26 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "()Landroid/view/contentcapture/ContentCaptureSession;",
                 handler: return_null,
             },
-            // cite: frameworks-base View.java#setWillNotDraw, setEnabled, isEnabled, setAccessibilityHeading, isAccessibilityHeading, setClickable, isClickable, setLongClickable, isLongClickable, setScrollContainer, isScrollContainer, setSaveFromParentEnabled, isSaveFromParentEnabled, setSystemGestureExclusionRects
+            // cite: frameworks-base View.java#setWillNotDraw, setEnabled, isEnabled, hasTransientState, setHasTransientState, clearAnimation, setAccessibilityHeading, isAccessibilityHeading, setClickable, isClickable, setLongClickable, isLongClickable, setScrollContainer, isScrollContainer, setSaveFromParentEnabled, isSaveFromParentEnabled, setSystemGestureExclusionRects
             MethodSpec {
                 name: "setWillNotDraw",
                 proto: "(Z)V",
                 handler: noop_void,
+            },
+            MethodSpec {
+                name: "hasTransientState",
+                proto: "()Z",
+                handler: has_transient_state,
+            },
+            MethodSpec {
+                name: "setHasTransientState",
+                proto: "(Z)V",
+                handler: set_has_transient_state,
+            },
+            MethodSpec {
+                name: "clearAnimation",
+                proto: "()V",
+                handler: clear_animation,
             },
             MethodSpec {
                 name: "setEnabled",
@@ -1120,10 +1194,21 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "()Z",
                 handler: is_layout_requested,
             },
+            // cite: frameworks-base View.java#awakenScrollBars, cancelPendingInputEvents
             MethodSpec {
                 name: "awakenScrollBars",
                 proto: "()Z",
                 handler: return_zero,
+            },
+            MethodSpec {
+                name: "cancelPendingInputEvents",
+                proto: "()V",
+                handler: cancel_pending_input_events,
+            },
+            MethodSpec {
+                name: "onCancelPendingInputEvents",
+                proto: "()V",
+                handler: noop_void,
             },
             // cite: frameworks-base View.java#requestFocus, clearFocus, requestRectangleOnScreen, findFocus, performHapticFeedback, saveAttributeDataForStyleable
             MethodSpec {
@@ -1746,14 +1831,171 @@ fn has_window_focus(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionR
     Ok(Some(DexExecutionResult::Int(value)))
 }
 
+// cite: frameworks-base View.java#layout, addOnLayoutChangeListener
 fn layout(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    let Some(invocation) = call.invocation() else {
+    let Some(invocation) = call.invocation().cloned() else {
         return Ok(None);
     };
-    Ok(call
-        .vm()
-        .write_view_layout(invocation)
-        .map(|()| DexExecutionResult::Void))
+    let [receiver, DexValue::Int(left), DexValue::Int(top), DexValue::Int(right), DexValue::Int(bottom)] =
+        invocation.arguments.as_slice()
+    else {
+        return Ok(None);
+    };
+    let read_bound = |name: &str| -> i32 {
+        match call.read_field(receiver, &view_field("I", name)) {
+            Some(DexValue::Int(v)) => v,
+            _ => 0,
+        }
+    };
+    let old_l = read_bound("left");
+    let old_t = read_bound("top");
+    let old_r = read_bound("right");
+    let old_b = read_bound("bottom");
+    if call.vm().write_view_layout(&invocation).is_none() {
+        return Ok(None);
+    }
+    let key = call.value_identity_key(receiver);
+    let listeners = call
+        .view()
+        .view_layout_change_listeners
+        .get(&key)
+        .cloned()
+        .unwrap_or_default();
+    for listener in listeners {
+        let Some(desc) = call.value_class_descriptor(&listener).map(str::to_owned) else {
+            continue;
+        };
+        let method = crate::dex::DexMethodId {
+            class_descriptor: desc.clone(),
+            name: "onLayoutChange".to_owned(),
+            proto: crate::dex::DexProto {
+                shorty: "VLIIIIIIII".to_owned(),
+                return_type: "V".to_owned(),
+                parameters: vec![
+                    "Landroid/view/View;".to_owned(),
+                    "I".to_owned(),
+                    "I".to_owned(),
+                    "I".to_owned(),
+                    "I".to_owned(),
+                    "I".to_owned(),
+                    "I".to_owned(),
+                    "I".to_owned(),
+                    "I".to_owned(),
+                ],
+            },
+        };
+        if let Some(resolved) = call
+            .vm()
+            .resolve_exact_method_in_class_hierarchy(&desc, &method)?
+        {
+            let depth = call.depth();
+            let args = vec![
+                listener,
+                receiver.clone(),
+                DexValue::Int(*left),
+                DexValue::Int(*top),
+                DexValue::Int(*right),
+                DexValue::Int(*bottom),
+                DexValue::Int(old_l),
+                DexValue::Int(old_t),
+                DexValue::Int(old_r),
+                DexValue::Int(old_b),
+            ];
+            let res = call
+                .vm()
+                .execute_method(None, &resolved, Some(&args), depth + 1)?;
+            if !matches!(res, DexExecutionResult::Void) {
+                return Ok(Some(res));
+            }
+        }
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base View.java#addOnLayoutChangeListener
+fn add_on_layout_change_listener(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, listener]) = call.args() else {
+        return Ok(None);
+    };
+    if matches!(listener, DexValue::Null | DexValue::Int(0)) {
+        return Ok(Some(DexExecutionResult::Void));
+    }
+    let key = call.value_identity_key(receiver);
+    let listener = listener.clone();
+    let mut view = call.view_mut();
+    let entry = view.view_layout_change_listeners.entry(key).or_default();
+    if !entry.contains(&listener) {
+        entry.push(listener);
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base View.java#removeOnLayoutChangeListener
+fn remove_on_layout_change_listener(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, listener]) = call.args() else {
+        return Ok(None);
+    };
+    if matches!(listener, DexValue::Null | DexValue::Int(0)) {
+        return Ok(Some(DexExecutionResult::Void));
+    }
+    let key = call.value_identity_key(receiver);
+    let listener = listener.clone();
+    if let Some(entry) = call.view_mut().view_layout_change_listeners.get_mut(&key) {
+        entry.retain(|item| item != &listener);
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base View.java#clearAnimation
+fn clear_animation(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0).cloned() else {
+        return Ok(None);
+    };
+    call.write_field(
+        &receiver,
+        &view_field("Landroid/view/animation/Animation;", "mCurrentAnimation"),
+        DexValue::Null,
+    );
+    call.view_mut().request_draw_traversal();
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base View.java#cancelPendingInputEvents
+fn cancel_pending_input_events(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0).cloned() else {
+        return Ok(None);
+    };
+    if let Some(desc) = call.value_class_descriptor(&receiver).map(str::to_owned) {
+        let method = crate::dex::DexMethodId {
+            class_descriptor: desc.clone(),
+            name: "onCancelPendingInputEvents".to_owned(),
+            proto: crate::dex::DexProto {
+                shorty: "V".to_owned(),
+                return_type: "V".to_owned(),
+                parameters: Vec::new(),
+            },
+        };
+        if let Some(resolved) = call
+            .vm()
+            .resolve_exact_method_in_class_hierarchy(&desc, &method)?
+        {
+            let depth = call.depth();
+            let res = call.vm().execute_method(
+                None,
+                &resolved,
+                Some(std::slice::from_ref(&receiver)),
+                depth + 1,
+            )?;
+            if !matches!(res, DexExecutionResult::Void) {
+                return Ok(Some(res));
+            }
+        }
+    }
+    Ok(Some(DexExecutionResult::Void))
 }
 
 fn set_bound(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
@@ -2056,6 +2298,41 @@ fn is_laid_out(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult
     Ok(Some(DexExecutionResult::Int(value)))
 }
 
+// cite: frameworks-base View.java#inflate
+fn static_inflate(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([context, DexValue::Int(resource_id), root]) = call.args() else {
+        return Ok(None);
+    };
+    if matches!(context, DexValue::Null | DexValue::Int(0)) {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/NullPointerException;"),
+        )));
+    }
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    let root_is_null = matches!(root, DexValue::Null | DexValue::Int(0));
+    let normalized_root = if root_is_null {
+        DexValue::Null
+    } else {
+        root.clone()
+    };
+    let attach_to_root = i32::from(!root_is_null);
+    let inflater_inv = crate::dex_interpreter::DexInvocation {
+        arguments: smallvec::smallvec![
+            DexValue::Reference(std::rc::Rc::from("Landroid/view/LayoutInflater;.bootstrap")),
+            DexValue::Int(*resource_id),
+            normalized_root,
+            DexValue::Int(attach_to_root),
+        ],
+        ..invocation.clone()
+    };
+    let inflated = call
+        .vm()
+        .layout_inflater_inflate_and_finish(&inflater_inv, 4, call.depth())?;
+    Ok(Some(DexExecutionResult::Value(inflated)))
+}
+
 fn get_dimension(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let value = call
         .invocation()
@@ -2065,6 +2342,146 @@ fn get_dimension(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResu
         })
         .unwrap_or(0);
     Ok(Some(DexExecutionResult::Int(value)))
+}
+
+// cite: frameworks-base View.java#offsetTopAndBottom
+fn offset_top_and_bottom(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, DexValue::Int(offset)]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let offset = *offset;
+    if offset != 0 {
+        for name in ["top", "bottom"] {
+            let field = DexFieldId {
+                class_descriptor: "Landroid/view/View;".to_owned(),
+                type_descriptor: "I".to_owned(),
+                name: name.to_owned(),
+            };
+            let cur = match call.read_field(&receiver, &field) {
+                Some(DexValue::Int(v)) => v,
+                _ => 0,
+            };
+            call.write_field(&receiver, &field, DexValue::Int(cur.wrapping_add(offset)));
+        }
+        call.view_mut().request_draw_traversal();
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base View.java#offsetLeftAndRight
+fn offset_left_and_right(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, DexValue::Int(offset)]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let offset = *offset;
+    if offset != 0 {
+        for name in ["left", "right"] {
+            let field = DexFieldId {
+                class_descriptor: "Landroid/view/View;".to_owned(),
+                type_descriptor: "I".to_owned(),
+                name: name.to_owned(),
+            };
+            let cur = match call.read_field(&receiver, &field) {
+                Some(DexValue::Int(v)) => v,
+                _ => 0,
+            };
+            call.write_field(&receiver, &field, DexValue::Int(cur.wrapping_add(offset)));
+        }
+        call.view_mut().request_draw_traversal();
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base View.java#hasFocusable
+fn view_scroll_indicators_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Landroid/view/View;".to_owned(),
+        type_descriptor: "I".to_owned(),
+        name: "mScrollIndicators".to_owned(),
+    }
+}
+
+// cite: frameworks-base View.java#setScrollIndicators
+fn set_scroll_indicators_single(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, DexValue::Int(indicators)]) = call.args() else {
+        return Ok(None);
+    };
+    let (receiver, indicators) = (receiver.clone(), *indicators & 0x3f);
+    call.write_field(
+        &receiver,
+        &view_scroll_indicators_field(),
+        DexValue::Int(indicators),
+    );
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base View.java#setScrollIndicators
+fn set_scroll_indicators_masked(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, DexValue::Int(indicators), DexValue::Int(mask)]) = call.args() else {
+        return Ok(None);
+    };
+    let (receiver, indicators, mask) = (receiver.clone(), *indicators, *mask & 0x3f);
+    let current = match call.read_field(&receiver, &view_scroll_indicators_field()) {
+        Some(DexValue::Int(v)) => v,
+        _ => 0,
+    };
+    let updated = (current & !mask) | (indicators & mask);
+    call.write_field(
+        &receiver,
+        &view_scroll_indicators_field(),
+        DexValue::Int(updated),
+    );
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base View.java#getScrollIndicators
+fn get_scroll_indicators(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver]) = call.args() else {
+        return Ok(None);
+    };
+    let current = match call.read_field(receiver, &view_scroll_indicators_field()) {
+        Some(DexValue::Int(v)) => v & 0x3f,
+        _ => 0,
+    };
+    Ok(Some(DexExecutionResult::Int(current)))
+}
+
+fn has_focusable(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let visibility = match call.read_field(
+        receiver,
+        &DexFieldId {
+            class_descriptor: "Landroid/view/View;".to_owned(),
+            type_descriptor: "I".to_owned(),
+            name: "visibility".to_owned(),
+        },
+    ) {
+        Some(DexValue::Int(v)) => v,
+        _ => 0,
+    };
+    if visibility != 0 {
+        return Ok(Some(DexExecutionResult::Int(0)));
+    }
+    let focusable = match call.read_field(
+        receiver,
+        &DexFieldId {
+            class_descriptor: "Landroid/view/View;".to_owned(),
+            type_descriptor: "Z".to_owned(),
+            name: "focusable".to_owned(),
+        },
+    ) {
+        Some(DexValue::Int(v)) => v != 0,
+        _ => false,
+    };
+    Ok(Some(DexExecutionResult::Int(i32::from(focusable))))
 }
 
 fn get_location_on_screen(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
@@ -2697,6 +3114,94 @@ fn get_important_for_content_capture(
             0,
         )
         .map(DexExecutionResult::Int))
+}
+
+// cite: frameworks-base View.java#hasTransientState, setHasTransientState
+// cite: frameworks-base ViewGroup.java#hasTransientState, childHasTransientStateChanged
+fn has_transient_state(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    if invocation.arguments.len() != 1 || !dex_value_is_object_like(&invocation.arguments[0]) {
+        return Ok(None);
+    }
+    let self_count = match call.vm().read_stored_instance_field(
+        &invocation.arguments[0],
+        &view_field("I", "mTransientStateCount"),
+    ) {
+        Some(DexValue::Int(count)) => count,
+        _ => 0,
+    };
+    let child_count = match call.vm().read_stored_instance_field(
+        &invocation.arguments[0],
+        &view_field("I", "mChildCountWithTransientState"),
+    ) {
+        Some(DexValue::Int(count)) => count,
+        _ => 0,
+    };
+    Ok(Some(DexExecutionResult::Int(i32::from(
+        self_count > 0 || child_count > 0,
+    ))))
+}
+
+fn set_has_transient_state(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation().cloned() else {
+        return Ok(None);
+    };
+    if invocation.arguments.len() != 2 || !dex_value_is_object_like(&invocation.arguments[0]) {
+        return Ok(None);
+    }
+    let DexValue::Int(flag) = invocation.arguments[1] else {
+        return Ok(None);
+    };
+    let receiver = invocation.arguments[0].clone();
+    let field = view_field("I", "mTransientStateCount");
+    let current = match call.vm().read_stored_instance_field(&receiver, &field) {
+        Some(DexValue::Int(count)) => count,
+        _ => 0,
+    };
+    let next = if flag != 0 {
+        current.saturating_add(1)
+    } else {
+        (current - 1).max(0)
+    };
+    call.vm()
+        .write_stored_instance_field(&receiver, &field, DexValue::Int(next));
+    let delta: i32 = if current == 0 && next > 0 {
+        1
+    } else if current > 0 && next == 0 {
+        -1
+    } else {
+        0
+    };
+    if delta != 0 {
+        let child_field = view_field("I", "mChildCountWithTransientState");
+        let mut cursor = receiver;
+        let mut visited = std::collections::HashSet::new();
+        while visited.insert(call.value_identity_key(&cursor)) {
+            let parent = call.view().view_parents.get_value(&cursor).cloned();
+            let Some(parent) = parent else {
+                break;
+            };
+            let prev_children = match call.vm().read_stored_instance_field(&parent, &child_field) {
+                Some(DexValue::Int(count)) => count,
+                _ => 0,
+            };
+            let next_children = (prev_children + delta).max(0);
+            call.vm().write_stored_instance_field(
+                &parent,
+                &child_field,
+                DexValue::Int(next_children),
+            );
+            let parent_toggled = (prev_children == 0 && next_children > 0)
+                || (prev_children > 0 && next_children == 0);
+            if !parent_toggled {
+                break;
+            }
+            cursor = parent;
+        }
+    }
+    Ok(Some(DexExecutionResult::Void))
 }
 
 // cite: frameworks-base View.java#setEnabled, isEnabled

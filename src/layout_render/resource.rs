@@ -49,7 +49,16 @@ pub fn summarize_activity_layouts(
     let adapter_item_layout_ids: BTreeSet<u32> = snapshot
         .adapter_rows
         .iter()
-        .filter_map(|adapter| positive_resource_id(adapter.item_layout_id))
+        .flat_map(|adapter| {
+            positive_resource_id(adapter.item_layout_id)
+                .into_iter()
+                .chain(
+                    adapter
+                        .rows
+                        .iter()
+                        .filter_map(|row| row.layout_id.and_then(positive_resource_id)),
+                )
+        })
         .collect();
     let dynamic_children_by_id: BTreeMap<u32, &DexDynamicViewGroup> = snapshot
         .dynamic_children
@@ -115,6 +124,7 @@ pub fn summarize_activity_layouts(
         apply_runtime_texts(&mut tree, &runtime_texts_by_id);
         apply_style_attributes(&mut tree, resources, &theme, &mut cache);
         apply_theme_attribute_dimensions(&mut tree, resources, &theme, &mut cache);
+        populate_tree_color_state_lists(apk, resources, &theme, &mut cache, &tree);
 
         lines.push(format_layout_summary(&resource, &events));
         lines.extend(render_view_tree_lines(
@@ -155,6 +165,16 @@ pub fn summarize_activity_layouts(
                 let Some(adapter) = adapter_render.get(&view_id) else {
                     continue;
                 };
+                populate_tree_color_state_lists(
+                    apk,
+                    resources,
+                    &theme,
+                    &mut cache,
+                    &adapter.item_tree,
+                );
+                for item_tree in adapter.item_trees.values() {
+                    populate_tree_color_state_lists(apk, resources, &theme, &mut cache, item_tree);
+                }
                 collect_adapter_rows_elements_cached(
                     adapter,
                     list_frame,
@@ -289,11 +309,47 @@ fn load_adapter_rows_render(
             apply_theme_attribute_dimensions(&mut item_tree, resources, theme, &mut cache);
         }
 
+        let mut item_trees = BTreeMap::new();
+        item_trees.insert(item_layout_id, item_tree.clone());
+        {
+            let mut cache = LayoutResolutionCache::with_table(std::sync::Arc::clone(table));
+            for row in &adapter.rows {
+                let Some(row_layout_id) = row.layout_id.and_then(positive_resource_id) else {
+                    continue;
+                };
+                if item_trees.contains_key(&row_layout_id) {
+                    continue;
+                }
+                if let Ok(row_resource) =
+                    resolve_layout_resource_from_table(table, row_layout_id, theme.config)
+                {
+                    if let Ok(mut row_tree) = load_layout_tree(
+                        apk,
+                        resources,
+                        &row_resource,
+                        theme,
+                        0,
+                        &mut BTreeSet::new(),
+                    ) {
+                        apply_style_attributes(&mut row_tree, resources, theme, &mut cache);
+                        apply_theme_attribute_dimensions(
+                            &mut row_tree,
+                            resources,
+                            theme,
+                            &mut cache,
+                        );
+                        item_trees.insert(row_layout_id, row_tree);
+                    }
+                }
+            }
+        }
+
         let rows: Vec<AdapterRowRender> = adapter
             .rows
             .iter()
             .map(|row| AdapterRowRender {
                 click_id: row.click_id as u32,
+                layout_id: row.layout_id.and_then(positive_resource_id),
                 background_color: row.background_color,
                 texts: row
                     .texts
@@ -331,6 +387,7 @@ fn load_adapter_rows_render(
             adapter_view_id,
             AdapterRowsRender {
                 item_tree,
+                item_trees,
                 rows,
                 image_intrinsic_sizes,
             },
@@ -512,7 +569,7 @@ pub(crate) fn test_resolve_color_primitive_with_state_lists(
 }
 
 // cite: frameworks-base ColorStateList.java#inflate, onColorsChanged
-fn color_state_list_default_color(
+pub(crate) fn color_state_list_default_color(
     apk: &CachedApk,
     resources: &[u8],
     theme: &LayoutTheme,
@@ -522,19 +579,27 @@ fn color_state_list_default_color(
     let events = apk.read_xml_events(path)?;
 
     let mut in_selector = false;
-    let mut items: Vec<(bool, XmlValue)> = Vec::new();
+    let mut items: Vec<(bool, XmlValue, f32)> = Vec::new();
     for event in events.iter() {
         match event {
             XmlEvent::Start(element) if element.name == "selector" => {
                 in_selector = true;
             }
             XmlEvent::Start(element) if element.name == "item" && in_selector => {
-                let has_states = element
-                    .attributes
-                    .iter()
-                    .any(|attribute| attribute.name.starts_with("state_"));
+                let has_states = element.attributes.iter().any(|attribute| {
+                    !matches!(attribute.name.as_str(), "color" | "alpha" | "lStar")
+                        && matches!(attribute.value, XmlValue::Boolean(_) | XmlValue::Integer(_))
+                });
+                let alpha = element
+                    .attribute("alpha")
+                    .and_then(|attr| match attr.value {
+                        XmlValue::Float(bits) => Some(f32::from_bits(bits)),
+                        XmlValue::Integer(v) => Some(v as f32),
+                        _ => None,
+                    })
+                    .unwrap_or(1.0);
                 if let Some(color) = element.attribute("color") {
-                    items.push((has_states, color.value.clone()));
+                    items.push((has_states, color.value.clone(), alpha));
                 }
             }
             _ => {}
@@ -545,15 +610,27 @@ fn color_state_list_default_color(
         return Ok(None);
     }
 
-    let mut chosen = &items[0].1;
-    for (has_states, value) in items.iter().skip(1).rev() {
+    let mut chosen = (&items[0].1, items[0].2);
+    for (has_states, value, alpha) in items.iter().skip(1).rev() {
         if !has_states {
-            chosen = value;
+            chosen = (value, *alpha);
             break;
         }
     }
 
-    resolve_xml_color_value_cached(resources, Some(theme), cache, &chosen.clone())
+    let Some(base_color) =
+        resolve_xml_color_value_cached(resources, Some(theme), cache, &chosen.0.clone())?
+    else {
+        return Ok(None);
+    };
+    let alpha_mod = chosen.1;
+    if (alpha_mod - 1.0).abs() < f32::EPSILON {
+        Ok(Some(base_color))
+    } else {
+        let base_a = ((base_color >> 24) & 0xff) as f32;
+        let mod_a = (base_a * alpha_mod + 0.5).clamp(0.0, 255.0) as u32;
+        Ok(Some((base_color & 0x00ff_ffff) | (mod_a << 24)))
+    }
 }
 
 // cite: androidx AppCompatDelegateImpl.java#createSubDecor
@@ -1048,38 +1125,123 @@ fn load_drawable_resource_from_apk_inner(
                 error,
             )
         })?;
-        // cite: frameworks-base LayerDrawable.java#inflateLayers
+        // cite: frameworks-base LayerDrawable.java#inflateLayers, updateLayerFromTypedArray
         // cite: frameworks-base RippleDrawable.java#findDrawableByLayerId
         // cite: frameworks-base StateListDrawable.java#inflateChildElements, indexOfStateSet
         // cite: frameworks-base InsetDrawable.java#inflate
-        match unwrap_xml_drawable_container(&events) {
-            Some(XmlDrawableContainerTarget::Reference(child_id)) => {
-                let mut unwrapped = load_drawable_resource_from_apk_inner(
-                    apk,
-                    resources,
-                    child_id,
-                    theme,
-                    depth + 1,
-                )?;
-                unwrapped.resource_id = resource_id;
-                return Ok(unwrapped);
-            }
-            Some(XmlDrawableContainerTarget::Inline(inline_events)) => {
+        if let Some(xml_layers) =
+            extract_xml_drawable_layers_resolved(&events, resources, table.as_ref(), theme)
+        {
+            if xml_layers.len() > 1
+                || xml_layers
+                    .first()
+                    .is_some_and(|layer| layer.has_explicit_geometry())
+            {
+                let mut resolved_layers = Vec::with_capacity(xml_layers.len());
+                for xml_layer in xml_layers {
+                    let layer_content = match xml_layer.target {
+                        XmlDrawableContainerTarget::Reference(child_id) => {
+                            load_drawable_resource_from_apk_inner(
+                                apk,
+                                resources,
+                                child_id,
+                                theme,
+                                depth + 1,
+                            )?
+                            .content
+                        }
+                        XmlDrawableContainerTarget::Inline(inline_events) => {
+                            resolve_inline_xml_drawable(
+                                apk,
+                                &resource.path,
+                                inline_events,
+                                resources,
+                                table.as_ref(),
+                                theme,
+                                depth + 1,
+                            )?
+                        }
+                    };
+                    resolved_layers.push(crate::ui::ResolvedDrawableLayer {
+                        content: layer_content,
+                        inset_left: xml_layer.inset_left,
+                        inset_top: xml_layer.inset_top,
+                        inset_right: xml_layer.inset_right,
+                        inset_bottom: xml_layer.inset_bottom,
+                        width: xml_layer.width,
+                        height: xml_layer.height,
+                        gravity: xml_layer.gravity,
+                    });
+                }
+                crate::ui::ActivityImageContent::Layered(resolved_layers)
+            } else if let Some(single) = xml_layers.into_iter().next() {
+                match single.target {
+                    XmlDrawableContainerTarget::Reference(child_id) => {
+                        let mut unwrapped = load_drawable_resource_from_apk_inner(
+                            apk,
+                            resources,
+                            child_id,
+                            theme,
+                            depth + 1,
+                        )?;
+                        unwrapped.resource_id = resource_id;
+                        return Ok(unwrapped);
+                    }
+                    XmlDrawableContainerTarget::Inline(inline_events) => {
+                        resolve_inline_xml_drawable(
+                            apk,
+                            &resource.path,
+                            inline_events,
+                            resources,
+                            table.as_ref(),
+                            theme,
+                            depth + 1,
+                        )?
+                    }
+                }
+            } else {
                 drawable::resolve_xml_drawable(
+                    Some(apk),
                     &resource.path,
-                    inline_events,
+                    &events,
                     resources,
                     table.as_ref(),
                     theme,
                 )?
             }
-            None => drawable::resolve_xml_drawable(
-                &resource.path,
-                &events,
-                resources,
-                table.as_ref(),
-                theme,
-            )?,
+        } else {
+            match unwrap_xml_drawable_container(&events) {
+                Some(XmlDrawableContainerTarget::Reference(child_id)) => {
+                    let mut unwrapped = load_drawable_resource_from_apk_inner(
+                        apk,
+                        resources,
+                        child_id,
+                        theme,
+                        depth + 1,
+                    )?;
+                    unwrapped.resource_id = resource_id;
+                    return Ok(unwrapped);
+                }
+                Some(XmlDrawableContainerTarget::Inline(inline_events)) => {
+                    resolve_inline_xml_drawable(
+                        apk,
+                        &resource.path,
+                        inline_events,
+                        resources,
+                        table.as_ref(),
+                        theme,
+                        depth + 1,
+                    )?
+                }
+                None => drawable::resolve_xml_drawable(
+                    Some(apk),
+                    &resource.path,
+                    &events,
+                    resources,
+                    table.as_ref(),
+                    theme,
+                )?,
+            }
         }
     } else {
         crate::ui::ActivityImageContent::Raster(apk.read_required_file(&resource.path)?)
@@ -1097,6 +1259,239 @@ fn load_drawable_resource_from_apk_inner(
 pub(crate) enum XmlDrawableContainerTarget<'a> {
     Reference(u32),
     Inline(&'a [XmlEvent]),
+}
+
+pub(crate) struct XmlDrawableLayerItem<'a> {
+    pub(crate) target: XmlDrawableContainerTarget<'a>,
+    pub(crate) inset_left: f32,
+    pub(crate) inset_top: f32,
+    pub(crate) inset_right: f32,
+    pub(crate) inset_bottom: f32,
+    pub(crate) width: Option<f32>,
+    pub(crate) height: Option<f32>,
+    pub(crate) gravity: i32,
+}
+
+impl XmlDrawableLayerItem<'_> {
+    fn has_explicit_geometry(&self) -> bool {
+        self.inset_left != 0.0
+            || self.inset_top != 0.0
+            || self.inset_right != 0.0
+            || self.inset_bottom != 0.0
+            || self.width.is_some()
+            || self.height.is_some()
+            || self.gravity != 0
+    }
+}
+
+fn resolve_inline_xml_drawable(
+    apk: &CachedApk,
+    source: &str,
+    events: &[XmlEvent],
+    resources: &[u8],
+    table: Option<&std::sync::Arc<crate::resource_table::ResourceTable>>,
+    theme: &LayoutTheme,
+    depth: usize,
+) -> Result<crate::ui::ActivityImageContent> {
+    if depth >= 8 {
+        return Err(WinedroidError::new(format!(
+            "inline drawable `{source}` exceeded container nesting limit"
+        )));
+    }
+    if let Some(xml_layers) = extract_xml_drawable_layers_resolved(events, resources, table, theme)
+    {
+        if xml_layers.len() > 1
+            || xml_layers
+                .first()
+                .is_some_and(|layer| layer.has_explicit_geometry())
+        {
+            let mut resolved_layers = Vec::with_capacity(xml_layers.len());
+            for xml_layer in xml_layers {
+                let layer_content = match xml_layer.target {
+                    XmlDrawableContainerTarget::Reference(child_id) => {
+                        load_drawable_resource_from_apk_inner(
+                            apk,
+                            resources,
+                            child_id,
+                            theme,
+                            depth + 1,
+                        )?
+                        .content
+                    }
+                    XmlDrawableContainerTarget::Inline(inline_events) => {
+                        resolve_inline_xml_drawable(
+                            apk,
+                            source,
+                            inline_events,
+                            resources,
+                            table,
+                            theme,
+                            depth + 1,
+                        )?
+                    }
+                };
+                resolved_layers.push(crate::ui::ResolvedDrawableLayer {
+                    content: layer_content,
+                    inset_left: xml_layer.inset_left,
+                    inset_top: xml_layer.inset_top,
+                    inset_right: xml_layer.inset_right,
+                    inset_bottom: xml_layer.inset_bottom,
+                    width: xml_layer.width,
+                    height: xml_layer.height,
+                    gravity: xml_layer.gravity,
+                });
+            }
+            return Ok(crate::ui::ActivityImageContent::Layered(resolved_layers));
+        }
+    }
+    if let Some(target) = unwrap_xml_drawable_container(events) {
+        return match target {
+            XmlDrawableContainerTarget::Reference(child_id) => Ok(
+                load_drawable_resource_from_apk_inner(apk, resources, child_id, theme, depth + 1)?
+                    .content,
+            ),
+            XmlDrawableContainerTarget::Inline(inner) => {
+                resolve_inline_xml_drawable(apk, source, inner, resources, table, theme, depth + 1)
+            }
+        };
+    }
+    drawable::resolve_xml_drawable(Some(apk), source, events, resources, table, theme)
+}
+
+fn layer_item_dimension_px(
+    element: &crate::binary_xml::XmlStartElement,
+    name: &str,
+    resources: Option<&[u8]>,
+    table: Option<&std::sync::Arc<crate::resource_table::ResourceTable>>,
+    theme: Option<&LayoutTheme>,
+) -> Option<f32> {
+    let attr = element.attribute(name)?;
+    match attr.value {
+        XmlValue::Dimension(raw) => Some(crate::layout_render::complex_dimension_to_px(raw) as f32),
+        XmlValue::Integer(px) => Some(px as f32),
+        XmlValue::Reference(id) if id != 0 => {
+            let config = theme.map(|t| t.config).unwrap_or_default();
+            let resolved = if let Some(t) = table {
+                t.resolve_value_references_for_config(id, config)
+                    .ok()
+                    .flatten()
+            } else if let Some(res) = resources {
+                crate::resource_table::resolve_resource_value_references_for_config(res, id, config)
+                    .ok()
+                    .flatten()
+            } else {
+                None
+            }?;
+            match resolved.value {
+                crate::resource_table::ResourcePrimitive::Dimension(raw) => {
+                    Some(crate::layout_render::complex_dimension_to_px(raw) as f32)
+                }
+                crate::resource_table::ResourcePrimitive::Integer(px) => Some(px as f32),
+                _ => None,
+            }
+        }
+        XmlValue::AttributeReference(attr_id) if attr_id != 0 => {
+            let theme = theme?;
+            let res = resources?;
+            let mut cache = match table {
+                Some(t) => LayoutResolutionCache::with_table(std::sync::Arc::clone(t)),
+                None => LayoutResolutionCache::default(),
+            };
+            let primitive = resolve_layout_theme_attribute_cached(res, theme, &mut cache, attr_id)?;
+            match primitive {
+                crate::resource_table::ResourcePrimitive::Dimension(raw) => {
+                    Some(crate::layout_render::complex_dimension_to_px(raw) as f32)
+                }
+                crate::resource_table::ResourcePrimitive::Integer(px) => Some(px as f32),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+fn layer_item_gravity(element: &crate::binary_xml::XmlStartElement) -> i32 {
+    let Some(attr) = element.attribute("gravity") else {
+        return 0;
+    };
+    match attr.value {
+        XmlValue::Integer(v) => v,
+        XmlValue::Hex(v) => v as i32,
+        _ => 0,
+    }
+}
+
+// cite: frameworks-base LayerDrawable.java#inflateLayers, updateLayerFromTypedArray
+// cite: frameworks-base RippleDrawable.java#findDrawableByLayerId
+fn extract_xml_drawable_layers_resolved<'a>(
+    events: &'a [XmlEvent],
+    resources: &[u8],
+    table: Option<&std::sync::Arc<crate::resource_table::ResourceTable>>,
+    theme: &LayoutTheme,
+) -> Option<Vec<XmlDrawableLayerItem<'a>>> {
+    extract_xml_drawable_layers_impl(events, Some(resources), table, Some(theme))
+}
+
+fn extract_xml_drawable_layers_impl<'a>(
+    events: &'a [XmlEvent],
+    resources: Option<&[u8]>,
+    table: Option<&std::sync::Arc<crate::resource_table::ResourceTable>>,
+    theme: Option<&LayoutTheme>,
+) -> Option<Vec<XmlDrawableLayerItem<'a>>> {
+    const ANDROID_ID_MASK: u32 = 0x0102_002e;
+    let (root_idx, root) = events
+        .iter()
+        .enumerate()
+        .find_map(|(idx, event)| match event {
+            XmlEvent::Start(element) => Some((idx, element)),
+            XmlEvent::End(_) => None,
+        })?;
+    if !matches!(root.name.as_str(), "layer-list" | "ripple") {
+        return None;
+    }
+    let is_ripple = root.name == "ripple";
+    let mut layers = Vec::new();
+    for (item_element, item_slice) in direct_child_elements(events, root_idx) {
+        if item_element.name != "item" {
+            continue;
+        }
+        if is_ripple
+            && item_element.attribute("id").is_some_and(
+                |attr| matches!(attr.value, XmlValue::Reference(id) if id == ANDROID_ID_MASK),
+            )
+        {
+            continue;
+        }
+        let Some(target) = item_drawable_target(item_element, item_slice) else {
+            continue;
+        };
+        let inset_left = layer_item_dimension_px(item_element, "start", resources, table, theme)
+            .or_else(|| layer_item_dimension_px(item_element, "left", resources, table, theme))
+            .unwrap_or(0.0);
+        let inset_top =
+            layer_item_dimension_px(item_element, "top", resources, table, theme).unwrap_or(0.0);
+        let inset_right = layer_item_dimension_px(item_element, "end", resources, table, theme)
+            .or_else(|| layer_item_dimension_px(item_element, "right", resources, table, theme))
+            .unwrap_or(0.0);
+        let inset_bottom =
+            layer_item_dimension_px(item_element, "bottom", resources, table, theme).unwrap_or(0.0);
+        let width = layer_item_dimension_px(item_element, "width", resources, table, theme)
+            .filter(|v| *v > 0.0);
+        let height = layer_item_dimension_px(item_element, "height", resources, table, theme)
+            .filter(|v| *v > 0.0);
+        let gravity = layer_item_gravity(item_element);
+        layers.push(XmlDrawableLayerItem {
+            target,
+            inset_left,
+            inset_top,
+            inset_right,
+            inset_bottom,
+            width,
+            height,
+            gravity,
+        });
+    }
+    (!layers.is_empty()).then_some(layers)
 }
 
 // cite: frameworks-base LayerDrawable.java#inflateLayers
@@ -1215,7 +1610,10 @@ fn item_drawable_target<'a>(
 fn find_inline_drawable_slice(events: &[XmlEvent]) -> Option<&[XmlEvent]> {
     for (idx, event) in events.iter().enumerate() {
         if let XmlEvent::Start(element) = event {
-            if matches!(element.name.as_str(), "vector" | "shape") {
+            if matches!(
+                element.name.as_str(),
+                "vector" | "shape" | "inset" | "layer-list" | "selector" | "ripple"
+            ) {
                 let mut depth = 0usize;
                 for (end_idx, inner) in events[idx..].iter().enumerate() {
                     match inner {
@@ -1282,6 +1680,72 @@ pub(crate) struct LayoutResolutionCache {
     attr_resource_ids: BTreeMap<String, Option<u32>>,
     resource_values: BTreeMap<u32, Option<resource_table::ResourceValue>>,
     style_attributes: BTreeMap<(u32, u32), Option<resource_table::ResourcePrimitive>>,
+    color_state_list_colors: BTreeMap<u32, u32>,
+}
+
+// cite: frameworks-base ColorStateList.java#inflate, onColorsChanged
+fn populate_tree_color_state_lists(
+    apk: &CachedApk,
+    resources: &[u8],
+    theme: &LayoutTheme,
+    cache: &mut LayoutResolutionCache,
+    node: &ViewNode,
+) {
+    for attr in &node.attributes {
+        let res_id = match attr.typed_value {
+            XmlValue::Reference(res_id) if res_id != 0 => Some(res_id),
+            XmlValue::AttributeReference(attr_id) if attr_id != 0 => {
+                resolve_theme_color_state_list_target_id(resources, theme, cache, attr_id)
+            }
+            _ => None,
+        };
+        let Some(res_id) = res_id else {
+            continue;
+        };
+        if res_id == 0 || cache.color_state_list_colors.contains_key(&res_id) {
+            continue;
+        }
+        if let Ok(resource_table::ResourcePrimitive::String(path)) =
+            resolve_layout_color_resource_primitive(
+                resources,
+                cache.table.as_deref(),
+                res_id,
+                theme.config,
+            )
+        {
+            if path.ends_with(".xml") {
+                if let Ok(Some(color)) =
+                    color_state_list_default_color(apk, resources, theme, cache, &path)
+                {
+                    cache.color_state_list_colors.insert(res_id, color);
+                }
+            }
+        }
+    }
+    for child in &node.children {
+        populate_tree_color_state_lists(apk, resources, theme, cache, child);
+    }
+}
+
+fn resolve_theme_color_state_list_target_id(
+    resources: &[u8],
+    theme: &LayoutTheme,
+    cache: &mut LayoutResolutionCache,
+    attribute_id: u32,
+) -> Option<u32> {
+    let mut current = resource_table::ResourcePrimitive::Attribute(attribute_id);
+    for _ in 0..20 {
+        match current {
+            resource_table::ResourcePrimitive::Attribute(attr_id) => {
+                current = resolve_layout_theme_attribute_cached(resources, theme, cache, attr_id)?;
+            }
+            resource_table::ResourcePrimitive::Reference(res_id) if res_id != 0 => {
+                return Some(res_id);
+            }
+            _ => return None,
+        }
+    }
+    None
 }
 
 impl LayoutResolutionCache {
@@ -1439,6 +1903,9 @@ fn resolve_layout_color_resource_inner(
     cache: &mut LayoutResolutionCache,
     resource_id: u32,
 ) -> Result<u32> {
+    if let Some(&color) = cache.color_state_list_colors.get(&resource_id) {
+        return Ok(color);
+    }
     let config = theme.map(|theme| theme.config).unwrap_or_default();
     match resolve_layout_color_resource_primitive(
         resources,

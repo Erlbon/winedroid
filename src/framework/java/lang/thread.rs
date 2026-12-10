@@ -44,21 +44,21 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "()Ljava/lang/Thread;",
                 handler: thread_current_thread,
             },
+            // cite: libcore Thread.java#interrupted, isInterrupted, interrupt
             MethodSpec {
                 name: "interrupted",
                 proto: "()Z",
-                handler: false_int,
+                handler: thread_interrupted,
             },
             MethodSpec {
                 name: "isInterrupted",
                 proto: "()Z",
-                handler: false_int,
+                handler: thread_is_interrupted,
             },
-            // cite: libcore Thread.java#interrupt
             MethodSpec {
                 name: "interrupt",
                 proto: "()V",
-                handler: noop_void,
+                handler: thread_interrupt,
             },
             MethodSpec {
                 name: "getUncaughtExceptionHandler",
@@ -148,10 +148,6 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
     },
 ];
 
-fn false_int(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    Ok(Some(DexExecutionResult::Int(0)))
-}
-
 fn noop_void(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     Ok(Some(DexExecutionResult::Void))
 }
@@ -179,6 +175,45 @@ fn thread_current_thread(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecu
     Ok(Some(DexExecutionResult::Value(
         call.vm().current_guest_thread(),
     )))
+}
+
+// cite: libcore Thread.java#interrupted, isInterrupted, interrupt
+fn thread_interrupted_field() -> crate::dex::DexFieldId {
+    crate::dex::DexFieldId {
+        class_descriptor: "Ljava/lang/Thread;".to_owned(),
+        name: "interrupted".to_owned(),
+        type_descriptor: "Z".to_owned(),
+    }
+}
+
+fn thread_interrupted(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let current = call.vm().current_guest_thread();
+    let field = thread_interrupted_field();
+    let was = matches!(call.read_field(&current, &field), Some(DexValue::Int(v)) if v != 0);
+    if was {
+        call.write_field(&current, &field, DexValue::Int(0));
+    }
+    Ok(Some(DexExecutionResult::Int(i32::from(was))))
+}
+
+fn thread_is_interrupted(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(Some(DexExecutionResult::Int(0)));
+    };
+    let val = matches!(
+        call.read_field(receiver, &thread_interrupted_field()),
+        Some(DexValue::Int(v)) if v != 0
+    );
+    Ok(Some(DexExecutionResult::Int(i32::from(val))))
+}
+
+fn thread_interrupt(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0).cloned() else {
+        return Ok(Some(DexExecutionResult::Void));
+    };
+    call.write_field(&receiver, &thread_interrupted_field(), DexValue::Int(1));
+    call.vm().unpark_thread(&receiver);
+    Ok(Some(DexExecutionResult::Void))
 }
 
 fn thread_get_uncaught_exception_handler(

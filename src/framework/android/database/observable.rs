@@ -1,5 +1,4 @@
-use std::rc::Rc;
-
+use crate::dex::DexFieldId;
 use crate::dex_interpreter::{DexExecutionResult, DexValue};
 use crate::error::Result;
 use crate::framework::{
@@ -7,7 +6,7 @@ use crate::framework::{
     ACC_ABSTRACT, ACC_PUBLIC,
 };
 
-// cite: frameworks-base Observable.java#Observable, mObservers, registerObserver, unregisterObserver
+// cite: frameworks-base Observable.java#Observable, mObservers, registerObserver, unregisterObserver, unregisterAll
 // cite: frameworks-base ContentObserver.java#ContentObserver
 // cite: frameworks-base DataSetObserver.java#DataSetObserver, onChanged, onInvalidated
 pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
@@ -22,24 +21,29 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         instance_fields: &[InstanceFieldSpec {
             name: "mObservers",
             type_descriptor: "Ljava/util/ArrayList;",
-            default: default_observers_field,
-            writable: false,
+            default: default_null_field,
+            writable: true,
         }],
         methods: &[
             MethodSpec {
                 name: "<init>",
                 proto: "()V",
-                handler: noop_void,
+                handler: observable_init,
             },
             MethodSpec {
                 name: "registerObserver",
                 proto: "(Ljava/lang/Object;)V",
-                handler: noop_void,
+                handler: observable_register_observer,
             },
             MethodSpec {
                 name: "unregisterObserver",
                 proto: "(Ljava/lang/Object;)V",
-                handler: noop_void,
+                handler: observable_unregister_observer,
+            },
+            MethodSpec {
+                name: "unregisterAll",
+                proto: "()V",
+                handler: observable_unregister_all,
             },
         ],
     },
@@ -87,10 +91,154 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
     },
 ];
 
-fn default_observers_field(_: &FrameworkFieldContext<'_>, _: &DexValue) -> Option<DexValue> {
-    Some(DexValue::Reference(Rc::from(
-        "Landroid/database/Observable;.mObservers:Ljava/util/ArrayList;",
-    )))
+fn observers_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Landroid/database/Observable;".to_owned(),
+        name: "mObservers".to_owned(),
+        type_descriptor: "Ljava/util/ArrayList;".to_owned(),
+    }
+}
+
+fn ensure_observers_list(call: &mut FrameworkCall<'_>, receiver: &DexValue) -> DexValue {
+    let base_field = observers_field();
+    if let Some(existing) = call.read_field(receiver, &base_field) {
+        if !matches!(existing, DexValue::Null) {
+            return existing;
+        }
+    }
+    let list = call.alloc_object("Ljava/util/ArrayList;");
+    call.vm()
+        .framework()
+        .collections
+        .borrow_mut()
+        .list_entries
+        .insert_value(&list, Vec::new());
+    call.write_field(receiver, &base_field, list.clone());
+    list
+}
+
+fn default_null_field(_ctx: &FrameworkFieldContext<'_>, _receiver: &DexValue) -> Option<DexValue> {
+    Some(DexValue::Null)
+}
+
+// cite: frameworks-base Observable.java#Observable, mObservers
+fn observable_init(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0).cloned() else {
+        return Ok(None);
+    };
+    let _ = ensure_observers_list(call, &receiver);
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base Observable.java#registerObserver
+fn observable_register_observer(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, observer]) = call.args() else {
+        return Ok(None);
+    };
+    if matches!(observer, DexValue::Null | DexValue::Int(0)) {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/IllegalArgumentException;"),
+        )));
+    }
+    let receiver = receiver.clone();
+    let observer = observer.clone();
+    let list = ensure_observers_list(call, &receiver);
+    let snapshot = call
+        .vm()
+        .framework()
+        .collections
+        .borrow()
+        .list_entries
+        .get_value(&list)
+        .cloned()
+        .unwrap_or_default();
+    let depth = call.depth();
+    for existing in &snapshot {
+        if call
+            .vm()
+            .runtime_values_equal(existing, &observer, depth + 1, true)?
+        {
+            return Ok(Some(DexExecutionResult::Throw(
+                call.alloc_object("Ljava/lang/IllegalStateException;"),
+            )));
+        }
+    }
+    let mut collections = call.vm().framework().collections.borrow_mut();
+    let entries = collections
+        .list_entries
+        .entry_or_insert_value(&list, Vec::new());
+    entries.push(observer);
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base Observable.java#unregisterObserver
+fn observable_unregister_observer(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, observer]) = call.args() else {
+        return Ok(None);
+    };
+    if matches!(observer, DexValue::Null | DexValue::Int(0)) {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/IllegalArgumentException;"),
+        )));
+    }
+    let receiver = receiver.clone();
+    let observer = observer.clone();
+    let list = ensure_observers_list(call, &receiver);
+    let snapshot = call
+        .vm()
+        .framework()
+        .collections
+        .borrow()
+        .list_entries
+        .get_value(&list)
+        .cloned()
+        .unwrap_or_default();
+    let depth = call.depth();
+    let mut found_pos = None;
+    for (idx, existing) in snapshot.iter().enumerate() {
+        if call
+            .vm()
+            .runtime_values_equal(existing, &observer, depth + 1, true)?
+        {
+            found_pos = Some(idx);
+            break;
+        }
+    }
+    let Some(pos) = found_pos else {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/IllegalStateException;"),
+        )));
+    };
+    let mut collections = call.vm().framework().collections.borrow_mut();
+    if let Some(entries) = collections.list_entries.get_value_mut(&list) {
+        if pos < entries.len() {
+            entries.remove(pos);
+        }
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base Observable.java#unregisterAll
+fn observable_unregister_all(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0).cloned() else {
+        return Ok(None);
+    };
+    let list = ensure_observers_list(call, &receiver);
+    if let Some(entries) = call
+        .vm()
+        .framework()
+        .collections
+        .borrow_mut()
+        .list_entries
+        .get_value_mut(&list)
+    {
+        entries.clear();
+    }
+    Ok(Some(DexExecutionResult::Void))
 }
 
 fn noop_void(_: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

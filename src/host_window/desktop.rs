@@ -936,6 +936,15 @@ impl ApplicationHandler for DesktopApp {
                         session_dispatch_host_input(&host, HostInputEvent::WindowFocus { focused });
                 }
             }
+            WindowEvent::ThemeChanged(theme) => {
+                if let Some(host) = self.window_host() {
+                    let dark = matches!(theme, winit::window::Theme::Dark);
+                    let _ = session_dispatch_host_input(
+                        &host,
+                        HostInputEvent::SystemNightModeChanged { dark },
+                    );
+                }
+            }
             WindowEvent::Touch(touch) if self.interactive_input => {
                 let (x, y) = self.logical_point(touch.location);
                 let pointer_id = (touch.id & 0x7fff_ffff) as i32;

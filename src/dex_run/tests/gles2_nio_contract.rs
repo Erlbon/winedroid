@@ -1392,7 +1392,7 @@ fn audio_manager_media_player_sound_pool_and_audio_track_follow_aosp() {
                 DexValue::Int(3),
             ])),
         ),
-        Some(DexExecutionResult::Int(3))
+        Some(DexExecutionResult::Int(2))
     );
     program.invoke_builtin_method(
         &contract_method("Landroid/media/AudioTrack;", "release", "V", &[]),

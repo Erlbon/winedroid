@@ -183,7 +183,7 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
             MethodSpec {
                 name: "updateConfiguration",
                 proto: "(Landroid/content/res/Configuration;Landroid/util/DisplayMetrics;)V",
-                handler: noop_void,
+                handler: update_configuration,
             },
             // cite: frameworks-base Resources.java#newTheme
             MethodSpec {
@@ -298,10 +298,6 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         ],
     },
 ];
-
-fn noop_void(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    Ok(Some(DexExecutionResult::Void))
-}
 
 fn get_drawable(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(args) = call.args() else {
@@ -532,30 +528,17 @@ fn get_color(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>>
     }
 }
 
+// cite: frameworks-base Resources.java#getColorStateList
 fn get_color_state_list(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
-    let color = match call.vm().resources_get_color(invocation) {
-        Ok(Some(DexExecutionResult::Int(color))) => color,
-        Ok(Some(DexExecutionResult::Throw(exc))) => {
-            return Ok(Some(DexExecutionResult::Throw(exc)));
-        }
-        Ok(Some(_)) | Ok(None) => return Ok(None),
-        Err(error) => {
-            return Ok(Some(DexExecutionResult::Throw(
-                call.vm().resource_not_found_exception(error),
-            )));
-        }
-    };
-    let csl_invocation = crate::dex_interpreter::DexInvocation {
-        arguments: smallvec::smallvec![DexValue::Int(color)],
-        ..invocation.clone()
-    };
-    Ok(call
-        .vm()
-        .color_state_list_value_of(&csl_invocation)
-        .map(DexExecutionResult::Value))
+    match call.vm().resources_get_color_state_list(invocation) {
+        Ok(result) => Ok(result),
+        Err(error) => Ok(Some(DexExecutionResult::Throw(
+            call.vm().resource_not_found_exception(error),
+        ))),
+    }
 }
 
 fn get_display_metrics(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
@@ -605,10 +588,21 @@ fn get_layout(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>
         .map(DexExecutionResult::Value))
 }
 
-fn get_configuration(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+fn get_configuration(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    call.vm().write_bootstrap_configuration_fields();
     Ok(Some(DexExecutionResult::Value(DexValue::Reference(
         Rc::from("Landroid/content/res/Configuration;.bootstrap"),
     ))))
+}
+
+fn update_configuration(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .vm()
+        .resources_update_configuration(invocation)
+        .map(|()| DexExecutionResult::Void))
 }
 
 // cite: frameworks-base Resources.java#getResourcePackageName

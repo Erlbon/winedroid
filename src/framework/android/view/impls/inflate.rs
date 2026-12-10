@@ -2,7 +2,7 @@ use crate::framework::prelude::*;
 
 impl dyn FrameworkVm + '_ {
     // cite: frameworks-base PhoneWindow.java#setContentView
-    // cite: androidx AppCompatDelegateImpl.java#setContentView
+    // cite: androidx AppCompatDelegateImpl.java#setContentView, mWindow, mHost
     pub(crate) fn record_content_layout_at_depth(
         &self,
         invocation: &DexInvocation,
@@ -15,6 +15,35 @@ impl dyn FrameworkVm + '_ {
         let DexValue::Int(layout_id) = invocation.arguments[1] else {
             return Ok(None);
         };
+
+        let receiver_is_activity = value_class_descriptor(&invocation.arguments[0])
+            .is_some_and(|desc| self.descriptor_matches_type(desc, "Landroid/app/Activity;"));
+        let dialog_key = if receiver_is_activity {
+            None
+        } else {
+            self.raw_fields_of_value(&invocation.arguments[0])
+                .and_then(|fields| {
+                    fields
+                        .iter()
+                        .find_map(|(_, value)| dialog_window_key(value).map(str::to_owned))
+                        .or_else(|| {
+                            fields.iter().find_map(|(_, value)| {
+                                value_class_descriptor(value)
+                                    .is_some_and(|desc| {
+                                        self.descriptor_matches_type(desc, "Landroid/app/Dialog;")
+                                    })
+                                    .then(|| map_identity_key(value))
+                            })
+                        })
+                })
+        };
+
+        if let Some(dialog_key) = dialog_key {
+            let root = self.layout_reference_for_id(layout_id);
+            self.register_initialized_layout_tree(layout_id, &root, depth)?;
+            self.dialog_window_set_content_view(&dialog_key, root, None);
+            return Ok(Some(()));
+        }
 
         self.framework()
             .app
@@ -274,6 +303,11 @@ impl dyn FrameworkVm + '_ {
 
         if let Some(parent) = attach_parent {
             if self.view_id_from_value(parent) == Some(ANDROID_CONTENT_VIEW_ID) {
+                self.framework()
+                    .view
+                    .borrow_mut()
+                    .inflated_layout_roots
+                    .insert(layout_id);
                 let root = self.layout_reference_for_id(layout_id);
                 let root_key = map_identity_key(&root);
                 self.register_layout_file_views(
@@ -284,6 +318,7 @@ impl dyn FrameworkVm + '_ {
                     None,
                     0,
                     initialization_depth,
+                    None,
                 )?;
                 let mut runtime = self.framework().app.borrow_mut();
                 if runtime.content_layouts.last() != Some(&layout_id) {
@@ -292,6 +327,14 @@ impl dyn FrameworkVm + '_ {
                 return Ok(parent.clone());
             }
 
+            let instance_id = {
+                let mut view = self.framework().view.borrow_mut();
+                if view.inflated_layout_roots.insert(layout_id) {
+                    None
+                } else {
+                    Some(view.allocate_layout_instance_id())
+                }
+            };
             let parent_key = map_identity_key(parent);
             self.register_layout_file_views(
                 layout_id,
@@ -301,16 +344,66 @@ impl dyn FrameworkVm + '_ {
                 None,
                 0,
                 initialization_depth,
+                instance_id,
             )?;
             return Ok(parent.clone());
         }
 
-        let root = self.layout_reference_for_id(layout_id);
-        match initialization_depth {
-            Some(depth) => {
-                self.register_initialized_layout_tree(layout_id, &root, depth)?;
+        // cite: frameworks-base LayoutInflater.java#inflate
+        let base_root = self.layout_reference_for_id(layout_id);
+        let instance_id = {
+            let mut view = self.framework().view.borrow_mut();
+            if view.inflated_layout_roots.insert(layout_id) {
+                None
+            } else {
+                Some(view.allocate_layout_instance_id())
             }
-            None => self.register_inflated_layout_tree(layout_id, &root)?,
+        };
+        let root = match instance_id {
+            Some(instance_id) => self.layout_instance_reference_for_id(layout_id, instance_id),
+            None => base_root,
+        };
+        let root_key = map_identity_key(&root);
+        self.register_layout_file_views(
+            layout_id,
+            Some(&root),
+            &root_key,
+            None,
+            None,
+            0,
+            initialization_depth,
+            instance_id,
+        )?;
+        if expected_argument_count == 4
+            && invocation
+                .arguments
+                .get(2)
+                .is_some_and(dex_value_is_object_like)
+            && self
+                .read_stored_instance_field(&root, &view_layout_params_field())
+                .is_none()
+        {
+            let params =
+                self.allocate_object("Landroid/view/ViewGroup$MarginLayoutParams;".to_owned());
+            let _ = self.write_stored_instance_field(
+                &params,
+                &DexFieldId {
+                    class_descriptor: "Landroid/view/ViewGroup$LayoutParams;".to_owned(),
+                    type_descriptor: "I".to_owned(),
+                    name: "width".to_owned(),
+                },
+                DexValue::Int(-1),
+            );
+            let _ = self.write_stored_instance_field(
+                &params,
+                &DexFieldId {
+                    class_descriptor: "Landroid/view/ViewGroup$LayoutParams;".to_owned(),
+                    type_descriptor: "I".to_owned(),
+                    name: "height".to_owned(),
+                },
+                DexValue::Int(-2),
+            );
+            let _ = self.write_stored_instance_field(&root, &view_layout_params_field(), params);
         }
         Ok(root)
     }
@@ -342,6 +435,19 @@ impl dyn FrameworkVm + '_ {
         )))
     }
 
+    // cite: frameworks-base LayoutInflater.java#inflate
+    fn layout_instance_reference_for_id(&self, layout_id: i32, instance_id: u64) -> DexValue {
+        let descriptor = self
+            .layout_root_class_descriptor(layout_id)
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| "Landroid/view/View;".to_owned());
+
+        DexValue::Reference(std::rc::Rc::from(format!(
+            "{descriptor}:layout/{layout_id}/inst/{instance_id}"
+        )))
+    }
+
     pub(crate) fn layout_root_class_descriptor(&self, layout_id: i32) -> Result<Option<String>> {
         if let Some(descriptor) = self
             .framework()
@@ -355,7 +461,7 @@ impl dyn FrameworkVm + '_ {
 
         let descriptor = match self.layout_xml_events(layout_id)? {
             Some(events) => events.into_iter().find_map(|event| match event {
-                XmlEvent::Start(element) => layout_element_class_descriptor(&element.name),
+                XmlEvent::Start(element) => layout_start_element_class_descriptor(&element),
                 XmlEvent::End(_) => None,
             }),
             None => None,
@@ -396,16 +502,26 @@ impl dyn FrameworkVm + '_ {
         layout_id: i32,
         root: &DexValue,
     ) -> Result<()> {
+        self.framework()
+            .view
+            .borrow_mut()
+            .inflated_layout_roots
+            .insert(layout_id);
         let root_key = map_identity_key(root);
-        self.register_layout_file_views(layout_id, Some(root), &root_key, None, None, 0, None)
+        self.register_layout_file_views(layout_id, Some(root), &root_key, None, None, 0, None, None)
     }
 
-    fn register_initialized_layout_tree(
+    pub(crate) fn register_initialized_layout_tree(
         &self,
         layout_id: i32,
         root: &DexValue,
         initialization_depth: usize,
     ) -> Result<()> {
+        self.framework()
+            .view
+            .borrow_mut()
+            .inflated_layout_roots
+            .insert(layout_id);
         let root_key = map_identity_key(root);
         self.register_layout_file_views(
             layout_id,
@@ -415,9 +531,11 @@ impl dyn FrameworkVm + '_ {
             None,
             0,
             Some(initialization_depth),
+            None,
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn register_layout_file_views(
         &self,
         layout_id: i32,
@@ -427,6 +545,7 @@ impl dyn FrameworkVm + '_ {
         root_id_override: Option<i32>,
         depth: usize,
         initialization_depth: Option<usize>,
+        instance_id: Option<u64>,
     ) -> Result<()> {
         if depth > 16 {
             return Err(WinedroidError::new(format!(
@@ -437,7 +556,7 @@ impl dyn FrameworkVm + '_ {
             return Ok(());
         };
 
-        self.register_layout_events(
+        self.register_layout_events_for_instance(
             layout_id,
             events,
             file_root,
@@ -446,9 +565,11 @@ impl dyn FrameworkVm + '_ {
             root_id_override,
             depth,
             initialization_depth,
+            instance_id,
         )
     }
 
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn register_layout_events(
         &self,
@@ -460,6 +581,32 @@ impl dyn FrameworkVm + '_ {
         root_id_override: Option<i32>,
         depth: usize,
         initialization_depth: Option<usize>,
+    ) -> Result<()> {
+        self.register_layout_events_for_instance(
+            layout_id,
+            events,
+            file_root,
+            flat_root_key,
+            attach_parent,
+            root_id_override,
+            depth,
+            initialization_depth,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn register_layout_events_for_instance(
+        &self,
+        layout_id: i32,
+        events: Vec<XmlEvent>,
+        file_root: Option<&DexValue>,
+        flat_root_key: &str,
+        attach_parent: Option<&DexValue>,
+        root_id_override: Option<i32>,
+        depth: usize,
+        initialization_depth: Option<usize>,
+        instance_id: Option<u64>,
     ) -> Result<()> {
         let attrs = self.fresh_xml_resource_parser_reference(layout_id);
         let attrs_key = map_identity_key(&attrs);
@@ -482,6 +629,7 @@ impl dyn FrameworkVm + '_ {
             root_id_override,
             depth,
             initialization_depth,
+            instance_id,
             &attrs,
         );
         self.framework()
@@ -504,6 +652,7 @@ impl dyn FrameworkVm + '_ {
         root_id_override: Option<i32>,
         depth: usize,
         initialization_depth: Option<usize>,
+        instance_id: Option<u64>,
         attrs: &DexValue,
     ) -> Result<()> {
         let mut stack: Vec<(DexValue, bool)> = Vec::new();
@@ -543,6 +692,7 @@ impl dyn FrameworkVm + '_ {
                                 xml_element_view_id(&element),
                                 depth + 1,
                                 initialization_depth,
+                                instance_id,
                             )?;
                         }
                         stack.push((parent.unwrap_or(DexValue::Null), false));
@@ -567,16 +717,37 @@ impl dyn FrameworkVm + '_ {
                     } else {
                         xml_element_view_id(&element)
                     };
-                    let descriptor = layout_element_class_descriptor(&element.name)
+                    let descriptor = layout_start_element_class_descriptor(&element)
                         .unwrap_or_else(|| "Landroid/view/View;".to_owned());
                     let view = if let (true, Some(file_root)) = (is_first, file_root) {
                         file_root.clone()
                     } else if let Some(view_id) = view_id {
-                        layout_child_reference(layout_id, view_id, &descriptor)
+                        layout_child_reference_for_instance(
+                            layout_id,
+                            instance_id,
+                            view_id,
+                            &descriptor,
+                        )
                     } else {
-                        layout_node_reference(layout_id, ordinal, &descriptor)
+                        layout_node_reference_for_instance(
+                            layout_id,
+                            instance_id,
+                            ordinal,
+                            &descriptor,
+                        )
                     };
                     ordinal += 1;
+
+                    if initialization_depth.is_some() && instance_id.is_none() {
+                        // cite: frameworks-base LayoutInflater.java#inflate, createViewFromTag
+                        self.clear_view_group_children(&view);
+                        self.clear_stored_reference_fields(&view);
+                        self.framework()
+                            .view
+                            .borrow_mut()
+                            .view_click_listeners
+                            .remove(&map_identity_key(&view));
+                    }
 
                     if let Some(view_id) = view_id {
                         self.write_stored_instance_field(
@@ -604,21 +775,49 @@ impl dyn FrameworkVm + '_ {
                             self.write_declared_on_click_handler(view_id, method_name)?;
                         }
                     }
-                    // cite: frameworks-base View.java#setEnabled, isEnabled
-                    if let Some(enabled) = element.attributes.iter().find_map(|attribute| {
-                        if attribute.name != "enabled" {
-                            return None;
+                    // cite: frameworks-base TextView.java#TextView
+                    // cite: frameworks-base attrs.xml#TextView
+                    if self.descriptor_matches_type(&descriptor, "Landroid/widget/TextView;") {
+                        if let Some(enabled) = element.attributes.iter().find_map(|attribute| {
+                            if attribute.name != "enabled" {
+                                return None;
+                            }
+                            match attribute.value {
+                                crate::binary_xml::XmlValue::Boolean(value) => Some(value),
+                                crate::binary_xml::XmlValue::Integer(value) => Some(value != 0),
+                                crate::binary_xml::XmlValue::Reference(id) if id != 0 => match self
+                                    .resolve_resource_primitive_references(id, None)
+                                    .ok()??
+                                {
+                                    crate::resource_table::ResourcePrimitive::Boolean(b) => Some(b),
+                                    crate::resource_table::ResourcePrimitive::Integer(v) => {
+                                        Some(v != 0)
+                                    }
+                                    _ => None,
+                                },
+                                crate::binary_xml::XmlValue::AttributeReference(attr_id)
+                                    if attr_id != 0 =>
+                                {
+                                    let ctx = self.active_activity_receiver()?;
+                                    match self.resolve_theme_attribute(&ctx, attr_id)? {
+                                        crate::resource_table::ResourcePrimitive::Boolean(b) => {
+                                            Some(b)
+                                        }
+                                        crate::resource_table::ResourcePrimitive::Integer(v) => {
+                                            Some(v != 0)
+                                        }
+                                        _ => None,
+                                    }
+                                }
+                                _ => None,
+                            }
+                        }) {
+                            self.write_stored_instance_field(
+                                &view,
+                                &view_enabled_field(),
+                                DexValue::Int(i32::from(enabled)),
+                            );
                         }
-                        match attribute.value {
-                            crate::binary_xml::XmlValue::Boolean(value) => Some(value),
-                            _ => None,
-                        }
-                    }) {
-                        self.write_stored_instance_field(
-                            &view,
-                            &view_enabled_field(),
-                            DexValue::Int(i32::from(enabled)),
-                        );
                     }
                     if let Some(initialization_depth) = initialization_depth {
                         // cite: frameworks-base LayoutInflater.java#createViewFromTag, createView, mConstructorSignature
@@ -754,6 +953,49 @@ impl dyn FrameworkVm + '_ {
                 .gl_surface_views
                 .contains_key(&map_identity_key(view));
         if !is_gl_surface {
+            let is_recycler_view = self.descriptor_matches_type(
+                class_descriptor,
+                "Landroid/support/v7/widget/RecyclerView;",
+            ) || self.descriptor_matches_type(
+                class_descriptor,
+                "Landroidx/recyclerview/widget/RecyclerView;",
+            );
+            if is_recycler_view {
+                let on_layout = DexMethodId {
+                    class_descriptor: class_descriptor.to_owned(),
+                    name: "onLayout".to_owned(),
+                    proto: crate::dex::DexProto {
+                        shorty: "VZIIII".to_owned(),
+                        return_type: "V".to_owned(),
+                        parameters: vec![
+                            "Z".to_owned(),
+                            "I".to_owned(),
+                            "I".to_owned(),
+                            "I".to_owned(),
+                            "I".to_owned(),
+                        ],
+                    },
+                };
+                if self
+                    .resolve_exact_method_in_class_hierarchy(class_descriptor, &on_layout)?
+                    .is_some()
+                {
+                    let view_key = map_identity_key(view);
+                    let mut view_state = self.framework().view.borrow_mut();
+                    if !view_state
+                        .layout_managed_views
+                        .iter()
+                        .any(|root| root.view_key == view_key)
+                    {
+                        view_state.layout_managed_views.push(DexRuntimeViewRoot {
+                            view_key,
+                            class_descriptor: class_descriptor.to_owned(),
+                        });
+                        view_state.request_layout_traversal();
+                    }
+                }
+                return Ok(());
+            }
             if class_descriptor.starts_with("Landroid/")
                 || class_descriptor.starts_with("Landroidx/")
                 || class_descriptor.starts_with("Lcom/google/android/material/")
@@ -801,28 +1043,63 @@ impl dyn FrameworkVm + '_ {
             return None;
         };
 
+        let receiver = &invocation.arguments[0];
         self.framework()
             .view
             .borrow_mut()
             .view_lookup_ids
             .push(view_id);
-        if let Some(value) = self.find_registered_view_by_id(&invocation.arguments[0], view_id) {
+        if let Some(value) = self.registered_view_for_receiver(receiver, view_id) {
             return Some(value);
         }
-        if let Some(value) = self.find_view_in_subtree(&invocation.arguments[0], view_id, 0) {
+        if let Some(dialog_key) = dialog_window_key(receiver) {
+            let (decor, _) = self.ensure_dialog_decor_tree(dialog_key);
+            if let Some(value) = self.find_view_in_subtree(&decor, view_id, 0) {
+                return Some(value);
+            }
+            return Some(DexValue::Null);
+        }
+        if value_class_descriptor(receiver)
+            .is_some_and(|desc| self.descriptor_matches_type(desc, "Landroid/app/Dialog;"))
+        {
+            if let Some(content_view) = self.dialog_stored_content_view(receiver) {
+                if let Some(value) = self.registered_view_for_receiver(&content_view, view_id) {
+                    return Some(value);
+                }
+                if let Some(value) = self.find_view_in_subtree(&content_view, view_id, 0) {
+                    return Some(value);
+                }
+            }
+            let dialog_key = map_identity_key(receiver);
+            let (decor, _) = self.ensure_dialog_decor_tree(&dialog_key);
+            if let Some(value) = self.find_view_in_subtree(&decor, view_id, 0) {
+                return Some(value);
+            }
+            return Some(DexValue::Null);
+        }
+        if let Some(value) = self.find_view_in_subtree(receiver, view_id, 0) {
             return Some(value);
         }
-        if let Some(content_view) = self.dialog_stored_content_view(&invocation.arguments[0]) {
-            if let Some(value) = self.find_registered_view_by_id(&content_view, view_id) {
+        if let Some(content_view) = self.dialog_stored_content_view(receiver) {
+            if let Some(value) = self.registered_view_for_receiver(&content_view, view_id) {
                 return Some(value);
             }
             if let Some(value) = self.find_view_in_subtree(&content_view, view_id, 0) {
                 return Some(value);
             }
         }
-        self.ensure_window_decor_tree();
-        if let Some(value) = self.find_view_in_subtree(&decor_view_reference(), view_id, 0) {
-            return Some(value);
+        let is_non_root_view = self.view_id_from_value(receiver) != Some(ANDROID_CONTENT_VIEW_ID)
+            && receiver != &decor_view_reference()
+            && value_class_descriptor(receiver)
+                .is_some_and(|desc| self.descriptor_matches_type(desc, "Landroid/view/View;"));
+        if !is_non_root_view {
+            if let Some(value) = self.active_registered_view_by_id(view_id) {
+                return Some(value);
+            }
+            self.ensure_window_decor_tree();
+            if let Some(value) = self.find_view_in_subtree(&decor_view_reference(), view_id, 0) {
+                return Some(value);
+            }
         }
 
         // cite: frameworks-base View.java#findViewById, findViewTraversal
@@ -843,6 +1120,9 @@ impl dyn FrameworkVm + '_ {
         if self.view_id_from_value(view) == Some(view_id) {
             return Some(view.clone());
         }
+        if let Some(found) = self.registered_view_for_receiver(view, view_id) {
+            return Some(found);
+        }
         let children = self
             .framework()
             .view
@@ -857,6 +1137,50 @@ impl dyn FrameworkVm + '_ {
             }
         }
         None
+    }
+
+    // cite: frameworks-base PhoneWindow.java#generateLayout
+    pub(crate) fn ensure_dialog_decor_tree(&self, dialog_key: &str) -> (DexValue, DexValue) {
+        let decor = dialog_decor_view_reference(dialog_key);
+        let content = dialog_content_view_reference(dialog_key);
+        let decor_key = map_identity_key(&decor);
+        let already_initialized = self
+            .framework()
+            .view
+            .borrow()
+            .view_group_children
+            .get(&decor_key)
+            .is_some_and(|children| !children.is_empty());
+        if !already_initialized {
+            self.write_stored_instance_field(
+                &content,
+                &view_id_field(),
+                DexValue::Int(ANDROID_CONTENT_VIEW_ID),
+            );
+            self.append_view_child(&decor, &content);
+        }
+        (decor, content)
+    }
+
+    // cite: frameworks-base PhoneWindow.java#setContentView
+    pub(crate) fn dialog_window_set_content_view(
+        &self,
+        dialog_key: &str,
+        view: DexValue,
+        layout_params: Option<&DexValue>,
+    ) -> Option<()> {
+        if !dex_value_is_object_like(&view) {
+            return None;
+        }
+        let (_decor, content) = self.ensure_dialog_decor_tree(dialog_key);
+        if let Some(lp) = layout_params {
+            if dex_value_is_object_like(lp) {
+                self.write_stored_instance_field(&view, &view_layout_params_field(), lp.clone());
+            }
+        }
+        self.clear_view_group_children(&content);
+        self.append_view_child(&content, &view);
+        Some(())
     }
 
     // cite: frameworks-base PhoneWindow.java#generateLayout

@@ -270,10 +270,13 @@ fn get_dimension_pixel_offset(call: &mut FrameworkCall<'_>) -> Result<Option<Dex
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
-    Ok(call
-        .vm()
-        .typed_array_get_dimension_pixel_offset(invocation)
-        .map(DexExecutionResult::Int))
+    let Some(result) = call.vm().typed_array_get_dimension_pixel_offset(invocation) else {
+        return Ok(None);
+    };
+    match result {
+        Ok(value) => Ok(Some(DexExecutionResult::Int(value))),
+        Err(ex_desc) => Ok(Some(DexExecutionResult::Throw(call.alloc_object(ex_desc)))),
+    }
 }
 
 fn get_dimension_pixel_size(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

@@ -351,7 +351,7 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         static_fields: &[],
         instance_fields: &[],
         methods: &[
-            // cite: libcore FileOutputStream.java#FileOutputStream, getChannel, write, flush, close
+            // cite: libcore FileOutputStream.java#FileOutputStream, getChannel, getFD, write, flush, close
             MethodSpec {
                 name: "<init>",
                 proto: "(Ljava/io/File;)V",
@@ -361,6 +361,11 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 name: "getChannel",
                 proto: "()Ljava/nio/channels/FileChannel;",
                 handler: file_output_stream_get_channel,
+            },
+            MethodSpec {
+                name: "getFD",
+                proto: "()Ljava/io/FileDescriptor;",
+                handler: file_output_stream_get_fd,
             },
             MethodSpec {
                 name: "write",
@@ -1042,6 +1047,30 @@ fn file_output_stream_get_channel(
         .vm()
         .file_output_stream_channel(invocation)
         .map(DexExecutionResult::Value))
+}
+
+// cite: libcore FileOutputStream.java#getFD
+fn file_output_stream_get_fd(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let path_field = DexFieldId {
+        class_descriptor: "Ljava/io/FileOutputStream;".to_owned(),
+        type_descriptor: "Ljava/lang/String;".to_owned(),
+        name: "path".to_owned(),
+    };
+    let Some(path) = call
+        .read_field(receiver, &path_field)
+        .and_then(|val| call.vm().string_text(&val))
+    else {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/io/IOException;"),
+        )));
+    };
+    let fd = call.alloc_object("Ljava/io/FileDescriptor;");
+    let fd_key = call.value_identity_key(&fd);
+    call.resources_mut().writable_fd_paths.insert(fd_key, path);
+    Ok(Some(DexExecutionResult::Value(fd)))
 }
 
 fn byte_array_output_stream_init(

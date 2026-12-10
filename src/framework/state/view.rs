@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::dex_interpreter::DexValue;
 use crate::framework::model::{DexAdapterRows, DexRuntimeViewRoot};
@@ -30,6 +30,7 @@ pub(crate) struct ViewState {
     pub(crate) view_click_listeners: HashMap<String, DexValue>,
     pub(crate) view_text_watchers: HashMap<String, Vec<DexValue>>,
     pub(crate) view_attach_state_listeners: HashMap<String, Vec<DexValue>>,
+    pub(crate) view_layout_change_listeners: HashMap<String, Vec<DexValue>>,
     pub(crate) view_tree_global_layout_listeners: HashMap<String, Vec<DexValue>>,
     pub(crate) view_tree_draw_listeners: HashMap<String, Vec<DexValue>>,
     pub(crate) view_tree_pre_draw_listeners: HashMap<String, Vec<DexValue>>,
@@ -53,9 +54,12 @@ pub(crate) struct ViewState {
     pub(crate) accessibility_touch_exploration_state_change_listeners:
         HashMap<String, Vec<DexValue>>,
     pub(crate) runtime_view_roots: Vec<DexRuntimeViewRoot>,
+    pub(crate) layout_managed_views: Vec<DexRuntimeViewRoot>,
     pub(crate) traversal_request: TraversalRequest,
     pub(crate) window_visible_frame: Option<(i32, i32)>,
     pub(crate) inflated_view_children: HashMap<(String, i32), DexValue>,
+    pub(crate) inflated_layout_roots: HashSet<i32>,
+    pub(crate) next_layout_instance_id: u64,
     pub(crate) layout_root_descriptors: HashMap<i32, Option<String>>,
     pub(crate) view_lookup_ids: Vec<i32>,
 }
@@ -69,6 +73,7 @@ impl ViewState {
             view_click_listeners: HashMap::new(),
             view_text_watchers: HashMap::new(),
             view_attach_state_listeners: HashMap::new(),
+            view_layout_change_listeners: HashMap::new(),
             view_tree_global_layout_listeners: HashMap::new(),
             view_tree_draw_listeners: HashMap::new(),
             view_tree_pre_draw_listeners: HashMap::new(),
@@ -90,9 +95,12 @@ impl ViewState {
             accessibility_state_change_listeners: HashMap::new(),
             accessibility_touch_exploration_state_change_listeners: HashMap::new(),
             runtime_view_roots: Vec::new(),
+            layout_managed_views: Vec::new(),
             traversal_request: TraversalRequest::default(),
             window_visible_frame: None,
             inflated_view_children: HashMap::new(),
+            inflated_layout_roots: HashSet::new(),
+            next_layout_instance_id: 1,
             layout_root_descriptors: HashMap::new(),
             view_lookup_ids: Vec::new(),
         }
@@ -105,6 +113,12 @@ impl ViewState {
         } else {
             id + 1
         };
+        id
+    }
+
+    pub(crate) fn allocate_layout_instance_id(&mut self) -> u64 {
+        let id = self.next_layout_instance_id;
+        self.next_layout_instance_id += 1;
         id
     }
 

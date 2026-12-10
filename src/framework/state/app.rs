@@ -7,11 +7,11 @@ use super::AdapterItemClick;
 
 pub(crate) struct AppState {
     pub(crate) activity_stack: Vec<RuntimeActivity>,
+    pub(crate) finished_object_ranges: Vec<(u64, u64)>,
     pub(crate) activity_receiver: Option<DexValue>,
     pub(crate) application_instance: Option<DexValue>,
     pub(crate) activity_lifecycle_callbacks: HashMap<String, Vec<DexValue>>,
     pub(crate) component_callbacks: HashMap<String, Vec<DexValue>>,
-    pub(crate) intent_extras: HashMap<(String, String), DexValue>,
     pub(crate) intent_filter_actions: HashMap<String, Vec<String>>,
     pub(crate) fragment_managers: HashMap<String, FragmentManagerState>,
     pub(crate) open_fragment_transactions: HashMap<String, FragmentTransactionDraft>,
@@ -34,8 +34,55 @@ pub(crate) struct AppState {
     pub(crate) services: HashMap<String, RuntimeService>,
     pub(crate) service_bindings: Vec<(String, String)>,
     pub(crate) next_service_start_id: i32,
+    pub(crate) notification_channels: HashMap<String, DexValue>,
+    pub(crate) notifications: HashMap<(Option<String>, i32), DexValue>,
+    pub(crate) pending_intents: HashMap<PendingIntentKey, PendingIntentRecord>,
+    pub(crate) remote_views_actions: HashMap<String, Vec<RemoteViewAction>>,
     pub(crate) executor_workers: HashMap<String, Vec<DexValue>>,
     pub(crate) busy_executor_workers: HashSet<String>,
+    pub(crate) shutdown_executors: HashSet<String>,
+    pub(crate) remote_callback_lists: HashMap<String, RemoteCallbackListEntry>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct RemoteCallbackListEntry {
+    pub(crate) callbacks: Vec<(String, DexValue, DexValue)>,
+    pub(crate) active_broadcast: Option<Vec<(DexValue, DexValue)>>,
+    pub(crate) killed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct PendingIntentKey {
+    pub(crate) target_type: &'static str,
+    pub(crate) request_code: i32,
+    pub(crate) action: Option<String>,
+    pub(crate) component: Option<String>,
+    pub(crate) data: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct PendingIntentRecord {
+    pub(crate) instance: DexValue,
+    pub(crate) intent: DexValue,
+    pub(crate) flags: i32,
+    pub(crate) options: Option<DexValue>,
+}
+
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+pub(crate) enum RemoteViewAction {
+    SetTextViewText(i32, DexValue),
+    SetChronometer(i32, i64, DexValue, bool),
+    SetImageViewResource(i32, i32),
+    SetImageViewBitmap(i32, DexValue),
+    SetOnClickPendingIntent(i32, DexValue),
+    SetViewVisibility(i32, i32),
+    SetTextColor(i32, i32),
+    SetContentDescription(i32, DexValue),
+    SetInt(i32, String, i32),
+    SetBoolean(i32, String, bool),
+    SetString(i32, String, DexValue),
+    SetCharSequence(i32, String, DexValue),
 }
 
 #[derive(Debug, Clone)]
@@ -50,11 +97,11 @@ impl AppState {
     pub(crate) fn new() -> Self {
         Self {
             activity_stack: Vec::new(),
+            finished_object_ranges: Vec::new(),
             activity_receiver: None,
             application_instance: None,
             activity_lifecycle_callbacks: HashMap::new(),
             component_callbacks: HashMap::new(),
-            intent_extras: HashMap::new(),
             intent_filter_actions: HashMap::new(),
             fragment_managers: HashMap::new(),
             open_fragment_transactions: HashMap::new(),
@@ -77,8 +124,14 @@ impl AppState {
             services: HashMap::new(),
             service_bindings: Vec::new(),
             next_service_start_id: 1,
+            notification_channels: HashMap::new(),
+            notifications: HashMap::new(),
+            pending_intents: HashMap::new(),
+            remote_views_actions: HashMap::new(),
             executor_workers: HashMap::new(),
             busy_executor_workers: HashSet::new(),
+            shutdown_executors: HashSet::new(),
+            remote_callback_lists: HashMap::new(),
         }
     }
 }
@@ -281,6 +334,7 @@ pub(crate) struct RuntimeActivity {
     pub(crate) initial_inflated_layout_end: usize,
     pub(crate) dialog_content_layout_start: usize,
     pub(crate) runtime_view_root_start: usize,
+    pub(crate) layout_managed_view_start: usize,
     pub(crate) view_lookup_start: usize,
     pub(crate) saved_chrome: Option<SavedActivityChrome>,
     pub(crate) result_target: Option<(DexValue, i32)>,
@@ -294,6 +348,7 @@ pub(crate) struct RuntimeActivity {
     pub(crate) fragment_manager: Option<DexValue>,
     pub(crate) support_fragment_manager: Option<DexValue>,
     pub(crate) attached_fragment_managers: Vec<String>,
+    pub(crate) needs_recreate: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]

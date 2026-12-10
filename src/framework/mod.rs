@@ -243,6 +243,31 @@ impl FrameworkRegistry {
         self.methods.get(&(class_descriptor, name, proto)).copied()
     }
 
+    pub(crate) fn resolve_method_owner(
+        &self,
+        class_descriptor: &str,
+        name: &str,
+        proto: &str,
+    ) -> Option<(&'static str, FrameworkMethodFn)> {
+        let mut current = Some(class_descriptor);
+        let mut depth = 0;
+        while let Some(desc) = current {
+            if depth > 64 {
+                break;
+            }
+            depth += 1;
+            if let Some(spec) = self.classes.get(desc).copied() {
+                if let Some(handler) = self.methods.get(&(spec.descriptor, name, proto)).copied() {
+                    return Some((spec.descriptor, handler));
+                }
+                current = spec.superclass;
+            } else {
+                break;
+            }
+        }
+        None
+    }
+
     #[inline]
     pub(crate) fn static_field(
         &self,

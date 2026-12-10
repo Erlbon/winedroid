@@ -31,7 +31,7 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[FrameworkClassSpec {
             proto: "(Ljava/lang/String;)V",
             handler: init_path,
         },
-        // cite: libcore File.java#getParentFile, getName, getAbsoluteFile, getAbsolutePath, getCanonicalFile, getPath
+        // cite: libcore File.java#getParentFile, getName, getAbsoluteFile, getAbsolutePath, getCanonicalFile, getPath, toString
         MethodSpec {
             name: "getParentFile",
             proto: "()Ljava/io/File;",
@@ -59,6 +59,11 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[FrameworkClassSpec {
         },
         MethodSpec {
             name: "getPath",
+            proto: "()Ljava/lang/String;",
+            handler: get_path,
+        },
+        MethodSpec {
+            name: "toString",
             proto: "()Ljava/lang/String;",
             handler: get_path,
         },

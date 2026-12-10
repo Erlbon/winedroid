@@ -523,6 +523,14 @@ impl WindowManagerState {
     }
 
     // cite: frameworks-base WindowManagerGlobal.java#closeAll
+    pub(crate) fn root_view_keys_for_owner(&self, owner_activity_key: &str) -> Vec<String> {
+        self.windows
+            .iter()
+            .filter(|window| window.owner_activity_key.as_deref() == Some(owner_activity_key))
+            .filter_map(|window| window.root_view_key.clone())
+            .collect()
+    }
+
     pub(crate) fn close_all_for_owner(&mut self, owner_activity_key: &str) -> Vec<WindowRecord> {
         let mut removed = Vec::new();
         let mut i = 0;

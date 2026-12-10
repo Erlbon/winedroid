@@ -302,6 +302,17 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(Landroid/content/Context;Landroid/view/MotionEvent;)Z",
                 handler: window_should_close_on_touch,
             },
+            // cite: frameworks-base PhoneWindow.java#superDispatchKeyEvent, superDispatchKeyShortcutEvent
+            MethodSpec {
+                name: "superDispatchKeyEvent",
+                proto: "(Landroid/view/KeyEvent;)Z",
+                handler: window_super_dispatch_key_event,
+            },
+            MethodSpec {
+                name: "superDispatchKeyShortcutEvent",
+                proto: "(Landroid/view/KeyEvent;)Z",
+                handler: window_super_dispatch_key_shortcut_event,
+            },
             MethodSpec {
                 name: "getOnBackInvokedDispatcher",
                 proto: "()Landroid/window/OnBackInvokedDispatcher;",
@@ -624,11 +635,8 @@ fn window_has_feature(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutio
 fn window_decor_view(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     if let Some(DexValue::Reference(reference)) = call.arg(0) {
         if let Some(dialog_key) = reference.strip_prefix("Landroid/view/Window;:dialog:") {
-            return Ok(Some(DexExecutionResult::Value(
-                crate::framework::android::view::impls::helpers::dialog_decor_view_reference(
-                    dialog_key,
-                ),
-            )));
+            let (decor, _) = call.vm().ensure_dialog_decor_tree(dialog_key);
+            return Ok(Some(DexExecutionResult::Value(decor)));
         }
     }
     Ok(Some(DexExecutionResult::Value(DexValue::Reference(
@@ -1139,10 +1147,24 @@ fn window_get_insets_controller(
         .map(DexExecutionResult::Value))
 }
 
+// cite: frameworks-base PhoneWindow.java#setContentView
 fn window_set_content_view(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
+    if let Some(dialog_key) = invocation
+        .arguments
+        .first()
+        .and_then(crate::framework::android::view::impls::helpers::dialog_window_key)
+    {
+        let Some(view) = invocation.arguments.get(1).cloned() else {
+            return Ok(None);
+        };
+        return Ok(call
+            .vm()
+            .dialog_window_set_content_view(dialog_key, view, invocation.arguments.get(2))
+            .map(|()| DexExecutionResult::Void));
+    }
     Ok(call
         .vm()
         .activity_set_content_view(invocation)
@@ -1329,6 +1351,74 @@ fn callback_on_prepare_panel(call: &mut FrameworkCall<'_>) -> Result<Option<DexE
         return Ok(None);
     }
     Ok(Some(DexExecutionResult::Int(1)))
+}
+
+// cite: frameworks-base PhoneWindow.java#superDispatchKeyEvent
+fn window_super_dispatch_key_event(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([_window, event]) = call.args() else {
+        return Ok(None);
+    };
+    let event = event.clone();
+    let decor = crate::framework::android::view::impls::helpers::decor_view_reference();
+    if let Some(desc) = call.value_class_descriptor(&decor).map(str::to_owned) {
+        let method = crate::dex::DexMethodId {
+            class_descriptor: desc.clone(),
+            name: "dispatchKeyEvent".to_owned(),
+            proto: crate::dex::DexProto {
+                shorty: "ZL".to_owned(),
+                return_type: "Z".to_owned(),
+                parameters: vec!["Landroid/view/KeyEvent;".to_owned()],
+            },
+        };
+        if let Some(resolved) = call
+            .vm()
+            .resolve_exact_method_in_class_hierarchy(&desc, &method)?
+        {
+            return Ok(Some(call.vm().execute_method(
+                None,
+                &resolved,
+                Some(&[decor, event]),
+                call.depth() + 1,
+            )?));
+        }
+    }
+    Ok(Some(DexExecutionResult::Int(0)))
+}
+
+// cite: frameworks-base PhoneWindow.java#superDispatchKeyShortcutEvent
+fn window_super_dispatch_key_shortcut_event(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([_window, event]) = call.args() else {
+        return Ok(None);
+    };
+    let event = event.clone();
+    let decor = crate::framework::android::view::impls::helpers::decor_view_reference();
+    if let Some(desc) = call.value_class_descriptor(&decor).map(str::to_owned) {
+        let method = crate::dex::DexMethodId {
+            class_descriptor: desc.clone(),
+            name: "dispatchKeyShortcutEvent".to_owned(),
+            proto: crate::dex::DexProto {
+                shorty: "ZL".to_owned(),
+                return_type: "Z".to_owned(),
+                parameters: vec!["Landroid/view/KeyEvent;".to_owned()],
+            },
+        };
+        if let Some(resolved) = call
+            .vm()
+            .resolve_exact_method_in_class_hierarchy(&desc, &method)?
+        {
+            return Ok(Some(call.vm().execute_method(
+                None,
+                &resolved,
+                Some(&[decor, event]),
+                call.depth() + 1,
+            )?));
+        }
+    }
+    Ok(Some(DexExecutionResult::Int(0)))
 }
 
 fn controller_set_system_bars_appearance(

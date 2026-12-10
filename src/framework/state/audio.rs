@@ -1,7 +1,12 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 
-use crate::audio::{shared_audio_engine, DecodedClip, ProbedAudioStream};
+use crate::audio::{shared_audio_engine, AudioCaptureStream, DecodedClip, ProbedAudioStream};
 use crate::dex_interpreter::DexValue;
+use crate::media::{
+    AudioDecoder, AudioDecoderConfig, AudioEncoder, AudioEncoderConfig, MediaExtractorReader,
+    MediaMuxerWriter,
+};
 
 pub(crate) const STREAM_VOICE_CALL: i32 = 0;
 pub(crate) const STREAM_SYSTEM: i32 = 1;
@@ -126,6 +131,7 @@ pub(crate) struct MediaPlayerEntry {
     pub(crate) on_prepared_listener: Option<DexValue>,
     pub(crate) on_completion_listener: Option<DexValue>,
     pub(crate) on_error_listener: Option<DexValue>,
+    pub(crate) on_seek_complete_listener: Option<DexValue>,
 }
 
 impl Default for MediaPlayerEntry {
@@ -143,8 +149,18 @@ impl Default for MediaPlayerEntry {
             on_prepared_listener: None,
             on_completion_listener: None,
             on_error_listener: None,
+            on_seek_complete_listener: None,
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MediaCodecState {
+    Uninitialized,
+    Configured,
+    Executing,
+    Error,
+    Released,
 }
 
 #[derive(Debug, Clone)]
@@ -154,16 +170,107 @@ pub(crate) struct MediaCodecQueuedOutput {
     pub(crate) flags: i32,
 }
 
-#[derive(Debug, Clone, Default)]
 pub(crate) struct MediaCodecEntry {
+    pub(crate) mime_type: String,
+    pub(crate) is_encoder: bool,
+    pub(crate) state: MediaCodecState,
     pub(crate) format: Option<DexValue>,
-    pub(crate) started: bool,
+    pub(crate) output_format: Option<DexValue>,
+    pub(crate) encoder_config: Option<AudioEncoderConfig>,
+    pub(crate) encoder: Option<AudioEncoder>,
+    pub(crate) decoder_config: Option<AudioDecoderConfig>,
+    pub(crate) decoder: Option<AudioDecoder>,
     pub(crate) output_format_emitted: bool,
+    pub(crate) input_eos: bool,
+    pub(crate) pcm_encoding: i32,
+    pub(crate) buffer_capacity: usize,
+    pub(crate) last_pts_us: i64,
     pub(crate) input_buffers: Vec<DexValue>,
     pub(crate) output_buffers: Vec<DexValue>,
     pub(crate) free_input_slots: VecDeque<usize>,
+    pub(crate) dequeued_input_slots: HashSet<usize>,
     pub(crate) free_output_slots: VecDeque<usize>,
+    pub(crate) dequeued_output_slots: HashSet<usize>,
     pub(crate) queued_outputs: VecDeque<MediaCodecQueuedOutput>,
+}
+
+pub(crate) struct MediaMuxerEntry {
+    pub(crate) writer: Option<MediaMuxerWriter>,
+    pub(crate) orientation_hint: i32,
+    pub(crate) started: bool,
+    pub(crate) stopped: bool,
+    pub(crate) track_count: i32,
+    pub(crate) sample_count: u64,
+}
+
+pub(crate) struct MediaExtractorEntry {
+    pub(crate) reader: Option<MediaExtractorReader>,
+    pub(crate) released: bool,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct PlaybackStateData {
+    pub(crate) state: i32,
+    pub(crate) position: i64,
+    pub(crate) buffered_position: i64,
+    pub(crate) speed: f32,
+    pub(crate) actions: i64,
+    pub(crate) error_message: Option<DexValue>,
+    pub(crate) update_time: i64,
+    pub(crate) active_item_id: i64,
+    pub(crate) extras: Option<DexValue>,
+    pub(crate) custom_actions: Vec<DexValue>,
+}
+
+impl Default for PlaybackStateData {
+    fn default() -> Self {
+        Self {
+            state: 0,
+            position: -1,
+            buffered_position: 0,
+            speed: 0.0,
+            actions: 0,
+            error_message: None,
+            update_time: 0,
+            active_item_id: -1,
+            extras: None,
+            custom_actions: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct MediaSessionEntry {
+    pub(crate) token: DexValue,
+    pub(crate) controller: DexValue,
+    pub(crate) tag: String,
+    pub(crate) active: bool,
+    pub(crate) flags: i32,
+    pub(crate) callback: Option<DexValue>,
+    pub(crate) playback_state: Option<DexValue>,
+    pub(crate) metadata: Option<DexValue>,
+    pub(crate) session_activity: Option<DexValue>,
+    pub(crate) media_button_receiver: Option<DexValue>,
+    pub(crate) extras: Option<DexValue>,
+    pub(crate) controller_callbacks: Vec<DexValue>,
+    pub(crate) released: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct AudioRecordBuilderConfig {
+    pub(crate) audio_source: i32,
+    pub(crate) format: Option<AudioFormatConfig>,
+    pub(crate) buffer_size_bytes: usize,
+}
+
+pub(crate) struct AudioRecordEntry {
+    pub(crate) sample_rate: u32,
+    pub(crate) channels: u16,
+    pub(crate) encoding: i32,
+    pub(crate) buffer_size_bytes: usize,
+    pub(crate) capture: Option<Arc<AudioCaptureStream>>,
+    pub(crate) waiters: Vec<DexValue>,
+    pub(crate) recording_callbacks: Vec<(DexValue, DexValue)>,
 }
 
 pub(crate) struct AudioState {
@@ -171,11 +278,23 @@ pub(crate) struct AudioState {
     pub(crate) formats: HashMap<String, AudioFormatConfig>,
     pub(crate) audio_track_builders: HashMap<String, AudioTrackBuilderConfig>,
     pub(crate) audio_tracks: HashMap<String, AudioTrackEntry>,
+    pub(crate) audio_record_builders: HashMap<String, AudioRecordBuilderConfig>,
+    pub(crate) audio_records: HashMap<String, AudioRecordEntry>,
+    pub(crate) audio_record_inflight_reads: HashSet<(String, String)>,
+    pub(crate) next_audio_session_id: i32,
     pub(crate) sound_pool_builders: HashMap<String, SoundPoolBuilderConfig>,
     pub(crate) sound_pools: HashMap<String, SoundPoolEntry>,
     pub(crate) media_players: HashMap<String, MediaPlayerEntry>,
     pub(crate) media_formats: HashMap<String, HashMap<String, DexValue>>,
     pub(crate) media_codecs: HashMap<String, MediaCodecEntry>,
+    pub(crate) media_muxers: HashMap<String, MediaMuxerEntry>,
+    pub(crate) media_extractors: HashMap<String, MediaExtractorEntry>,
+    pub(crate) media_sessions: HashMap<String, MediaSessionEntry>,
+    pub(crate) media_session_by_token: HashMap<String, String>,
+    pub(crate) media_controller_to_session: HashMap<String, String>,
+    pub(crate) media_transport_to_session: HashMap<String, String>,
+    pub(crate) playback_states: HashMap<String, PlaybackStateData>,
+    pub(crate) media_metadata: HashMap<String, HashMap<String, DexValue>>,
     pub(crate) stream_volumes: HashMap<i32, i32>,
 }
 
@@ -186,11 +305,23 @@ impl AudioState {
             formats: HashMap::new(),
             audio_track_builders: HashMap::new(),
             audio_tracks: HashMap::new(),
+            audio_record_builders: HashMap::new(),
+            audio_records: HashMap::new(),
+            audio_record_inflight_reads: HashSet::new(),
+            next_audio_session_id: 1,
             sound_pool_builders: HashMap::new(),
             sound_pools: HashMap::new(),
             media_players: HashMap::new(),
             media_formats: HashMap::new(),
             media_codecs: HashMap::new(),
+            media_muxers: HashMap::new(),
+            media_extractors: HashMap::new(),
+            media_sessions: HashMap::new(),
+            media_session_by_token: HashMap::new(),
+            media_controller_to_session: HashMap::new(),
+            media_transport_to_session: HashMap::new(),
+            playback_states: HashMap::new(),
+            media_metadata: HashMap::new(),
             stream_volumes: HashMap::new(),
         }
     }

@@ -8,8 +8,12 @@ pub(crate) struct ResourcesState {
     pub(crate) themes: HashMap<String, RuntimeTheme>,
     pub(crate) typed_arrays: HashMap<String, RuntimeTypedArray>,
     pub(crate) xml_parsers: HashMap<String, XmlParserState>,
+    pub(crate) xml_parser_attr_resource_ids: HashMap<String, Vec<Vec<u32>>>,
     pub(crate) asset_fds: HashMap<String, AssetFdState>,
     pub(crate) file_descriptors: HashMap<String, AssetFdState>,
+    pub(crate) writable_fd_paths: HashMap<String, String>,
+    pub(crate) current_ui_mode: Option<i32>,
+    pub(crate) explicit_ui_mode_override: bool,
 }
 
 impl ResourcesState {
@@ -18,8 +22,12 @@ impl ResourcesState {
             themes: HashMap::new(),
             typed_arrays: HashMap::new(),
             xml_parsers: HashMap::new(),
+            xml_parser_attr_resource_ids: HashMap::new(),
             asset_fds: HashMap::new(),
             file_descriptors: HashMap::new(),
+            writable_fd_paths: HashMap::new(),
+            current_ui_mode: None,
+            explicit_ui_mode_override: false,
         }
     }
 }

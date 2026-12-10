@@ -58,6 +58,20 @@ pub(crate) fn dialog_decor_view_reference(dialog_key: &str) -> DexValue {
     )))
 }
 
+// cite: frameworks-base PhoneWindow.java#generateLayout
+pub(crate) fn dialog_content_view_reference(dialog_key: &str) -> DexValue {
+    DexValue::Reference(std::rc::Rc::from(format!(
+        "Landroid/widget/FrameLayout;:dialog:{dialog_key}:id/{ANDROID_CONTENT_VIEW_ID}"
+    )))
+}
+
+pub(crate) fn dialog_window_key(value: &DexValue) -> Option<&str> {
+    match value {
+        DexValue::Reference(reference) => reference.strip_prefix("Landroid/view/Window;:dialog:"),
+        _ => None,
+    }
+}
+
 pub(crate) fn decor_action_bar_reference() -> DexValue {
     DexValue::Reference(std::rc::Rc::from(
         "Landroid/widget/Toolbar;:window/action-bar",
@@ -1110,7 +1124,7 @@ pub(crate) fn text_change_range(old_text: &str, new_text: &str) -> TextChangeRan
 pub(crate) fn text_view_text_argument_string(value: &DexValue) -> Result<String> {
     match value {
         DexValue::String(value) => Ok(value.clone().to_string()),
-        DexValue::Null => Ok(String::new()),
+        DexValue::Null | DexValue::Int(0) => Ok(String::new()),
         other => Err(WinedroidError::new(format!(
             "TextView.setText only supports string-backed CharSequence values\nvalue: {other}\nnext missing primitive: CharSequence object text extraction"
         ))),
@@ -1563,6 +1577,20 @@ pub(crate) fn layout_child_reference(
     )))
 }
 
+pub(crate) fn layout_child_reference_for_instance(
+    layout_id: i32,
+    instance_id: Option<u64>,
+    view_id: i32,
+    class_descriptor: &str,
+) -> DexValue {
+    match instance_id {
+        Some(instance_id) => DexValue::Reference(std::rc::Rc::from(format!(
+            "{class_descriptor}:layout/{layout_id}/inst/{instance_id}/id/{view_id}"
+        ))),
+        None => layout_child_reference(layout_id, view_id, class_descriptor),
+    }
+}
+
 pub(crate) fn layout_node_reference(
     layout_id: i32,
     ordinal: usize,
@@ -1571,6 +1599,20 @@ pub(crate) fn layout_node_reference(
     DexValue::Reference(std::rc::Rc::from(format!(
         "{class_descriptor}:layout/{layout_id}/node/{ordinal}"
     )))
+}
+
+pub(crate) fn layout_node_reference_for_instance(
+    layout_id: i32,
+    instance_id: Option<u64>,
+    ordinal: usize,
+    class_descriptor: &str,
+) -> DexValue {
+    match instance_id {
+        Some(instance_id) => DexValue::Reference(std::rc::Rc::from(format!(
+            "{class_descriptor}:layout/{layout_id}/inst/{instance_id}/node/{ordinal}"
+        ))),
+        None => layout_node_reference(layout_id, ordinal, class_descriptor),
+    }
 }
 
 // cite: frameworks-base LayoutInflater.java#parseInclude
@@ -1639,6 +1681,20 @@ pub(crate) fn canvas_float_argument(value: &DexValue) -> Option<f32> {
         | DexValue::Object(_)
         | DexValue::Reference(_) => None,
     }
+}
+
+// cite: frameworks-base LayoutInflater.java#createViewFromTag
+pub(crate) fn layout_start_element_class_descriptor(
+    element: &crate::binary_xml::XmlStartElement,
+) -> Option<String> {
+    if element.name == "view" {
+        if let Some(attr) = element.attribute("class") {
+            if let crate::binary_xml::XmlValue::String(class_name) = &attr.value {
+                return layout_element_class_descriptor(class_name);
+            }
+        }
+    }
+    layout_element_class_descriptor(&element.name)
 }
 
 // cite: frameworks-base PhoneLayoutInflater.java#sClassPrefixList, onCreateView

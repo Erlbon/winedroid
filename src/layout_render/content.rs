@@ -586,8 +586,11 @@ pub(crate) fn node_id(node: &ViewNode) -> Option<u32> {
     reference_attribute(node, "id")
 }
 
+// cite: frameworks-base ResourceTypes.h#Res_value
 pub(crate) fn reference_attribute(node: &ViewNode, name: &str) -> Option<u32> {
-    attribute(node, name).and_then(|attribute| attribute.reference)
+    attribute(node, name)
+        .and_then(|attribute| attribute.reference)
+        .filter(|&id| id != 0)
 }
 
 pub(crate) fn bool_attribute(node: &ViewNode, name: &str) -> bool {

@@ -48,4 +48,5 @@ pub(crate) const ALL_CLASS_GROUPS: &[&'static [FrameworkClassSpec]] = &[
     util::misc::CLASSES,
     util::regex::CLASSES,
     util::service_loader::CLASSES,
+    util::stream::CLASSES,
 ];

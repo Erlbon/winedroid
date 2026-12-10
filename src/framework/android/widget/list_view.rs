@@ -1,4 +1,5 @@
-use crate::dex_interpreter::DexExecutionResult;
+use crate::dex::DexFieldId;
+use crate::dex_interpreter::{DexExecutionResult, DexValue};
 use crate::error::Result;
 use crate::framework::{FrameworkCall, FrameworkClassSpec, MethodSpec, ACC_PUBLIC};
 
@@ -75,6 +76,22 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[FrameworkClassSpec {
             proto: "()Landroid/widget/ListAdapter;",
             handler: get_adapter,
         },
+        // cite: frameworks-base ListView.java#setSelection, setItemsCanFocus, getItemsCanFocus
+        MethodSpec {
+            name: "setSelection",
+            proto: "(I)V",
+            handler: set_selection,
+        },
+        MethodSpec {
+            name: "setItemsCanFocus",
+            proto: "(Z)V",
+            handler: set_items_can_focus,
+        },
+        MethodSpec {
+            name: "getItemsCanFocus",
+            proto: "()Z",
+            handler: get_items_can_focus,
+        },
         // cite: frameworks-base View.java#isInTouchMode
         MethodSpec {
             name: "isInTouchMode",
@@ -90,6 +107,53 @@ fn noop_void(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>
 
 fn return_zero(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     Ok(Some(DexExecutionResult::Int(0)))
+}
+
+// cite: frameworks-base ListView.java#setSelection
+fn set_selection(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, DexValue::Int(position)]) = call.args() else {
+        return Ok(None);
+    };
+    let (receiver, position) = (receiver.clone(), *position);
+    let field = DexFieldId {
+        class_descriptor: "Landroid/widget/AdapterView;".to_owned(),
+        type_descriptor: "I".to_owned(),
+        name: "mSelectedPosition".to_owned(),
+    };
+    call.write_field(&receiver, &field, DexValue::Int(position));
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base ListView.java#setItemsCanFocus
+fn set_items_can_focus(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, DexValue::Int(can_focus)]) = call.args() else {
+        return Ok(None);
+    };
+    let (receiver, can_focus) = (receiver.clone(), i32::from(*can_focus != 0));
+    let field = DexFieldId {
+        class_descriptor: "Landroid/widget/ListView;".to_owned(),
+        type_descriptor: "Z".to_owned(),
+        name: "mItemsCanFocus".to_owned(),
+    };
+    call.write_field(&receiver, &field, DexValue::Int(can_focus));
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base ListView.java#getItemsCanFocus
+fn get_items_can_focus(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver]) = call.args() else {
+        return Ok(None);
+    };
+    let field = DexFieldId {
+        class_descriptor: "Landroid/widget/ListView;".to_owned(),
+        type_descriptor: "Z".to_owned(),
+        name: "mItemsCanFocus".to_owned(),
+    };
+    let value = match call.read_field(receiver, &field) {
+        Some(DexValue::Int(v)) => i32::from(v != 0),
+        _ => 0,
+    };
+    Ok(Some(DexExecutionResult::Int(value)))
 }
 
 fn set_divider_height(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

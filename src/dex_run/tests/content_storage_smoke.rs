@@ -465,9 +465,12 @@ fn builtin_process_identity_returns_deterministic_values() {
     );
 }
 
+// cite: frameworks-base Observable.java#Observable, registerObserver, unregisterObserver
 #[test]
 fn builtin_android_observable_constructor_returns_void() {
     let program = DexProgram::new(Vec::new());
+    let obs = program.allocate_object("Landroid/database/Observable;".to_owned());
+    let listener = program.allocate_object("Ljava/lang/Object;".to_owned());
     let constructor = DexMethodId {
         class_descriptor: "Landroid/database/Observable;".to_owned(),
         name: "<init>".to_owned(),
@@ -497,15 +500,18 @@ fn builtin_android_observable_constructor_returns_void() {
     };
 
     assert_eq!(
-        program.invoke_builtin_method(&constructor, None),
+        program.invoke_builtin_method(&constructor, Some(&test_invocation(vec![obs.clone()]))),
         Some(DexExecutionResult::Void)
     );
     assert_eq!(
-        program.invoke_builtin_method(&register, None),
+        program.invoke_builtin_method(
+            &register,
+            Some(&test_invocation(vec![obs.clone(), listener.clone()])),
+        ),
         Some(DexExecutionResult::Void)
     );
     assert_eq!(
-        program.invoke_builtin_method(&unregister, None),
+        program.invoke_builtin_method(&unregister, Some(&test_invocation(vec![obs, listener]))),
         Some(DexExecutionResult::Void)
     );
 }

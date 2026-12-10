@@ -118,6 +118,12 @@ impl VmHeap {
         }
     }
 
+    pub(in crate::dex_run) fn clear_reference_fields(&mut self, owner_key: &str) {
+        if let Some(Err(reference)) = parse_owner(owner_key) {
+            self.reference_fields.clear_reference_fields(reference);
+        }
+    }
+
     pub(super) fn insert_field(
         &mut self,
         key: (String, String),
@@ -232,6 +238,10 @@ impl DexRuntimeState {
         self.heap
             .borrow_mut()
             .remove_field(owner_key, field_signature)
+    }
+
+    pub(in crate::dex_run) fn clear_reference_fields(&self, owner_key: &str) {
+        self.heap.borrow_mut().clear_reference_fields(owner_key);
     }
 
     pub(super) fn new() -> Self {
@@ -489,7 +499,7 @@ impl DexRuntimeState {
             return Some(());
         }
         let key = thread_storage_key(thread)?;
-        if vm.thread_park_permits.remove(&key) {
+        if execution.consumes_park_permit() && vm.thread_park_permits.remove(&key) {
             vm.thread_resumes.push(ThreadResume {
                 thread: thread.clone(),
                 execution,
@@ -498,9 +508,12 @@ impl DexRuntimeState {
         }
         // cite: libcore LockSupport.java#parkNanos
         if let Some(nanos) = execution.park_timeout_nanos() {
-            let deadline = vm
-                .main_thread_uptime_millis
-                .saturating_add(nanos.max(0) / 1_000_000);
+            let delay_ms = if nanos > 0 {
+                nanos.saturating_add(999_999) / 1_000_000
+            } else {
+                0
+            };
+            let deadline = vm.main_thread_uptime_millis.saturating_add(delay_ms);
             vm.parked_thread_deadlines.insert(key.clone(), deadline);
         }
         vm.parked_thread_values.insert(key.clone(), thread.clone());
@@ -528,6 +541,23 @@ impl DexRuntimeState {
             execution,
         });
         Some(true)
+    }
+
+    pub(super) fn wake_io_waiter(&self, thread: &DexValue) -> bool {
+        let Some(key) = thread_storage_key(thread) else {
+            return false;
+        };
+        let mut vm = self.vm.borrow_mut();
+        let Some(execution) = vm.parked_threads.remove(&key) else {
+            return false;
+        };
+        vm.parked_thread_deadlines.remove(&key);
+        vm.parked_thread_values.remove(&key);
+        vm.thread_resumes.push(ThreadResume {
+            thread: thread.clone(),
+            execution,
+        });
+        true
     }
 
     pub(super) fn post_main_thread_task(&self, task: MainThreadTask) {
@@ -956,9 +986,16 @@ pub(crate) fn current_wall_clock_millis() -> i64 {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum MainThreadTask {
-    LaunchActivity { class_descriptor: String },
-    InvalidateOptionsMenu { activity: DexValue },
-    StartThread { thread: DexValue },
+    LaunchActivity {
+        class_descriptor: String,
+        launch_intent: Option<DexValue>,
+    },
+    InvalidateOptionsMenu {
+        activity: DexValue,
+    },
+    StartThread {
+        thread: DexValue,
+    },
 }
 
 fn handler_post_dispatch_order(left: &HandlerPost, right: &HandlerPost) -> std::cmp::Ordering {

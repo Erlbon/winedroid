@@ -48,26 +48,36 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "()I",
                 handler: intent_get_flags,
             },
-            // cite: frameworks-base Intent.java#putExtra, getStringExtra, getIntExtra, getBooleanExtra
+            // cite: frameworks-base Intent.java#putExtra, getStringExtra, getIntExtra, getBooleanExtra, getLongExtra, getSerializableExtra, hasExtra
             MethodSpec {
                 name: "putExtra",
                 proto: "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;",
-                handler: put_extra,
+                handler: put_string_extra,
             },
             MethodSpec {
                 name: "putExtra",
                 proto: "(Ljava/lang/String;I)Landroid/content/Intent;",
-                handler: put_extra,
+                handler: put_int_extra,
+            },
+            MethodSpec {
+                name: "putExtra",
+                proto: "(Ljava/lang/String;J)Landroid/content/Intent;",
+                handler: put_long_extra,
             },
             MethodSpec {
                 name: "putExtra",
                 proto: "(Ljava/lang/String;Z)Landroid/content/Intent;",
-                handler: put_extra,
+                handler: put_boolean_extra,
+            },
+            MethodSpec {
+                name: "putExtra",
+                proto: "(Ljava/lang/String;Ljava/io/Serializable;)Landroid/content/Intent;",
+                handler: put_object_extra,
             },
             MethodSpec {
                 name: "getStringExtra",
                 proto: "(Ljava/lang/String;)Ljava/lang/String;",
-                handler: get_extra,
+                handler: get_string_extra,
             },
             MethodSpec {
                 name: "getIntExtra",
@@ -75,20 +85,35 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 handler: get_int_extra,
             },
             MethodSpec {
+                name: "getLongExtra",
+                proto: "(Ljava/lang/String;J)J",
+                handler: get_long_extra,
+            },
+            MethodSpec {
                 name: "getBooleanExtra",
                 proto: "(Ljava/lang/String;Z)Z",
-                handler: get_int_extra,
+                handler: get_boolean_extra,
+            },
+            MethodSpec {
+                name: "getSerializableExtra",
+                proto: "(Ljava/lang/String;)Ljava/io/Serializable;",
+                handler: get_serializable_extra,
+            },
+            MethodSpec {
+                name: "hasExtra",
+                proto: "(Ljava/lang/String;)Z",
+                handler: has_extra,
             },
             // cite: frameworks-base Intent.java#putIntegerArrayListExtra, getIntegerArrayListExtra
             MethodSpec {
                 name: "putIntegerArrayListExtra",
                 proto: "(Ljava/lang/String;Ljava/util/ArrayList;)Landroid/content/Intent;",
-                handler: put_extra,
+                handler: put_object_extra,
             },
             MethodSpec {
                 name: "getIntegerArrayListExtra",
                 proto: "(Ljava/lang/String;)Ljava/util/ArrayList;",
-                handler: get_extra,
+                handler: get_array_list_extra,
             },
             // cite: frameworks-base Intent.java#getData, setData
             MethodSpec {
@@ -128,13 +153,18 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
             MethodSpec {
                 name: "getExtras",
                 proto: "()Landroid/os/Bundle;",
-                handler: return_null,
+                handler: get_extras,
             },
-            // cite: frameworks-base Intent.java#setPackage
+            // cite: frameworks-base Intent.java#setPackage, getPackage
             MethodSpec {
                 name: "setPackage",
                 proto: "(Ljava/lang/String;)Landroid/content/Intent;",
-                handler: return_self,
+                handler: set_package,
+            },
+            MethodSpec {
+                name: "getPackage",
+                proto: "()Ljava/lang/String;",
+                handler: get_package,
             },
             // cite: frameworks-base Intent.java#getComponent, setComponent, setClass
             MethodSpec {
@@ -518,14 +548,6 @@ fn noop_void(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>
     Ok(Some(DexExecutionResult::Void))
 }
 
-fn return_null(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    Ok(Some(DexExecutionResult::Value(DexValue::Null)))
-}
-
-fn return_self(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    Ok(call.arg(0).cloned().map(DexExecutionResult::Value))
-}
-
 fn init_for_class(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(invocation) = call.invocation() else {
         return Ok(None);
@@ -556,61 +578,300 @@ fn init_for_action_and_uri(call: &mut FrameworkCall<'_>) -> Result<Option<DexExe
         .map(|()| DexExecutionResult::Void))
 }
 
-fn put_extra(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    let Some(args) = call.args() else {
-        return Ok(None);
-    };
-    if args.len() != 3 {
-        return Ok(None);
+fn intent_extras_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Landroid/content/Intent;".to_owned(),
+        name: "mExtras".to_owned(),
+        type_descriptor: "Landroid/os/Bundle;".to_owned(),
     }
-    let intent = args[0].clone();
-    let DexValue::String(name) = &args[1] else {
+}
+
+fn intent_package_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Landroid/content/Intent;".to_owned(),
+        name: "mPackage".to_owned(),
+        type_descriptor: "Ljava/lang/String;".to_owned(),
+    }
+}
+
+fn ensure_intent_extras_bundle(call: &mut FrameworkCall<'_>, intent: &DexValue) -> DexValue {
+    if let Some(bundle) = call.read_field(intent, &intent_extras_field()) {
+        if !matches!(bundle, DexValue::Null) {
+            return bundle;
+        }
+    }
+    let bundle = call.alloc_object("Landroid/os/Bundle;");
+    call.write_field(intent, &intent_extras_field(), bundle.clone());
+    bundle
+}
+
+fn intent_extra_key(call: &FrameworkCall<'_>, value: &DexValue) -> Option<String> {
+    match value {
+        DexValue::Null | DexValue::Int(0) => None,
+        other => call.vm().string_text(other),
+    }
+}
+
+fn read_intent_extra(
+    call: &FrameworkCall<'_>,
+    intent: &DexValue,
+    name_arg: &DexValue,
+) -> Option<DexValue> {
+    let name = intent_extra_key(call, name_arg)?;
+    let bundle = call.read_field(intent, &intent_extras_field())?;
+    if matches!(bundle, DexValue::Null) {
+        return None;
+    }
+    let key = (call.value_identity_key(&bundle), name);
+    call.collections().bundle_entries.get(&key).cloned()
+}
+
+// cite: frameworks-base Intent.java#getExtras
+fn get_extras(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(intent) = call.arg(0).cloned() else {
         return Ok(None);
     };
-    let key = (call.value_identity_key(&intent), name.to_string());
-    call.app_mut().intent_extras.insert(key, args[2].clone());
+    let Some(bundle) = call.read_field(&intent, &intent_extras_field()) else {
+        return Ok(Some(DexExecutionResult::Value(DexValue::Null)));
+    };
+    if matches!(bundle, DexValue::Null) {
+        return Ok(Some(DexExecutionResult::Value(DexValue::Null)));
+    }
+    let src_key = call.value_identity_key(&bundle);
+    let copied: Vec<(String, DexValue)> = call
+        .collections()
+        .bundle_entries
+        .iter()
+        .filter(|((owner, _), _)| owner == &src_key)
+        .map(|((_, k), v)| (k.clone(), v.clone()))
+        .collect();
+    let copy_bundle = call.alloc_object("Landroid/os/Bundle;");
+    let dst_key = call.value_identity_key(&copy_bundle);
+    let mut collections = call.collections_mut();
+    for (k, v) in copied {
+        collections.bundle_entries.insert((dst_key.clone(), k), v);
+    }
+    Ok(Some(DexExecutionResult::Value(copy_bundle)))
+}
+
+// cite: frameworks-base Intent.java#setPackage
+fn set_package(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([intent, pkg]) = call.args() else {
+        return Ok(None);
+    };
+    let intent = intent.clone();
+    let pkg = match pkg {
+        DexValue::String(_) => pkg.clone(),
+        DexValue::Null | DexValue::Int(0) => DexValue::Null,
+        _ => return Ok(None),
+    };
+    call.write_field(&intent, &intent_package_field(), pkg);
     Ok(Some(DexExecutionResult::Value(intent)))
 }
 
-fn get_extra(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    let Some(args) = call.args() else {
+// cite: frameworks-base Intent.java#getPackage
+fn get_package(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(intent) = call.arg(0) else {
         return Ok(None);
     };
-    if args.len() != 2 {
-        return Ok(None);
-    }
-    let DexValue::String(name) = &args[1] else {
-        return Ok(None);
-    };
-    let key = (call.value_identity_key(&args[0]), name.to_string());
     let value = call
-        .app()
-        .intent_extras
-        .get(&key)
-        .cloned()
+        .read_field(intent, &intent_package_field())
         .unwrap_or(DexValue::Null);
     Ok(Some(DexExecutionResult::Value(value)))
 }
 
-fn get_int_extra(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+// cite: frameworks-base Intent.java#putExtra
+fn put_string_extra(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([intent, name_arg, val]) = call.args() else {
+        return Ok(None);
+    };
+    let intent = intent.clone();
+    let name_arg = name_arg.clone();
+    let val = val.clone();
+    if let Some(name) = intent_extra_key(call, &name_arg) {
+        let bundle = ensure_intent_extras_bundle(call, &intent);
+        let key = (call.value_identity_key(&bundle), name);
+        call.collections_mut().bundle_entries.insert(key, val);
+    }
+    Ok(Some(DexExecutionResult::Value(intent)))
+}
+
+// cite: frameworks-base Intent.java#putExtra
+fn put_int_extra(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([intent, name_arg, DexValue::Int(v)]) = call.args() else {
+        return Ok(None);
+    };
+    let intent = intent.clone();
+    let name_arg = name_arg.clone();
+    let v = *v;
+    if let Some(name) = intent_extra_key(call, &name_arg) {
+        let bundle = ensure_intent_extras_bundle(call, &intent);
+        let key = (call.value_identity_key(&bundle), name);
+        let boxed = DexValue::Reference(std::rc::Rc::from(format!("Ljava/lang/Integer;:{v}")));
+        call.collections_mut().bundle_entries.insert(key, boxed);
+    }
+    Ok(Some(DexExecutionResult::Value(intent)))
+}
+
+// cite: frameworks-base Intent.java#putExtra
+fn put_boolean_extra(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([intent, name_arg, DexValue::Int(v)]) = call.args() else {
+        return Ok(None);
+    };
+    let intent = intent.clone();
+    let name_arg = name_arg.clone();
+    let flag = *v != 0;
+    if let Some(name) = intent_extra_key(call, &name_arg) {
+        let bundle = ensure_intent_extras_bundle(call, &intent);
+        let key = (call.value_identity_key(&bundle), name);
+        let boxed = DexValue::Reference(std::rc::Rc::from(format!("Ljava/lang/Boolean;:{flag}")));
+        call.collections_mut().bundle_entries.insert(key, boxed);
+    }
+    Ok(Some(DexExecutionResult::Value(intent)))
+}
+
+// cite: frameworks-base Intent.java#putExtra
+fn put_long_extra(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(args) = call.args() else {
         return Ok(None);
     };
-    if args.len() != 3 {
-        return Ok(None);
+    let (intent, name_arg, value) = match args {
+        [intent, name_arg, DexValue::Long(v)] | [intent, name_arg, DexValue::Long(v), _] => {
+            (intent.clone(), name_arg.clone(), *v)
+        }
+        _ => return Ok(None),
+    };
+    if let Some(name) = intent_extra_key(call, &name_arg) {
+        let bundle = ensure_intent_extras_bundle(call, &intent);
+        let key = (call.value_identity_key(&bundle), name);
+        let boxed = DexValue::Reference(std::rc::Rc::from(format!("Ljava/lang/Long;:{value}")));
+        call.collections_mut().bundle_entries.insert(key, boxed);
     }
-    let DexValue::String(name) = &args[1] else {
+    Ok(Some(DexExecutionResult::Value(intent)))
+}
+
+// cite: frameworks-base Intent.java#putExtra
+fn put_object_extra(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([intent, name_arg, val]) = call.args() else {
         return Ok(None);
     };
-    let DexValue::Int(default_value) = args[2] else {
+    let intent = intent.clone();
+    let name_arg = name_arg.clone();
+    let val = val.clone();
+    if let Some(name) = intent_extra_key(call, &name_arg) {
+        let bundle = ensure_intent_extras_bundle(call, &intent);
+        let key = (call.value_identity_key(&bundle), name);
+        call.collections_mut().bundle_entries.insert(key, val);
+    }
+    Ok(Some(DexExecutionResult::Value(intent)))
+}
+
+// cite: frameworks-base Intent.java#getStringExtra
+// cite: frameworks-base BaseBundle.java#getString
+fn get_string_extra(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([intent, name_arg]) = call.args() else {
         return Ok(None);
     };
-    let key = (call.value_identity_key(&args[0]), name.to_string());
-    let value = match call.app().intent_extras.get(&key) {
-        Some(DexValue::Int(v)) => *v,
-        _ => default_value,
+    let value = match read_intent_extra(call, intent, name_arg) {
+        Some(v @ DexValue::String(_)) => v,
+        _ => DexValue::Null,
+    };
+    Ok(Some(DexExecutionResult::Value(value)))
+}
+
+// cite: frameworks-base Intent.java#getIntExtra
+// cite: frameworks-base BaseBundle.java#getInt
+fn get_int_extra(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([intent, name_arg, DexValue::Int(default_value)]) = call.args() else {
+        return Ok(None);
+    };
+    let value = match read_intent_extra(call, intent, name_arg) {
+        Some(DexValue::Int(v)) => v,
+        Some(DexValue::Reference(r)) => r
+            .strip_prefix("Ljava/lang/Integer;:")
+            .and_then(|s| s.parse::<i32>().ok())
+            .unwrap_or(*default_value),
+        _ => *default_value,
     };
     Ok(Some(DexExecutionResult::Int(value)))
+}
+
+// cite: frameworks-base Intent.java#getBooleanExtra
+// cite: frameworks-base BaseBundle.java#getBoolean
+fn get_boolean_extra(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([intent, name_arg, DexValue::Int(default_value)]) = call.args() else {
+        return Ok(None);
+    };
+    let value = match read_intent_extra(call, intent, name_arg) {
+        Some(DexValue::Reference(r)) if r.as_ref() == "Ljava/lang/Boolean;:true" => 1,
+        Some(DexValue::Reference(r)) if r.as_ref() == "Ljava/lang/Boolean;:false" => 0,
+        _ => i32::from(*default_value != 0),
+    };
+    Ok(Some(DexExecutionResult::Int(value)))
+}
+
+// cite: frameworks-base Intent.java#getLongExtra
+// cite: frameworks-base BaseBundle.java#getLong
+fn get_long_extra(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    let (intent, name_arg, default_value) = match args {
+        [intent, name_arg, DexValue::Long(v)] | [intent, name_arg, DexValue::Long(v), _] => {
+            (intent, name_arg, *v)
+        }
+        _ => return Ok(None),
+    };
+    let value = match read_intent_extra(call, intent, name_arg) {
+        Some(DexValue::Long(v)) => v,
+        Some(DexValue::Reference(r)) => r
+            .strip_prefix("Ljava/lang/Long;:")
+            .and_then(|s| s.parse::<i64>().ok())
+            .unwrap_or(default_value),
+        _ => default_value,
+    };
+    Ok(Some(DexExecutionResult::Value(DexValue::Long(value))))
+}
+
+// cite: frameworks-base Intent.java#getSerializableExtra
+// cite: frameworks-base Bundle.java#getSerializable
+fn get_serializable_extra(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([intent, name_arg]) = call.args() else {
+        return Ok(None);
+    };
+    let value = match read_intent_extra(call, intent, name_arg) {
+        Some(v @ (DexValue::String(_) | DexValue::Object(_) | DexValue::Reference(_))) => v,
+        _ => DexValue::Null,
+    };
+    Ok(Some(DexExecutionResult::Value(value)))
+}
+
+// cite: frameworks-base Intent.java#getIntegerArrayListExtra
+fn get_array_list_extra(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([intent, name_arg]) = call.args() else {
+        return Ok(None);
+    };
+    let value = match read_intent_extra(call, intent, name_arg) {
+        Some(v @ (DexValue::Object(_) | DexValue::Reference(_)))
+            if call.value_class_descriptor(&v).is_some_and(|d| {
+                call.vm()
+                    .descriptor_matches_type(d, "Ljava/util/ArrayList;")
+            }) =>
+        {
+            v
+        }
+        _ => DexValue::Null,
+    };
+    Ok(Some(DexExecutionResult::Value(value)))
+}
+
+// cite: frameworks-base Intent.java#hasExtra
+fn has_extra(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([intent, name_arg]) = call.args() else {
+        return Ok(None);
+    };
+    let present = read_intent_extra(call, intent, name_arg).is_some();
+    Ok(Some(DexExecutionResult::Int(i32::from(present))))
 }
 
 fn get_data(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

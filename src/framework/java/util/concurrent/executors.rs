@@ -57,13 +57,34 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
             },
             MethodSpec {
                 name: "submit",
+                proto: "(Ljava/lang/Runnable;Ljava/lang/Object;)Ljava/util/concurrent/Future;",
+                handler: executor_service_submit_runnable_result,
+            },
+            MethodSpec {
+                name: "submit",
                 proto: "(Ljava/util/concurrent/Callable;)Ljava/util/concurrent/Future;",
                 handler: executor_service_submit_callable,
             },
+            // cite: libcore ExecutorService.java#shutdown, shutdownNow, isShutdown, isTerminated
             MethodSpec {
                 name: "shutdown",
                 proto: "()V",
-                handler: noop_void,
+                handler: executor_service_shutdown,
+            },
+            MethodSpec {
+                name: "shutdownNow",
+                proto: "()Ljava/util/List;",
+                handler: executor_service_shutdown_now,
+            },
+            MethodSpec {
+                name: "isShutdown",
+                proto: "()Z",
+                handler: executor_service_is_shutdown,
+            },
+            MethodSpec {
+                name: "isTerminated",
+                proto: "()Z",
+                handler: executor_service_is_terminated,
             },
         ],
     },
@@ -89,13 +110,34 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
             },
             MethodSpec {
                 name: "submit",
+                proto: "(Ljava/lang/Runnable;Ljava/lang/Object;)Ljava/util/concurrent/Future;",
+                handler: executor_service_submit_runnable_result,
+            },
+            MethodSpec {
+                name: "submit",
                 proto: "(Ljava/util/concurrent/Callable;)Ljava/util/concurrent/Future;",
                 handler: executor_service_submit_callable,
             },
             MethodSpec {
                 name: "shutdown",
                 proto: "()V",
-                handler: noop_void,
+                handler: executor_service_shutdown,
+            },
+            // cite: libcore ExecutorService.java#shutdownNow, isShutdown, isTerminated
+            MethodSpec {
+                name: "shutdownNow",
+                proto: "()Ljava/util/List;",
+                handler: executor_service_shutdown_now,
+            },
+            MethodSpec {
+                name: "isShutdown",
+                proto: "()Z",
+                handler: executor_service_is_shutdown,
+            },
+            MethodSpec {
+                name: "isTerminated",
+                proto: "()Z",
+                handler: executor_service_is_terminated,
             },
         ],
     },
@@ -115,7 +157,7 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
             handler: thread_factory_new_thread,
         }],
     },
-    // cite: libcore AbstractExecutorService.java#AbstractExecutorService, submit
+    // cite: libcore AbstractExecutorService.java#AbstractExecutorService, newTaskFor, submit
     FrameworkClassSpec {
         descriptor: "Ljava/util/concurrent/AbstractExecutorService;",
         superclass: Some("Ljava/lang/Object;"),
@@ -132,9 +174,24 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 handler: noop_void,
             },
             MethodSpec {
+                name: "newTaskFor",
+                proto: "(Ljava/lang/Runnable;Ljava/lang/Object;)Ljava/util/concurrent/RunnableFuture;",
+                handler: abstract_new_task_for_runnable,
+            },
+            MethodSpec {
+                name: "newTaskFor",
+                proto: "(Ljava/util/concurrent/Callable;)Ljava/util/concurrent/RunnableFuture;",
+                handler: abstract_new_task_for_callable,
+            },
+            MethodSpec {
                 name: "submit",
                 proto: "(Ljava/lang/Runnable;)Ljava/util/concurrent/Future;",
                 handler: executor_service_submit_runnable,
+            },
+            MethodSpec {
+                name: "submit",
+                proto: "(Ljava/lang/Runnable;Ljava/lang/Object;)Ljava/util/concurrent/Future;",
+                handler: executor_service_submit_runnable_result,
             },
             MethodSpec {
                 name: "submit",
@@ -164,15 +221,27 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(IIJLjava/util/concurrent/TimeUnit;Ljava/util/concurrent/BlockingQueue;Ljava/util/concurrent/ThreadFactory;)V",
                 handler: noop_void,
             },
+            // cite: libcore ThreadPoolExecutor.java#ThreadPoolExecutor
             MethodSpec {
                 name: "<init>",
                 proto: "(IIJLjava/util/concurrent/TimeUnit;Ljava/util/concurrent/BlockingQueue;Ljava/util/concurrent/RejectedExecutionHandler;)V",
-                handler: noop_void,
+                handler: thread_pool_init_with_handler,
             },
             MethodSpec {
                 name: "<init>",
                 proto: "(IIJLjava/util/concurrent/TimeUnit;Ljava/util/concurrent/BlockingQueue;Ljava/util/concurrent/ThreadFactory;Ljava/util/concurrent/RejectedExecutionHandler;)V",
-                handler: noop_void,
+                handler: thread_pool_init_with_handler,
+            },
+            // cite: libcore ThreadPoolExecutor.java#setRejectedExecutionHandler, getRejectedExecutionHandler
+            MethodSpec {
+                name: "setRejectedExecutionHandler",
+                proto: "(Ljava/util/concurrent/RejectedExecutionHandler;)V",
+                handler: thread_pool_set_rejected_handler,
+            },
+            MethodSpec {
+                name: "getRejectedExecutionHandler",
+                proto: "()Ljava/util/concurrent/RejectedExecutionHandler;",
+                handler: thread_pool_get_rejected_handler,
             },
             MethodSpec {
                 name: "execute",
@@ -183,6 +252,11 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 name: "submit",
                 proto: "(Ljava/lang/Runnable;)Ljava/util/concurrent/Future;",
                 handler: executor_service_submit_runnable,
+            },
+            MethodSpec {
+                name: "submit",
+                proto: "(Ljava/lang/Runnable;Ljava/lang/Object;)Ljava/util/concurrent/Future;",
+                handler: executor_service_submit_runnable_result,
             },
             MethodSpec {
                 name: "submit",
@@ -207,7 +281,23 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
             MethodSpec {
                 name: "shutdown",
                 proto: "()V",
-                handler: noop_void,
+                handler: executor_service_shutdown,
+            },
+            // cite: libcore ThreadPoolExecutor.java#shutdownNow, isShutdown, isTerminated
+            MethodSpec {
+                name: "shutdownNow",
+                proto: "()Ljava/util/List;",
+                handler: executor_service_shutdown_now,
+            },
+            MethodSpec {
+                name: "isShutdown",
+                proto: "()Z",
+                handler: executor_service_is_shutdown,
+            },
+            MethodSpec {
+                name: "isTerminated",
+                proto: "()Z",
+                handler: executor_service_is_terminated,
             },
         ],
     },
@@ -480,6 +570,7 @@ fn executor_post(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResu
     Ok(None)
 }
 
+// cite: libcore ThreadPoolExecutor.java#execute, reject
 fn executor_service_execute(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(invocation) = call.invocation() else {
         return Ok(None);
@@ -488,6 +579,15 @@ fn executor_service_execute(call: &mut FrameworkCall<'_>) -> Result<Option<DexEx
         return Ok(Some(DexExecutionResult::Throw(
             call.alloc_object("Ljava/lang/NullPointerException;"),
         )));
+    }
+    if let (Some(executor), Some(task)) = (
+        invocation.arguments.first().cloned(),
+        invocation.arguments.get(1).cloned(),
+    ) {
+        let executor_key = call.value_identity_key(&executor);
+        if call.app().shutdown_executors.contains(&executor_key) {
+            return reject_executor_task(call, &executor, &task);
+        }
     }
     Ok(call
         .vm()
@@ -682,12 +782,15 @@ fn dispatch_executor_execute(
                 DexExecutionResult::Void => Ok(Some(DexExecutionResult::Void)),
                 DexExecutionResult::Throw(ex) => Ok(Some(DexExecutionResult::Throw(ex))),
                 DexExecutionResult::Parked(execution) => {
-                    call.vm().discard_parked_execution(&execution);
-                    Ok(None)
+                    Ok(Some(DexExecutionResult::Parked(execution)))
                 }
                 _ => Ok(None),
             };
         }
+    }
+    let executor_key = call.value_identity_key(executor);
+    if call.app().shutdown_executors.contains(&executor_key) {
+        return reject_executor_task(call, executor, task);
     }
     let exec_inv = crate::dex_interpreter::DexInvocation {
         kind: crate::dex_interpreter::DexInvokeKind::Virtual,
@@ -700,6 +803,129 @@ fn dispatch_executor_execute(
         return Ok(Some(DexExecutionResult::Void));
     }
     Ok(None)
+}
+
+// cite: libcore AbstractExecutorService.java#newTaskFor
+fn abstract_new_task_for_runnable(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([_, runnable, result]) = call.args() else {
+        return Ok(None);
+    };
+    let runnable = runnable.clone();
+    let result = result.clone();
+    let task = call.alloc_object("Ljava/util/concurrent/FutureTask;");
+    let init_inv = crate::dex_interpreter::DexInvocation {
+        kind: crate::dex_interpreter::DexInvokeKind::Direct,
+        range: false,
+        method_index: 0,
+        argument_registers: smallvec::SmallVec::new(),
+        arguments: smallvec::smallvec![task.clone(), runnable, result],
+    };
+    let _ = call.vm().future_task_init_runnable(&init_inv);
+    Ok(Some(DexExecutionResult::Value(task)))
+}
+
+// cite: libcore AbstractExecutorService.java#newTaskFor
+fn abstract_new_task_for_callable(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([_, callable]) = call.args() else {
+        return Ok(None);
+    };
+    let callable = callable.clone();
+    let task = call.alloc_object("Ljava/util/concurrent/FutureTask;");
+    let init_inv = crate::dex_interpreter::DexInvocation {
+        kind: crate::dex_interpreter::DexInvokeKind::Direct,
+        range: false,
+        method_index: 0,
+        argument_registers: smallvec::SmallVec::new(),
+        arguments: smallvec::smallvec![task.clone(), callable],
+    };
+    let _ = call.vm().future_task_init(&init_inv);
+    Ok(Some(DexExecutionResult::Value(task)))
+}
+
+fn dispatch_new_task_for_runnable(
+    call: &mut FrameworkCall<'_>,
+    executor: &DexValue,
+    runnable: &DexValue,
+    result: &DexValue,
+) -> Result<DexExecutionResult> {
+    if let Some(desc) = call.value_class_descriptor(executor).map(str::to_owned) {
+        let method = crate::dex::DexMethodId {
+            class_descriptor: desc.clone(),
+            name: "newTaskFor".to_owned(),
+            proto: crate::dex::DexProto {
+                shorty: "LLL".to_owned(),
+                return_type: "Ljava/util/concurrent/RunnableFuture;".to_owned(),
+                parameters: vec![
+                    "Ljava/lang/Runnable;".to_owned(),
+                    "Ljava/lang/Object;".to_owned(),
+                ],
+            },
+        };
+        if let Some(resolved) = call
+            .vm()
+            .resolve_exact_method_in_class_hierarchy(&desc, &method)?
+        {
+            return call.vm().execute_method(
+                None,
+                &resolved,
+                Some(&[executor.clone(), runnable.clone(), result.clone()]),
+                call.depth() + 1,
+            );
+        }
+    }
+    let task = call.alloc_object("Ljava/util/concurrent/FutureTask;");
+    let init_inv = crate::dex_interpreter::DexInvocation {
+        kind: crate::dex_interpreter::DexInvokeKind::Direct,
+        range: false,
+        method_index: 0,
+        argument_registers: smallvec::SmallVec::new(),
+        arguments: smallvec::smallvec![task.clone(), runnable.clone(), result.clone()],
+    };
+    let _ = call.vm().future_task_init_runnable(&init_inv);
+    Ok(DexExecutionResult::Value(task))
+}
+
+fn dispatch_new_task_for_callable(
+    call: &mut FrameworkCall<'_>,
+    executor: &DexValue,
+    callable: &DexValue,
+) -> Result<DexExecutionResult> {
+    if let Some(desc) = call.value_class_descriptor(executor).map(str::to_owned) {
+        let method = crate::dex::DexMethodId {
+            class_descriptor: desc.clone(),
+            name: "newTaskFor".to_owned(),
+            proto: crate::dex::DexProto {
+                shorty: "LL".to_owned(),
+                return_type: "Ljava/util/concurrent/RunnableFuture;".to_owned(),
+                parameters: vec!["Ljava/util/concurrent/Callable;".to_owned()],
+            },
+        };
+        if let Some(resolved) = call
+            .vm()
+            .resolve_exact_method_in_class_hierarchy(&desc, &method)?
+        {
+            return call.vm().execute_method(
+                None,
+                &resolved,
+                Some(&[executor.clone(), callable.clone()]),
+                call.depth() + 1,
+            );
+        }
+    }
+    let task = call.alloc_object("Ljava/util/concurrent/FutureTask;");
+    let init_inv = crate::dex_interpreter::DexInvocation {
+        kind: crate::dex_interpreter::DexInvokeKind::Direct,
+        range: false,
+        method_index: 0,
+        argument_registers: smallvec::SmallVec::new(),
+        arguments: smallvec::smallvec![task.clone(), callable.clone()],
+    };
+    let _ = call.vm().future_task_init(&init_inv);
+    Ok(DexExecutionResult::Value(task))
 }
 
 // cite: libcore AbstractExecutorService.java#submit
@@ -716,17 +942,44 @@ fn executor_service_submit_runnable(
     }
     let executor = executor.clone();
     let runnable = runnable.clone();
-    let task = call.alloc_object("Ljava/util/concurrent/FutureTask;");
-    let init_inv = crate::dex_interpreter::DexInvocation {
-        kind: crate::dex_interpreter::DexInvokeKind::Direct,
-        range: false,
-        method_index: 0,
-        argument_registers: smallvec::SmallVec::new(),
-        arguments: smallvec::smallvec![task.clone(), runnable, DexValue::Null],
+    let task = match dispatch_new_task_for_runnable(call, &executor, &runnable, &DexValue::Null)? {
+        DexExecutionResult::Value(task) => task,
+        other => return Ok(Some(other)),
     };
-    let _ = call.vm().future_task_init_runnable(&init_inv);
     match dispatch_executor_execute(call, &executor, &task)? {
         Some(DexExecutionResult::Throw(ex)) => Ok(Some(DexExecutionResult::Throw(ex))),
+        Some(DexExecutionResult::Parked(execution)) => {
+            Ok(Some(DexExecutionResult::Parked(execution)))
+        }
+        Some(_) => Ok(Some(DexExecutionResult::Value(task))),
+        None => Ok(None),
+    }
+}
+
+// cite: libcore AbstractExecutorService.java#submit
+fn executor_service_submit_runnable_result(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([executor, runnable, result]) = call.args() else {
+        return Ok(None);
+    };
+    if matches!(runnable, DexValue::Null) {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/NullPointerException;"),
+        )));
+    }
+    let executor = executor.clone();
+    let runnable = runnable.clone();
+    let result = result.clone();
+    let task = match dispatch_new_task_for_runnable(call, &executor, &runnable, &result)? {
+        DexExecutionResult::Value(task) => task,
+        other => return Ok(Some(other)),
+    };
+    match dispatch_executor_execute(call, &executor, &task)? {
+        Some(DexExecutionResult::Throw(ex)) => Ok(Some(DexExecutionResult::Throw(ex))),
+        Some(DexExecutionResult::Parked(execution)) => {
+            Ok(Some(DexExecutionResult::Parked(execution)))
+        }
         Some(_) => Ok(Some(DexExecutionResult::Value(task))),
         None => Ok(None),
     }
@@ -746,18 +999,202 @@ fn executor_service_submit_callable(
     }
     let executor = executor.clone();
     let callable = callable.clone();
-    let task = call.alloc_object("Ljava/util/concurrent/FutureTask;");
-    let init_inv = crate::dex_interpreter::DexInvocation {
-        kind: crate::dex_interpreter::DexInvokeKind::Direct,
-        range: false,
-        method_index: 0,
-        argument_registers: smallvec::SmallVec::new(),
-        arguments: smallvec::smallvec![task.clone(), callable],
+    let task = match dispatch_new_task_for_callable(call, &executor, &callable)? {
+        DexExecutionResult::Value(task) => task,
+        other => return Ok(Some(other)),
     };
-    let _ = call.vm().future_task_init(&init_inv);
     match dispatch_executor_execute(call, &executor, &task)? {
         Some(DexExecutionResult::Throw(ex)) => Ok(Some(DexExecutionResult::Throw(ex))),
+        Some(DexExecutionResult::Parked(execution)) => {
+            Ok(Some(DexExecutionResult::Parked(execution)))
+        }
         Some(_) => Ok(Some(DexExecutionResult::Value(task))),
         None => Ok(None),
     }
+}
+
+fn thread_pool_handler_field() -> crate::dex::DexFieldId {
+    crate::dex::DexFieldId {
+        class_descriptor: "Ljava/util/concurrent/ThreadPoolExecutor;".to_owned(),
+        name: "handler".to_owned(),
+        type_descriptor: "Ljava/util/concurrent/RejectedExecutionHandler;".to_owned(),
+    }
+}
+
+// cite: libcore ThreadPoolExecutor.java#ThreadPoolExecutor
+fn thread_pool_init_with_handler(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    let (Some(receiver), Some(handler)) = (args.first().cloned(), args.last().cloned()) else {
+        return Ok(None);
+    };
+    if matches!(handler, DexValue::Null | DexValue::Int(0)) {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/NullPointerException;"),
+        )));
+    }
+    call.write_field(&receiver, &thread_pool_handler_field(), handler);
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: libcore ThreadPoolExecutor.java#setRejectedExecutionHandler
+fn thread_pool_set_rejected_handler(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, handler]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let handler = handler.clone();
+    if matches!(handler, DexValue::Null | DexValue::Int(0)) {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/NullPointerException;"),
+        )));
+    }
+    call.write_field(&receiver, &thread_pool_handler_field(), handler);
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: libcore ThreadPoolExecutor.java#getRejectedExecutionHandler
+fn thread_pool_get_rejected_handler(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver]) = call.args() else {
+        return Ok(None);
+    };
+    let handler = call
+        .read_field(receiver, &thread_pool_handler_field())
+        .unwrap_or(DexValue::Null);
+    Ok(Some(DexExecutionResult::Value(handler)))
+}
+
+// cite: libcore ThreadPoolExecutor.java#reject, DiscardPolicy, AbortPolicy
+fn reject_executor_task(
+    call: &mut FrameworkCall<'_>,
+    executor: &DexValue,
+    task: &DexValue,
+) -> Result<Option<DexExecutionResult>> {
+    if let Some(handler) = call.read_field(executor, &thread_pool_handler_field()) {
+        if let Some(desc) = call.value_class_descriptor(&handler).map(str::to_owned) {
+            if desc == "Ljava/util/concurrent/ThreadPoolExecutor$DiscardPolicy;" {
+                return Ok(Some(DexExecutionResult::Void));
+            }
+            let method = crate::dex::DexMethodId {
+                class_descriptor: desc.clone(),
+                name: "rejectedExecution".to_owned(),
+                proto: crate::dex::DexProto {
+                    shorty: "VLL".to_owned(),
+                    return_type: "V".to_owned(),
+                    parameters: vec![
+                        "Ljava/lang/Runnable;".to_owned(),
+                        "Ljava/util/concurrent/ThreadPoolExecutor;".to_owned(),
+                    ],
+                },
+            };
+            if let Some(resolved) = call
+                .vm()
+                .resolve_exact_method_in_class_hierarchy(&desc, &method)?
+            {
+                let result = call.vm().execute_method(
+                    None,
+                    &resolved,
+                    Some(&[handler, task.clone(), executor.clone()]),
+                    call.depth() + 1,
+                )?;
+                return Ok(Some(result));
+            }
+        }
+    }
+    Ok(Some(DexExecutionResult::Throw(call.alloc_object(
+        "Ljava/util/concurrent/RejectedExecutionException;",
+    ))))
+}
+
+// cite: libcore ThreadPoolExecutor.java#shutdown
+fn executor_service_shutdown(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(executor) = call.arg(0).cloned() else {
+        return Ok(Some(DexExecutionResult::Void));
+    };
+    if matches!(executor, DexValue::Null) {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/NullPointerException;"),
+        )));
+    }
+    let key = call.value_identity_key(&executor);
+    call.app_mut().shutdown_executors.insert(key);
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: libcore ThreadPoolExecutor.java#shutdownNow, interruptWorkers
+fn executor_service_shutdown_now(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(executor) = call.arg(0).cloned() else {
+        return Ok(None);
+    };
+    if matches!(executor, DexValue::Null) {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/NullPointerException;"),
+        )));
+    }
+    let key = call.value_identity_key(&executor);
+    let workers = {
+        let mut app = call.app_mut();
+        app.shutdown_executors.insert(key.clone());
+        app.executor_workers.get(&key).cloned().unwrap_or_default()
+    };
+    let interrupted_field = crate::dex::DexFieldId {
+        class_descriptor: "Ljava/lang/Thread;".to_owned(),
+        name: "interrupted".to_owned(),
+        type_descriptor: "Z".to_owned(),
+    };
+    for worker in workers {
+        call.write_field(&worker, &interrupted_field, DexValue::Int(1));
+        call.vm().unpark_thread(&worker);
+    }
+    let list = call.alloc_object("Ljava/util/ArrayList;");
+    let list_key = call.value_identity_key(&list);
+    call.collections_mut()
+        .list_entries
+        .entry(list_key)
+        .or_default();
+    Ok(Some(DexExecutionResult::Value(list)))
+}
+
+// cite: libcore ThreadPoolExecutor.java#isShutdown
+fn executor_service_is_shutdown(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(executor) = call.arg(0) else {
+        return Ok(None);
+    };
+    let key = call.value_identity_key(executor);
+    let shutdown = call.app().shutdown_executors.contains(&key);
+    Ok(Some(DexExecutionResult::Int(i32::from(shutdown))))
+}
+
+// cite: libcore ThreadPoolExecutor.java#isTerminated
+fn executor_service_is_terminated(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(executor) = call.arg(0) else {
+        return Ok(None);
+    };
+    let key = call.value_identity_key(executor);
+    let app = call.app();
+    let terminated = app.shutdown_executors.contains(&key)
+        && app
+            .executor_workers
+            .get(&key)
+            .map(|workers| {
+                workers.iter().all(|w| {
+                    !app.busy_executor_workers
+                        .contains(&call.value_identity_key(w))
+                })
+            })
+            .unwrap_or(true);
+    Ok(Some(DexExecutionResult::Int(i32::from(terminated))))
 }

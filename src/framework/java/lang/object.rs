@@ -238,10 +238,46 @@ fn object_get_class(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionR
     Ok(reflection::object_get_class(invocation).map(DexExecutionResult::Value))
 }
 
+// cite: libcore Object.java#hashCode
 fn object_hash_code(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
+    if matches!(
+        invocation.kind,
+        crate::dex_interpreter::DexInvokeKind::Virtual
+            | crate::dex_interpreter::DexInvokeKind::Interface
+    ) {
+        if let Some(receiver) = invocation.arguments.first() {
+            if let Some(class_descriptor) = call.value_class_descriptor(receiver) {
+                if let Some((owner, _)) = crate::framework::FrameworkRegistry::global()
+                    .resolve_method_owner(class_descriptor, "hashCode", "()I")
+                {
+                    if owner != "Ljava/lang/Object;" {
+                        let method = crate::dex::DexMethodId {
+                            class_descriptor: owner.to_owned(),
+                            name: "hashCode".to_owned(),
+                            proto: crate::dex::DexProto {
+                                shorty: "I".to_owned(),
+                                return_type: "I".to_owned(),
+                                parameters: Vec::new(),
+                            },
+                        };
+                        let invocation = invocation.clone();
+                        let depth = call.depth() + 1;
+                        if let Some(result) = call.vm().invoke_registered_framework_method(
+                            &method,
+                            Some(&invocation),
+                            depth,
+                            None,
+                        )? {
+                            return Ok(Some(result));
+                        }
+                    }
+                }
+            }
+        }
+    }
     Ok(reflection::object_hash_code(invocation).map(DexExecutionResult::Int))
 }
 
@@ -408,10 +444,46 @@ fn object_notify_all(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecution
     Ok(Some(DexExecutionResult::Void))
 }
 
+// cite: libcore Object.java#equals
 fn object_equals(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
+    if matches!(
+        invocation.kind,
+        crate::dex_interpreter::DexInvokeKind::Virtual
+            | crate::dex_interpreter::DexInvokeKind::Interface
+    ) {
+        if let Some(receiver) = invocation.arguments.first() {
+            if let Some(class_descriptor) = call.value_class_descriptor(receiver) {
+                if let Some((owner, _)) = crate::framework::FrameworkRegistry::global()
+                    .resolve_method_owner(class_descriptor, "equals", "(Ljava/lang/Object;)Z")
+                {
+                    if owner != "Ljava/lang/Object;" {
+                        let method = crate::dex::DexMethodId {
+                            class_descriptor: owner.to_owned(),
+                            name: "equals".to_owned(),
+                            proto: crate::dex::DexProto {
+                                shorty: "ZL".to_owned(),
+                                return_type: "Z".to_owned(),
+                                parameters: vec!["Ljava/lang/Object;".to_owned()],
+                            },
+                        };
+                        let invocation = invocation.clone();
+                        let depth = call.depth() + 1;
+                        if let Some(result) = call.vm().invoke_registered_framework_method(
+                            &method,
+                            Some(&invocation),
+                            depth,
+                            None,
+                        )? {
+                            return Ok(Some(result));
+                        }
+                    }
+                }
+            }
+        }
+    }
     Ok(java_primitives::object_equals(invocation).map(DexExecutionResult::Int))
 }
 

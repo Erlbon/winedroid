@@ -67,17 +67,49 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "()V",
                 handler: drawable_invalidate_self,
             },
-            // cite: frameworks-base Drawable.java#clearColorFilter
+            // cite: frameworks-base Drawable.java#clearColorFilter, setColorFilter, mutate
             MethodSpec {
                 name: "clearColorFilter",
                 proto: "()V",
                 handler: drawable_clear_color_filter,
+            },
+            MethodSpec {
+                name: "setColorFilter",
+                proto: "(Landroid/graphics/ColorFilter;)V",
+                handler: drawable_set_color_filter,
+            },
+            MethodSpec {
+                name: "mutate",
+                proto: "()Landroid/graphics/drawable/Drawable;",
+                handler: drawable_mutate,
+            },
+            // cite: frameworks-base Drawable.java#setTintList, setTintMode
+            MethodSpec {
+                name: "setTintList",
+                proto: "(Landroid/content/res/ColorStateList;)V",
+                handler: drawable_set_tint_list,
+            },
+            MethodSpec {
+                name: "setTintMode",
+                proto: "(Landroid/graphics/PorterDuff$Mode;)V",
+                handler: drawable_set_tint_mode,
             },
             // cite: frameworks-base Drawable.java#setVisible
             MethodSpec {
                 name: "setVisible",
                 proto: "(ZZ)Z",
                 handler: drawable_set_visible,
+            },
+            // cite: frameworks-base Drawable.java#setCallback, getCallback
+            MethodSpec {
+                name: "setCallback",
+                proto: "(Landroid/graphics/drawable/Drawable$Callback;)V",
+                handler: drawable_set_callback,
+            },
+            MethodSpec {
+                name: "getCallback",
+                proto: "()Landroid/graphics/drawable/Drawable$Callback;",
+                handler: drawable_get_callback,
             },
         ],
     },
@@ -235,9 +267,194 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         enum_constants: &[],
         static_fields: &[],
         instance_fields: &[],
-        methods: &[],
+        methods: &[
+            // cite: frameworks-base InsetDrawable.java#InsetDrawable
+            MethodSpec {
+                name: "<init>",
+                proto: "(Landroid/graphics/drawable/Drawable;I)V",
+                handler: inset_drawable_init_int,
+            },
+            MethodSpec {
+                name: "<init>",
+                proto: "(Landroid/graphics/drawable/Drawable;IIII)V",
+                handler: inset_drawable_init_ints,
+            },
+            MethodSpec {
+                name: "<init>",
+                proto: "(Landroid/graphics/drawable/Drawable;F)V",
+                handler: inset_drawable_init_float,
+            },
+            MethodSpec {
+                name: "<init>",
+                proto: "(Landroid/graphics/drawable/Drawable;FFFF)V",
+                handler: inset_drawable_init_floats,
+            },
+            // cite: frameworks-base DrawableWrapper.java#getDrawable
+            MethodSpec {
+                name: "getDrawable",
+                proto: "()Landroid/graphics/drawable/Drawable;",
+                handler: inset_drawable_get_drawable,
+            },
+        ],
     },
 ];
+
+fn inset_drawable_field(name: &str, type_descriptor: &str) -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Landroid/graphics/drawable/InsetDrawable;".to_owned(),
+        type_descriptor: type_descriptor.to_owned(),
+        name: name.to_owned(),
+    }
+}
+
+// cite: frameworks-base InsetDrawable.java#InsetDrawable
+fn inset_drawable_init_int(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, drawable, DexValue::Int(inset)]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let drawable = drawable.clone();
+    let inset = *inset;
+    store_inset_drawable_ints(call, &receiver, drawable, inset, inset, inset, inset);
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base InsetDrawable.java#InsetDrawable
+fn inset_drawable_init_ints(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(
+        [receiver, drawable, DexValue::Int(left), DexValue::Int(top), DexValue::Int(right), DexValue::Int(bottom)],
+    ) = call.args()
+    else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let drawable = drawable.clone();
+    store_inset_drawable_ints(call, &receiver, drawable, *left, *top, *right, *bottom);
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn store_inset_drawable_ints(
+    call: &mut FrameworkCall<'_>,
+    receiver: &DexValue,
+    drawable: DexValue,
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+) {
+    call.write_field(
+        receiver,
+        &inset_drawable_field("mDrawable", "Landroid/graphics/drawable/Drawable;"),
+        drawable,
+    );
+    call.write_field(
+        receiver,
+        &inset_drawable_field("mInsetLeft", "I"),
+        DexValue::Int(left),
+    );
+    call.write_field(
+        receiver,
+        &inset_drawable_field("mInsetTop", "I"),
+        DexValue::Int(top),
+    );
+    call.write_field(
+        receiver,
+        &inset_drawable_field("mInsetRight", "I"),
+        DexValue::Int(right),
+    );
+    call.write_field(
+        receiver,
+        &inset_drawable_field("mInsetBottom", "I"),
+        DexValue::Int(bottom),
+    );
+}
+
+// cite: frameworks-base InsetDrawable.java#InsetDrawable
+fn inset_drawable_init_float(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, drawable, inset]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let drawable = drawable.clone();
+    let inset = match inset {
+        DexValue::Float(v) => *v,
+        DexValue::Int(bits) => f32::from_bits(*bits as u32),
+        _ => return Ok(None),
+    };
+    store_inset_drawable_floats(call, &receiver, drawable, inset, inset, inset, inset);
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base InsetDrawable.java#InsetDrawable
+fn inset_drawable_init_floats(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, drawable, left, top, right, bottom]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let drawable = drawable.clone();
+    let decode = |v: &DexValue| match v {
+        DexValue::Float(f) => Some(*f),
+        DexValue::Int(bits) => Some(f32::from_bits(*bits as u32)),
+        _ => None,
+    };
+    let (Some(l), Some(t), Some(r), Some(b)) =
+        (decode(left), decode(top), decode(right), decode(bottom))
+    else {
+        return Ok(None);
+    };
+    store_inset_drawable_floats(call, &receiver, drawable, l, t, r, b);
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn store_inset_drawable_floats(
+    call: &mut FrameworkCall<'_>,
+    receiver: &DexValue,
+    drawable: DexValue,
+    left: f32,
+    top: f32,
+    right: f32,
+    bottom: f32,
+) {
+    call.write_field(
+        receiver,
+        &inset_drawable_field("mDrawable", "Landroid/graphics/drawable/Drawable;"),
+        drawable,
+    );
+    call.write_field(
+        receiver,
+        &inset_drawable_field("mInsetLeftFraction", "F"),
+        DexValue::Float(left),
+    );
+    call.write_field(
+        receiver,
+        &inset_drawable_field("mInsetTopFraction", "F"),
+        DexValue::Float(top),
+    );
+    call.write_field(
+        receiver,
+        &inset_drawable_field("mInsetRightFraction", "F"),
+        DexValue::Float(right),
+    );
+    call.write_field(
+        receiver,
+        &inset_drawable_field("mInsetBottomFraction", "F"),
+        DexValue::Float(bottom),
+    );
+}
+
+// cite: frameworks-base DrawableWrapper.java#getDrawable
+fn inset_drawable_get_drawable(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver]) = call.args() else {
+        return Ok(None);
+    };
+    let value = call
+        .read_field(
+            receiver,
+            &inset_drawable_field("mDrawable", "Landroid/graphics/drawable/Drawable;"),
+        )
+        .unwrap_or(DexValue::Null);
+    Ok(Some(DexExecutionResult::Value(value)))
+}
 
 fn color_drawable_color_field() -> DexFieldId {
     DexFieldId {
@@ -329,11 +546,49 @@ fn drawable_invalidate_self(_call: &mut FrameworkCall<'_>) -> Result<Option<DexE
     Ok(Some(DexExecutionResult::Void))
 }
 
+fn drawable_color_filter_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Landroid/graphics/drawable/Drawable;".to_owned(),
+        type_descriptor: "Landroid/graphics/ColorFilter;".to_owned(),
+        name: "mColorFilter".to_owned(),
+    }
+}
+
+// cite: frameworks-base Drawable.java#setColorFilter
+fn drawable_set_color_filter(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, filter]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) || !is_nullable_object_like(call, filter) {
+        return Ok(None);
+    }
+    let stored = match filter {
+        DexValue::Int(0) | DexValue::Null => DexValue::Null,
+        other => other.clone(),
+    };
+    if !call.write_field(receiver, &drawable_color_filter_field(), stored) {
+        return Ok(None);
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base Drawable.java#mutate
+fn drawable_mutate(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    Ok(Some(DexExecutionResult::Value(receiver.clone())))
+}
+
 // cite: frameworks-base Drawable.java#clearColorFilter
 fn drawable_clear_color_filter(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(receiver) = call.arg(0).cloned() else {
         return Ok(None);
     };
+    call.write_field(&receiver, &drawable_color_filter_field(), DexValue::Null);
     if let Some(desc) = call.value_class_descriptor(&receiver).map(str::to_owned) {
         let method = crate::dex::DexMethodId {
             class_descriptor: desc.clone(),
@@ -365,6 +620,58 @@ fn constant_state_init(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecut
     Ok(Some(DexExecutionResult::Void))
 }
 
+fn drawable_tint_list_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Landroid/graphics/drawable/Drawable;".to_owned(),
+        type_descriptor: "Landroid/content/res/ColorStateList;".to_owned(),
+        name: "mTintList".to_owned(),
+    }
+}
+
+fn drawable_tint_mode_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Landroid/graphics/drawable/Drawable;".to_owned(),
+        type_descriptor: "Landroid/graphics/PorterDuff$Mode;".to_owned(),
+        name: "mTintMode".to_owned(),
+    }
+}
+
+// cite: frameworks-base Drawable.java#setTintList
+fn drawable_set_tint_list(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, tint]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) || !is_nullable_object_like(call, tint) {
+        return Ok(None);
+    }
+    let stored = match tint {
+        DexValue::Int(0) | DexValue::Null => DexValue::Null,
+        other => other.clone(),
+    };
+    if !call.write_field(receiver, &drawable_tint_list_field(), stored) {
+        return Ok(None);
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base Drawable.java#setTintMode
+fn drawable_set_tint_mode(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, mode]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) || !is_nullable_object_like(call, mode) {
+        return Ok(None);
+    }
+    let stored = match mode {
+        DexValue::Int(0) | DexValue::Null => DexValue::Null,
+        other => other.clone(),
+    };
+    if !call.write_field(receiver, &drawable_tint_mode_field(), stored) {
+        return Ok(None);
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
 fn drawable_set_visible(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(invocation) = call.invocation() else {
         return Ok(None);
@@ -373,6 +680,46 @@ fn drawable_set_visible(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecut
         .vm()
         .drawable_set_visible(invocation)
         .map(DexExecutionResult::Int))
+}
+
+fn drawable_callback_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Landroid/graphics/drawable/Drawable;".to_owned(),
+        type_descriptor: "Landroid/graphics/drawable/Drawable$Callback;".to_owned(),
+        name: "mCallback".to_owned(),
+    }
+}
+
+// cite: frameworks-base Drawable.java#setCallback
+fn drawable_set_callback(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, callback]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) || !is_nullable_object_like(call, callback) {
+        return Ok(None);
+    }
+    let stored = match callback {
+        DexValue::Int(0) | DexValue::Null => DexValue::Null,
+        other => other.clone(),
+    };
+    if !call.write_field(receiver, &drawable_callback_field(), stored) {
+        return Ok(None);
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base Drawable.java#getCallback
+fn drawable_get_callback(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    let value = call
+        .read_field(receiver, &drawable_callback_field())
+        .unwrap_or(DexValue::Null);
+    Ok(Some(DexExecutionResult::Value(value)))
 }
 
 fn bitmap_drawable_get_bitmap(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

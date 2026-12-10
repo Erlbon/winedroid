@@ -13,6 +13,7 @@ const PORTER_DUFF_MODES: &[&str] = &[
 
 // cite: frameworks-base ColorFilter.java#ColorFilter
 // cite: frameworks-base BlendModeColorFilter.java#BlendModeColorFilter
+// cite: frameworks-base PorterDuffColorFilter.java#PorterDuffColorFilter
 // cite: frameworks-base Xfermode.java#Xfermode
 // cite: frameworks-base PorterDuff.java#Mode
 // cite: frameworks-base PorterDuffXfermode.java#PorterDuffXfermode
@@ -43,6 +44,44 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 name: "<init>",
                 proto: "(ILandroid/graphics/BlendMode;)V",
                 handler: blend_mode_init,
+            },
+        ],
+    },
+    FrameworkClassSpec {
+        descriptor: "Landroid/graphics/PorterDuffColorFilter;",
+        superclass: Some("Landroid/graphics/ColorFilter;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[
+            // cite: frameworks-base PorterDuffColorFilter.java#PorterDuffColorFilter, getColor, getMode, equals, hashCode
+            MethodSpec {
+                name: "<init>",
+                proto: "(ILandroid/graphics/PorterDuff$Mode;)V",
+                handler: porter_duff_color_filter_init,
+            },
+            MethodSpec {
+                name: "getColor",
+                proto: "()I",
+                handler: porter_duff_color_filter_get_color,
+            },
+            MethodSpec {
+                name: "getMode",
+                proto: "()Landroid/graphics/PorterDuff$Mode;",
+                handler: porter_duff_color_filter_get_mode,
+            },
+            MethodSpec {
+                name: "equals",
+                proto: "(Ljava/lang/Object;)Z",
+                handler: porter_duff_color_filter_equals,
+            },
+            MethodSpec {
+                name: "hashCode",
+                proto: "()I",
+                handler: porter_duff_color_filter_hash_code,
             },
         ],
     },
@@ -110,6 +149,117 @@ fn blend_mode_init(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRe
         .vm()
         .blend_mode_color_filter_init(invocation)
         .map(|()| DexExecutionResult::Void))
+}
+
+pub(crate) fn porter_duff_color_filter_color_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Landroid/graphics/PorterDuffColorFilter;".to_owned(),
+        type_descriptor: "I".to_owned(),
+        name: "mColor".to_owned(),
+    }
+}
+
+pub(crate) fn porter_duff_color_filter_mode_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Landroid/graphics/PorterDuffColorFilter;".to_owned(),
+        type_descriptor: "Landroid/graphics/PorterDuff$Mode;".to_owned(),
+        name: "mMode".to_owned(),
+    }
+}
+
+// cite: frameworks-base PorterDuffColorFilter.java#PorterDuffColorFilter
+fn porter_duff_color_filter_init(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, DexValue::Int(color), mode]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let color = *color;
+    let mode = mode.clone();
+    call.write_field(
+        &receiver,
+        &porter_duff_color_filter_color_field(),
+        DexValue::Int(color),
+    );
+    call.write_field(&receiver, &porter_duff_color_filter_mode_field(), mode);
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base PorterDuffColorFilter.java#equals
+fn porter_duff_color_filter_equals(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, other]) = call.args() else {
+        return Ok(None);
+    };
+    if receiver == other {
+        return Ok(Some(DexExecutionResult::Int(1)));
+    }
+    if matches!(other, DexValue::Null)
+        || call.value_class_descriptor(other) != Some("Landroid/graphics/PorterDuffColorFilter;")
+    {
+        return Ok(Some(DexExecutionResult::Int(0)));
+    }
+    let c1 = call.read_field(receiver, &porter_duff_color_filter_color_field());
+    let c2 = call.read_field(other, &porter_duff_color_filter_color_field());
+    let m1 = call.read_field(receiver, &porter_duff_color_filter_mode_field());
+    let m2 = call.read_field(other, &porter_duff_color_filter_mode_field());
+    Ok(Some(DexExecutionResult::Int(i32::from(
+        c1 == c2 && m1 == m2,
+    ))))
+}
+
+// cite: frameworks-base PorterDuffColorFilter.java#hashCode
+fn porter_duff_color_filter_hash_code(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let color = match call.read_field(receiver, &porter_duff_color_filter_color_field()) {
+        Some(DexValue::Int(c)) => c,
+        _ => 0,
+    };
+    let mode_hash = match call.read_field(receiver, &porter_duff_color_filter_mode_field()) {
+        Some(DexValue::Reference(r)) => {
+            let name = r.rsplit('.').next().unwrap_or(r.as_ref());
+            PORTER_DUFF_MODES
+                .iter()
+                .position(|&m| m == name)
+                .map_or(0, |i| i as i32 + 1)
+        }
+        _ => 0,
+    };
+    let hash = 31i32.wrapping_mul(mode_hash).wrapping_add(color);
+    Ok(Some(DexExecutionResult::Int(hash)))
+}
+
+// cite: frameworks-base PorterDuffColorFilter.java#getColor
+fn porter_duff_color_filter_get_color(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0).cloned() else {
+        return Ok(None);
+    };
+    let color = match call.read_field(&receiver, &porter_duff_color_filter_color_field()) {
+        Some(DexValue::Int(c)) => c,
+        _ => 0,
+    };
+    Ok(Some(DexExecutionResult::Int(color)))
+}
+
+// cite: frameworks-base PorterDuffColorFilter.java#getMode
+fn porter_duff_color_filter_get_mode(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0).cloned() else {
+        return Ok(None);
+    };
+    let mode = call
+        .read_field(&receiver, &porter_duff_color_filter_mode_field())
+        .unwrap_or(DexValue::Null);
+    Ok(Some(DexExecutionResult::Value(mode)))
 }
 
 // cite: frameworks-base Xfermode.java#Xfermode

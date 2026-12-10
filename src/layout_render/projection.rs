@@ -160,12 +160,14 @@ pub(crate) fn collect_text_elements_cached(
 
 pub(crate) struct AdapterRowsRender {
     pub(crate) item_tree: ViewNode,
+    pub(crate) item_trees: BTreeMap<u32, ViewNode>,
     pub(crate) rows: Vec<AdapterRowRender>,
     pub(crate) image_intrinsic_sizes: BTreeMap<u32, (u32, u32)>,
 }
 
 pub(crate) struct AdapterRowRender {
     pub(crate) click_id: u32,
+    pub(crate) layout_id: Option<u32>,
     pub(crate) background_color: Option<u32>,
     pub(crate) texts: BTreeMap<u32, String>,
     pub(crate) images: BTreeMap<u32, u32>,
@@ -268,7 +270,11 @@ pub(crate) fn collect_adapter_rows_elements_cached(
     let config = theme.map(|theme| theme.config).unwrap_or_default();
     let mut row_nodes = Vec::with_capacity(adapter.rows.len());
     for row in &adapter.rows {
-        let mut tree = adapter.item_tree.clone();
+        let mut tree = row
+            .layout_id
+            .and_then(|id| adapter.item_trees.get(&id))
+            .unwrap_or(&adapter.item_tree)
+            .clone();
         if let Some(color) = row.background_color {
             set_node_attribute(
                 &mut tree,
@@ -643,12 +649,18 @@ pub(crate) fn apply_runtime_visibility(node: &mut ViewNode, visibilities: &BTree
 }
 
 // cite: frameworks-base View.java#setEnabled, isEnabled
+// cite: frameworks-base TextView.java#TextView
 pub(crate) fn node_enabled(node: &ViewNode) -> bool {
-    let Some(attribute) = node
+    let attribute = node
         .attributes
         .iter()
-        .find(|attribute| attribute.name == "enabled")
-    else {
+        .find(|attribute| attribute.name == "__runtime_enabled")
+        .or_else(|| {
+            super::content::is_text_view_node(node)
+                .then(|| attribute(node, "enabled"))
+                .flatten()
+        });
+    let Some(attribute) = attribute else {
         return true;
     };
     match attribute.typed_value {
@@ -661,7 +673,7 @@ pub(crate) fn node_enabled(node: &ViewNode) -> bool {
 pub(crate) fn set_node_enabled(node: &mut ViewNode, enabled: bool) {
     set_node_attribute(
         node,
-        "enabled",
+        "__runtime_enabled",
         if enabled { "true" } else { "false" }.to_owned(),
         XmlValue::Boolean(enabled),
         None,

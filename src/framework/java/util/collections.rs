@@ -73,6 +73,16 @@ const COLLECTION_METHODS: &[MethodSpec] = &[
         handler: collection_iterator,
     },
     MethodSpec {
+        name: "addAll",
+        proto: "(Ljava/util/Collection;)Z",
+        handler: collection_add_all,
+    },
+    MethodSpec {
+        name: "clear",
+        proto: "()V",
+        handler: list_clear,
+    },
+    MethodSpec {
         name: "remove",
         proto: "(Ljava/lang/Object;)Z",
         handler: collection_remove,
@@ -784,6 +794,7 @@ const ARRAY_DEQUE_METHODS: &[MethodSpec] = &[
     },
 ];
 
+// cite: libcore PriorityQueue.java#PriorityQueue, add, offer, poll, peek, remove, size, isEmpty, clear, iterator
 const PRIORITY_QUEUE_METHODS: &[MethodSpec] = &[
     MethodSpec {
         name: "<init>",
@@ -811,9 +822,44 @@ const PRIORITY_QUEUE_METHODS: &[MethodSpec] = &[
         handler: list_size,
     },
     MethodSpec {
+        name: "isEmpty",
+        proto: "()Z",
+        handler: list_is_empty,
+    },
+    MethodSpec {
+        name: "clear",
+        proto: "()V",
+        handler: list_clear,
+    },
+    MethodSpec {
         name: "add",
         proto: "(Ljava/lang/Object;)Z",
         handler: priority_queue_add,
+    },
+    MethodSpec {
+        name: "offer",
+        proto: "(Ljava/lang/Object;)Z",
+        handler: priority_queue_add,
+    },
+    MethodSpec {
+        name: "poll",
+        proto: "()Ljava/lang/Object;",
+        handler: priority_queue_poll,
+    },
+    MethodSpec {
+        name: "peek",
+        proto: "()Ljava/lang/Object;",
+        handler: priority_queue_peek,
+    },
+    MethodSpec {
+        name: "remove",
+        proto: "()Ljava/lang/Object;",
+        handler: abstract_queue_remove,
+    },
+    MethodSpec {
+        name: "remove",
+        proto: "(Ljava/lang/Object;)Z",
+        handler: collection_remove,
     },
     MethodSpec {
         name: "iterator",
@@ -1189,6 +1235,11 @@ const DEQUE_METHODS: &[MethodSpec] = &[
         name: "add",
         proto: "(Ljava/lang/Object;)Z",
         handler: deque_offer_last,
+    },
+    MethodSpec {
+        name: "addAll",
+        proto: "(Ljava/util/Collection;)Z",
+        handler: collection_add_all,
     },
     MethodSpec {
         name: "addFirst",
@@ -1599,7 +1650,7 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         static_fields: &[],
         instance_fields: &[],
         methods: &[
-            // cite: libcore Queue.java#add, offer, poll, peek
+            // cite: libcore Queue.java#add, offer, poll, peek, remove
             MethodSpec {
                 name: "add",
                 proto: "(Ljava/lang/Object;)Z",
@@ -1613,12 +1664,22 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
             MethodSpec {
                 name: "poll",
                 proto: "()Ljava/lang/Object;",
-                handler: deque_poll_first,
+                handler: queue_poll_dispatch,
+            },
+            MethodSpec {
+                name: "remove",
+                proto: "()Ljava/lang/Object;",
+                handler: abstract_queue_remove,
             },
             MethodSpec {
                 name: "peek",
                 proto: "()Ljava/lang/Object;",
-                handler: deque_peek_first,
+                handler: queue_peek_dispatch,
+            },
+            MethodSpec {
+                name: "element",
+                proto: "()Ljava/lang/Object;",
+                handler: abstract_queue_element,
             },
             MethodSpec {
                 name: "isEmpty",
@@ -1646,7 +1707,19 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         enum_constants: &[],
         static_fields: &[],
         instance_fields: &[],
-        methods: &[],
+        methods: &[
+            // cite: libcore AbstractQueue.java#remove, element
+            MethodSpec {
+                name: "remove",
+                proto: "()Ljava/lang/Object;",
+                handler: abstract_queue_remove,
+            },
+            MethodSpec {
+                name: "element",
+                proto: "()Ljava/lang/Object;",
+                handler: abstract_queue_element,
+            },
+        ],
     },
     FrameworkClassSpec {
         descriptor: "Ljava/util/Deque;",
@@ -2005,6 +2078,18 @@ fn list_clear(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>
     Ok(Some(DexExecutionResult::Void))
 }
 
+// cite: libcore Collection.java#addAll
+// cite: libcore Deque.java#addAll
+fn collection_add_all(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    let changed = call
+        .vm()
+        .add_all_collection_values(invocation, call.depth())?;
+    Ok(Some(DexExecutionResult::Int(changed)))
+}
+
 fn init_empty_set(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     if let Some(invocation) = call.invocation() {
         if call.vm().initialize_empty_set(invocation).is_none() {
@@ -2135,10 +2220,183 @@ fn priority_queue_add(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutio
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
+    if matches!(
+        invocation.arguments.get(1),
+        Some(DexValue::Null | DexValue::Int(0))
+    ) {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/NullPointerException;"),
+        )));
+    }
     Ok(call
         .vm()
         .priority_queue_add(invocation)
         .map(DexExecutionResult::Int))
+}
+
+// cite: libcore PriorityQueue.java#poll
+fn priority_queue_poll(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let depth = call.depth() + 1;
+    let value = call.vm().priority_queue_poll(&receiver, depth)?;
+    Ok(Some(DexExecutionResult::Value(value)))
+}
+
+// cite: libcore PriorityQueue.java#peek
+fn priority_queue_peek(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let depth = call.depth() + 1;
+    let value = call.vm().priority_queue_peek(&receiver, depth)?;
+    Ok(Some(DexExecutionResult::Value(value)))
+}
+
+fn invoke_queue_noarg_method(
+    call: &mut FrameworkCall<'_>,
+    receiver: &DexValue,
+    method_name: &str,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(class_descriptor) = call.value_class_descriptor(receiver).map(str::to_owned) else {
+        return Ok(None);
+    };
+    let proto = crate::dex::DexProto {
+        shorty: "L".to_owned(),
+        return_type: "Ljava/lang/Object;".to_owned(),
+        parameters: Vec::new(),
+    };
+    let method = crate::dex::DexMethodId {
+        class_descriptor: class_descriptor.clone(),
+        name: method_name.to_owned(),
+        proto: proto.clone(),
+    };
+    let resolved = match call
+        .vm()
+        .resolve_exact_method_in_class_hierarchy(&class_descriptor, &method)?
+    {
+        Some(resolved) => Some(resolved),
+        None => call
+            .vm()
+            .resolve_interface_method_in_class_hierarchy(&class_descriptor, &method)?,
+    };
+    let depth = call.depth() + 1;
+    if let Some(resolved) = resolved {
+        let result = call
+            .vm()
+            .execute_method(None, &resolved, Some(&[receiver.clone()]), depth)?;
+        return Ok(Some(result));
+    }
+    if let Some((owner, _)) = crate::framework::FrameworkRegistry::global().resolve_method_owner(
+        &class_descriptor,
+        method_name,
+        "()Ljava/lang/Object;",
+    ) {
+        if owner != "Ljava/util/Queue;" && owner != "Ljava/util/AbstractQueue;" {
+            let target = crate::dex::DexMethodId {
+                class_descriptor: owner.to_owned(),
+                name: method_name.to_owned(),
+                proto,
+            };
+            let invocation = crate::dex_interpreter::DexInvocation {
+                kind: crate::dex_interpreter::DexInvokeKind::Virtual,
+                range: false,
+                method_index: 0,
+                argument_registers: smallvec::SmallVec::new(),
+                arguments: smallvec::smallvec![receiver.clone()],
+            };
+            if let Some(result) = call.vm().invoke_registered_framework_method(
+                &target,
+                Some(&invocation),
+                depth,
+                None,
+            )? {
+                return Ok(Some(result));
+            }
+        }
+    }
+    Ok(None)
+}
+
+// cite: libcore Queue.java#poll
+fn queue_poll_dispatch(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    if let Some(result) = invoke_queue_noarg_method(call, &receiver, "poll")? {
+        return Ok(Some(result));
+    }
+    deque_poll_first(call)
+}
+
+// cite: libcore Queue.java#peek
+fn queue_peek_dispatch(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    if let Some(result) = invoke_queue_noarg_method(call, &receiver, "peek")? {
+        return Ok(Some(result));
+    }
+    deque_peek_first(call)
+}
+
+// cite: libcore AbstractQueue.java#remove
+fn abstract_queue_remove(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    if matches!(receiver, DexValue::Null | DexValue::Int(0)) {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/NullPointerException;"),
+        )));
+    }
+    let result = match invoke_queue_noarg_method(call, &receiver, "poll")? {
+        Some(result) => result,
+        None => match deque_poll_first(call)? {
+            Some(result) => result,
+            None => return Ok(None),
+        },
+    };
+    match result {
+        DexExecutionResult::Value(DexValue::Null | DexValue::Int(0)) => {
+            let ex = call.alloc_object("Ljava/util/NoSuchElementException;");
+            Ok(Some(DexExecutionResult::Throw(ex)))
+        }
+        other => Ok(Some(other)),
+    }
+}
+
+// cite: libcore AbstractQueue.java#element
+fn abstract_queue_element(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    if matches!(receiver, DexValue::Null | DexValue::Int(0)) {
+        return Ok(Some(DexExecutionResult::Throw(
+            call.alloc_object("Ljava/lang/NullPointerException;"),
+        )));
+    }
+    let result = match invoke_queue_noarg_method(call, &receiver, "peek")? {
+        Some(result) => result,
+        None => match deque_peek_first(call)? {
+            Some(result) => result,
+            None => return Ok(None),
+        },
+    };
+    match result {
+        DexExecutionResult::Value(DexValue::Null | DexValue::Int(0)) => {
+            let ex = call.alloc_object("Ljava/util/NoSuchElementException;");
+            Ok(Some(DexExecutionResult::Throw(ex)))
+        }
+        other => Ok(Some(other)),
+    }
 }
 
 fn priority_queue_iterator(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

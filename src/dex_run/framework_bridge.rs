@@ -106,6 +106,10 @@ impl crate::framework::vm::FrameworkVm for DexProgram {
         DexProgram::remove_stored_instance_field(self, object, field)
     }
 
+    fn clear_stored_reference_fields(&self, object: &DexValue) {
+        DexProgram::clear_stored_reference_fields(self, object)
+    }
+
     fn read_bootstrap_instance_field(
         &self,
         object: &DexValue,
@@ -697,6 +701,10 @@ impl crate::framework::vm::FrameworkVm for DexProgram {
         self.runtime.unpark_thread(thread)
     }
 
+    fn wake_io_waiter(&self, thread: &DexValue) -> bool {
+        self.runtime.wake_io_waiter(thread)
+    }
+
     fn remove_handler_runnables(&self, handler_key: &str, runnable: Option<&DexValue>) {
         let mut vm = self.runtime.vm.borrow_mut();
         match runnable {
@@ -731,10 +739,15 @@ impl crate::framework::vm::FrameworkVm for DexProgram {
             .cloned()
     }
 
-    fn post_main_thread_activity_launch(&self, class_descriptor: String) {
+    fn post_main_thread_activity_launch(
+        &self,
+        class_descriptor: String,
+        launch_intent: Option<DexValue>,
+    ) {
         self.runtime
             .post_main_thread_task(super::runtime::MainThreadTask::LaunchActivity {
                 class_descriptor,
+                launch_intent,
             });
     }
 
@@ -811,6 +824,32 @@ impl crate::framework::vm::FrameworkVm for DexProgram {
         let Some(resolved) =
             self.resolve_exact_method_in_class_hierarchy(receiver_descriptor, &to_string)?
         else {
+            if let Some((owner, _)) = FrameworkRegistry::global().resolve_method_owner(
+                receiver_descriptor,
+                "toString",
+                "()Ljava/lang/String;",
+            ) {
+                if owner != "Ljava/lang/Object;" {
+                    let method = DexMethodId {
+                        class_descriptor: owner.to_owned(),
+                        name: "toString".to_owned(),
+                        proto: to_string.proto,
+                    };
+                    let invocation = DexInvocation {
+                        kind: crate::dex_interpreter::DexInvokeKind::Virtual,
+                        range: false,
+                        method_index: 0,
+                        argument_registers: Default::default(),
+                        arguments: smallvec::smallvec![receiver.clone()],
+                    };
+                    return self.invoke_registered_framework_method(
+                        &method,
+                        Some(&invocation),
+                        depth + 1,
+                        None,
+                    );
+                }
+            }
             return Ok(None);
         };
         let args = [receiver.clone()];
@@ -845,6 +884,14 @@ impl crate::framework::vm::FrameworkVm for DexProgram {
         method: &DexMethodId,
     ) -> Result<Option<std::rc::Rc<crate::framework::vm::ResolvedMethod>>> {
         DexProgram::resolve_exact_method_in_class_hierarchy(self, class_descriptor, method)
+    }
+
+    fn resolve_interface_method_in_class_hierarchy(
+        &self,
+        class_descriptor: &str,
+        method: &DexMethodId,
+    ) -> Result<Option<std::rc::Rc<crate::framework::vm::ResolvedMethod>>> {
+        DexProgram::resolve_interface_method_in_class_hierarchy(self, class_descriptor, method)
     }
 
     fn resolve_named_method(
@@ -1081,6 +1128,12 @@ impl crate::framework::vm::FrameworkVm for DexProgram {
 
     fn manifest_services(&self) -> &[crate::manifest::Service] {
         &self.manifest_services
+    }
+
+    fn activity_parent_name(&self, class_descriptor: &str) -> Option<&str> {
+        self.activity_parents
+            .get(class_descriptor)
+            .map(String::as_str)
     }
 
     fn manifest_application_meta_data(&self) -> &[crate::manifest::MetaDataEntry] {

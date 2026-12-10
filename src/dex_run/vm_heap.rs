@@ -1432,6 +1432,10 @@ impl ReferenceFieldStore {
         self.fields.get_mut(reference)?.remove(field_signature)
     }
 
+    pub(in crate::dex_run) fn clear_reference_fields(&mut self, reference: &str) {
+        self.fields.remove(reference);
+    }
+
     pub(in crate::dex_run) fn fields_of_reference(
         &self,
         reference: &str,

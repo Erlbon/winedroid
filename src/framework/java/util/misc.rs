@@ -424,14 +424,20 @@ fn objects_equals(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRes
     Ok(Some(DexExecutionResult::Int(i32::from(equal))))
 }
 
+// cite: libcore Objects.java#toString
 fn objects_to_string(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
-    Ok(call
+    if invocation.arguments.len() != 1 {
+        return Ok(None);
+    }
+    let value = call
         .vm()
-        .objects_to_string(invocation)
-        .map(|value| DexExecutionResult::Value(DexValue::String(std::rc::Rc::from(value)))))
+        .string_value_of_object(&invocation.arguments[0], call.depth() + 1)?;
+    Ok(Some(DexExecutionResult::Value(DexValue::String(
+        std::rc::Rc::from(value),
+    ))))
 }
 
 fn objects_require_non_null(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

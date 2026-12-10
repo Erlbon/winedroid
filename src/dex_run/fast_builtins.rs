@@ -31,6 +31,14 @@ impl std::fmt::Debug for CachedFastBuiltin {
 pub(super) enum LayoutEqualsTarget {
     Identity,
     MapOrSet,
+    FrameworkOverride,
+    DexMethod(Rc<ResolvedMethod>),
+}
+
+#[derive(Debug, Clone)]
+pub(super) enum LayoutHashCodeTarget {
+    Identity,
+    FrameworkOverride,
     DexMethod(Rc<ResolvedMethod>),
 }
 
@@ -250,7 +258,16 @@ impl DexProgram {
                     LayoutEqualsTarget::DexMethod(resolved)
                 }
                 Some(_) => LayoutEqualsTarget::MapOrSet,
-                None => LayoutEqualsTarget::Identity,
+                None => {
+                    if crate::framework::FrameworkRegistry::global()
+                        .resolve_method_owner(&class_desc, "equals", "(Ljava/lang/Object;)Z")
+                        .is_some_and(|(owner, _)| owner != "Ljava/lang/Object;")
+                    {
+                        LayoutEqualsTarget::FrameworkOverride
+                    } else {
+                        LayoutEqualsTarget::Identity
+                    }
+                }
             }
         };
         let mut caches = self.caches.borrow_mut();
@@ -261,11 +278,7 @@ impl DexProgram {
         Ok(target)
     }
 
-    fn layout_hash_code_method(
-        &self,
-        layout: u32,
-        obj_id: u64,
-    ) -> Result<Option<Rc<ResolvedMethod>>> {
+    fn layout_hash_code_target(&self, layout: u32, obj_id: u64) -> Result<LayoutHashCodeTarget> {
         let idx = layout as usize;
         if let Some(Some(cached)) = self.caches.borrow().layout_hash_code_methods.get(idx) {
             return Ok(cached.clone());
@@ -277,7 +290,7 @@ impl DexProgram {
             .instance_fields
             .object_class_rc(obj_id)
         else {
-            return Ok(None);
+            return Ok(LayoutHashCodeTarget::Identity);
         };
         let method = DexMethodId {
             class_descriptor: class_desc.to_string(),
@@ -288,15 +301,28 @@ impl DexProgram {
                 parameters: Vec::new(),
             },
         };
-        let resolved = self
+        let target = match self
             .resolve_exact_method_in_class_hierarchy(&class_desc, &method)?
-            .filter(|m| m.encoded_method.code_offset != 0);
+            .filter(|m| m.encoded_method.code_offset != 0)
+        {
+            Some(resolved) => LayoutHashCodeTarget::DexMethod(resolved),
+            None => {
+                if crate::framework::FrameworkRegistry::global()
+                    .resolve_method_owner(&class_desc, "hashCode", "()I")
+                    .is_some_and(|(owner, _)| owner != "Ljava/lang/Object;")
+                {
+                    LayoutHashCodeTarget::FrameworkOverride
+                } else {
+                    LayoutHashCodeTarget::Identity
+                }
+            }
+        };
         let mut caches = self.caches.borrow_mut();
         if caches.layout_hash_code_methods.len() <= idx {
             caches.layout_hash_code_methods.resize(idx + 1, None);
         }
-        caches.layout_hash_code_methods[idx] = Some(resolved.clone());
-        Ok(resolved)
+        caches.layout_hash_code_methods[idx] = Some(target.clone());
+        Ok(target)
     }
 
     fn layout_class_ref(&self, layout: u32, obj_id: u64) -> Option<Rc<str>> {
@@ -1220,7 +1246,7 @@ fn fast_object_equals(
             };
             let target = handler.program.layout_equals_target(layout, word0)?;
             match target {
-                LayoutEqualsTarget::MapOrSet => Ok(None),
+                LayoutEqualsTarget::MapOrSet | LayoutEqualsTarget::FrameworkOverride => Ok(None),
                 LayoutEqualsTarget::Identity => {
                     let runtime = handler.program.runtime.framework.collections.borrow();
                     if runtime.map_entries.contains_id(word0)
@@ -1315,18 +1341,21 @@ fn fast_object_hash_code(
             let Some(layout) = fast_object_layout(handler.program, word) else {
                 return Ok(None);
             };
-            if let Some(resolved) = handler.program.layout_hash_code_method(layout, word)? {
-                let mut regs = DexInvocationRegisters::new();
-                regs.push(args[0]);
-                let sub_inv = DexInvocationFrame::new(kind, false, 0, regs, frame);
-                let result = handler.program.execute_method_from_invocation_frame(
-                    &resolved,
-                    &sub_inv,
-                    handler.depth + 1,
-                )?;
-                return Ok(Some(invocation_result_from_execution(result)));
+            match handler.program.layout_hash_code_target(layout, word)? {
+                LayoutHashCodeTarget::DexMethod(resolved) => {
+                    let mut regs = DexInvocationRegisters::new();
+                    regs.push(args[0]);
+                    let sub_inv = DexInvocationFrame::new(kind, false, 0, regs, frame);
+                    let result = handler.program.execute_method_from_invocation_frame(
+                        &resolved,
+                        &sub_inv,
+                        handler.depth + 1,
+                    )?;
+                    return Ok(Some(invocation_result_from_execution(result)));
+                }
+                LayoutHashCodeTarget::FrameworkOverride => return Ok(None),
+                LayoutHashCodeTarget::Identity => return raw_int(hash_object_id(word)),
             }
-            raw_int(hash_object_id(word))
         }
         RegTag::String => {
             let Some(s) = frame.read_boxed_str(args[0]) else {

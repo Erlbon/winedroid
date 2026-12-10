@@ -335,6 +335,13 @@ pub(crate) fn dispatch_host_input(
         HostInputEvent::WindowFocus { focused } => {
             dispatch_window_focus_changed(vm, *focused, depth)
         }
+        HostInputEvent::SystemNightModeChanged { dark } => {
+            let changed = vm.set_system_night_mode(*dark);
+            Ok(InputDispatchOutcome {
+                handled: i32::from(changed),
+                cursor: HostCursorKind::Default,
+            })
+        }
     }
 }
 

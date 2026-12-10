@@ -347,7 +347,21 @@ pub enum ActivityImageContent {
     Raster(std::sync::Arc<[u8]>),
     Vector(ResolvedVectorDrawable),
     Shape(ResolvedShapeDrawable),
+    Layered(Vec<ResolvedDrawableLayer>),
     MissingFrameworkDrawable,
+}
+
+// cite: frameworks-base LayerDrawable.java#ChildDrawable, draw
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResolvedDrawableLayer {
+    pub content: ActivityImageContent,
+    pub inset_left: f32,
+    pub inset_top: f32,
+    pub inset_right: f32,
+    pub inset_bottom: f32,
+    pub width: Option<f32>,
+    pub height: Option<f32>,
+    pub gravity: i32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -376,9 +390,44 @@ pub struct ResolvedVectorGroup {
     pub translate_y: f32,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+// cite: frameworks-base GradientDrawable.java#RECTANGLE, OVAL, LINE, RING
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ResolvedShapeKind {
+    Rectangle {
+        corner_radii: [f32; 4],
+    },
+    Oval,
+    Line,
+    Ring {
+        inner_radius_ratio: f32,
+        thickness_ratio: f32,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ResolvedShapeDrawable {
     pub solid_color: u32,
+    pub shape: ResolvedShapeKind,
+    pub stroke_color: Option<u32>,
+    pub stroke_width: f32,
+    pub intrinsic_width: Option<f32>,
+    pub intrinsic_height: Option<f32>,
+}
+
+#[cfg(test)]
+impl ResolvedShapeDrawable {
+    pub const fn rectangle(solid_color: u32) -> Self {
+        Self {
+            solid_color,
+            shape: ResolvedShapeKind::Rectangle {
+                corner_radii: [0.0; 4],
+            },
+            stroke_color: None,
+            stroke_width: 0.0,
+            intrinsic_width: None,
+            intrinsic_height: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

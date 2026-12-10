@@ -657,30 +657,60 @@ fn map_entry_get_value(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecuti
         .map(DexExecutionResult::Value))
 }
 
+// cite: libcore HashMap.java#get, getNode
 fn map_get(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
+    if call
+        .vm()
+        .map_invocation_uses_java_key_equality(call.method(), invocation)
+    {
+        return Ok(Some(DexExecutionResult::Value(
+            call.vm()
+                .java_read_hash_map_value(invocation, call.depth() + 1)?,
+        )));
+    }
     Ok(call
         .vm()
         .read_hash_map_value(invocation)
         .map(DexExecutionResult::Value))
 }
 
+// cite: libcore HashMap.java#containsKey, getNode
 fn map_contains_key(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
+    if call
+        .vm()
+        .map_invocation_uses_java_key_equality(call.method(), invocation)
+    {
+        return Ok(Some(DexExecutionResult::Int(
+            call.vm()
+                .java_hash_map_contains_key(invocation, call.depth() + 1)?,
+        )));
+    }
     Ok(call
         .vm()
         .hash_map_contains_key(invocation)
         .map(DexExecutionResult::Int))
 }
 
+// cite: libcore HashMap.java#put, putVal
 fn map_put(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
+    if call
+        .vm()
+        .map_invocation_uses_java_key_equality(call.method(), invocation)
+    {
+        return Ok(Some(DexExecutionResult::Value(
+            call.vm()
+                .java_write_hash_map_value(invocation, call.depth() + 1)?,
+        )));
+    }
     Ok(call
         .vm()
         .write_hash_map_value(invocation)
@@ -697,10 +727,20 @@ fn map_put_all(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult
     Ok(Some(DexExecutionResult::Void))
 }
 
+// cite: libcore HashMap.java#remove, removeNode
 fn map_remove(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(invocation) = call.invocation() else {
         return Ok(None);
     };
+    if call
+        .vm()
+        .map_invocation_uses_java_key_equality(call.method(), invocation)
+    {
+        return Ok(Some(DexExecutionResult::Value(
+            call.vm()
+                .java_remove_hash_map_value(invocation, call.depth() + 1)?,
+        )));
+    }
     Ok(call
         .vm()
         .remove_hash_map_value(invocation)

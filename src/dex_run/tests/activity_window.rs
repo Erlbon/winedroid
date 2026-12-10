@@ -183,10 +183,13 @@ fn builtin_activity_get_layout_inflater_returns_bootstrap_inflater() {
     );
 }
 
+// cite: frameworks-base Activity.java#getIntent, setIntent
 #[test]
-fn builtin_activity_get_intent_returns_bootstrap_intent() {
+fn builtin_activity_get_intent_allocates_per_activity_and_honors_set_intent_null() {
     let program = DexProgram::new(Vec::new());
-    let method = DexMethodId {
+    let activity_a = program.allocate_object("Landroid/app/Activity;".to_owned());
+    let activity_b = program.allocate_object("Landroid/app/Activity;".to_owned());
+    let get_intent = DexMethodId {
         class_descriptor: "Landroid/app/Activity;".to_owned(),
         name: "getIntent".to_owned(),
         proto: crate::dex::DexProto {
@@ -195,12 +198,37 @@ fn builtin_activity_get_intent_returns_bootstrap_intent() {
             parameters: Vec::new(),
         },
     };
-
+    let set_intent = DexMethodId {
+        class_descriptor: "Landroid/app/Activity;".to_owned(),
+        name: "setIntent".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "VL".to_owned(),
+            return_type: "V".to_owned(),
+            parameters: vec!["Landroid/content/Intent;".to_owned()],
+        },
+    };
+    let Some(DexExecutionResult::Value(intent_a)) = program.invoke_builtin_method(
+        &get_intent,
+        Some(&test_invocation(vec![activity_a.clone()])),
+    ) else {
+        panic!("getIntent should return Intent object");
+    };
+    let Some(DexExecutionResult::Value(intent_b)) =
+        program.invoke_builtin_method(&get_intent, Some(&test_invocation(vec![activity_b])))
+    else {
+        panic!("getIntent should return Intent object");
+    };
+    assert_ne!(intent_a, intent_b);
     assert_eq!(
-        program.invoke_builtin_method(&method, None),
-        Some(DexExecutionResult::Value(DexValue::Reference(
-            std::rc::Rc::from("Landroid/content/Intent;.bootstrap")
-        )))
+        program.invoke_builtin_method(
+            &set_intent,
+            Some(&test_invocation(vec![activity_a.clone(), DexValue::Null])),
+        ),
+        Some(DexExecutionResult::Void)
+    );
+    assert_eq!(
+        program.invoke_builtin_method(&get_intent, Some(&test_invocation(vec![activity_a])),),
+        Some(DexExecutionResult::Value(DexValue::Null))
     );
 }
 
@@ -566,8 +594,12 @@ fn builtin_dialog_constructor_stores_context_and_theme() {
         program.invoke_builtin_method(&method, Some(&invocation)),
         Some(DexExecutionResult::Void)
     );
+    // cite: frameworks-base Dialog.java#Dialog
+    let Some(dialog_context) = program.read_stored_instance_field(&dialog, &context_field) else {
+        panic!("Dialog should store wrapped context");
+    };
     assert_eq!(
-        program.read_stored_instance_field(&dialog, &context_field),
+        program.read_stored_instance_field(&dialog_context, &context_base_field),
         Some(context.clone())
     );
     assert_eq!(
@@ -576,7 +608,7 @@ fn builtin_dialog_constructor_stores_context_and_theme() {
     );
     assert_eq!(
         program.invoke_builtin_method(&get_context, Some(&test_invocation(vec![dialog.clone()]))),
-        Some(DexExecutionResult::Value(context.clone()))
+        Some(DexExecutionResult::Value(dialog_context))
     );
     let window_result =
         program.invoke_builtin_method(&get_window, Some(&test_invocation(vec![dialog.clone()])));
@@ -682,6 +714,7 @@ fn builtin_dialog_constructor_stores_context_and_theme() {
                 text: "Close".to_owned(),
                 enabled: true,
             }],
+            view_fields: None,
         }]
     );
     assert_eq!(program.fw().dialog_content_layouts(), vec![2131492910]);
@@ -1119,6 +1152,153 @@ fn builtin_window_callback_on_prepare_panel_returns_true() {
             ]))
         ),
         Some(DexExecutionResult::Int(1))
+    );
+}
+
+// cite: frameworks-base Activity.java#onMenuItemSelected, onNavigateUp
+// cite: frameworks-base Window.java#FEATURE_OPTIONS_PANEL
+#[test]
+fn activity_on_menu_item_selected_routes_home_item_to_navigate_up() {
+    let program = DexProgram::new(Vec::new());
+    let activity = program.allocate_object("Landroid/app/Activity;".to_owned());
+    let on_menu_item_selected = DexMethodId {
+        class_descriptor: "Landroid/app/Activity;".to_owned(),
+        name: "onMenuItemSelected".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "ZIL".to_owned(),
+            return_type: "Z".to_owned(),
+            parameters: vec!["I".to_owned(), "Landroid/view/MenuItem;".to_owned()],
+        },
+    };
+    let home_item =
+        DexValue::Reference(std::rc::Rc::from("Landroid/view/MenuItem;:option/16908332"));
+    let other_item = DexValue::Reference(std::rc::Rc::from("Landroid/view/MenuItem;:option/42"));
+
+    let make_activity =
+        |class_descriptor: &str, receiver: DexValue| crate::framework::state::RuntimeActivity {
+            class_descriptor: class_descriptor.to_owned(),
+            receiver,
+            method_signature: "onCreate(Landroid/os/Bundle;)V".to_owned(),
+            result: "Void".to_owned(),
+            object_start: 0,
+            content_layout_start: 0,
+            inflated_layout_start: 0,
+            initial_inflated_layout_end: 0,
+            dialog_content_layout_start: 0,
+            runtime_view_root_start: 0,
+            layout_managed_view_start: 0,
+            view_lookup_start: 0,
+            needs_recreate: false,
+            saved_chrome: None,
+            result_target: None,
+            result_code: 0,
+            result_intent: None,
+            adapter_rows_snapshot: HashMap::new(),
+            adapter_item_clicks_snapshot: HashMap::new(),
+            content_view_children_snapshot: Vec::new(),
+            fragment_state: crate::framework::state::FragmentState::default(),
+            fragment_manager: None,
+            support_fragment_manager: None,
+            attached_fragment_managers: Vec::new(),
+        };
+    let parent = program.allocate_object("Landroid/app/Activity;".to_owned());
+    program
+        .runtime
+        .framework
+        .app
+        .borrow_mut()
+        .activity_stack
+        .push(make_activity("Lcom/example/MainActivity;", parent));
+    program
+        .runtime
+        .framework
+        .app
+        .borrow_mut()
+        .activity_stack
+        .push(make_activity(
+            "Lcom/example/DetailActivity;",
+            activity.clone(),
+        ));
+
+    program
+        .runtime
+        .framework
+        .app
+        .borrow_mut()
+        .action_bar_home_as_up = false;
+    assert_eq!(
+        program.invoke_builtin_method(
+            &on_menu_item_selected,
+            Some(&test_invocation(vec![
+                activity.clone(),
+                DexValue::Int(0),
+                home_item.clone(),
+            ])),
+        ),
+        Some(DexExecutionResult::Int(0))
+    );
+    assert_eq!(
+        program.runtime.framework.app.borrow().activity_stack.len(),
+        2
+    );
+
+    program
+        .runtime
+        .framework
+        .app
+        .borrow_mut()
+        .action_bar_home_as_up = true;
+    assert_eq!(
+        program.invoke_builtin_method(
+            &on_menu_item_selected,
+            Some(&test_invocation(vec![
+                activity.clone(),
+                DexValue::Int(0),
+                other_item,
+            ])),
+        ),
+        Some(DexExecutionResult::Int(0))
+    );
+    assert_eq!(
+        program.runtime.framework.app.borrow().activity_stack.len(),
+        2
+    );
+
+    assert_eq!(
+        program.invoke_builtin_method(
+            &on_menu_item_selected,
+            Some(&test_invocation(vec![
+                activity.clone(),
+                DexValue::Int(0),
+                home_item.clone(),
+            ])),
+        ),
+        Some(DexExecutionResult::Int(0))
+    );
+    assert_eq!(
+        program.runtime.framework.app.borrow().activity_stack.len(),
+        2
+    );
+
+    let mut program = program;
+    program.activity_parents.insert(
+        "Lcom/example/DetailActivity;".to_owned(),
+        "com.example.MainActivity".to_owned(),
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &on_menu_item_selected,
+            Some(&test_invocation(vec![
+                activity,
+                DexValue::Int(0),
+                home_item,
+            ])),
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert_eq!(
+        program.runtime.framework.app.borrow().activity_stack.len(),
+        1
     );
 }
 
@@ -1949,6 +2129,10 @@ fn builtin_dialog_set_content_view_by_resource_inflates_and_links_decor() {
     let content_view =
         DexValue::Reference(std::rc::Rc::from("Landroid/view/View;:layout/2131492910"));
 
+    let expected_content = DexValue::Reference(std::rc::Rc::from(format!(
+        "Landroid/widget/FrameLayout;:dialog:{}:id/16908290",
+        crate::framework::helpers::map_identity_key(&dialog)
+    )));
     let expected_decor = DexValue::Reference(std::rc::Rc::from(format!(
         "Lcom/android/internal/policy/DecorView;:dialog:{}",
         crate::framework::helpers::map_identity_key(&dialog)
@@ -1962,6 +2146,10 @@ fn builtin_dialog_set_content_view_by_resource_inflates_and_links_decor() {
     );
     assert_eq!(
         program.invoke_builtin_method(&get_parent, Some(&test_invocation(vec![content_view]))),
+        Some(DexExecutionResult::Value(expected_content.clone()))
+    );
+    assert_eq!(
+        program.invoke_builtin_method(&get_parent, Some(&test_invocation(vec![expected_content]))),
         Some(DexExecutionResult::Value(expected_decor))
     );
 }
@@ -2152,6 +2340,10 @@ fn builtin_dialog_set_content_view_links_content_view_to_decor() {
         },
     };
 
+    let expected_content = DexValue::Reference(std::rc::Rc::from(format!(
+        "Landroid/widget/FrameLayout;:dialog:{}:id/16908290",
+        crate::framework::helpers::map_identity_key(&dialog)
+    )));
     let expected_decor = DexValue::Reference(std::rc::Rc::from(format!(
         "Lcom/android/internal/policy/DecorView;:dialog:{}",
         crate::framework::helpers::map_identity_key(&dialog)
@@ -2165,6 +2357,10 @@ fn builtin_dialog_set_content_view_links_content_view_to_decor() {
     );
     assert_eq!(
         program.invoke_builtin_method(&get_parent, Some(&test_invocation(vec![content_view]))),
+        Some(DexExecutionResult::Value(expected_content.clone()))
+    );
+    assert_eq!(
+        program.invoke_builtin_method(&get_parent, Some(&test_invocation(vec![expected_content]))),
         Some(DexExecutionResult::Value(expected_decor))
     );
 }
@@ -2980,4 +3176,616 @@ fn resources_get_integer_animators_and_view_properties_match_aosp() {
         ),
         Some(DexExecutionResult::Value(sla))
     );
+}
+
+// cite: frameworks-base Activity.java#attach, onPreparePanel, onMenuItemSelected
+#[test]
+fn frameworks_activity_window_attaches_activity_as_default_callback_and_handles_panel_methods() {
+    let program = DexProgram::new(Vec::new());
+    let activity = program.allocate_object("Lcom/example/TestActivity;".to_owned());
+    let get_window = DexMethodId {
+        class_descriptor: "Landroid/app/Activity;".to_owned(),
+        name: "getWindow".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "L".to_owned(),
+            return_type: "Landroid/view/Window;".to_owned(),
+            parameters: Vec::new(),
+        },
+    };
+    let get_callback = DexMethodId {
+        class_descriptor: "Landroid/view/Window;".to_owned(),
+        name: "getCallback".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "L".to_owned(),
+            return_type: "Landroid/view/Window$Callback;".to_owned(),
+            parameters: Vec::new(),
+        },
+    };
+    let on_prepare_panel = DexMethodId {
+        class_descriptor: "Landroid/app/Activity;".to_owned(),
+        name: "onPreparePanel".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "ZILL".to_owned(),
+            return_type: "Z".to_owned(),
+            parameters: vec![
+                "I".to_owned(),
+                "Landroid/view/View;".to_owned(),
+                "Landroid/view/Menu;".to_owned(),
+            ],
+        },
+    };
+    let on_menu_item_selected = DexMethodId {
+        class_descriptor: "Landroid/app/Activity;".to_owned(),
+        name: "onMenuItemSelected".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "ZIL".to_owned(),
+            return_type: "Z".to_owned(),
+            parameters: vec!["I".to_owned(), "Landroid/view/MenuItem;".to_owned()],
+        },
+    };
+
+    let Some(DexExecutionResult::Value(window)) =
+        program.invoke_builtin_method(&get_window, Some(&test_invocation(vec![activity.clone()])))
+    else {
+        panic!("Activity.getWindow should return a window");
+    };
+    assert_eq!(
+        program.invoke_builtin_method(&get_callback, Some(&test_invocation(vec![window]))),
+        Some(DexExecutionResult::Value(activity.clone()))
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &on_prepare_panel,
+            Some(&test_invocation(vec![
+                activity.clone(),
+                DexValue::Int(0),
+                DexValue::Null,
+                DexValue::Reference(std::rc::Rc::from("Landroid/view/Menu;:m")),
+            ]))
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &on_menu_item_selected,
+            Some(&test_invocation(vec![
+                activity,
+                DexValue::Int(0),
+                DexValue::Reference(std::rc::Rc::from("Landroid/view/MenuItem;:option/16908332")),
+            ]))
+        ),
+        Some(DexExecutionResult::Int(0))
+    );
+}
+
+// cite: frameworks-base Context.java#getSystemService, getSystemServiceName
+// cite: frameworks-base NotificationManager.java#createNotificationChannel, getNotificationChannel, notify, cancel
+// cite: frameworks-base Notification.java#Builder, Action, build
+// cite: frameworks-base PendingIntent.java#getBroadcast
+// cite: frameworks-base RemoteViews.java#RemoteViews, getPackage, getLayoutId
+#[test]
+fn frameworks_notification_stack_channel_builder_pending_intent_and_remote_views() {
+    let program = DexProgram::new(Vec::new());
+    let invoke = |class: &str, name: &str, ret: &str, params: Vec<&str>, args: Vec<DexValue>| {
+        let shorty = format!(
+            "{}{}",
+            match ret {
+                "V" => "V",
+                "I" => "I",
+                "Z" => "Z",
+                "J" => "J",
+                _ => "L",
+            },
+            params
+                .iter()
+                .map(|p| match *p {
+                    "I" => 'I',
+                    "Z" => 'Z',
+                    "J" => 'J',
+                    _ => 'L',
+                })
+                .collect::<String>()
+        );
+        let method = DexMethodId {
+            class_descriptor: class.to_owned(),
+            name: name.to_owned(),
+            proto: crate::dex::DexProto {
+                shorty,
+                return_type: ret.to_owned(),
+                parameters: params.into_iter().map(str::to_owned).collect(),
+            },
+        };
+        program.invoke_builtin_method(&method, Some(&test_invocation(args)))
+    };
+
+    let ctx = program.allocate_object("Landroid/app/Activity;".to_owned());
+    let nm_class = DexValue::Reference(std::rc::Rc::from(
+        "Ljava/lang/Class;:Landroid/app/NotificationManager;",
+    ));
+    let Some(DexExecutionResult::Value(nm)) = invoke(
+        "Landroid/content/Context;",
+        "getSystemService",
+        "Ljava/lang/Object;",
+        vec!["Ljava/lang/Class;"],
+        vec![ctx.clone(), nm_class.clone()],
+    ) else {
+        panic!("getSystemService(NotificationManager.class) should return NotificationManager");
+    };
+    assert_eq!(
+        invoke(
+            "Landroid/content/Context;",
+            "getSystemServiceName",
+            "Ljava/lang/String;",
+            vec!["Ljava/lang/Class;"],
+            vec![ctx.clone(), nm_class],
+        ),
+        Some(DexExecutionResult::Value(DexValue::String(
+            std::rc::Rc::from("notification")
+        )))
+    );
+
+    let channel = program.allocate_object("Landroid/app/NotificationChannel;".to_owned());
+    assert_eq!(
+        invoke(
+            "Landroid/app/NotificationChannel;",
+            "<init>",
+            "V",
+            vec!["Ljava/lang/String;", "Ljava/lang/CharSequence;", "I"],
+            vec![
+                channel.clone(),
+                DexValue::String(std::rc::Rc::from("rec_channel")),
+                DexValue::String(std::rc::Rc::from("Recording")),
+                DexValue::Int(2),
+            ],
+        ),
+        Some(DexExecutionResult::Void)
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/app/NotificationManager;",
+            "createNotificationChannel",
+            "V",
+            vec!["Landroid/app/NotificationChannel;"],
+            vec![nm.clone(), channel.clone()],
+        ),
+        Some(DexExecutionResult::Void)
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/app/NotificationManager;",
+            "getNotificationChannel",
+            "Landroid/app/NotificationChannel;",
+            vec!["Ljava/lang/String;"],
+            vec![
+                nm.clone(),
+                DexValue::String(std::rc::Rc::from("rec_channel"))
+            ],
+        ),
+        Some(DexExecutionResult::Value(channel))
+    );
+
+    let intent = program.allocate_object("Landroid/content/Intent;".to_owned());
+    let Some(DexExecutionResult::Value(pi)) = invoke(
+        "Landroid/app/PendingIntent;",
+        "getBroadcast",
+        "Landroid/app/PendingIntent;",
+        vec![
+            "Landroid/content/Context;",
+            "I",
+            "Landroid/content/Intent;",
+            "I",
+        ],
+        vec![ctx.clone(), DexValue::Int(7), intent, DexValue::Int(0)],
+    ) else {
+        panic!("PendingIntent.getBroadcast should allocate a PendingIntent");
+    };
+
+    let rv = program.allocate_object("Landroid/widget/RemoteViews;".to_owned());
+    assert_eq!(
+        invoke(
+            "Landroid/widget/RemoteViews;",
+            "<init>",
+            "V",
+            vec!["Ljava/lang/String;", "I"],
+            vec![
+                rv.clone(),
+                DexValue::String(std::rc::Rc::from("com.example.app")),
+                DexValue::Int(42),
+            ],
+        ),
+        Some(DexExecutionResult::Void)
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/widget/RemoteViews;",
+            "getLayoutId",
+            "I",
+            vec![],
+            vec![rv.clone()],
+        ),
+        Some(DexExecutionResult::Int(42))
+    );
+
+    let builder = program.allocate_object("Landroid/app/Notification$Builder;".to_owned());
+    assert_eq!(
+        invoke(
+            "Landroid/app/Notification$Builder;",
+            "<init>",
+            "V",
+            vec!["Landroid/content/Context;", "Ljava/lang/String;"],
+            vec![
+                builder.clone(),
+                ctx,
+                DexValue::String(std::rc::Rc::from("rec_channel")),
+            ],
+        ),
+        Some(DexExecutionResult::Void)
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/app/Notification$Builder;",
+            "setWhen",
+            "Landroid/app/Notification$Builder;",
+            vec!["J"],
+            vec![
+                builder.clone(),
+                DexValue::Long(12345),
+                DexValue::Long(12345),
+            ],
+        ),
+        Some(DexExecutionResult::Value(builder.clone()))
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/app/Notification$Builder;",
+            "setOngoing",
+            "Landroid/app/Notification$Builder;",
+            vec!["Z"],
+            vec![builder.clone(), DexValue::Int(1)],
+        ),
+        Some(DexExecutionResult::Value(builder.clone()))
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/app/Notification$Builder;",
+            "setContentIntent",
+            "Landroid/app/Notification$Builder;",
+            vec!["Landroid/app/PendingIntent;"],
+            vec![builder.clone(), pi],
+        ),
+        Some(DexExecutionResult::Value(builder.clone()))
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/app/Notification$Builder;",
+            "setCustomContentView",
+            "Landroid/app/Notification$Builder;",
+            vec!["Landroid/widget/RemoteViews;"],
+            vec![builder.clone(), rv],
+        ),
+        Some(DexExecutionResult::Value(builder.clone()))
+    );
+    let Some(DexExecutionResult::Value(notif)) = invoke(
+        "Landroid/app/Notification$Builder;",
+        "build",
+        "Landroid/app/Notification;",
+        vec![],
+        vec![builder],
+    ) else {
+        panic!("Notification.Builder.build should return a Notification");
+    };
+    assert_eq!(
+        invoke(
+            "Landroid/app/Notification;",
+            "getChannelId",
+            "Ljava/lang/String;",
+            vec![],
+            vec![notif.clone()],
+        ),
+        Some(DexExecutionResult::Value(DexValue::String(
+            std::rc::Rc::from("rec_channel")
+        )))
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/app/NotificationManager;",
+            "notify",
+            "V",
+            vec!["I", "Landroid/app/Notification;"],
+            vec![nm.clone(), DexValue::Int(1), notif],
+        ),
+        Some(DexExecutionResult::Void)
+    );
+    assert!(program
+        .runtime
+        .framework
+        .app
+        .borrow()
+        .notifications
+        .contains_key(&(None, 1)));
+    assert_eq!(
+        invoke(
+            "Landroid/app/NotificationManager;",
+            "cancel",
+            "V",
+            vec!["I"],
+            vec![nm, DexValue::Int(1)],
+        ),
+        Some(DexExecutionResult::Void)
+    );
+    assert!(!program
+        .runtime
+        .framework
+        .app
+        .borrow()
+        .notifications
+        .contains_key(&(None, 1)));
+}
+
+#[test]
+fn aosp_intent_typed_bundle_extras_pending_intent_flags_and_message_obtain() {
+    // cite: frameworks-base Intent.java#putExtra, getExtras, setPackage, getPackage
+    // cite: frameworks-base PendingIntent.java#getBroadcast, FLAG_NO_CREATE, FLAG_IMMUTABLE, FLAG_MUTABLE
+    // cite: frameworks-base Message.java#obtain, sendToTarget
+    let program = DexProgram::new(Vec::new());
+    let invoke = |class: &str, name: &str, ret: &str, params: Vec<&str>, args: Vec<DexValue>| {
+        let shorty = std::iter::once(ret.chars().next().unwrap())
+            .chain(params.iter().map(|p| p.chars().next().unwrap()))
+            .collect();
+        let method = DexMethodId {
+            class_descriptor: class.to_owned(),
+            name: name.to_owned(),
+            proto: crate::dex::DexProto {
+                shorty,
+                return_type: ret.to_owned(),
+                parameters: params.into_iter().map(str::to_owned).collect(),
+            },
+        };
+        program.invoke_builtin_method(&method, Some(&test_invocation(args)))
+    };
+
+    let intent = program.allocate_object("Landroid/content/Intent;".to_owned());
+    let _ = invoke(
+        "Landroid/content/Intent;",
+        "<init>",
+        "V",
+        vec![],
+        vec![intent.clone()],
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/content/Intent;",
+            "getExtras",
+            "Landroid/os/Bundle;",
+            vec![],
+            vec![intent.clone()]
+        ),
+        Some(DexExecutionResult::Value(DexValue::Null))
+    );
+    let _ = invoke(
+        "Landroid/content/Intent;",
+        "putExtra",
+        "Landroid/content/Intent;",
+        vec!["Ljava/lang/String;", "I"],
+        vec![
+            intent.clone(),
+            DexValue::String(std::rc::Rc::from("count")),
+            DexValue::Int(42),
+        ],
+    );
+    let _ = invoke(
+        "Landroid/content/Intent;",
+        "setPackage",
+        "Landroid/content/Intent;",
+        vec!["Ljava/lang/String;"],
+        vec![
+            intent.clone(),
+            DexValue::String(std::rc::Rc::from("com.example.pkg")),
+        ],
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/content/Intent;",
+            "getPackage",
+            "Ljava/lang/String;",
+            vec![],
+            vec![intent.clone()]
+        ),
+        Some(DexExecutionResult::Value(DexValue::String(
+            std::rc::Rc::from("com.example.pkg")
+        )))
+    );
+    let Some(DexExecutionResult::Value(bundle)) = invoke(
+        "Landroid/content/Intent;",
+        "getExtras",
+        "Landroid/os/Bundle;",
+        vec![],
+        vec![intent.clone()],
+    ) else {
+        panic!("Intent.getExtras should return Bundle");
+    };
+    assert_eq!(
+        invoke(
+            "Landroid/os/BaseBundle;",
+            "getInt",
+            "I",
+            vec!["Ljava/lang/String;", "I"],
+            vec![
+                bundle,
+                DexValue::String(std::rc::Rc::from("count")),
+                DexValue::Int(-1),
+            ]
+        ),
+        Some(DexExecutionResult::Int(42))
+    );
+
+    let ctx = program.allocate_object("Landroid/content/Context;".to_owned());
+    assert_eq!(
+        invoke(
+            "Landroid/app/PendingIntent;",
+            "getBroadcast",
+            "Landroid/app/PendingIntent;",
+            vec![
+                "Landroid/content/Context;",
+                "I",
+                "Landroid/content/Intent;",
+                "I"
+            ],
+            vec![
+                ctx.clone(),
+                DexValue::Int(7),
+                intent.clone(),
+                DexValue::Int(0x2000_0000),
+            ]
+        ),
+        Some(DexExecutionResult::Value(DexValue::Null))
+    );
+    assert!(matches!(
+        invoke(
+            "Landroid/app/PendingIntent;",
+            "getBroadcast",
+            "Landroid/app/PendingIntent;",
+            vec![
+                "Landroid/content/Context;",
+                "I",
+                "Landroid/content/Intent;",
+                "I"
+            ],
+            vec![
+                ctx,
+                DexValue::Int(7),
+                intent,
+                DexValue::Int(0x0400_0000 | 0x0200_0000),
+            ]
+        ),
+        Some(DexExecutionResult::Throw(_))
+    ));
+
+    let msg = program.allocate_object("Landroid/os/Message;".to_owned());
+    let what_field = DexFieldId {
+        class_descriptor: "Landroid/os/Message;".to_owned(),
+        type_descriptor: "I".to_owned(),
+        name: "what".to_owned(),
+    };
+    program.write_stored_instance_field(&msg, &what_field, DexValue::Int(99));
+    let Some(DexExecutionResult::Value(copy)) = invoke(
+        "Landroid/os/Message;",
+        "obtain",
+        "Landroid/os/Message;",
+        vec!["Landroid/os/Message;"],
+        vec![msg],
+    ) else {
+        panic!("Message.obtain(Message) should return copy");
+    };
+    assert_eq!(
+        program.read_stored_instance_field(&copy, &what_field),
+        Some(DexValue::Int(99))
+    );
+    assert!(matches!(
+        invoke(
+            "Landroid/os/Message;",
+            "sendToTarget",
+            "V",
+            vec![],
+            vec![copy]
+        ),
+        Some(DexExecutionResult::Throw(_))
+    ));
+}
+
+// cite: frameworks-base Activity.java#finish
+// cite: frameworks-base ActivityThread.java#performDestroyActivity
+#[test]
+fn activity_finish_isolates_runtime_view_roots_and_canvas_frames() {
+    let program = DexProgram::new(Vec::new());
+    let main_activity = program.allocate_object("Lcom/example/MainActivity;".to_owned());
+    let child_activity = program.allocate_object("Lcom/example/RecordActivity;".to_owned());
+    program.fw().push_activity(
+        "Lcom/example/MainActivity;".to_owned(),
+        main_activity.clone(),
+        "onCreate(Landroid/os/Bundle;)V".to_owned(),
+    );
+    program.fw().push_activity(
+        "Lcom/example/RecordActivity;".to_owned(),
+        child_activity.clone(),
+        "onCreate(Landroid/os/Bundle;)V".to_owned(),
+    );
+    {
+        let mut view = program.runtime.framework.view.borrow_mut();
+        view.runtime_view_roots.push(DexRuntimeViewRoot {
+            view_key: "object:waveform".to_owned(),
+            class_descriptor: "Lcom/example/WaveformView;".to_owned(),
+        });
+        view.layout_managed_views.push(DexRuntimeViewRoot {
+            view_key: "object:waveform".to_owned(),
+            class_descriptor: "Lcom/example/WaveformView;".to_owned(),
+        });
+    }
+    program
+        .runtime
+        .framework
+        .graphics
+        .borrow_mut()
+        .runtime_canvas_frames
+        .push(crate::framework::state::RuntimeCanvasFrame {
+            root_view_key: "object:waveform".to_owned(),
+            class_descriptor: "Lcom/example/WaveformView;".to_owned(),
+            x: 0,
+            y: 0,
+            width: 100,
+            height: 100,
+            canvas_key: "object:canvas".to_owned(),
+        });
+    assert_eq!(program.fw().view_snapshot().runtime_canvas_frames.len(), 1);
+
+    program
+        .fw()
+        .finish_activity(&test_invocation(vec![child_activity]), 0)
+        .expect("finish_activity should succeed");
+    let snapshot = program.fw().view_snapshot();
+    assert!(snapshot.runtime_view_roots.is_empty());
+    assert!(snapshot.runtime_canvas_frames.is_empty());
+    assert!(program
+        .runtime
+        .framework
+        .view
+        .borrow()
+        .layout_managed_views
+        .is_empty());
+    assert_eq!(
+        program.runtime.framework.app.borrow().activity_stack.len(),
+        1
+    );
+    assert_eq!(
+        program.runtime.framework.app.borrow().activity_stack[0].receiver,
+        main_activity
+    );
+}
+
+// cite: frameworks-base Activity.java#recreate
+// cite: frameworks-base ActivityThread.java#handleRelaunchActivity
+#[test]
+fn activity_recreate_marks_non_top_activity_deferred_without_popping_stack() {
+    let program = DexProgram::new(Vec::new());
+    let main_activity = program.allocate_object("Lcom/example/MainActivity;".to_owned());
+    let settings_activity = program.allocate_object("Lcom/example/SettingsActivity;".to_owned());
+    program.fw().push_activity(
+        "Lcom/example/MainActivity;".to_owned(),
+        main_activity.clone(),
+        "onCreate(Landroid/os/Bundle;)V".to_owned(),
+    );
+    program.fw().push_activity(
+        "Lcom/example/SettingsActivity;".to_owned(),
+        settings_activity.clone(),
+        "onCreate(Landroid/os/Bundle;)V".to_owned(),
+    );
+    program
+        .fw()
+        .recreate_activity(&test_invocation(vec![main_activity]), 0)
+        .expect("non-top recreate should defer");
+    let app = program.runtime.framework.app.borrow();
+    assert_eq!(app.activity_stack.len(), 2);
+    assert!(app.activity_stack[0].needs_recreate);
+    assert!(!app.activity_stack[1].needs_recreate);
+    assert_eq!(app.activity_stack[1].receiver, settings_activity);
 }

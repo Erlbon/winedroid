@@ -357,6 +357,8 @@ pub struct DexParkedExecution {
     steps: Vec<DexParkedStep>,
     park_timeout_nanos: Option<i64>,
     waiting_class_descriptor: Option<String>,
+    retry_invocation: bool,
+    consumes_park_permit: bool,
 }
 
 impl DexParkedExecution {
@@ -365,6 +367,8 @@ impl DexParkedExecution {
             steps: Vec::new(),
             park_timeout_nanos: None,
             waiting_class_descriptor: None,
+            retry_invocation: false,
+            consumes_park_permit: true,
         }
     }
 
@@ -373,6 +377,8 @@ impl DexParkedExecution {
             steps: Vec::new(),
             park_timeout_nanos: None,
             waiting_class_descriptor: Some(class_descriptor),
+            retry_invocation: false,
+            consumes_park_permit: false,
         }
     }
 
@@ -381,6 +387,22 @@ impl DexParkedExecution {
         let mut execution = Self::empty();
         execution.park_timeout_nanos = Some(nanos);
         execution
+    }
+
+    // cite: libcore LockSupport.java#parkNanos
+    pub fn retry_after_timeout(nanos: i64) -> Self {
+        let mut execution = Self::with_park_timeout(nanos);
+        execution.retry_invocation = true;
+        execution.consumes_park_permit = false;
+        execution
+    }
+
+    pub(crate) fn take_retry_invocation(&mut self) -> bool {
+        std::mem::take(&mut self.retry_invocation)
+    }
+
+    pub fn consumes_park_permit(&self) -> bool {
+        self.consumes_park_permit
     }
 
     pub fn park_timeout_nanos(&self) -> Option<i64> {
@@ -2459,7 +2481,8 @@ pub fn park_caller_from_registers(
         .get(pc)
         .map(|word| (*word & 0x00ff) as u8)
         .unwrap_or(0);
-    let resume_kind = if (0x60..=0x6d).contains(&opcode) {
+    let retry = execution.take_retry_invocation();
+    let resume_kind = if (0x60..=0x6d).contains(&opcode) || retry {
         DexParkedFrameResumeKind::RetryInstruction
     } else {
         DexParkedFrameResumeKind::Invocation
@@ -3621,15 +3644,28 @@ fn complete_invocation_result(
             let current_class_descriptor = invocation_handler
                 .current_class_descriptor()
                 .map(str::to_owned);
-            execution.push_caller(DexParkedFrame::new(
-                dex_file_index,
-                current_class_descriptor,
-                code,
-                frame,
-                pending_result,
-                pending_exception,
-                *pc,
-            ));
+            let caller = if execution.take_retry_invocation() {
+                DexParkedFrame::retry_instruction(
+                    dex_file_index,
+                    current_class_descriptor,
+                    code,
+                    frame,
+                    pending_result,
+                    pending_exception,
+                    *pc,
+                )
+            } else {
+                DexParkedFrame::new(
+                    dex_file_index,
+                    current_class_descriptor,
+                    code,
+                    frame,
+                    pending_result,
+                    pending_exception,
+                    *pc,
+                )
+            };
+            execution.push_caller(caller);
             Ok(Some(DexExecutionResult::Parked(execution)))
         }
     }

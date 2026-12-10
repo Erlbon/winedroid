@@ -27,6 +27,73 @@ pub(crate) enum ResolvedColorResource {
 }
 
 impl dyn FrameworkVm + '_ {
+    // cite: frameworks-base Resources.java#getConfiguration
+    pub(crate) fn current_configuration_ui_mode(&self) -> i32 {
+        self.framework()
+            .resources
+            .borrow()
+            .current_ui_mode
+            .unwrap_or_else(|| self.config().android_configuration_ui_mode())
+    }
+
+    // cite: frameworks-base Configuration.java#UI_MODE_NIGHT_MASK, UI_MODE_NIGHT_NO, UI_MODE_NIGHT_YES
+    pub(crate) fn set_system_night_mode(&self, dark: bool) -> bool {
+        let mut resources = self.framework().resources.borrow_mut();
+        if resources.explicit_ui_mode_override {
+            return false;
+        }
+        let base = resources
+            .current_ui_mode
+            .unwrap_or_else(|| self.config().android_configuration_ui_mode());
+        let night_bits = if dark { 0x20 } else { 0x10 };
+        let updated = (base & !0x30) | night_bits;
+        if resources.current_ui_mode == Some(updated) {
+            return false;
+        }
+        resources.current_ui_mode = Some(updated);
+        drop(resources);
+        self.write_bootstrap_configuration_fields();
+        self.framework().view.borrow_mut().request_draw_traversal();
+        true
+    }
+
+    // cite: frameworks-base Resources.java#updateConfiguration
+    // cite: frameworks-base ResourcesImpl.java#updateConfiguration
+    pub(crate) fn resources_update_configuration(&self, invocation: &DexInvocation) -> Option<()> {
+        if invocation.arguments.len() != 3 {
+            return None;
+        }
+        let config = &invocation.arguments[1];
+        if matches!(config, DexValue::Null | DexValue::Int(0)) {
+            return Some(());
+        }
+        if !dex_value_is_object_like(config) {
+            return None;
+        }
+        let new_ui_mode =
+            match self.read_stored_instance_field(config, &configuration_ui_mode_field()) {
+                Some(DexValue::Int(ui_mode)) if ui_mode != 0 => Some(ui_mode),
+                _ => None,
+            };
+        if let Some(ui_mode) = new_ui_mode {
+            let mut resources = self.framework().resources.borrow_mut();
+            resources.current_ui_mode = Some(ui_mode);
+            if (ui_mode & 0x30) != 0 {
+                resources.explicit_ui_mode_override = true;
+            }
+        }
+        let bootstrap = DexValue::Reference(std::rc::Rc::from(
+            "Landroid/content/res/Configuration;.bootstrap",
+        ));
+        let copy_invocation = DexInvocation {
+            arguments: smallvec::smallvec![bootstrap, config.clone()],
+            ..invocation.clone()
+        };
+        let _ = self.configuration_copy_from(&copy_invocation);
+        self.framework().view.borrow_mut().request_draw_traversal();
+        Some(())
+    }
+
     pub(crate) fn configuration_init_default(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 1 {
             return None;
@@ -40,7 +107,7 @@ impl dyn FrameworkVm + '_ {
         self.write_stored_instance_field(
             &invocation.arguments[0],
             &configuration_ui_mode_field(),
-            DexValue::Int(self.config().android_configuration_ui_mode()),
+            DexValue::Int(self.current_configuration_ui_mode()),
         );
 
         Some(())
@@ -79,7 +146,7 @@ impl dyn FrameworkVm + '_ {
             self.write_stored_instance_field(
                 &invocation.arguments[0],
                 &configuration_ui_mode_field(),
-                DexValue::Int(self.config().android_configuration_ui_mode()),
+                DexValue::Int(self.current_configuration_ui_mode()),
             );
         }
 
@@ -99,7 +166,7 @@ impl dyn FrameworkVm + '_ {
         self.write_stored_instance_field(
             &configuration,
             &configuration_ui_mode_field(),
-            DexValue::Int(self.config().android_configuration_ui_mode()),
+            DexValue::Int(self.current_configuration_ui_mode()),
         );
         self.write_display_configuration_fields(&configuration);
     }
@@ -620,34 +687,12 @@ impl dyn FrameworkVm + '_ {
     }
 
     // cite: frameworks-base TypedArray.java#getDimensionPixelOffset
+    // cite: frameworks-base AttributeResolution.cpp#ResolveAttrs, ApplyStyle
     pub(crate) fn typed_array_get_dimension_pixel_offset(
         &self,
         invocation: &DexInvocation,
-    ) -> Option<i32> {
-        let (index, default_value) = typed_array_index_and_default_int(invocation)?;
-        if let Some(value) = self.typed_array_resolved_value(&invocation.arguments[0], index) {
-            // cite: frameworks-base AttributeResolution.cpp#ResolveAttrs, ApplyStyle
-            if value == resource_table::ResourcePrimitive::Reference(0) {
-                return Some(default_value);
-            }
-            let resource_table::ResourcePrimitive::Dimension(value) = value else {
-                return None;
-            };
-
-            return Some(android_complex_dimension_to_pixel_offset(value));
-        }
-
-        let Some(value) = self.typed_array_xml_attribute_value(&invocation.arguments[0], index)
-        else {
-            return Some(default_value);
-        };
-        match value {
-            binary_xml::XmlValue::Null | binary_xml::XmlValue::Reference(0) => Some(default_value),
-            binary_xml::XmlValue::Dimension(value) => {
-                Some(android_complex_dimension_to_pixel_offset(value))
-            }
-            _ => None,
-        }
+    ) -> Option<std::result::Result<i32, &'static str>> {
+        self.typed_array_get_dimension_px(invocation, android_complex_dimension_to_pixel_offset)
     }
 
     // cite: frameworks-base TypedArray.java#getDimensionPixelSize
@@ -656,9 +701,17 @@ impl dyn FrameworkVm + '_ {
         &self,
         invocation: &DexInvocation,
     ) -> Option<std::result::Result<i32, &'static str>> {
+        self.typed_array_get_dimension_px(invocation, android_complex_dimension_to_pixel_size)
+    }
+
+    fn typed_array_get_dimension_px(
+        &self,
+        invocation: &DexInvocation,
+        to_px: fn(u32) -> i32,
+    ) -> Option<std::result::Result<i32, &'static str>> {
         let (index, default_value) = typed_array_index_and_default_int(invocation)?;
         if let Some(value) = self.typed_array_resolved_value(&invocation.arguments[0], index) {
-            return Some(self.resolve_primitive_dimension_pixel_size(value, default_value));
+            return Some(self.resolve_primitive_dimension_px(value, default_value, to_px));
         }
 
         let Some(value) = self.typed_array_xml_attribute_value(&invocation.arguments[0], index)
@@ -669,36 +722,37 @@ impl dyn FrameworkVm + '_ {
             binary_xml::XmlValue::Null | binary_xml::XmlValue::Reference(0) => {
                 Some(Ok(default_value))
             }
-            binary_xml::XmlValue::Dimension(value) => {
-                Some(Ok(android_complex_dimension_to_pixel_size(value)))
-            }
+            binary_xml::XmlValue::Dimension(value) => Some(Ok(to_px(value))),
             binary_xml::XmlValue::Reference(resource_id) => {
-                Some(self.resolve_primitive_dimension_pixel_size(
+                Some(self.resolve_primitive_dimension_px(
                     resource_table::ResourcePrimitive::Reference(resource_id),
                     default_value,
+                    to_px,
                 ))
             }
             binary_xml::XmlValue::AttributeReference(attribute_id) => {
-                Some(self.resolve_primitive_dimension_pixel_size(
+                Some(self.resolve_primitive_dimension_px(
                     resource_table::ResourcePrimitive::Attribute(attribute_id),
                     default_value,
+                    to_px,
                 ))
             }
             _ => Some(Err("Ljava/lang/UnsupportedOperationException;")),
         }
     }
 
-    fn resolve_primitive_dimension_pixel_size(
+    fn resolve_primitive_dimension_px(
         &self,
         initial: resource_table::ResourcePrimitive,
         default_value: i32,
+        to_px: fn(u32) -> i32,
     ) -> std::result::Result<i32, &'static str> {
         let mut current = initial;
         for _ in 0..20 {
             match current {
                 resource_table::ResourcePrimitive::Reference(0) => return Ok(default_value),
                 resource_table::ResourcePrimitive::Dimension(raw) => {
-                    return Ok(android_complex_dimension_to_pixel_size(raw));
+                    return Ok(to_px(raw));
                 }
                 resource_table::ResourcePrimitive::Reference(resource_id) => {
                     match self
@@ -956,6 +1010,19 @@ impl dyn FrameworkVm + '_ {
             | resource_table::ResourcePrimitive::Hex(_)
             | resource_table::ResourcePrimitive::Boolean(_)
             | resource_table::ResourcePrimitive::Color(_) => unreachable!(),
+            // cite: frameworks-base TypedArray.java#getColor
+            resource_table::ResourcePrimitive::String(path) if path.ends_with(".xml") => {
+                if let Some(csl) = self.inflate_color_state_list_xml(&path, None, 0)? {
+                    let color = match self
+                        .read_stored_instance_field(&csl, &color_state_list_default_color_field())
+                    {
+                        Some(DexValue::Int(color)) => color,
+                        _ => default_value,
+                    };
+                    return Ok(Some(DexExecutionResult::Int(color)));
+                }
+                return Ok(None);
+            }
             resource_table::ResourcePrimitive::String(_) => return Ok(None),
             value @ (resource_table::ResourcePrimitive::Reference(_)
             | resource_table::ResourcePrimitive::Attribute(_)
@@ -1046,6 +1113,12 @@ impl dyn FrameworkVm + '_ {
         };
         let color = match value {
             resource_table::ResourcePrimitive::Color(value) => value as i32,
+            resource_table::ResourcePrimitive::String(path) if path.ends_with(".xml") => {
+                if let Some(csl) = self.inflate_color_state_list_xml(&path, None, 0)? {
+                    return Ok(Some(DexExecutionResult::Value(csl)));
+                }
+                return Ok(None);
+            }
             resource_table::ResourcePrimitive::String(_) => return Ok(None),
             resource_table::ResourcePrimitive::Reference(0) => {
                 return Ok(Some(DexExecutionResult::Value(DexValue::Null)));
@@ -1450,6 +1523,294 @@ impl dyn FrameworkVm + '_ {
         }
     }
 
+    // cite: frameworks-base Resources.java#getColorStateList
+    // cite: frameworks-base ColorStateList.java#inflate
+    pub(crate) fn resources_get_color_state_list(
+        &self,
+        invocation: &DexInvocation,
+    ) -> Result<Option<DexExecutionResult>> {
+        if !matches!(invocation.arguments.len(), 2 | 3) {
+            return Ok(None);
+        }
+        let DexValue::Int(resource_id) = invocation.arguments[1] else {
+            return Ok(None);
+        };
+        let theme_context = invocation
+            .arguments
+            .get(2)
+            .filter(|t| !matches!(t, DexValue::Null));
+        let resource_id = resource_id as u32;
+        if let Some(value) = self.resolve_resource_primitive_references(
+            resource_id,
+            Some(android_framework_color_resource),
+        )? {
+            if let resource_table::ResourcePrimitive::String(path) = value {
+                if path.ends_with(".xml") {
+                    if let Some(csl) = self.inflate_color_state_list_xml(&path, theme_context, 0)? {
+                        return Ok(Some(DexExecutionResult::Value(csl)));
+                    }
+                }
+            }
+        }
+        let color = match self.resources_get_color(invocation)? {
+            Some(DexExecutionResult::Int(color)) => color,
+            Some(other) => return Ok(Some(other)),
+            None => return Ok(None),
+        };
+        let csl_invocation = DexInvocation {
+            arguments: smallvec::smallvec![DexValue::Int(color)],
+            ..invocation.clone()
+        };
+        Ok(self
+            .color_state_list_value_of(&csl_invocation)
+            .map(DexExecutionResult::Value))
+    }
+
+    // cite: frameworks-base ColorStateList.java#inflate, onColorsChanged
+    fn parse_color_state_list_xml_entries(
+        &self,
+        path: &str,
+        theme_context: Option<&DexValue>,
+        depth: usize,
+    ) -> Result<Option<Vec<(Vec<i32>, i32)>>> {
+        if depth >= 8 {
+            return Ok(None);
+        }
+        let Some(apk) = self.cached_apk() else {
+            return Ok(None);
+        };
+        let Ok(events) = apk.read_xml_events(path) else {
+            return Ok(None);
+        };
+        let mut in_selector = false;
+        let mut entries: Vec<(Vec<i32>, i32)> = Vec::new();
+        for event in events.iter() {
+            match event {
+                crate::binary_xml::XmlEvent::Start(element) if element.name == "selector" => {
+                    in_selector = true;
+                }
+                crate::binary_xml::XmlEvent::Start(element)
+                    if element.name == "item" && in_selector =>
+                {
+                    let Some(color_attr) = element.attribute("color") else {
+                        continue;
+                    };
+                    let Some(base_color) = self.resolve_csl_xml_color_value(
+                        &color_attr.value,
+                        theme_context,
+                        depth + 1,
+                    )?
+                    else {
+                        continue;
+                    };
+                    let alpha_mod = element
+                        .attribute("alpha")
+                        .and_then(|attr| {
+                            self.resolve_csl_xml_float_value(&attr.value, theme_context)
+                        })
+                        .unwrap_or(1.0);
+                    let color = modulate_color_alpha(base_color, alpha_mod);
+                    let mut spec = Vec::new();
+                    for attr in &element.attributes {
+                        if matches!(attr.name.as_str(), "color" | "alpha" | "lStar") {
+                            continue;
+                        }
+                        let Some(attr_id) =
+                            android_state_attr_resource_id(&attr.name).or_else(|| {
+                                let pkg = self.package_name()?;
+                                let id = self.resource_identifier(&attr.name, "attr", pkg);
+                                (id > 0).then_some(id as u32)
+                            })
+                        else {
+                            continue;
+                        };
+                        if attr_id == 0 {
+                            continue;
+                        }
+                        let positive = match attr.value {
+                            crate::binary_xml::XmlValue::Boolean(b) => b,
+                            crate::binary_xml::XmlValue::Integer(v) => v != 0,
+                            _ => continue,
+                        };
+                        let id = attr_id as i32;
+                        spec.push(if positive { id } else { id.wrapping_neg() });
+                    }
+                    entries.push((spec, color as i32));
+                }
+                _ => {}
+            }
+        }
+        (!entries.is_empty()).then_some(entries).map(Ok).transpose()
+    }
+
+    fn resolve_csl_xml_color_value(
+        &self,
+        value: &crate::binary_xml::XmlValue,
+        theme_context: Option<&DexValue>,
+        depth: usize,
+    ) -> Result<Option<u32>> {
+        if depth >= 8 {
+            return Ok(None);
+        }
+        match value {
+            crate::binary_xml::XmlValue::Color(c) | crate::binary_xml::XmlValue::Hex(c) => {
+                Ok(Some(*c))
+            }
+            crate::binary_xml::XmlValue::Integer(v) => Ok(Some(*v as u32)),
+            crate::binary_xml::XmlValue::Reference(res_id) if *res_id > 0 => {
+                match self.resolve_color_resource(*res_id)? {
+                    Some(ResolvedColorResource::Integer(c)) => Ok(Some(c)),
+                    _ => Ok(None),
+                }
+            }
+            crate::binary_xml::XmlValue::AttributeReference(attr_id) if *attr_id > 0 => {
+                let resolved = theme_context
+                    .cloned()
+                    .or_else(|| self.active_activity_receiver())
+                    .and_then(|ctx| self.resolve_theme_attribute(&ctx, *attr_id));
+                match resolved {
+                    Some(
+                        resource_table::ResourcePrimitive::Color(c)
+                        | resource_table::ResourcePrimitive::Hex(c),
+                    ) => Ok(Some(c)),
+                    Some(resource_table::ResourcePrimitive::Integer(v)) => Ok(Some(v as u32)),
+                    Some(resource_table::ResourcePrimitive::Reference(res_id)) if res_id > 0 => {
+                        match self.resolve_color_resource(res_id)? {
+                            Some(ResolvedColorResource::Integer(c)) => Ok(Some(c)),
+                            _ => Ok(None),
+                        }
+                    }
+                    Some(resource_table::ResourcePrimitive::String(nested_path))
+                        if nested_path.ends_with(".xml") =>
+                    {
+                        self.resolve_color_state_list_xml_default_color_inner(
+                            &nested_path,
+                            theme_context,
+                            depth + 1,
+                        )
+                    }
+                    _ => Ok(None),
+                }
+            }
+            _ => Ok(None),
+        }
+    }
+
+    fn resolve_csl_xml_float_value(
+        &self,
+        value: &crate::binary_xml::XmlValue,
+        theme_context: Option<&DexValue>,
+    ) -> Option<f32> {
+        match value {
+            crate::binary_xml::XmlValue::Float(bits) => Some(f32::from_bits(*bits)),
+            crate::binary_xml::XmlValue::Integer(v) => Some(*v as f32),
+            crate::binary_xml::XmlValue::Reference(res_id) if *res_id > 0 => {
+                match self
+                    .resolve_resource_primitive_references(*res_id, None)
+                    .ok()??
+                {
+                    resource_table::ResourcePrimitive::Float(bits) => Some(f32::from_bits(bits)),
+                    resource_table::ResourcePrimitive::Integer(v) => Some(v as f32),
+                    _ => None,
+                }
+            }
+            crate::binary_xml::XmlValue::AttributeReference(attr_id) if *attr_id > 0 => {
+                let resolved = theme_context
+                    .cloned()
+                    .or_else(|| self.active_activity_receiver())
+                    .and_then(|ctx| self.resolve_theme_attribute(&ctx, *attr_id))?;
+                match resolved {
+                    resource_table::ResourcePrimitive::Float(bits) => Some(f32::from_bits(bits)),
+                    resource_table::ResourcePrimitive::Integer(v) => Some(v as f32),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    // cite: frameworks-base ColorStateList.java#inflate, onColorsChanged
+    fn inflate_color_state_list_xml(
+        &self,
+        path: &str,
+        theme_context: Option<&DexValue>,
+        depth: usize,
+    ) -> Result<Option<DexValue>> {
+        let Some(entries) = self.parse_color_state_list_xml_entries(path, theme_context, depth)?
+        else {
+            return Ok(None);
+        };
+        let mut default_color = entries[0].1;
+        for (spec, color) in entries.iter().rev() {
+            if spec.is_empty() {
+                default_color = *color;
+                break;
+            }
+        }
+        let mut spec_arrays = Vec::with_capacity(entries.len());
+        let mut colors = Vec::with_capacity(entries.len());
+        for (spec, color) in entries {
+            let row = self.allocate_filled_array(
+                "[I".to_owned(),
+                spec.into_iter().map(DexValue::Int).collect(),
+            );
+            spec_arrays.push(row);
+            colors.push(DexValue::Int(color));
+        }
+        let specs_arr = self.allocate_filled_array("[[I".to_owned(), spec_arrays);
+        let colors_arr = self.allocate_filled_array("[I".to_owned(), colors);
+        let csl = self.allocate_object("Landroid/content/res/ColorStateList;".to_owned());
+        let _ = self.write_stored_instance_field(
+            &csl,
+            &DexFieldId {
+                class_descriptor: "Landroid/content/res/ColorStateList;".to_owned(),
+                type_descriptor: "[[I".to_owned(),
+                name: "mStateSpecs".to_owned(),
+            },
+            specs_arr,
+        );
+        let _ = self.write_stored_instance_field(
+            &csl,
+            &DexFieldId {
+                class_descriptor: "Landroid/content/res/ColorStateList;".to_owned(),
+                type_descriptor: "[I".to_owned(),
+                name: "mColors".to_owned(),
+            },
+            colors_arr,
+        );
+        let _ = self.write_stored_instance_field(
+            &csl,
+            &color_state_list_default_color_field(),
+            DexValue::Int(default_color),
+        );
+        Ok(Some(csl))
+    }
+
+    // cite: frameworks-base ColorStateList.java#inflate, onColorsChanged
+    fn resolve_color_state_list_xml_default_color(&self, path: &str) -> Result<Option<u32>> {
+        self.resolve_color_state_list_xml_default_color_inner(path, None, 0)
+    }
+
+    fn resolve_color_state_list_xml_default_color_inner(
+        &self,
+        path: &str,
+        theme_context: Option<&DexValue>,
+        depth: usize,
+    ) -> Result<Option<u32>> {
+        let Some(entries) = self.parse_color_state_list_xml_entries(path, theme_context, depth)?
+        else {
+            return Ok(None);
+        };
+        let mut chosen = entries[0].1;
+        for (spec, color) in entries.iter().rev() {
+            if spec.is_empty() {
+                chosen = *color;
+                break;
+            }
+        }
+        Ok(Some(chosen as u32))
+    }
+
     pub(crate) fn resolve_color_resource(
         &self,
         resource_id: u32,
@@ -1483,6 +1844,13 @@ impl dyn FrameworkVm + '_ {
                 if (0x10..=0x1f).contains(&data_type) =>
             {
                 Ok(Some(ResolvedColorResource::Integer(data)))
+            }
+            resource_table::ResourcePrimitive::String(path) if path.ends_with(".xml") => {
+                if let Some(color) = self.resolve_color_state_list_xml_default_color(&path)? {
+                    Ok(Some(ResolvedColorResource::Integer(color)))
+                } else {
+                    Ok(Some(ResolvedColorResource::Complex))
+                }
             }
             resource_table::ResourcePrimitive::String(_) => {
                 Ok(Some(ResolvedColorResource::Complex))
@@ -1528,7 +1896,7 @@ impl dyn FrameworkVm + '_ {
         }
     }
 
-    fn resolve_resource_primitive_references(
+    pub(crate) fn resolve_resource_primitive_references(
         &self,
         resource_id: u32,
         framework_resource: Option<fn(u32) -> Option<resource_table::ResourcePrimitive>>,
@@ -2096,6 +2464,159 @@ impl dyn FrameworkVm + '_ {
         )))
     }
 
+    // cite: frameworks-base XmlBlock.java#getAttributeCount
+    pub(crate) fn xml_attribute_set_count(&self, invocation: &DexInvocation) -> Option<i32> {
+        if invocation.arguments.len() != 1 {
+            return None;
+        }
+        let parser_key = xml_parser_receiver_key(invocation)?;
+        let runtime = self.framework().resources.borrow();
+        let parser = runtime.xml_parsers.get(&parser_key)?;
+        if parser.closed {
+            return None;
+        }
+        let XmlParserPosition::Event(index) = parser.position else {
+            return Some(-1);
+        };
+        let Some(XmlEvent::Start(element)) = parser.events.get(index) else {
+            return Some(-1);
+        };
+        Some(element.attributes.len() as i32)
+    }
+
+    // cite: frameworks-base XmlBlock.java#getAttributeNameResource
+    pub(crate) fn xml_attribute_set_name_resource(
+        &self,
+        invocation: &DexInvocation,
+    ) -> Option<i32> {
+        if invocation.arguments.len() != 2 {
+            return None;
+        }
+        let DexValue::Int(attr_index) = invocation.arguments[1] else {
+            return None;
+        };
+        let parser_key = xml_parser_receiver_key(invocation)?;
+        let (resource_id, event_index, attr_name) = {
+            let runtime = self.framework().resources.borrow();
+            let parser = runtime.xml_parsers.get(&parser_key)?;
+            if parser.closed {
+                return None;
+            }
+            let XmlParserPosition::Event(event_index) = parser.position else {
+                return Some(0);
+            };
+            let Some(XmlEvent::Start(element)) = parser.events.get(event_index) else {
+                return Some(0);
+            };
+            let attr_name = usize::try_from(attr_index)
+                .ok()
+                .and_then(|idx| element.attributes.get(idx))
+                .map(|attr| attr.name.clone());
+            (parser.resource_id, event_index, attr_name)
+        };
+        let Ok(attr_idx) = usize::try_from(attr_index) else {
+            return Some(0);
+        };
+        let cached = self
+            .framework()
+            .resources
+            .borrow()
+            .xml_parser_attr_resource_ids
+            .get(&parser_key)
+            .and_then(|events| events.get(event_index))
+            .and_then(|ids| ids.get(attr_idx))
+            .copied();
+        if let Some(id) = cached {
+            return Some(id as i32);
+        }
+        if resource_id > 0 {
+            if let (Some(apk), Ok(Some(resource))) = (
+                self.cached_apk(),
+                self.resolve_resource_file(resource_id as u32),
+            ) {
+                if let Ok(bytes) = apk.read_required_file(&resource.path) {
+                    if let Ok(ids_by_event) =
+                        binary_xml::parse_binary_xml_attribute_resource_ids(&bytes)
+                    {
+                        let found = ids_by_event
+                            .get(event_index)
+                            .and_then(|ids| ids.get(attr_idx))
+                            .copied()
+                            .unwrap_or(0);
+                        self.framework()
+                            .resources
+                            .borrow_mut()
+                            .xml_parser_attr_resource_ids
+                            .insert(parser_key, ids_by_event);
+                        return Some(found as i32);
+                    }
+                }
+            }
+        }
+        if let Some(name) = attr_name {
+            if let Some(table) = self
+                .cached_apk()
+                .and_then(|apk| apk.resources().ok().flatten())
+            {
+                if let Ok(Some(id)) = table.find_resource_id("attr", &name) {
+                    return Some(id as i32);
+                }
+            }
+        }
+        Some(0)
+    }
+
+    // cite: frameworks-base XmlBlock.java#getAttributeBooleanValue
+    pub(crate) fn xml_attribute_set_boolean_value(
+        &self,
+        invocation: &DexInvocation,
+    ) -> Option<i32> {
+        if invocation.arguments.len() != 3 {
+            return None;
+        }
+        let DexValue::Int(attr_index) = invocation.arguments[1] else {
+            return None;
+        };
+        let DexValue::Int(default_value) = invocation.arguments[2] else {
+            return None;
+        };
+        let default_bool = i32::from(default_value != 0);
+        let parser_key = xml_parser_receiver_key(invocation)?;
+        let runtime = self.framework().resources.borrow();
+        let parser = runtime.xml_parsers.get(&parser_key)?;
+        if parser.closed {
+            return None;
+        }
+        let XmlParserPosition::Event(event_index) = parser.position else {
+            return Some(default_bool);
+        };
+        let Some(XmlEvent::Start(element)) = parser.events.get(event_index) else {
+            return Some(default_bool);
+        };
+        let Some(attribute) = usize::try_from(attr_index)
+            .ok()
+            .and_then(|idx| element.attributes.get(idx))
+        else {
+            return Some(default_bool);
+        };
+        let result = match &attribute.value {
+            binary_xml::XmlValue::Boolean(value) => *value,
+            binary_xml::XmlValue::Integer(value) => *value != 0,
+            binary_xml::XmlValue::Hex(value) | binary_xml::XmlValue::Color(value) => *value != 0,
+            binary_xml::XmlValue::String(text) => {
+                if text.eq_ignore_ascii_case("true") {
+                    true
+                } else if text.eq_ignore_ascii_case("false") {
+                    false
+                } else {
+                    default_value != 0
+                }
+            }
+            _ => default_value != 0,
+        };
+        Some(i32::from(result))
+    }
+
     pub(crate) fn xml_resource_parser_close(&self, invocation: &DexInvocation) -> Option<()> {
         let parser_key = xml_parser_receiver_key(invocation)?;
         let mut runtime = self.framework().resources.borrow_mut();
@@ -2190,6 +2711,33 @@ impl dyn FrameworkVm + '_ {
 
         Some(color)
     }
+}
+
+// cite: frameworks-base public-final.xml#state_focused, state_window_focused, state_enabled, state_checkable, state_checked, state_selected, state_active, state_pressed, state_activated, state_hovered
+fn android_state_attr_resource_id(name: &str) -> Option<u32> {
+    match name {
+        "state_focused" => Some(0x0101_009c),
+        "state_window_focused" => Some(0x0101_009d),
+        "state_enabled" => Some(0x0101_009e),
+        "state_checkable" => Some(0x0101_009f),
+        "state_checked" => Some(0x0101_00a0),
+        "state_selected" => Some(0x0101_00a1),
+        "state_active" => Some(0x0101_00a2),
+        "state_pressed" => Some(0x0101_00a7),
+        "state_activated" => Some(0x0101_02fe),
+        "state_hovered" => Some(0x0101_0367),
+        _ => None,
+    }
+}
+
+// cite: frameworks-base ColorStateList.java#inflate
+fn modulate_color_alpha(base_color: u32, alpha_mod: f32) -> u32 {
+    if (alpha_mod - 1.0).abs() < f32::EPSILON {
+        return base_color;
+    }
+    let base_alpha = ((base_color >> 24) & 0xff) as f32;
+    let modulated = (base_alpha * alpha_mod + 0.5).clamp(0.0, 255.0) as u32;
+    (base_color & 0x00ff_ffff) | (modulated << 24)
 }
 
 fn color_state_list_default_color_field() -> DexFieldId {
@@ -2780,22 +3328,26 @@ pub(crate) fn context_system_service_by_class(invocation: &DexInvocation) -> Opt
     ))))
 }
 
-// cite: frameworks-base SystemServiceRegistry.java#ACCESSIBILITY_SERVICE, AccessibilityManager, ACTIVITY_SERVICE, ActivityManager, AUDIO_SERVICE, AudioManager, AUTOFILL_MANAGER_SERVICE, AutofillManager, CLIPBOARD_SERVICE, ClipboardManager, INPUT_METHOD_SERVICE, InputMethodManager, LAYOUT_INFLATER_SERVICE, LayoutInflater, SENSOR_SERVICE, SensorManager, VIBRATOR_MANAGER_SERVICE, VibratorManager, SystemVibratorManager, WINDOW_SERVICE, WindowManager, WindowManagerImpl
-// cite: frameworks-base Context.java#getSystemService, ACTIVITY_SERVICE, AUDIO_SERVICE, CONNECTIVITY_SERVICE, SENSOR_SERVICE, TELEPHONY_SERVICE
+// cite: frameworks-base SystemServiceRegistry.java#ACCESSIBILITY_SERVICE, AccessibilityManager, ACTIVITY_SERVICE, ActivityManager, APP_OPS_SERVICE, AppOpsManager, AUDIO_SERVICE, AudioManager, AUTOFILL_MANAGER_SERVICE, AutofillManager, CLIPBOARD_SERVICE, ClipboardManager, INPUT_METHOD_SERVICE, InputMethodManager, LAYOUT_INFLATER_SERVICE, LayoutInflater, NOTIFICATION_SERVICE, NotificationManager, SENSOR_SERVICE, SensorManager, UI_MODE_SERVICE, UiModeManager, VIBRATOR_MANAGER_SERVICE, VibratorManager, SystemVibratorManager, WINDOW_SERVICE, WindowManager, WindowManagerImpl
+// cite: frameworks-base Context.java#getSystemService, ACTIVITY_SERVICE, AUDIO_SERVICE, CONNECTIVITY_SERVICE, NOTIFICATION_SERVICE, SENSOR_SERVICE, TELEPHONY_SERVICE
 fn system_service_runtime_descriptor(service_name: &str) -> Option<&'static str> {
     match service_name {
         "accessibility" => Some("Landroid/view/accessibility/AccessibilityManager;"),
         "activity" => Some("Landroid/app/ActivityManager;"),
+        "appops" => Some("Landroid/app/AppOpsManager;"),
         "audio" => Some("Landroid/media/AudioManager;"),
         "autofill" => Some("Landroid/view/autofill/AutofillManager;"),
         "clipboard" => Some("Landroid/content/ClipboardManager;"),
         "connectivity" => Some("Landroid/net/ConnectivityManager;"),
         "input_method" => Some("Landroid/view/inputmethod/InputMethodManager;"),
         "layout_inflater" => Some("Landroid/view/LayoutInflater;"),
+        "notification" => Some("Landroid/app/NotificationManager;"),
         "phone" => Some("Landroid/telephony/TelephonyManager;"),
         "power" => Some("Landroid/os/PowerManager;"),
         "sensor" => Some("Landroid/hardware/SensorManager;"),
+        "uimode" => Some("Landroid/app/UiModeManager;"),
         "user" => Some("Landroid/os/UserManager;"),
+        "vibrator" => Some("Landroid/os/Vibrator;"),
         "vibrator_manager" => Some("Landroid/os/SystemVibratorManager;"),
         "window" => Some("Landroid/view/WindowManagerImpl;"),
         _ => None,
@@ -2803,10 +3355,12 @@ fn system_service_runtime_descriptor(service_name: &str) -> Option<&'static str>
 }
 
 // cite: frameworks-base SystemServiceRegistry.java#registerService
-// cite: frameworks-base Context.java#ACTIVITY_SERVICE, AUDIO_SERVICE, CLIPBOARD_SERVICE, CONNECTIVITY_SERVICE, SENSOR_SERVICE, TELEPHONY_SERVICE, VIBRATOR_SERVICE, VIBRATOR_MANAGER_SERVICE
-fn system_service_name_for_class(class_descriptor: &str) -> Option<&'static str> {
+// cite: frameworks-base Context.java#ACTIVITY_SERVICE, AUDIO_SERVICE, CLIPBOARD_SERVICE, CONNECTIVITY_SERVICE, NOTIFICATION_SERVICE, SENSOR_SERVICE, TELEPHONY_SERVICE, VIBRATOR_SERVICE, VIBRATOR_MANAGER_SERVICE
+pub(crate) fn system_service_name_for_class(class_descriptor: &str) -> Option<&'static str> {
     match class_descriptor {
+        "Landroid/view/accessibility/AccessibilityManager;" => Some("accessibility"),
         "Landroid/app/ActivityManager;" => Some("activity"),
+        "Landroid/app/AppOpsManager;" => Some("appops"),
         "Landroid/media/AudioManager;" => Some("audio"),
         "Landroid/content/ClipboardManager;" | "Landroid/text/ClipboardManager;" => {
             Some("clipboard")
@@ -2815,9 +3369,11 @@ fn system_service_name_for_class(class_descriptor: &str) -> Option<&'static str>
         "Landroid/view/autofill/AutofillManager;" => Some("autofill"),
         "Landroid/view/inputmethod/InputMethodManager;" => Some("input_method"),
         "Landroid/view/LayoutInflater;" => Some("layout_inflater"),
+        "Landroid/app/NotificationManager;" => Some("notification"),
         "Landroid/telephony/TelephonyManager;" => Some("phone"),
         "Landroid/os/PowerManager;" => Some("power"),
         "Landroid/hardware/SensorManager;" => Some("sensor"),
+        "Landroid/app/UiModeManager;" => Some("uimode"),
         "Landroid/os/UserManager;" => Some("user"),
         "Landroid/os/Vibrator;" => Some("vibrator"),
         "Landroid/os/VibratorManager;" => Some("vibrator_manager"),
@@ -2988,6 +3544,193 @@ impl dyn FrameworkVm + '_ {
         styleable: &DexValue,
     ) -> Option<DexValue> {
         self.theme_obtain_styled_attributes_with_style_from_value(theme, 0, styleable)
+    }
+
+    // cite: frameworks-base Context.java#obtainStyledAttributes
+    // cite: frameworks-base Resources.java#obtainStyledAttributes
+    // cite: frameworks-base AttributeResolution.cpp#GetStyleBag, GetXmlStyleBag, ResolveAttrs
+    pub(crate) fn obtain_attribute_set_styled_attributes(
+        &self,
+        receiver: &DexValue,
+        attrs: &DexValue,
+        styleable: &DexValue,
+        def_style_attr: i32,
+        def_style_res: i32,
+        has_def_style_args: bool,
+    ) -> Option<DexValue> {
+        let theme =
+            if value_class_descriptor(receiver) == Some("Landroid/content/res/Resources$Theme;") {
+                receiver.clone()
+            } else {
+                self.ensure_context_theme(receiver)?
+            };
+        let base_typed_array = if has_def_style_args {
+            DexValue::Reference(std::rc::Rc::from(format!(
+                "Landroid/content/res/TypedArray;:{}:{}:{}:{}",
+                map_identity_key(attrs),
+                map_identity_key(styleable),
+                DexValue::Int(def_style_attr),
+                DexValue::Int(def_style_res),
+            )))
+        } else {
+            DexValue::Reference(std::rc::Rc::from(format!(
+                "Landroid/content/res/TypedArray;:{}:{}",
+                map_identity_key(attrs),
+                map_identity_key(styleable),
+            )))
+        };
+
+        let xml_style_res_id = self.xml_attribute_set_style_resource_id(attrs, &theme);
+        let default_style_res_id =
+            self.resolve_default_style_resource_id(&theme, def_style_attr, def_style_res);
+
+        let mut values = HashMap::new();
+        if let Some(entries) = self.styleable_entries(styleable) {
+            for (index, entry) in entries.iter().enumerate() {
+                let Ok(index_i32) = i32::try_from(index) else {
+                    continue;
+                };
+                if self
+                    .typed_array_xml_attribute_value(&base_typed_array, index_i32)
+                    .is_some()
+                {
+                    continue;
+                }
+                let Some(attribute_id) = Self::styleable_attribute_resource_id(entry) else {
+                    continue;
+                };
+                let resolved = xml_style_res_id
+                    .and_then(|style_id| {
+                        self.resolve_style_attribute(style_id, attribute_id, &mut HashSet::new())
+                    })
+                    .or_else(|| {
+                        default_style_res_id.and_then(|style_id| {
+                            self.resolve_style_attribute(
+                                style_id,
+                                attribute_id,
+                                &mut HashSet::new(),
+                            )
+                        })
+                    })
+                    .or_else(|| self.resolve_theme_attribute(&theme, attribute_id))
+                    .and_then(|value| self.resolve_attribute_primitive_in_theme(&theme, value));
+                if let Some(resolved) = resolved {
+                    values.insert(index_i32, resolved);
+                }
+            }
+        }
+
+        if values.is_empty() {
+            return Some(base_typed_array);
+        }
+
+        let typed_array = if has_def_style_args {
+            DexValue::Reference(std::rc::Rc::from(format!(
+                "Landroid/content/res/TypedArray;:{}:{}:{}:{}:{}",
+                map_identity_key(attrs),
+                map_identity_key(styleable),
+                DexValue::Int(def_style_attr),
+                DexValue::Int(def_style_res),
+                map_identity_key(&theme),
+            )))
+        } else {
+            DexValue::Reference(std::rc::Rc::from(format!(
+                "Landroid/content/res/TypedArray;:{}:{}:{}",
+                map_identity_key(attrs),
+                map_identity_key(styleable),
+                map_identity_key(&theme),
+            )))
+        };
+        let typed_array_key = map_identity_key(&typed_array);
+        self.framework()
+            .resources
+            .borrow_mut()
+            .typed_arrays
+            .insert(typed_array_key, RuntimeTypedArray { values });
+
+        Some(typed_array)
+    }
+
+    // cite: frameworks-base AttributeResolution.cpp#GetXmlStyleBag
+    fn xml_attribute_set_style_resource_id(
+        &self,
+        attrs: &DexValue,
+        theme: &DexValue,
+    ) -> Option<u32> {
+        if !dex_value_is_object_like(attrs) {
+            return None;
+        }
+        let attrs_key = map_identity_key(attrs);
+        let style_value = {
+            let resources = self.framework().resources.borrow();
+            let parser = resources.xml_parsers.get(&attrs_key)?;
+            if parser.closed {
+                return None;
+            }
+            let XmlParserPosition::Event(event_index) = parser.position else {
+                return None;
+            };
+            let XmlEvent::Start(element) = parser.events.get(event_index)? else {
+                return None;
+            };
+            element.attribute("style").map(|attr| attr.value.clone())
+        }?;
+        match style_value {
+            binary_xml::XmlValue::Reference(id) if id != 0 => Some(id),
+            binary_xml::XmlValue::AttributeReference(attr_id) if attr_id != 0 => {
+                match self
+                    .resolve_theme_attribute(theme, attr_id)
+                    .and_then(|v| self.resolve_attribute_primitive_in_theme(theme, v))
+                {
+                    Some(resource_table::ResourcePrimitive::Reference(id)) if id != 0 => Some(id),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    // cite: frameworks-base AttributeResolution.cpp#GetStyleBag
+    fn resolve_default_style_resource_id(
+        &self,
+        theme: &DexValue,
+        def_style_attr: i32,
+        def_style_res: i32,
+    ) -> Option<u32> {
+        if def_style_attr != 0 {
+            if let Some(resource_table::ResourcePrimitive::Reference(id)) = self
+                .resolve_theme_attribute(theme, def_style_attr as u32)
+                .and_then(|v| self.resolve_attribute_primitive_in_theme(theme, v))
+            {
+                if id != 0 {
+                    return Some(id);
+                }
+            }
+        }
+        if def_style_res != 0 {
+            return Some(def_style_res as u32);
+        }
+        None
+    }
+
+    fn resolve_attribute_primitive_in_theme(
+        &self,
+        theme: &DexValue,
+        mut value: resource_table::ResourcePrimitive,
+    ) -> Option<resource_table::ResourcePrimitive> {
+        let mut visited = HashSet::new();
+        for _ in 0..20 {
+            match value {
+                resource_table::ResourcePrimitive::Attribute(attr_id) if attr_id != 0 => {
+                    if !visited.insert(attr_id) {
+                        return None;
+                    }
+                    value = self.resolve_theme_attribute(theme, attr_id)?;
+                }
+                other => return Some(other),
+            }
+        }
+        None
     }
 
     fn theme_obtain_styled_attributes_with_style_from_value(

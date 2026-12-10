@@ -1,5 +1,5 @@
 use crate::dex::DexFieldId;
-use crate::dex_interpreter::DexExecutionResult;
+use crate::dex_interpreter::{DexExecutionResult, DexValue};
 use crate::error::Result;
 use crate::framework::{FrameworkCall, FrameworkClassSpec, MethodSpec, ACC_PUBLIC};
 
@@ -36,11 +36,16 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(Landroid/content/Context;Landroid/util/AttributeSet;II)V",
                 handler: noop_void,
             },
-            // cite: frameworks-base LinearLayout.java#setOrientation
+            // cite: frameworks-base LinearLayout.java#setOrientation, getOrientation
             MethodSpec {
                 name: "setOrientation",
                 proto: "(I)V",
                 handler: set_orientation,
+            },
+            MethodSpec {
+                name: "getOrientation",
+                proto: "()I",
+                handler: get_orientation,
             },
             // cite: frameworks-base LinearLayout.java#setGravity
             MethodSpec {
@@ -98,6 +103,26 @@ fn set_orientation(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRe
         .vm()
         .write_view_int_field_and_request_layout(invocation, &field)
         .map(|()| DexExecutionResult::Void))
+}
+
+// cite: frameworks-base LinearLayout.java#getOrientation, HORIZONTAL
+fn get_orientation(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    let field = DexFieldId {
+        class_descriptor: "Landroid/widget/LinearLayout;".to_owned(),
+        type_descriptor: "I".to_owned(),
+        name: "orientation".to_owned(),
+    };
+    let orientation = match call.read_field(receiver, &field) {
+        Some(DexValue::Int(value)) => value,
+        _ => 0,
+    };
+    Ok(Some(DexExecutionResult::Int(orientation)))
 }
 
 fn set_gravity(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

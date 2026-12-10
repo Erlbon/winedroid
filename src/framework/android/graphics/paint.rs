@@ -1,3 +1,4 @@
+use crate::dex::DexFieldId;
 use crate::dex_interpreter::{DexExecutionResult, DexValue};
 use crate::error::Result;
 use crate::framework::{
@@ -233,11 +234,37 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(Landroid/graphics/Paint$Align;)V",
                 handler: set_text_align,
             },
-            // cite: frameworks-base Paint.java#setTypeface
+            // cite: frameworks-base Paint.java#setTypeface, getTypeface
             MethodSpec {
                 name: "setTypeface",
                 proto: "(Landroid/graphics/Typeface;)Landroid/graphics/Typeface;",
                 handler: set_typeface,
+            },
+            MethodSpec {
+                name: "getTypeface",
+                proto: "()Landroid/graphics/Typeface;",
+                handler: get_typeface,
+            },
+            // cite: frameworks-base Paint.java#setFakeBoldText, isFakeBoldText, setTextSkewX, getTextSkewX
+            MethodSpec {
+                name: "setFakeBoldText",
+                proto: "(Z)V",
+                handler: set_fake_bold_text,
+            },
+            MethodSpec {
+                name: "isFakeBoldText",
+                proto: "()Z",
+                handler: is_fake_bold_text,
+            },
+            MethodSpec {
+                name: "setTextSkewX",
+                proto: "(F)V",
+                handler: set_text_skew_x,
+            },
+            MethodSpec {
+                name: "getTextSkewX",
+                proto: "()F",
+                handler: get_text_skew_x,
             },
             // cite: frameworks-base Paint.java#setAntiAlias, setSubpixelText, setFilterBitmap, setDither, measureText, getFontMetrics
             MethodSpec {
@@ -928,4 +955,104 @@ fn set_typeface(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResul
         .vm()
         .paint_set_typeface(invocation)
         .map(DexExecutionResult::Value))
+}
+
+// cite: frameworks-base Paint.java#getTypeface
+fn get_typeface(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    let value = call
+        .read_field(
+            receiver,
+            &crate::framework::android::view::impls::helpers::paint_typeface_field(),
+        )
+        .unwrap_or(DexValue::Null);
+    Ok(Some(DexExecutionResult::Value(value)))
+}
+
+fn paint_fake_bold_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Landroid/graphics/Paint;".to_owned(),
+        type_descriptor: "Z".to_owned(),
+        name: "fakeBoldText".to_owned(),
+    }
+}
+
+fn paint_text_skew_x_field() -> DexFieldId {
+    DexFieldId {
+        class_descriptor: "Landroid/graphics/Paint;".to_owned(),
+        type_descriptor: "F".to_owned(),
+        name: "textSkewX".to_owned(),
+    }
+}
+
+// cite: frameworks-base Paint.java#setFakeBoldText
+fn set_fake_bold_text(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, DexValue::Int(flag)]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    let receiver = receiver.clone();
+    let flag = i32::from(*flag != 0);
+    call.write_field(&receiver, &paint_fake_bold_field(), DexValue::Int(flag));
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base Paint.java#isFakeBoldText
+fn is_fake_bold_text(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    let value = match call.read_field(receiver, &paint_fake_bold_field()) {
+        Some(DexValue::Int(flag)) => i32::from(flag != 0),
+        _ => 0,
+    };
+    Ok(Some(DexExecutionResult::Int(value)))
+}
+
+// cite: frameworks-base Paint.java#setTextSkewX
+fn set_text_skew_x(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, skew]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    let value = match skew {
+        DexValue::Float(f) => *f,
+        DexValue::Int(bits) => f32::from_bits(*bits as u32),
+        _ => return Ok(None),
+    };
+    let receiver = receiver.clone();
+    call.write_field(
+        &receiver,
+        &paint_text_skew_x_field(),
+        DexValue::Float(value),
+    );
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base Paint.java#getTextSkewX
+fn get_text_skew_x(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    let value = match call.read_field(receiver, &paint_text_skew_x_field()) {
+        Some(DexValue::Float(f)) => f,
+        Some(DexValue::Int(bits)) => f32::from_bits(bits as u32),
+        _ => 0.0,
+    };
+    Ok(Some(DexExecutionResult::Value(DexValue::Float(value))))
 }

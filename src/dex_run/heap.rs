@@ -249,6 +249,12 @@ impl DexProgram {
         true
     }
 
+    pub(super) fn clear_stored_reference_fields(&self, object: &DexValue) {
+        if let Some(owner_key) = instance_field_owner_key(object) {
+            self.runtime.clear_reference_fields(&owner_key);
+        }
+    }
+
     pub(super) fn read_bootstrap_instance_field(
         &self,
         object: &DexValue,

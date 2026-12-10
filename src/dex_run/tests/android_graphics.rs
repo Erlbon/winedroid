@@ -4966,3 +4966,407 @@ fn unbacked_canvas_has_empty_native_drawing_layer_for_non_default_display() {
 
     assert_eq!(program.fw().canvas_clip_size(&canvas), (0, 0));
 }
+
+// cite: frameworks-base ColorStateList.java#ColorStateList, getColorForState, isStateful, withAlpha
+// cite: frameworks-base StateSet.java#stateSetMatches
+#[test]
+fn frameworks_color_state_list_matches_states_and_returns_default_color() {
+    let program = DexProgram::new(Vec::new());
+    let init = DexMethodId {
+        class_descriptor: "Landroid/content/res/ColorStateList;".to_owned(),
+        name: "<init>".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "VLL".to_owned(),
+            return_type: "V".to_owned(),
+            parameters: vec!["[[I".to_owned(), "[I".to_owned()],
+        },
+    };
+    let get_color_for_state = DexMethodId {
+        class_descriptor: "Landroid/content/res/ColorStateList;".to_owned(),
+        name: "getColorForState".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "ILI".to_owned(),
+            return_type: "I".to_owned(),
+            parameters: vec!["[I".to_owned(), "I".to_owned()],
+        },
+    };
+    let is_stateful = DexMethodId {
+        class_descriptor: "Landroid/content/res/ColorStateList;".to_owned(),
+        name: "isStateful".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "Z".to_owned(),
+            return_type: "Z".to_owned(),
+            parameters: Vec::new(),
+        },
+    };
+
+    let disabled_spec =
+        program.allocate_filled_array("[I".to_owned(), vec![DexValue::Int(-16842910)]);
+    let default_spec = program.allocate_filled_array("[I".to_owned(), Vec::new());
+    let specs = program.allocate_filled_array("[[I".to_owned(), vec![disabled_spec, default_spec]);
+    let colors = program.allocate_filled_array(
+        "[I".to_owned(),
+        vec![
+            DexValue::Int(0xff88_8888u32 as i32),
+            DexValue::Int(0xff11_2233u32 as i32),
+        ],
+    );
+    let csl = program.allocate_object("Landroid/content/res/ColorStateList;".to_owned());
+    assert_eq!(
+        program.invoke_builtin_method(
+            &init,
+            Some(&test_invocation(vec![csl.clone(), specs, colors]))
+        ),
+        Some(DexExecutionResult::Void)
+    );
+    assert_eq!(
+        program.invoke_builtin_method(&is_stateful, Some(&test_invocation(vec![csl.clone()]))),
+        Some(DexExecutionResult::Int(1))
+    );
+    let enabled_state =
+        program.allocate_filled_array("[I".to_owned(), vec![DexValue::Int(16842910)]);
+    assert_eq!(
+        program.invoke_builtin_method(
+            &get_color_for_state,
+            Some(&test_invocation(vec![
+                csl.clone(),
+                enabled_state,
+                DexValue::Int(0),
+            ]))
+        ),
+        Some(DexExecutionResult::Int(0xff11_2233u32 as i32))
+    );
+    let disabled_state = program.allocate_filled_array("[I".to_owned(), Vec::new());
+    assert_eq!(
+        program.invoke_builtin_method(
+            &get_color_for_state,
+            Some(&test_invocation(vec![
+                csl,
+                disabled_state,
+                DexValue::Int(0),
+            ]))
+        ),
+        Some(DexExecutionResult::Int(0xff88_8888u32 as i32))
+    );
+}
+
+// cite: frameworks-base PorterDuffColorFilter.java#PorterDuffColorFilter, getColor, getMode
+#[test]
+fn frameworks_porter_duff_color_filter_stores_color_and_mode_and_rejects_null_mode() {
+    let program = DexProgram::new(Vec::new());
+    let init = DexMethodId {
+        class_descriptor: "Landroid/graphics/PorterDuffColorFilter;".to_owned(),
+        name: "<init>".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "VIL".to_owned(),
+            return_type: "V".to_owned(),
+            parameters: vec![
+                "I".to_owned(),
+                "Landroid/graphics/PorterDuff$Mode;".to_owned(),
+            ],
+        },
+    };
+    let get_color = DexMethodId {
+        class_descriptor: "Landroid/graphics/PorterDuffColorFilter;".to_owned(),
+        name: "getColor".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "I".to_owned(),
+            return_type: "I".to_owned(),
+            parameters: Vec::new(),
+        },
+    };
+    let get_mode = DexMethodId {
+        class_descriptor: "Landroid/graphics/PorterDuffColorFilter;".to_owned(),
+        name: "getMode".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "L".to_owned(),
+            return_type: "Landroid/graphics/PorterDuff$Mode;".to_owned(),
+            parameters: Vec::new(),
+        },
+    };
+    let filter = program.allocate_object("Landroid/graphics/PorterDuffColorFilter;".to_owned());
+    let mode = DexValue::Reference(std::rc::Rc::from(
+        "Landroid/graphics/PorterDuff$Mode;.SRC_IN",
+    ));
+
+    assert_eq!(
+        program.invoke_builtin_method(
+            &init,
+            Some(&test_invocation(vec![
+                filter.clone(),
+                DexValue::Int(0xff1a_73e8u32 as i32),
+                mode.clone(),
+            ]))
+        ),
+        Some(DexExecutionResult::Void)
+    );
+    assert_eq!(
+        program.invoke_builtin_method(&get_color, Some(&test_invocation(vec![filter.clone()]))),
+        Some(DexExecutionResult::Int(0xff1a_73e8u32 as i32))
+    );
+    assert_eq!(
+        program.invoke_builtin_method(&get_mode, Some(&test_invocation(vec![filter.clone()]))),
+        Some(DexExecutionResult::Value(mode))
+    );
+    let null_res = program.invoke_builtin_method(
+        &init,
+        Some(&test_invocation(vec![
+            filter.clone(),
+            DexValue::Int(0),
+            DexValue::Null,
+        ])),
+    );
+    assert_eq!(null_res, Some(DexExecutionResult::Void));
+    assert_eq!(
+        program.invoke_builtin_method(&get_mode, Some(&test_invocation(vec![filter]))),
+        Some(DexExecutionResult::Value(DexValue::Null))
+    );
+}
+
+#[test]
+fn aosp_porter_duff_multiply_and_color_state_list_default_color_and_inset_drawable() {
+    // cite: frameworks-base PorterDuff.java#modeToInt, MULTIPLY, ADD
+    // cite: frameworks-base PorterDuffColorFilter.java#equals, hashCode
+    // cite: frameworks-base ColorStateList.java#ColorStateList, onColorsChanged, isStateful
+    // cite: frameworks-base InsetDrawable.java#InsetDrawable
+    // cite: frameworks-base TypedValue.java#complexToFloat, getDimension
+    let program = DexProgram::new(Vec::new());
+    let invoke = |class: &str, name: &str, ret: &str, params: Vec<&str>, args: Vec<DexValue>| {
+        let shorty = std::iter::once(ret.chars().next().unwrap())
+            .chain(params.iter().map(|p| p.chars().next().unwrap()))
+            .collect();
+        let method = DexMethodId {
+            class_descriptor: class.to_owned(),
+            name: name.to_owned(),
+            proto: crate::dex::DexProto {
+                shorty,
+                return_type: ret.to_owned(),
+                parameters: params.into_iter().map(str::to_owned).collect(),
+            },
+        };
+        program.invoke_builtin_method(&method, Some(&test_invocation(args)))
+    };
+
+    let f1 = program.allocate_object("Landroid/graphics/PorterDuffColorFilter;".to_owned());
+    let f2 = program.allocate_object("Landroid/graphics/PorterDuffColorFilter;".to_owned());
+    let multiply = DexValue::Reference(std::rc::Rc::from(
+        "Landroid/graphics/PorterDuff$Mode;.MULTIPLY",
+    ));
+    assert_eq!(
+        invoke(
+            "Landroid/graphics/PorterDuffColorFilter;",
+            "<init>",
+            "V",
+            vec!["I", "Landroid/graphics/PorterDuff$Mode;"],
+            vec![
+                f1.clone(),
+                DexValue::Int(0xff11_2233u32 as i32),
+                multiply.clone()
+            ]
+        ),
+        Some(DexExecutionResult::Void)
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/graphics/PorterDuffColorFilter;",
+            "<init>",
+            "V",
+            vec!["I", "Landroid/graphics/PorterDuff$Mode;"],
+            vec![f2.clone(), DexValue::Int(0xff11_2233u32 as i32), multiply]
+        ),
+        Some(DexExecutionResult::Void)
+    );
+    assert_eq!(
+        invoke(
+            "Ljava/lang/Object;",
+            "equals",
+            "Z",
+            vec!["Ljava/lang/Object;"],
+            vec![f1.clone(), f2.clone()]
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert_eq!(
+        invoke(
+            "Ljava/lang/Object;",
+            "hashCode",
+            "I",
+            vec![],
+            vec![f1.clone()]
+        ),
+        invoke("Ljava/lang/Object;", "hashCode", "I", vec![], vec![f2])
+    );
+    let paint = program.allocate_object("Landroid/graphics/Paint;".to_owned());
+    let _ = invoke(
+        "Landroid/graphics/Paint;",
+        "<init>",
+        "V",
+        vec![],
+        vec![paint.clone()],
+    );
+    let _ = invoke(
+        "Landroid/graphics/Paint;",
+        "setColorFilter",
+        "Landroid/graphics/ColorFilter;",
+        vec!["Landroid/graphics/ColorFilter;"],
+        vec![paint.clone(), f1],
+    );
+    let canvas = program.allocate_object("Landroid/graphics/Canvas;".to_owned());
+    let _ = invoke(
+        "Landroid/graphics/Canvas;",
+        "<init>",
+        "V",
+        vec![],
+        vec![canvas.clone()],
+    );
+    let bitmap = program.allocate_object("Landroid/graphics/Bitmap;".to_owned());
+    program.write_stored_instance_field(&bitmap, &bitmap_int_field("width"), DexValue::Int(10));
+    program.write_stored_instance_field(&bitmap, &bitmap_int_field("height"), DexValue::Int(10));
+    let dest = program.allocate_object("Landroid/graphics/Rect;".to_owned());
+    let _ = invoke(
+        "Landroid/graphics/Rect;",
+        "<init>",
+        "V",
+        vec!["I", "I", "I", "I"],
+        vec![
+            dest.clone(),
+            DexValue::Int(0),
+            DexValue::Int(0),
+            DexValue::Int(10),
+            DexValue::Int(10),
+        ],
+    );
+    {
+        let mut graphics = program.runtime.framework.graphics.borrow_mut();
+        graphics.canvas_draw_ops.insert(
+            map_identity_key(&canvas),
+            vec![CanvasDrawOp::Bitmap {
+                bitmap,
+                source: DexValue::Null,
+                destination: dest,
+                paint,
+            }],
+        );
+        graphics.runtime_canvas_frames.push(RuntimeCanvasFrame {
+            x: 0,
+            y: 0,
+            root_view_key: "test:porterduff".to_owned(),
+            class_descriptor: "Landroid/view/View;".to_owned(),
+            width: 100,
+            height: 100,
+            canvas_key: map_identity_key(&canvas),
+        });
+    }
+    let snapshot = program.fw().view_snapshot();
+    let Some(DexRuntimeCanvasOp::Bitmap { color_filter, .. }) =
+        snapshot.runtime_canvas_frames[0].ops.first()
+    else {
+        panic!("expected recorded DexRuntimeCanvasOp::Bitmap");
+    };
+    assert_eq!(
+        color_filter.as_ref().map(|cf| cf.blend_mode),
+        Some(DexRuntimeCanvasBlendMode::Modulate)
+    );
+
+    let state_empty = program.allocate_filled_array("[I".to_owned(), Vec::new());
+    let state_pressed =
+        program.allocate_filled_array("[I".to_owned(), vec![DexValue::Int(0x0101_00a7)]);
+    let states =
+        program.allocate_filled_array("[[I".to_owned(), vec![state_pressed, state_empty.clone()]);
+    let colors = program.allocate_filled_array(
+        "[I".to_owned(),
+        vec![
+            DexValue::Int(0xffff_0000u32 as i32),
+            DexValue::Int(0xff00_ff00u32 as i32),
+        ],
+    );
+    let csl = program.allocate_object("Landroid/content/res/ColorStateList;".to_owned());
+    assert_eq!(
+        invoke(
+            "Landroid/content/res/ColorStateList;",
+            "<init>",
+            "V",
+            vec!["[[I", "[I"],
+            vec![csl.clone(), states, colors]
+        ),
+        Some(DexExecutionResult::Void)
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/content/res/ColorStateList;",
+            "isStateful",
+            "Z",
+            vec![],
+            vec![csl.clone()]
+        ),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/content/res/ColorStateList;",
+            "getDefaultColor",
+            "I",
+            vec![],
+            vec![csl]
+        ),
+        Some(DexExecutionResult::Int(0xff00_ff00u32 as i32))
+    );
+
+    let inner = program.allocate_object("Landroid/graphics/drawable/ColorDrawable;".to_owned());
+    let inset = program.allocate_object("Landroid/graphics/drawable/InsetDrawable;".to_owned());
+    assert_eq!(
+        invoke(
+            "Landroid/graphics/drawable/InsetDrawable;",
+            "<init>",
+            "V",
+            vec!["Landroid/graphics/drawable/Drawable;", "I", "I", "I", "I"],
+            vec![
+                inset.clone(),
+                inner.clone(),
+                DexValue::Int(4),
+                DexValue::Int(8),
+                DexValue::Int(4),
+                DexValue::Int(8),
+            ]
+        ),
+        Some(DexExecutionResult::Void)
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/graphics/drawable/InsetDrawable;",
+            "getDrawable",
+            "Landroid/graphics/drawable/Drawable;",
+            vec![],
+            vec![inset]
+        ),
+        Some(DexExecutionResult::Value(inner))
+    );
+
+    let tv = program.allocate_object("Landroid/util/TypedValue;".to_owned());
+    let data_field = DexFieldId {
+        class_descriptor: "Landroid/util/TypedValue;".to_owned(),
+        type_descriptor: "I".to_owned(),
+        name: "data".to_owned(),
+    };
+    program.write_stored_instance_field(&tv, &data_field, DexValue::Int((16 << 8) | 1));
+    let dm = program.allocate_object("Landroid/util/DisplayMetrics;".to_owned());
+    program.write_stored_instance_field(
+        &dm,
+        &DexFieldId {
+            class_descriptor: "Landroid/util/DisplayMetrics;".to_owned(),
+            type_descriptor: "F".to_owned(),
+            name: "density".to_owned(),
+        },
+        DexValue::Float(2.0),
+    );
+    assert_eq!(
+        invoke(
+            "Landroid/util/TypedValue;",
+            "getDimension",
+            "F",
+            vec!["Landroid/util/DisplayMetrics;"],
+            vec![tv, dm]
+        ),
+        Some(DexExecutionResult::Value(DexValue::Float(32.0)))
+    );
+}

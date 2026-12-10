@@ -275,20 +275,16 @@ fn bootstraps_work_data_values_as_empty_map_reference() {
     );
 }
 
+// cite: frameworks-base Observable.java#mObservers
 #[test]
-fn bootstraps_observable_observers_as_empty_array_list_reference() {
+fn observable_default_field_is_null_not_shared_singleton() {
     let field = DexFieldId {
         class_descriptor: "Landroid/database/Observable;".to_owned(),
         type_descriptor: "Ljava/util/ArrayList;".to_owned(),
         name: "mObservers".to_owned(),
     };
 
-    assert_eq!(
-        bootstrap_instance_field(&field),
-        Some(DexValue::Reference(std::rc::Rc::from(
-            field.display_signature()
-        )))
-    );
+    assert_eq!(bootstrap_instance_field(&field), Some(DexValue::Null));
 }
 
 #[test]

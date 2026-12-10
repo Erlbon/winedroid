@@ -53,14 +53,21 @@ pub(crate) fn primitive_int_argument(value: &DexValue) -> Option<i32> {
     Some(*value)
 }
 
-pub(crate) fn identity_key_is_in_active_object_scope(value: &str, min_object_id: u64) -> bool {
-    if min_object_id == 0 {
-        return true;
+pub(crate) fn identity_key_is_in_active_object_scope(
+    value: &str,
+    min_object_id: u64,
+    excluded_ranges: &[(u64, u64)],
+) -> bool {
+    let Some(id) = identity_object_id(value) else {
+        return min_object_id == 0;
+    };
+    if min_object_id != 0 && id < min_object_id {
+        return false;
     }
 
-    identity_object_id(value)
-        .map(|id| id >= min_object_id)
-        .unwrap_or(false)
+    !excluded_ranges
+        .iter()
+        .any(|&(start, end)| id >= start && id < end)
 }
 
 pub(crate) fn identity_object_id(value: &str) -> Option<u64> {
